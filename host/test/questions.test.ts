@@ -278,6 +278,7 @@ describe("rings, marks and question rules", () => {
     );
     expect(same.events).toHaveLength(0);
     expect((same.receipt.result as { question: { version: number } }).question.version).toBe(1);
+    await ok(host, lesson, { kind: "question.record", questionId: q.id, evidence: { kind: "hint" } });
     const v2 = qs.apply(lesson, { commandId: cid(), kind: "question.open", questionId: q.id, prompt: `${q.prompt} (Hint: three rings.)`, criteria: q.criteria }, actor);
     expect(v2.events.map((e) => e.type)).toEqual(["question.opened"]);
     expectValid(lessonEvent, v2.events[0]);
@@ -285,6 +286,15 @@ describe("rings, marks and question rules", () => {
     expect([stale.status, stale.json().error.code]).toEqual([409, "question_version_stale"]);
     const listed = (await questions(host, lesson)).questions.find((x) => x.question.id === ids.question)!;
     expect(listed.question.version).toBe(2);
+    const staleHint = await cmd(host, lesson, { kind: "question.record", questionId: q.id, questionVersion: 1, evidence: { kind: "hint" } });
+    expect([staleHint.status, staleHint.json().error.code]).toEqual([409, "question_version_stale"]);
+    expect(listed.status.status).toBe("unknown");
+    expect(qs.skills(lesson).skills).toEqual(expect.arrayContaining([
+      expect.objectContaining({ skill: q.skill, status: "difficulty", attempts: 1 }),
+      expect.objectContaining({ skill: listed.question.skill, status: "unknown", attempts: 0 }),
+    ]));
+    const hint = await ok(host, lesson, { kind: "question.record", questionId: q.id, evidence: { kind: "hint" } });
+    expect(hint.result.evidence).toMatchObject({ questionVersion: 2, level: 1 });
     expect(listed.attempts.map((a) => [a.number, a.questionVersion])).toEqual([[1, 1]]);
     const a2 = (await ok(host, lesson, { kind: "question.submit", questionId: q.id, questionVersion: 2, markIds: [] })).result.attempt;
     expect(a2).toMatchObject({ number: 2, questionVersion: 2 });

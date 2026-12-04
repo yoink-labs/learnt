@@ -242,6 +242,7 @@ export interface RecordEvidenceCommand {
   commandId: string;
   kind: "question.record";
   questionId: string;
+  questionVersion?: number;
   evidence: EvidenceInput;
 }
 
@@ -300,15 +301,16 @@ const STATUS_RANK: Record<SkillStatus, number> = { unknown: 0, difficulty: 1, wi
  * question takes its strongest reading; with no assessed attempt (only skips,
  * reveals, hints or nothing) it is unknown — never failed.
  */
-export function questionStatus(attempts: readonly Attempt[], evidence: readonly Evidence[]): StatusBasis {
+export function questionStatus(attempts: readonly Attempt[], evidence: readonly Evidence[], version?: number): StatusBasis {
   const corrections = new Map<string, CorrectionEvidence>();
   for (const e of evidence) if (e.kind === "correction") corrections.set(e.attemptId, e); // latest wins (evidence is in order)
   let best: StatusBasis = { status: "unknown", attemptId: null, correctionId: null };
   for (const a of attempts) {
+    if (version !== undefined && a.questionVersion !== version) continue;
     const correction = corrections.get(a.id);
     const helped = a.assistance.some((x) => x.kind === "hint" || x.kind === "reveal");
     const read: SkillStatus = correction ? correction.interpretation : !a.result.correct ? "difficulty" : helped ? "with_help" : "independent";
-    if (STATUS_RANK[read] >= STATUS_RANK[best.status] && read !== "unknown") {
+    if (STATUS_RANK[read] >= STATUS_RANK[best.status]) {
       best = { status: read, attemptId: a.id, correctionId: correction?.id ?? null };
     }
   }
@@ -317,7 +319,7 @@ export function questionStatus(attempts: readonly Attempt[], evidence: readonly 
 
 /** Combine question statuses for one skill: the strongest wins; unknown only when nothing was assessed. */
 export function strongest(a: StatusBasis, b: StatusBasis): StatusBasis {
-  return STATUS_RANK[b.status] > STATUS_RANK[a.status] ? b : a;
+  return STATUS_RANK[b.status] > STATUS_RANK[a.status] || (!a.attemptId && b.attemptId) ? b : a;
 }
 
 /**
@@ -325,6 +327,6 @@ export function strongest(a: StatusBasis, b: StatusBasis): StatusBasis {
  * correctly nor skipped; the latest one when all are settled. The card opens on
  * it, and a hint asked for in chat applies to it.
  */
-export function activeQuestion<T extends Pick<QuestionState, "attempts" | "evidence">>(states: readonly T[]): T | null {
-  return states.find((q) => !q.attempts.some((a) => a.result.correct) && !q.evidence.some((e) => e.kind === "skip")) ?? states.at(-1) ?? null;
+export function activeQuestion<T extends Pick<QuestionState, "question" | "attempts" | "evidence">>(states: readonly T[]): T | null {
+  return states.find((q) => !q.attempts.some((a) => a.questionVersion === q.question.version && a.result.correct) && !q.evidence.some((e) => e.questionVersion === q.question.version && e.kind === "skip")) ?? states.at(-1) ?? null;
 }

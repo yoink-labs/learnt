@@ -99,7 +99,12 @@ export function runClassroomTool(
         }));
       } else if (questions && (call.name === "read_questions" || call.name === "read_skills")) {
         if (Object.keys(args).length) throw new InvalidPayload("This tool takes no arguments.");
-        value = call.name === "read_questions" ? questions.listIn(lessonId) : questions.skillsIn(lessonId);
+        if (call.name === "read_questions") {
+          const lesson = questions.listIn(lessonId);
+          value = { ...lesson, questions: lesson.questions.map(({ draft, ...question }) => question) };
+        } else {
+          value = questions.skillsIn(lessonId);
+        }
       } else if (questions && call.name === "record_evidence") {
         const input = parseTutorEvidence(args);
         const questionId = input.questionId ?? questions.activeQuestionIdIn(lessonId);

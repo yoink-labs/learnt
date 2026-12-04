@@ -183,7 +183,7 @@ export class QuestionStore {
           const evidence = this.db.all("SELECT * FROM question_evidence WHERE question_id = ? ORDER BY sequence", s(r.id)).map(toEvidence);
           const d = this.db.get("SELECT * FROM question_drafts WHERE question_id = ?", s(r.id));
           const draft: QuestionDraft | null = d ? { questionId: s(r.id), text: s(d.text), updatedAt: s(d.updated_at) } : null;
-          return { question: toQuestion(r), attempts, evidence, status: questionStatus(attempts, evidence), draft };
+          return { question: toQuestion(r), attempts, evidence, status: questionStatus(attempts, evidence, Number(r.version)), draft };
         }),
       };
     }
@@ -220,8 +220,15 @@ export class QuestionStore {
   /** `skills` inside the caller's transaction. */
   skillsIn(lessonId: string): LessonSkills {
     const { questions } = this.listIn(lessonId);
+    const states = new Map(questions.map((q) => [q.question.id, q]));
+    const versions = this.db.all("SELECT * FROM questions WHERE lesson_id = ? ORDER BY sequence", lessonId);
     const bySkill = new Map<string, SkillState>();
-    for (const q of questions) {
+    for (const row of versions) {
+      const question = toQuestion(row);
+      const history = states.get(question.id)!;
+      const attempts = history.attempts.filter((a) => a.questionVersion === question.version);
+      const evidence = history.evidence.filter((e) => e.questionVersion === question.version);
+      const q = { question, attempts, evidence, status: questionStatus(attempts, history.evidence) };
       const cur = bySkill.get(q.question.skill.id);
       const count = (k: Evidence["kind"]) => q.evidence.filter((e) => e.kind === k).length;
       if (!cur) {
@@ -243,7 +250,7 @@ export class QuestionStore {
         status: best.status,
         attemptId: best.attemptId,
         correctionId: best.correctionId,
-        questionIds: [...cur.questionIds, q.question.id],
+        questionIds: [...new Set([...cur.questionIds, q.question.id])],
         attempts: cur.attempts + q.attempts.length,
         hints: cur.hints + count("hint"),
         reveals: cur.reveals + count("reveal"),
@@ -498,7 +505,7 @@ export class QuestionStore {
     return this.db.write(() => {
       const existing = this.store.existingReceipt(cmd.commandId, digest);
       if (existing) return { receipt: existing, events: [], fresh: false };
-      const { evidence, event } = this.recordIn(lessonId, cmd.questionId, cmd.evidence, actor, cmd.commandId);
+      const { evidence, event } = this.recordIn(lessonId, cmd.questionId, cmd.evidence, actor, cmd.commandId, cmd.questionVersion);
       const body: RecordEvidenceResult = { evidence };
       const receipt: Receipt = { commandId: cmd.commandId, lessonId, sequence: event.sequence, result: body as unknown as Record<string, unknown> };
       this.store.saveReceipt(cmd.commandId, lessonId, cmd.kind, digest, receipt);
@@ -511,7 +518,7 @@ export class QuestionStore {
    * caller's write transaction. The caller owns the receipt: `question.record`
    * saves a command receipt, the tutor's `record_evidence` tool a tool receipt.
    */
-  recordIn(lessonId: string, questionId: string, input: EvidenceInput, actor: Actor, commandId: string): { evidence: Evidence; event: LessonEvent } {
+  recordIn(lessonId: string, questionId: string, input: EvidenceInput, actor: Actor, commandId: string, expectedVersion?: number): { evidence: Evidence; event: LessonEvent } {
     const turnId = actor.author === "tutor" ? actor.turnId : null;
     const lesson = this.store.lessonRow(lessonId);
     let messageId: string | null = null;
@@ -522,6 +529,9 @@ export class QuestionStore {
     }
     const qrow = this.db.get("SELECT * FROM questions WHERE id = ? AND lesson_id = ? ORDER BY version DESC LIMIT 1", questionId, lessonId);
     if (!qrow) throw new CommandRejected("question_not_found", "Question not found in this lesson", 404);
+    if (expectedVersion !== undefined && expectedVersion !== Number(qrow.version)) {
+      throw new CommandRejected("question_version_stale", "The tutor changed this question. Read it again before continuing.", 409);
+    }
     const fields = this.evidenceFields(lessonId, qrow, input);
     const now = utcnow();
     const row: Row = {
@@ -550,7 +560,7 @@ export class QuestionStore {
     this.db.run(`INSERT INTO question_evidence (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`, ...cols.map((c) => row[c] ?? null));
     // Text the learner sent from the card is no longer a draft.
     if (actor.author === "learner" && (input.kind === "clarification" || input.kind === "thought")) {
-      this.db.run("DELETE FROM question_drafts WHERE question_id = ?", questionId);
+      this.db.run("DELETE FROM question_drafts WHERE question_id = ? AND text IN (?, ?)", questionId, input.text, input.text.trim());
     }
     return { evidence, event };
   }
@@ -566,14 +576,14 @@ export class QuestionStore {
         return { reason: input.reason?.trim() || null };
       case "hint": {
         const hints = hintsOf(qrow);
-        const shown = Number(this.db.get("SELECT COUNT(*) AS n FROM question_evidence WHERE question_id = ? AND kind = 'hint'", questionId)!.n);
+        const shown = Number(this.db.get("SELECT COUNT(*) AS n FROM question_evidence WHERE question_id = ? AND question_version = ? AND kind = 'hint'", questionId, Number(qrow.version))!.n);
         if (shown >= hints.length) {
           throw new CommandRejected("no_more_hints", "That was the last hint. Show answer reveals the solution.", 409);
         }
         return { hint_level: shown + 1, text: hints[shown]! };
       }
       case "reveal":
-        return { text: sn(qrow.solution) ?? this.computedSolution(lessonId, qrow) };
+        return { text: this.revealText(lessonId, qrow) };
       case "correction": {
         const attempt = this.db.get("SELECT 1 FROM attempts WHERE id = ? AND question_id = ?", input.attemptId, questionId);
         if (!attempt) throw new CommandRejected("attempt_not_found", "That attempt isn't on this question.", 404);
@@ -587,7 +597,7 @@ export class QuestionStore {
   }
 
   /** The reveal for a ring question without an authored solution: where its rings meet on the canvas now. */
-  private computedSolution(lessonId: string, qrow: Row): string {
+  private revealText(lessonId: string, qrow: Row): string {
     const criteria = JSON.parse(s(qrow.criteria_json)) as AnswerCriteria;
     const rings = criteria.ringIds
       .map((id) => this.db.get("SELECT * FROM canvas_objects WHERE id = ? AND lesson_id = ? AND deleted = 0", id, lessonId))
@@ -596,6 +606,7 @@ export class QuestionStore {
     if (rings.length !== criteria.ringIds.length || rings.some((r) => r.kind !== "ring")) {
       throw new CommandRejected("ring_missing", "A ring in this question was removed, so its answer can't be shown. Restore it first.", 409);
     }
+    if (qrow.solution) return s(qrow.solution);
     const names = rings.map((r) => r.text || r.id).join(", ");
     const points = commonIntersections(rings.map(ringCircle), Math.max(1e-6, criteria.tolerance / 4));
     if (!points.length) return `${names} don't all meet, so no position is on every ring.`;

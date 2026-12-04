@@ -259,6 +259,29 @@ describe("AnswerStore evidence actions", () => {
     expect(text(card(store.state, store))).toContain("Answer. At (300, 260).");
   });
 
+  it("keeps an in-flight draft across refresh and finishes saving it before sending", async () => {
+    const host = new FakeHost();
+    let finish!: () => void;
+    const started = new Promise<void>((resolve) => {
+      host.saveDraft = async () => {
+        resolve();
+        await new Promise<void>((done) => { finish = done; });
+        return { draft: null };
+      };
+    });
+    const store = new AnswerStore(L, host);
+    await store.refresh();
+    store.editDraft("q1", "My working", 0);
+    await started;
+    await store.refresh();
+    expect(store.current?.draft?.text).toBe("My working");
+    const recorded = store.record("q1", { kind: "thought", text: "My working" });
+    expect(host.sent).toEqual([]);
+    finish();
+    await recorded;
+    expect(store.current?.draft).toBeNull();
+  });
+
   it("the card's text is a draft (debounced, latest only) until it is sent as a question or as working", async () => {
     const host = new FakeHost();
     const store = new AnswerStore(L, host);

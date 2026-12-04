@@ -30,8 +30,9 @@ export function QuestionCard({ view, answers, markCount, marking, viewing, submi
   if (!state) return null;
   if (viewing && !submittedQuestion) return null;
   const question = submittedQuestion ?? state.question;
-  const { attempts, evidence } = state;
-  const last = viewing ?? attempts.at(-1);
+  const { attempts } = state;
+  const evidence = state.evidence.filter((e) => e.questionVersion === question.version);
+  const last = viewing ?? attempts.filter((a) => a.questionVersion === question.version).at(-1);
   const hintsSeen = evidence.filter((e) => e.kind === "hint");
   const latestHint = hintsSeen.at(-1);
   const revealed = [...evidence].reverse().find((e) => e.kind === "reveal");
@@ -51,7 +52,7 @@ export function QuestionCard({ view, answers, markCount, marking, viewing, submi
             <li key={q.question.id}>
               <button
                 type="button"
-                className={`question-step question-step--${q.evidence.some((e) => e.kind === "skip") && q.status.status === "unknown" ? "skipped" : q.status.status}`}
+                className={`question-step question-step--${q.evidence.some((e) => e.questionVersion === q.question.version && e.kind === "skip") && q.status.status === "unknown" ? "skipped" : q.status.status}`}
                 aria-current={q.question.id === question.id ? "step" : undefined}
                 onClick={() => answers.select(q.question.id)}
                 title={q.question.skill.label}
@@ -159,6 +160,8 @@ export function QuestionCard({ view, answers, markCount, marking, viewing, submi
           <textarea
             id={`say-${question.id}`}
             className="question-say__input"
+            disabled={view.recording === "thought" || view.recording === "clarification"}
+            maxLength={4000}
             rows={1}
             placeholder="Ask about this question, or share your thinking…"
             value={draft}

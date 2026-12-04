@@ -59,6 +59,8 @@ const RETRY_DELAYS = [250, 1000];
 export class AnswerStore {
   private view: AnswerView = { questions: [], submitting: null, error: null, last: null, selected: null, recording: null };
   private draftTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private draftWrites = new Map<string, Promise<void>>();
+  private dirtyDrafts = new Map<string, string>();
   private listeners = new Set<(v: AnswerView) => void>();
   private loading: Promise<void> | null = null;
   private again = false;
@@ -108,7 +110,7 @@ export class AnswerStore {
           const { questions } = await this.transport.questions(this.lessonId);
           // Text still waiting to be saved is newer than the host's copy.
           const local = new Map(this.view.questions.map((q) => [q.question.id, q.draft]));
-          this.set({ questions: questions.map((q) => (this.draftTimers.has(q.question.id) ? { ...q, draft: local.get(q.question.id) ?? null } : q)) });
+          this.set({ questions: questions.map((q) => (this.dirtyDrafts.has(q.question.id) ? { ...q, draft: local.get(q.question.id) ?? null } : q)) });
         } catch {
           /* keep the last list; the next sequence change retries */
         }
@@ -144,7 +146,7 @@ export class AnswerStore {
             questions: this.view.questions.map((q) => {
               if (q.question.id !== questionId) return q;
               const attempts = merge(q.attempts, a);
-              return { ...q, attempts, status: questionStatus(attempts, q.evidence) };
+              return { ...q, attempts, status: questionStatus(attempts, q.evidence, q.question.version) };
             }),
           });
           void this.refresh();
@@ -183,20 +185,26 @@ export class AnswerStore {
   async record(questionId: string, evidence: EvidenceInput): Promise<Evidence | null> {
     if (this.view.recording || !this.transport.record) return null;
     this.set({ recording: evidence.kind, error: null });
-    const command: RecordEvidenceCommand = { commandId: this.transport.newId(), kind: "question.record", questionId, evidence };
+    const questionVersion = this.view.questions.find((q) => q.question.id === questionId)?.question.version;
+    const command: RecordEvidenceCommand = { commandId: this.transport.newId(), kind: "question.record", questionId, questionVersion, evidence };
     try {
+      if (evidence.kind === "thought" || evidence.kind === "clarification") {
+        this.cancelDraft(questionId);
+        await this.savePendingDraft(questionId);
+      }
       for (let attempt = 0; ; attempt++) {
         try {
           const { evidence: e } = (await this.transport.record(this.lessonId, command)).result;
           const clearsDraft = e.kind === "clarification" || e.kind === "thought";
+          if (clearsDraft && (evidence.kind === "thought" || evidence.kind === "clarification") &&
+              this.dirtyDrafts.get(questionId) === evidence.text) this.dirtyDrafts.delete(questionId);
           this.set({
             questions: this.view.questions.map((q) => {
               if (q.question.id !== questionId) return q;
               const evidence = q.evidence.some((x) => x.id === e.id) ? q.evidence : [...q.evidence, e];
-              return { ...q, evidence, status: questionStatus(q.attempts, evidence), draft: clearsDraft ? null : q.draft };
+              return { ...q, evidence, status: questionStatus(q.attempts, evidence, q.question.version), draft: clearsDraft && !this.dirtyDrafts.has(questionId) ? null : q.draft };
             }),
           });
-          if (clearsDraft) this.cancelDraft(questionId);
           void this.refresh();
           return e;
         } catch (err) {
@@ -210,6 +218,7 @@ export class AnswerStore {
       }
     } catch (err) {
       const e = err as HttpError;
+      if (e.code === "question_version_stale") void this.refresh();
       this.set({ error: e.status ? e.message : "Couldn't reach the host — nothing was recorded. Try again." });
       return null;
     } finally {
@@ -225,17 +234,25 @@ export class AnswerStore {
       ),
     });
     this.cancelDraft(questionId);
-    const transport = this.transport;
-    if (!transport.saveDraft) return;
-    this.draftTimers.set(
-      questionId,
-      setTimeout(() => {
-        this.draftTimers.delete(questionId);
-        void transport.saveDraft!(this.lessonId, questionId, text).catch(() => {
-          /* kept locally; the next edit saves again */
-        });
-      }, delayMs),
-    );
+    if (!this.transport.saveDraft) return;
+    this.dirtyDrafts.set(questionId, text);
+    this.draftTimers.set(questionId, setTimeout(() => {
+      this.draftTimers.delete(questionId);
+      void this.savePendingDraft(questionId);
+    }, delayMs));
+  }
+
+  private async savePendingDraft(questionId: string): Promise<void> {
+    while (this.draftWrites.has(questionId)) await this.draftWrites.get(questionId);
+    const text = this.dirtyDrafts.get(questionId);
+    if (text === undefined || !this.transport.saveDraft) return;
+    const write = this.transport.saveDraft(this.lessonId, questionId, text).then(() => {
+      if (this.dirtyDrafts.get(questionId) === text) this.dirtyDrafts.delete(questionId);
+    }).catch(() => {
+      // Preserve unsaved text across refreshes. The next edit or submission retries.
+    }).finally(() => this.draftWrites.delete(questionId));
+    this.draftWrites.set(questionId, write);
+    await write;
   }
 
   private cancelDraft(questionId: string): void {

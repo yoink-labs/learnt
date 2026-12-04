@@ -206,6 +206,9 @@ describe("evidence records", () => {
     const missingRing = await cmd(host, lesson, { kind: "question.record", questionId: ids.step("bc"), evidence: { kind: "reveal" } });
     expect([missingRing.status, missingRing.json().error.code]).toEqual([409, "ring_missing"]);
     expect((await byId(ids.step("bc"))).evidence).toEqual([]);
+    const authoredMissing = await cmd(host, lesson, { kind: "question.record", questionId: ids.question, evidence: { kind: "reveal" } });
+    expect([authoredMissing.status, authoredMissing.json().error.code]).toEqual([409, "ring_missing"]);
+    expect((await byId(ids.question)).evidence).toEqual([authored]);
   });
 
   it("clarification and thought keep the learner's words; sending clears the question's draft", async () => {
@@ -321,6 +324,8 @@ describe("evidence records", () => {
       await host.send(lesson, text);
       return (await host.waitSettled(lesson)).messages.at(-1)!.text;
     };
+    await say("Don't show me the answer or give me a hint.");
+    expect((await byId(ids.step("ab"))).evidence).toEqual([]);
     await say("What does it mean for two rings to cross?");
     await say("I think the crossings are where both distances fit");
     let q = await byId(ids.step("ab"));
@@ -378,7 +383,10 @@ describe("tutor evidence through the classroom tools (S09 path)", () => {
     expect(asked.tool({ name: "record_evidence", actionId: cid(), args: { questionId: "other", evidence: { kind: "skip" } } })).toMatchObject({ ok: false, code: "question_not_found" });
     expect(asked.tool({ name: "read_skills", actionId: cid(), args: { extra: 1 } })).toMatchObject({ ok: false, code: "bad_request" });
     // Reads: the hint shown is listed; the next one is not.
+    host.host.questions.saveDraft(lesson, "q", "Unsent working");
     const read = asked.tool({ name: "read_questions", actionId: cid(), args: {} });
+    expect(JSON.stringify(read)).not.toContain("Unsent working");
+    expect(asked.tool({ name: "record_evidence", actionId: cid(), args: { evidence: { kind: "question.submit" } } })).toMatchObject({ ok: false, code: "bad_request" });
     expect(JSON.stringify(read)).toContain("Look where they overlap.");
     expect(JSON.stringify(read)).not.toContain("There are two.");
     expect(asked.tool({ name: "read_skills", actionId: cid(), args: {} })).toMatchObject({ ok: true, value: { skills: [{ skill: { id: "q" }, status: "unknown" }] } });
@@ -409,6 +417,14 @@ describe("migration 0010", () => {
         db.run("INSERT INTO messages (id, lesson_id, turn_id, author, text, created_at, position) VALUES ('m','l','t','learner','x','a',1)");
         db.run(`INSERT INTO questions (id, version, lesson_id, kind, prompt, criteria_json, author, turn_id, command_id, sequence, created_at)
                 VALUES ('q', 1, 'l', 'diagram_selection', 'Where?', '{"kind":"ring_intersection","ringIds":["a","b"],"tolerance":12}', 'tutor', 't', 'c0', 2, 'a')`);
+        for (const [sequence, type, kind, result] of [
+          [2, "question.opened", "question.open", { question: { id: "q", version: 1 } }],
+          [4, "attempt.submitted", "question.submit", { attempt: { id: "att2" } }],
+        ] as const) {
+          const commandId = sequence === 2 ? "c0" : "c2";
+          db.run("INSERT INTO events VALUES ('l', ?, ?, ?, ?, 'a')", sequence, type, commandId, JSON.stringify(result));
+          db.run("INSERT INTO command_receipts VALUES (?, 'l', ?, 'hash', ?, 'a')", commandId, kind, JSON.stringify({ result }));
+        }
         for (const n of [1, 2]) {
           db.run(
             `INSERT INTO attempts (id, lesson_id, question_id, question_version, number, canvas_sequence, object_revisions_json, selected_json, assistance_json, result_json, command_id, sequence, submitted_at)
@@ -423,6 +439,15 @@ describe("migration 0010", () => {
         }
       });
       expect(db.migrate()).toEqual(["0010_learner_evidence.sql"]);
+      for (const [id, expected] of [
+        ["c0", { question: { skill: { id: "q", label: "Where?" }, hintCount: 2 } }],
+        ["c2", { attempt: { sequence: 4, revisionOf: "att1" } }],
+      ] as const) {
+        const event = db.get("SELECT result_json FROM events WHERE command_id = ?", id)!;
+        const receipt = db.get("SELECT receipt_json FROM command_receipts WHERE command_id = ?", id)!;
+        expect(JSON.parse(String(event.result_json))).toMatchObject(expected);
+        expect(JSON.parse(String(receipt.receipt_json)).result).toEqual(JSON.parse(String(event.result_json)));
+      }
       expect(db.all("SELECT id, revision_of FROM attempts ORDER BY number")).toEqual([
         { id: "att1", revision_of: null },
         { id: "att2", revision_of: "att1" },

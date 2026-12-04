@@ -81,8 +81,8 @@ function evidenceLine(e: Evidence, attemptNo: Map<string, number>, superseded: b
 const statusWord = (s: SkillStatus) => SKILL_STATUS_TEXT[s].toLowerCase();
 
 /** The card's one-line summary of a question's status. */
-export function statusLine(state: Pick<QuestionState, "status" | "evidence" | "attempts">): string {
-  const skipped = state.evidence.some((e) => e.kind === "skip");
+export function statusLine(state: Pick<QuestionState, "status" | "evidence" | "question">): string {
+  const skipped = state.evidence.some((e) => e.questionVersion === state.question.version && e.kind === "skip");
   if (state.status.status === "unknown" && skipped) return "Skipped · not tested yet";
   return SKILL_STATUS_TEXT[state.status.status];
 }

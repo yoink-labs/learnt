@@ -304,9 +304,11 @@ export type EvidenceIntent = EvidenceInput["kind"];
 /** What a chat message asks of the current question, if anything. Deterministic keyword rules (the demo has no model). */
 export function evidenceIntent(text: string): EvidenceIntent | null {
   const t = text.trim();
-  if (/\b(show|reveal|tell|give)\b.*\b(answer|solution)\b/i.test(t)) return "reveal";
-  if (/\b(hint|clue|nudge)\b/i.test(t)) return "hint";
-  if (/\bskip\b/i.test(t)) return "skip";
+  // Act on a request, not a mention (e.g. "don't show me the answer").
+  const request = t.toLowerCase().replace(/^(?:please\s+)?(?:(?:can|could|would|will) you\s+)?(?:please\s+)?/, "");
+  if (/^(?:show|tell|give|reveal)(?: me)? (?:the |an? )?(?:answer|solution)\b/.test(request)) return "reveal";
+  if (/^(?:(?:can|could|may) i (?:have|get) |i (?:need|want|would like) |(?:give me|offer) )?(?:another |an? |the next )?(?:hint|clue|nudge)\b/.test(request)) return "hint";
+  if (/^(?:(?:let['’]s|can we|i want to) )?skip\b/.test(request)) return "skip";
   if (/\b(i (just )?guessed|lucky guess|was a guess|by luck)\b/i.test(t)) return "correction";
   if (/^(i think|i reckon|my working|because|so if)\b/i.test(t)) return "thought";
   if (/\b(what does|what do you mean|what is meant|what's meant|mean by|confused about)\b/i.test(t)) return "clarification";

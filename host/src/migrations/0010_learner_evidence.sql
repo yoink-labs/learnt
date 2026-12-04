@@ -52,7 +52,7 @@ CREATE TABLE question_evidence (
 CREATE INDEX question_evidence_question ON question_evidence(question_id, sequence);
 CREATE INDEX question_evidence_lesson ON question_evidence(lesson_id, sequence);
 -- One record per hint level: a hint is shown once and stays recorded.
-CREATE UNIQUE INDEX question_evidence_hint_level ON question_evidence(question_id, hint_level) WHERE kind = 'hint';
+CREATE UNIQUE INDEX question_evidence_hint_level ON question_evidence(question_id, question_version, hint_level) WHERE kind = 'hint';
 
 CREATE TRIGGER question_evidence_immutable BEFORE UPDATE ON question_evidence
 BEGIN
@@ -70,3 +70,31 @@ CREATE TABLE question_drafts (
   text        TEXT NOT NULL,
   updated_at  TEXT NOT NULL
 );
+
+-- Replay and command retries return persisted JSON, independent of the row readers.
+CREATE TEMP VIEW legacy_question_defaults AS
+SELECT id, version, json_object('id', id, 'label',
+  CASE WHEN length(prompt) > 80 THEN substr(prompt, 1, 77) || '…' ELSE prompt END
+) AS skill FROM questions;
+
+UPDATE events AS e SET result_json = json_set(e.result_json,
+  '$.question.skill', json(q.skill), '$.question.hintCount', 2)
+FROM legacy_question_defaults q WHERE e.type = 'question.opened'
+  AND q.id = json_extract(e.result_json, '$.question.id')
+  AND q.version = json_extract(e.result_json, '$.question.version');
+
+UPDATE command_receipts AS r SET receipt_json = json_set(r.receipt_json,
+  '$.result.question.skill', json(q.skill), '$.result.question.hintCount', 2)
+FROM legacy_question_defaults q WHERE r.kind = 'question.open'
+  AND q.id = json_extract(r.receipt_json, '$.result.question.id')
+  AND q.version = json_extract(r.receipt_json, '$.result.question.version');
+
+DROP VIEW legacy_question_defaults;
+
+UPDATE events AS e SET result_json = json_set(e.result_json,
+  '$.attempt.sequence', a.sequence, '$.attempt.revisionOf', a.revision_of)
+FROM attempts a WHERE e.type = 'attempt.submitted' AND a.command_id = e.command_id;
+
+UPDATE command_receipts AS r SET receipt_json = json_set(r.receipt_json,
+  '$.result.attempt.sequence', a.sequence, '$.result.attempt.revisionOf', a.revision_of)
+FROM attempts a WHERE r.kind = 'question.submit' AND a.command_id = r.command_id;

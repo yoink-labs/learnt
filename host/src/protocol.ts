@@ -390,6 +390,7 @@ export const questionCommands = {
     commandId,
     kind: lit("question.record"),
     questionId: questionIdCheck,
+    questionVersion: optional(int({ min: 1 })),
     evidence: evidenceInput,
   }),
   "question.submit": obj({
