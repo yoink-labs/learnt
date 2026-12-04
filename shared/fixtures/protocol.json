@@ -1,0 +1,418 @@
+{
+  "_comment": "Shared protocol fixture. Checked by shared/test (TypeScript) and host/tests (Python). Keep both sides in sync.",
+  "commands": [
+    {
+      "commandId": "cmd_send_1",
+      "kind": "message.send",
+      "text": "Why does flipping a spinning wheel turn the chair?"
+    },
+    {
+      "commandId": "cmd_cancel_2",
+      "kind": "turn.cancel",
+      "turnId": "turn_02"
+    }
+  ],
+  "createLesson": {
+    "commandId": "cmd_create",
+    "title": "Why does a spinning wheel turn the chair?"
+  },
+  "receipts": [
+    {
+      "commandId": "cmd_send_1",
+      "lessonId": "lsn_01",
+      "sequence": 3,
+      "result": {
+        "turnId": "turn_01",
+        "messageId": "msg_01"
+      }
+    }
+  ],
+  "events": [
+    {
+      "schemaVersion": 1,
+      "sequence": 1,
+      "type": "lesson.created",
+      "lessonId": "lsn_01",
+      "commandId": "cmd_create",
+      "result": {
+        "lesson": {
+          "id": "lsn_01",
+          "title": "Why does a spinning wheel turn the chair?",
+          "createdAt": "2026-12-04T10:00:00Z",
+          "updatedAt": "2026-12-04T10:00:00Z",
+          "latestSequence": 1
+        }
+      }
+    },
+    {
+      "schemaVersion": 1,
+      "sequence": 2,
+      "type": "message.committed",
+      "lessonId": "lsn_01",
+      "commandId": "cmd_send_1",
+      "result": {
+        "message": {
+          "id": "msg_01",
+          "lessonId": "lsn_01",
+          "turnId": "turn_01",
+          "author": "learner",
+          "text": "Why does flipping a spinning wheel turn the chair?",
+          "createdAt": "2026-12-04T10:00:00Z"
+        }
+      }
+    },
+    {
+      "schemaVersion": 1,
+      "sequence": 3,
+      "type": "turn.started",
+      "lessonId": "lsn_01",
+      "commandId": "cmd_send_1",
+      "result": {
+        "turn": {
+          "id": "turn_01",
+          "lessonId": "lsn_01",
+          "status": "streaming",
+          "learnerMessageId": "msg_01",
+          "adapter": "demo",
+          "model": null,
+          "createdAt": "2026-12-04T10:00:00Z",
+          "completedAt": null
+        }
+      }
+    },
+    {
+      "schemaVersion": 1,
+      "sequence": 4,
+      "type": "turn.completed",
+      "lessonId": "lsn_01",
+      "commandId": "cmd_send_1",
+      "result": {
+        "turn": {
+          "id": "turn_01",
+          "lessonId": "lsn_01",
+          "status": "completed",
+          "learnerMessageId": "msg_01",
+          "adapter": "demo",
+          "model": "demo-tutor",
+          "createdAt": "2026-12-04T10:00:00Z",
+          "completedAt": "2026-12-04T10:00:00Z"
+        },
+        "message": {
+          "id": "msg_02",
+          "lessonId": "lsn_01",
+          "turnId": "turn_01",
+          "author": "tutor",
+          "text": "Angular momentum is conserved.",
+          "createdAt": "2026-12-04T10:00:00Z"
+        }
+      }
+    },
+    {
+      "schemaVersion": 1,
+      "sequence": 5,
+      "type": "message.committed",
+      "lessonId": "lsn_01",
+      "commandId": "cmd_send_2",
+      "result": {
+        "message": {
+          "id": "msg_03",
+          "lessonId": "lsn_01",
+          "turnId": "turn_02",
+          "author": "learner",
+          "text": "And if I stop it?",
+          "createdAt": "2026-12-04T10:00:00Z"
+        }
+      }
+    },
+    {
+      "schemaVersion": 1,
+      "sequence": 6,
+      "type": "turn.started",
+      "lessonId": "lsn_01",
+      "commandId": "cmd_send_2",
+      "result": {
+        "turn": {
+          "id": "turn_02",
+          "lessonId": "lsn_01",
+          "status": "streaming",
+          "learnerMessageId": "msg_03",
+          "adapter": "demo",
+          "model": null,
+          "createdAt": "2026-12-04T10:00:00Z",
+          "completedAt": null
+        }
+      }
+    },
+    {
+      "schemaVersion": 1,
+      "sequence": 7,
+      "type": "turn.interrupted",
+      "lessonId": "lsn_01",
+      "commandId": "cmd_cancel_2",
+      "result": {
+        "turn": {
+          "id": "turn_02",
+          "lessonId": "lsn_01",
+          "status": "interrupted",
+          "learnerMessageId": "msg_03",
+          "adapter": "demo",
+          "model": null,
+          "createdAt": "2026-12-04T10:00:00Z",
+          "completedAt": "2026-12-04T10:00:00Z"
+        },
+        "reason": "cancelled"
+      }
+    }
+  ],
+  "extraEvents": [
+    {
+      "schemaVersion": 1,
+      "sequence": 8,
+      "type": "turn.failed",
+      "lessonId": "lsn_01",
+      "commandId": "cmd_send_3",
+      "result": {
+        "turn": {
+          "id": "turn_03",
+          "lessonId": "lsn_01",
+          "status": "failed",
+          "learnerMessageId": "msg_03",
+          "adapter": "demo",
+          "model": null,
+          "createdAt": "2026-12-04T10:00:00Z",
+          "completedAt": "2026-12-04T10:00:00Z"
+        },
+        "error": {
+          "code": "provider_unavailable",
+          "message": "Provider signed out",
+          "recoverable": true
+        }
+      }
+    }
+  ],
+  "snapshot": {
+    "schemaVersion": 1,
+    "lesson": {
+      "id": "lsn_01",
+      "title": "Why does a spinning wheel turn the chair?",
+      "createdAt": "2026-12-04T10:00:00Z",
+      "updatedAt": "2026-12-04T10:00:00Z",
+      "latestSequence": 7
+    },
+    "latestSequence": 7,
+    "turns": [
+      {
+        "id": "turn_01",
+        "lessonId": "lsn_01",
+        "status": "completed",
+        "learnerMessageId": "msg_01",
+        "adapter": "demo",
+        "model": "demo-tutor",
+        "createdAt": "2026-12-04T10:00:00Z",
+        "completedAt": "2026-12-04T10:00:00Z"
+      },
+      {
+        "id": "turn_02",
+        "lessonId": "lsn_01",
+        "status": "interrupted",
+        "learnerMessageId": "msg_03",
+        "adapter": "demo",
+        "model": null,
+        "createdAt": "2026-12-04T10:00:00Z",
+        "completedAt": "2026-12-04T10:00:00Z"
+      }
+    ],
+    "messages": [
+      {
+        "id": "msg_01",
+        "lessonId": "lsn_01",
+        "turnId": "turn_01",
+        "author": "learner",
+        "text": "Why does flipping a spinning wheel turn the chair?",
+        "createdAt": "2026-12-04T10:00:00Z"
+      },
+      {
+        "id": "msg_02",
+        "lessonId": "lsn_01",
+        "turnId": "turn_01",
+        "author": "tutor",
+        "text": "Angular momentum is conserved.",
+        "createdAt": "2026-12-04T10:00:00Z"
+      },
+      {
+        "id": "msg_03",
+        "lessonId": "lsn_01",
+        "turnId": "turn_02",
+        "author": "learner",
+        "text": "And if I stop it?",
+        "createdAt": "2026-12-04T10:00:00Z"
+      }
+    ]
+  },
+  "clientFrames": [
+    {
+      "kind": "subscribe",
+      "lessonId": "lsn_01",
+      "afterSequence": 0
+    },
+    {
+      "kind": "unsubscribe",
+      "lessonId": "lsn_01"
+    }
+  ],
+  "serverFrames": [
+    {
+      "kind": "event",
+      "event": {
+        "schemaVersion": 1,
+        "sequence": 1,
+        "type": "lesson.created",
+        "lessonId": "lsn_01",
+        "commandId": "cmd_create",
+        "result": {
+          "lesson": {
+            "id": "lsn_01",
+            "title": "Why does a spinning wheel turn the chair?",
+            "createdAt": "2026-12-04T10:00:00Z",
+            "updatedAt": "2026-12-04T10:00:00Z",
+            "latestSequence": 1
+          }
+        }
+      }
+    },
+    {
+      "kind": "delta",
+      "lessonId": "lsn_01",
+      "turnId": "turn_01",
+      "index": 0,
+      "text": "Angular"
+    },
+    {
+      "kind": "subscribed",
+      "lessonId": "lsn_01",
+      "latestSequence": 7
+    },
+    {
+      "kind": "reset",
+      "lessonId": "lsn_01",
+      "reason": "replay_unavailable"
+    },
+    {
+      "kind": "error",
+      "code": "bad_frame",
+      "message": "Unknown frame"
+    }
+  ],
+  "bridge": {
+    "requests": [
+      {
+        "type": "request",
+        "id": 1,
+        "method": "catalog",
+        "params": {}
+      },
+      {
+        "type": "request",
+        "id": 2,
+        "method": "readiness",
+        "params": {}
+      },
+      {
+        "type": "request",
+        "id": 3,
+        "method": "thread.open",
+        "params": {
+          "lessonId": "lsn_01",
+          "model": null,
+          "history": [
+            {
+              "author": "learner",
+              "text": "hi"
+            }
+          ]
+        }
+      },
+      {
+        "type": "request",
+        "id": 4,
+        "method": "thread.send",
+        "params": {
+          "threadId": "thr_1",
+          "turnId": "turn_01",
+          "text": "hi"
+        }
+      },
+      {
+        "type": "request",
+        "id": 5,
+        "method": "thread.cancel",
+        "params": {
+          "threadId": "thr_1",
+          "turnId": "turn_01"
+        }
+      }
+    ],
+    "outbound": [
+      {
+        "type": "ready",
+        "protocolVersion": 1,
+        "adapter": "demo"
+      },
+      {
+        "type": "response",
+        "id": 1,
+        "ok": true,
+        "result": {
+          "models": [
+            {
+              "id": "demo-tutor",
+              "provider": "demo",
+              "label": "Demo tutor",
+              "efforts": [],
+              "demo": true
+            }
+          ]
+        }
+      },
+      {
+        "type": "response",
+        "id": 9,
+        "ok": false,
+        "error": {
+          "code": "unknown_thread",
+          "message": "No such thread",
+          "recoverable": false
+        }
+      },
+      {
+        "type": "turn.delta",
+        "threadId": "thr_1",
+        "turnId": "turn_01",
+        "index": 0,
+        "text": "Angular "
+      },
+      {
+        "type": "turn.completed",
+        "threadId": "thr_1",
+        "turnId": "turn_01",
+        "text": "Angular momentum is conserved.",
+        "model": "demo-tutor"
+      },
+      {
+        "type": "turn.cancelled",
+        "threadId": "thr_1",
+        "turnId": "turn_01"
+      },
+      {
+        "type": "turn.error",
+        "threadId": "thr_1",
+        "turnId": "turn_01",
+        "error": {
+          "code": "provider_error",
+          "message": "boom",
+          "recoverable": true
+        }
+      }
+    ]
+  }
+}
