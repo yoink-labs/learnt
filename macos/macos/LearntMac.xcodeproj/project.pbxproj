@@ -12,6 +12,8 @@
 		5142014D2437B4B30078DB4F /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5142014C2437B4B30078DB4F /* AppDelegate.swift */; };
 		514201522437B4B40078DB4F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 514201512437B4B40078DB4F /* Assets.xcassets */; };
 		9729F17E4322B04C15B69470 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 73EBAADFAC3AF684FBE5330E /* PrivacyInfo.xcprivacy */; };
+		E142B45C5679405BB770A101 /* LaunchFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = E142B45C5679405BB770A102 /* LaunchFile.swift */; };
+		E142B45C5679405BB770A103 /* LearntLaunch.m in Sources */ = {isa = PBXBuildFile; fileRef = E142B45C5679405BB770A104 /* LearntLaunch.m */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -24,6 +26,8 @@
 		514201592437B4B40078DB4F /* LearntMac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = LearntMac.entitlements; sourceTree = "<group>"; };
 		73EBAADFAC3AF684FBE5330E /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		CF5485F0AFFFF58BA710B704 /* Pods-LearntMac-macOS.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-LearntMac-macOS.debug.xcconfig"; path = "Target Support Files/Pods-LearntMac-macOS/Pods-LearntMac-macOS.debug.xcconfig"; sourceTree = "<group>"; };
+		E142B45C5679405BB770A102 /* LaunchFile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchFile.swift; sourceTree = "<group>"; };
+		E142B45C5679405BB770A104 /* LearntLaunch.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = LearntLaunch.m; sourceTree = "<group>"; };
 		ED297162215061F000B7C4FE /* JavaScriptCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
 		ED829192A66D70015B2D0C0F /* libPods-LearntMac-macOS.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libPods-LearntMac-macOS.a"; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -70,6 +74,8 @@
 			isa = PBXGroup;
 			children = (
 				5142014C2437B4B30078DB4F /* AppDelegate.swift */,
+				E142B45C5679405BB770A102 /* LaunchFile.swift */,
+				E142B45C5679405BB770A104 /* LearntLaunch.m */,
 				514201512437B4B40078DB4F /* Assets.xcassets */,
 				514201562437B4B40078DB4F /* Info.plist */,
 				514201592437B4B40078DB4F /* LearntMac.entitlements */,
@@ -319,6 +325,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				5142014D2437B4B30078DB4F /* AppDelegate.swift in Sources */,
+				E142B45C5679405BB770A101 /* LaunchFile.swift in Sources */,
+				E142B45C5679405BB770A103 /* LearntLaunch.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

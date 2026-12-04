@@ -198,7 +198,9 @@ export function openLessonFeed(opts: LessonFeedOptions): () => void {
     if (closed) return;
     const socket = opts.openSocket();
     ws = socket;
-    socket.onopen = () => socket.send(JSON.stringify(lesson.subscribeFrame()));
+    socket.onopen = () => {
+      if (!closed && ws === socket) socket.send(JSON.stringify(lesson.subscribeFrame()));
+    };
     socket.onmessage = (msg: { data: unknown }) => {
       if (closed || ws !== socket) return;
       let frame: ServerFrame;

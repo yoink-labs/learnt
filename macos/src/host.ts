@@ -2,6 +2,7 @@
  * The native client's connection to the learnt host: trade the launcher's single-use launch token
  * for a bearer session (held in memory only), then use the shared host API and lesson feed.
  */
+import { NativeModules } from 'react-native';
 import { API_PREFIX, createHostApi, HttpError, type HostApi, type SocketLike } from '@learnt/protocol';
 
 export interface HostConnection {
@@ -25,13 +26,14 @@ let exchanged: Promise<HostConnection> | null = null;
  * Exchange the launch token once per process. React may mount twice and Fast Refresh may re-run
  * modules, so the promise is memoised: a single-use token is only ever presented once.
  */
-export function connect(hostUrl: string | undefined, launchToken: string | undefined): Promise<HostConnection> {
-  if (!exchanged) exchanged = exchange(hostUrl, launchToken);
+export function connect(hostUrl: string | undefined): Promise<HostConnection> {
+  if (!exchanged) exchanged = exchange(hostUrl);
   return exchanged;
 }
 
-async function exchange(rawUrl: string | undefined, launchToken: string | undefined): Promise<HostConnection> {
+async function exchange(rawUrl: string | undefined): Promise<HostConnection> {
   const hostUrl = loopbackUrl(rawUrl);
+  const launchToken: string | null = await NativeModules.LearntLaunch.takeToken();
   if (!hostUrl || !launchToken) {
     throw new HttpError(401, 'not_launched', 'Open the Mac app from the learnt launcher: make run-mac');
   }

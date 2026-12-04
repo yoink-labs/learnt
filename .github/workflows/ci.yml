@@ -50,8 +50,21 @@ jobs:
       - name: Typecheck (Mac client + shared)
         run: cd macos && npx tsc -p tsconfig.json
 
-      - name: Pods
-        run: cd macos && pod install --project-directory=macos
+      - name: Test native launch file consumption
+        run: |
+          swiftc macos/macos/LearntMac-macOS/LaunchFile.swift macos/test/main.swift -o "$RUNNER_TEMP/test-launch"
+          "$RUNNER_TEMP/test-launch"
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+
+      - name: Install locked Pods
+        working-directory: macos/macos
+        run: |
+          version=$(awk '$1 == "COCOAPODS:" { print $2 }' Podfile.lock)
+          gem install cocoapods --version "$version" --no-document
+          pod "_${version}_" install --deployment
 
       - name: Build learnt.app (Release)
         run: scripts/build-mac.sh Release

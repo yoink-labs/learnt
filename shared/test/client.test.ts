@@ -185,6 +185,8 @@ describe("lesson feed", () => {
     await tick();
     h.stop();
     expect(h.sockets[0]!.closed).toBe(true);
+    h.sockets[0]!.open();
+    expect(h.sockets[0]!.sent).toEqual([]);
     const n = h.states.length;
     h.sockets[0]!.frame(ev(2, "message.committed", { message: msg("msg_1", "learner", "q") }));
     h.sockets[0]!.drop();

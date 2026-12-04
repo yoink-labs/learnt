@@ -156,7 +156,12 @@ describe("native client auth", () => {
     await browser.close();
     expect((await native(host, token, "POST", `/api/v1/lessons/${lesson}/commands`, { commandId: cid(), kind: "message.send", text: "still here" })).status).toBe(200);
     await until(mac, completed);
+    const reopened = await host.connect();
+    await reopened.subscribe(lesson, (await host.waitSettled(lesson)).latestSequence);
     await mac.close();
+    await host.send(lesson, "after closing the Mac");
+    expect((await until(reopened, completed)).some((f) => f.kind === "event" && f.event.type === "message.committed" && f.event.result.message.text === "after closing the Mac")).toBe(true);
+    await reopened.close();
   });
 
   it("closes a socket with an invalid bearer as signed out", async () => {

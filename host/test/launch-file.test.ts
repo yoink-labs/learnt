@@ -32,6 +32,7 @@ describe("native launch file", () => {
     const link = join(root, "launch");
     symlinkSync(real, link);
     expect(() => ensureLaunchDir(link)).toThrow(UnsafeLaunchDir);
+    expect(() => writeLaunchFile({ hostUrl: "h", token: "t" }, { dir: join(link, "nested") })).toThrow(UnsafeLaunchDir);
     const file = join(root, "file");
     writeFileSync(file, "");
     expect(() => ensureLaunchDir(file)).toThrow();
@@ -59,9 +60,10 @@ describe("native launch file", () => {
   it("the launcher's command carries only the launch file's path, never the token", () => {
     const dir = join(tempDir(), "launch");
     const token = "secret-token-".padEnd(43, "x");
-    const command = macLaunchCommand("/Applications/learnt.app", { hostUrl: "http://127.0.0.1:8765", token }, { dir });
+    const command = macLaunchCommand("/Applications/Ada's Classroom.app", { hostUrl: "http://127.0.0.1:8765", token }, { dir });
     expect(command).not.toContain(token);
-    const m = /^open -n "\/Applications\/learnt.app" --args --launch-file "([^"]+)"$/.exec(command);
+    expect(command.startsWith("open -n '/Applications/Ada'\\''s Classroom.app' --args ")).toBe(true);
+    const m = /--launch-file '([^']+)'$/.exec(command);
     expect(m, command).not.toBeNull();
     expect(m![1]!.startsWith(`${dir}/native-`)).toBe(true);
     expect(JSON.parse(readFileSync(m![1]!, "utf8")).token).toBe(token);

@@ -31,4 +31,7 @@ if ! xcodebuild \
 fi
 APP="$DERIVED/Build/Products/$CONFIG/learnt.app"
 test -x "$APP/Contents/MacOS/learnt"
+if [[ "$CONFIG" == Release ]]; then
+  test -s "$APP/Contents/Resources/main.jsbundle"
+fi
 echo "Built $APP"
