@@ -316,6 +316,22 @@ export class Store {
         now,
         position,
       );
+      if (cmd.clientId) {
+        // Commit the draft cutoff with the receipt. Replaying the receipt skips this write.
+        const previous = cmd.draftAt === undefined
+          ? this.db.get("SELECT draft FROM reading_state WHERE client_id = ? AND lesson_id = ?", cmd.clientId, lessonId)
+          : undefined;
+        const legacyDraft = String(previous?.draft ?? "").trim();
+        if (!legacyDraft || legacyDraft === cmd.text.trim()) {
+          this.db.run(
+            `INSERT INTO reading_state (client_id, lesson_id, draft_at, updated_at) VALUES (?, ?, ?, ?)
+             ON CONFLICT(client_id, lesson_id) DO UPDATE SET
+               draft = '', draft_at = MAX(draft_at, excluded.draft_at), updated_at = excluded.updated_at
+             WHERE ? IS NULL OR draft_at <= excluded.draft_at`,
+            cmd.clientId, lessonId, cmd.draftAt ?? Date.now(), now, cmd.draftAt ?? null,
+          );
+        }
+      }
       const message = this.messageRow(messageId);
       const turn = this.turnRow(turnId);
       const events = [

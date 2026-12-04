@@ -68,6 +68,10 @@ export interface SendMessageCommand {
   commandId: string;
   kind: "message.send";
   text: string;
+  /** The sending client (see ReadingState): its saved draft for this lesson is cleared when the message commits. Not part of the command's identity. */
+  clientId?: string;
+  /** Revision of the composer draft submitted by this intent. */
+  draftAt?: number;
 }
 
 export interface CancelTurnCommand {

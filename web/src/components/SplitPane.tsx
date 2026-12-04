@@ -38,6 +38,7 @@ export function SplitPane({
   useEffect(() => {
     if (changed.current) onChange?.(Number(fraction.toFixed(4)));
   }, [fraction, onChange]);
+  const visibleFraction = !changed.current && value && value > 0 && value < 1 ? value : fraction;
   const adjust = (f: number | ((prev: number) => number)) => {
     changed.current = true;
     setFraction(f);
@@ -66,7 +67,7 @@ export function SplitPane({
 
   return (
     <div className={`split${dragging ? " split--dragging" : ""}`} ref={container}>
-      <div className="split__pane" style={{ flexBasis: `${fraction * 100}%` }}>
+      <div className="split__pane" style={{ flexBasis: `${visibleFraction * 100}%` }}>
         {left}
       </div>
       <div

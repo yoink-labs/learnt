@@ -1,0 +1,210 @@
+/** S05 leave and resume: drafts, transcript anchors, Continue, and a follow-up after restart. */
+import { copyFileSync, existsSync, mkdirSync } from "node:fs";
+import { makeAdapter } from "@learnt/bridge";
+import type { ContinuePreview, ReadingState, TranscriptAnchor } from "@learnt/protocol";
+import { describe, expect, it } from "vitest";
+import { dbPath, makeSettings } from "../src/config.ts";
+import { cid, type Running, startHost, tempDir } from "./harness.ts";
+
+const A = "web-a";
+const B = "web-b";
+const demo = () => makeAdapter("demo", { LEARNT_DEMO_DELAY_MS: "0" });
+
+const reading = async (h: Running, lesson: string, client = A): Promise<ReadingState> => {
+  const r = await h.get(`/api/v1/lessons/${lesson}/reading?client=${client}`);
+  expect(r.status, r.text).toBe(200);
+  return r.json();
+};
+const put = (h: Running, lesson: string, body: Record<string, unknown>) =>
+  h.request("PUT", `/api/v1/lessons/${lesson}/reading`, { body, headers: { origin: h.origin } });
+const preview = async (h: Running, client = A): Promise<ContinuePreview> => {
+  const r = await h.get(`/api/v1/continue?client=${client}`);
+  expect(r.status, r.text).toBe(200);
+  return r.json();
+};
+const sendFrom = (h: Running, lesson: string, text: string, clientId = A, commandId = cid()) =>
+  h.post(`/api/v1/lessons/${lesson}/commands`, { commandId, kind: "message.send", text, clientId });
+
+describe("reading state", () => {
+  it("keeps a draft and transcript anchor per client and lesson across a host restart", async () => {
+    const dir = tempDir();
+    const first = await startHost(dir);
+    const lesson = await first.createLesson();
+    const other = await first.createLesson("Another");
+    const anchor: TranscriptAnchor = { messageId: "msg_x", offset: 42, atEnd: false };
+    expect((await put(first, lesson, { clientId: A, draft: "Half a thought", draftAt: 10, anchor, anchorAt: 10 })).status).toBe(200);
+    expect((await put(first, lesson, { clientId: B, draft: "B's own draft", draftAt: 10 })).status).toBe(200);
+    await first.stop();
+
+    const host = await startHost(dir, { cookie: first.cookie });
+    expect(await reading(host, lesson)).toMatchObject({ draft: "Half a thought", draftAt: 10, anchor, anchorFromOtherClient: false });
+    // B's draft is B's; B has no anchor of its own yet, so it starts where A was reading.
+    expect(await reading(host, lesson, B)).toMatchObject({ draft: "B's own draft", anchor, anchorFromOtherClient: true });
+    // A new client gets the reading position but never another client's draft.
+    expect(await reading(host, lesson, "web-new")).toMatchObject({ draft: "", anchor, anchorFromOtherClient: true });
+    // Nothing leaks across lessons.
+    expect(await reading(host, other)).toMatchObject({ draft: "", anchor: null, openedAt: null });
+  });
+
+  it("keeps the newest write of each part, so a late save can't bring back older text", async () => {
+    const host = await startHost(tempDir());
+    const lesson = await host.createLesson();
+    await put(host, lesson, { clientId: A, draft: "newer", draftAt: 200 });
+    const late = (await put(host, lesson, { clientId: A, draft: "older", draftAt: 100, anchor: { messageId: null, offset: 0, atEnd: true }, anchorAt: 100 })).json();
+    // The draft part is stale and ignored; the anchor part is new and kept.
+    expect(late).toMatchObject({ draft: "newer", draftAt: 200, anchor: { atEnd: true }, anchorAt: 100 });
+  });
+
+  it("clears the sender's draft when its message commits, and only that draft", async () => {
+    const host = await startHost(tempDir());
+    const lesson = await host.createLesson();
+    const t0 = Date.now() - 1000;
+    await put(host, lesson, { clientId: A, draft: "  What about drag?  ", draftAt: t0 });
+    await put(host, lesson, { clientId: B, draft: "What about drag?", draftAt: t0 });
+    expect((await sendFrom(host, lesson, "What about drag?")).status).toBe(200);
+    expect(await reading(host, lesson)).toMatchObject({ draft: "" });
+    expect(await reading(host, lesson, B)).toMatchObject({ draft: "What about drag?" });
+    // A debounced save of the sent text that was still in flight is older than the clear.
+    await put(host, lesson, { clientId: A, draft: "What about drag?", draftAt: t0 + 1 });
+    expect((await reading(host, lesson)).draft).toBe("");
+    await host.waitSettled(lesson);
+
+    // A draft that changed since (typed after sending) is not the sent message: it stays.
+    await put(host, lesson, { clientId: A, draft: "Something new", draftAt: Date.now() + 5000 });
+    await sendFrom(host, lesson, "Different text");
+    expect((await reading(host, lesson)).draft).toBe("Something new");
+
+    // Sending before any draft was ever flushed still stamps draft_at so a late save can't resurrect it.
+    const fresh = await host.createLesson("Fresh");
+    const beforeSend = Date.now() - 50;
+    expect((await sendFrom(host, fresh, "Quick question")).status).toBe(200);
+    await put(host, fresh, { clientId: A, draft: "Quick question", draftAt: beforeSend });
+    expect((await reading(host, fresh)).draft).toBe("");
+  });
+
+  it("consumes exactly the submitted revision across delayed saves and receipt replay", async () => {
+    const host = await startHost(tempDir());
+    const lesson = await host.createLesson();
+    const path = `/api/v1/lessons/${lesson}/commands`;
+    const cmd = { commandId: cid(), kind: "message.send", clientId: A, text: "same words", draftAt: 500 };
+    await put(host, lesson, { clientId: A, draft: "partial", draftAt: 499 });
+    expect((await host.post(path, cmd)).status).toBe(200);
+    await put(host, lesson, { clientId: A, draft: cmd.text, draftAt: 500 });
+    expect(await reading(host, lesson)).toMatchObject({ draft: "", draftAt: 500 });
+    await put(host, lesson, { clientId: A, draft: cmd.text, draftAt: 501 });
+    expect((await host.post(path, cmd)).status).toBe(200);
+    expect(await reading(host, lesson)).toMatchObject({ draft: cmd.text, draftAt: 501 });
+    expect((await host.snapshot(lesson)).messages.filter(m => m.author === "learner")).toHaveLength(1);
+  });
+
+  it("survives a crash: the library as it was on disk mid-session still holds the draft", async () => {
+    const dir = tempDir();
+    const host = await startHost(dir);
+    const lesson = await host.createLesson();
+    await put(host, lesson, { clientId: A, draft: "typed just before the crash", draftAt: 5, anchor: { messageId: null, offset: 0, atEnd: true }, anchorAt: 5 });
+    // Copy the library files while the host is still running (no clean shutdown, no checkpoint).
+    const crashed = tempDir();
+    const src = dbPath(makeSettings({ dataDir: dir }));
+    const dst = dbPath(makeSettings({ dataDir: crashed }));
+    mkdirSync(crashed, { recursive: true });
+    for (const suffix of ["", "-wal"]) if (existsSync(src + suffix)) copyFileSync(src + suffix, dst + suffix);
+
+    const recovered = await startHost(crashed);
+    expect(await reading(recovered, lesson)).toMatchObject({ draft: "typed just before the crash", anchor: { atEnd: true } });
+  });
+
+  it("rejects bad input and unknown lessons, and requires a session", async () => {
+    const host = await startHost(tempDir());
+    const lesson = await host.createLesson();
+    expect((await host.get(`/api/v1/lessons/${lesson}/reading`)).status).toBe(400);
+    expect((await host.get(`/api/v1/lessons/${lesson}/reading?client=not%20ok`)).status).toBe(400);
+    expect((await host.get(`/api/v1/continue`)).status).toBe(400);
+    expect((await put(host, lesson, { clientId: A, draft: "no clock" })).status).toBe(400);
+    expect((await put(host, lesson, { clientId: A, anchor: { messageId: null, offset: -1, atEnd: false }, anchorAt: 1 })).status).toBe(400);
+    expect((await put(host, lesson, { clientId: A, draft: "x".repeat(20_001), draftAt: 1 })).status).toBe(400);
+    expect((await put(host, lesson, { clientId: A, extra: 1 })).status).toBe(400);
+    expect((await put(host, "lsn_missing", { clientId: A, opened: true })).status).toBe(404);
+    expect((await host.get(`/api/v1/lessons/lsn_missing/reading?client=${A}`)).status).toBe(404);
+    expect((await host.request("PUT", `/api/v1/lessons/${lesson}/reading`, { body: { clientId: A, opened: true } })).status).toBe(403);
+    const path = `/api/v1/lessons/${lesson}/reading`;
+    expect((await host.get(`${path}?client=${A}`, { host: "untrusted.example" })).status).toBe(403);
+    expect((await host.request("PUT", path, { body: { clientId: A, draft: "foreign", draftAt: 2 }, headers: { origin: "https://untrusted.example" } })).status).toBe(403);
+    host.cookie = null;
+    expect((await host.get(`${path}?client=${A}`)).status).toBe(401);
+    expect((await put(host, lesson, { clientId: A, opened: true })).status).toBe(401);
+    expect((await host.get(`/api/v1/continue?client=${A}`)).status).toBe(401);
+  });
+});
+
+describe("Continue", () => {
+  it("offers nothing in an empty library", async () => {
+    const host = await startHost(tempDir());
+    expect(await preview(host)).toEqual({ lesson: null, lastLearner: null, lastTutor: null, lastTurnStatus: null, lastActivityAt: null, draft: "" });
+  });
+
+  it("offers the most recent lesson with its last exchange, and this client's last visit counts as recent", async () => {
+    const host = await startHost(tempDir(), { tutor: demo() });
+    const older = await host.createLesson("Older lesson");
+    await host.send(older, "First question");
+    await host.waitSettled(older);
+    const newer = await host.createLesson("Newer lesson");
+
+    let p = await preview(host);
+    expect(p.lesson?.id).toBe(newer);
+    expect(p.lastLearner).toBeNull();
+
+    // Client A reopens the older lesson and leaves a draft: Continue (for A only) points back to it.
+    await new Promise((r) => setTimeout(r, 5));
+    await put(host, older, { clientId: A, opened: true, draft: "Unsent follow-up", draftAt: Date.now() });
+    p = await preview(host);
+    expect(p.lesson?.id).toBe(older);
+    expect(p.lastLearner?.text).toBe("First question");
+    expect(p.lastTutor?.text).toContain("short, concrete start");
+    expect(p.lastTurnStatus).toBe("completed");
+    expect(p.draft).toBe("Unsent follow-up");
+    expect((await preview(host, B)).lesson?.id).toBe(newer);
+  });
+
+  it("shows an interrupted reply as the lesson's state", async () => {
+    const host = await startHost(tempDir());
+    host.fake.auto = false;
+    const lesson = await host.createLesson();
+    await host.send(lesson, "Cut off");
+    const turnId = (await host.snapshot(lesson)).turns[0]!.id;
+    await host.post(`/api/v1/lessons/${lesson}/commands`, { commandId: cid(), kind: "turn.cancel", turnId });
+    const p = await preview(host);
+    expect(p).toMatchObject({ lastLearner: { text: "Cut off" }, lastTutor: null, lastTurnStatus: "interrupted" });
+  });
+});
+
+describe("leave and resume (demo tutor)", () => {
+  it("after a restart, Continue reopens the lesson with draft and position, and the follow-up builds on the saved exchange", async () => {
+    const dir = tempDir();
+    const first = await startHost(dir, { tutor: demo() });
+    const lesson = await first.createLesson("Spinning wheels");
+    const question = "Why does flipping a spinning wheel turn the chair?";
+    await sendFrom(first, lesson, question);
+    const before = await first.waitSettled(lesson);
+    const tutorMsg = before.messages[1]!;
+    const anchor: TranscriptAnchor = { messageId: tutorMsg.id, offset: 120, atEnd: false };
+    const followUp = "So what happens if the wheel spins twice as fast?";
+    await put(first, lesson, { clientId: A, opened: true, draft: followUp, draftAt: Date.now(), anchor, anchorAt: Date.now() });
+    await first.stop(); // both the host and its in-process tutor runtime stop
+
+    const host = await startHost(dir, { tutor: demo(), cookie: first.cookie });
+    const p = await preview(host);
+    expect(p.lesson?.id).toBe(lesson);
+    expect(p.lastLearner?.text).toBe(question);
+    expect(p.draft).toBe(followUp);
+    const state = await reading(host, lesson);
+    expect(state).toMatchObject({ draft: followUp, anchor });
+    expect(await host.snapshot(lesson)).toEqual(before);
+
+    // Sending the restored draft: one new exchange, the tutor builds on the earlier question, the draft clears.
+    expect((await sendFrom(host, lesson, state.draft)).status).toBe(200);
+    const after = await host.waitSettled(lesson);
+    expect(after.messages.map((m) => m.author)).toEqual(["learner", "tutor", "learner", "tutor"]);
+    expect(after.messages[3]!.text).toContain(`Earlier you asked “${question}”`);
+    expect((await reading(host, lesson)).draft).toBe("");
+  });
+});

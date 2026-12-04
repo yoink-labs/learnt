@@ -6,6 +6,8 @@ export const DEMO_MODEL = "demo-tutor";
 interface DemoThread {
   lessonId: string;
   learnerTurns: number;
+  /** The last answered learner question, from the saved history or this thread. */
+  previous: string | null;
 }
 
 interface Inflight {
@@ -37,7 +39,8 @@ export class DemoAdapter implements TutorAdapter {
   async openThread(params: { lessonId: string; model: string | null; history: HistoryEntry[] }) {
     const threadId = `demo-thread-${this.nextThread++}`;
     const learnerTurns = params.history.filter((h) => h.author === "tutor").length;
-    this.threads.set(threadId, { lessonId: params.lessonId, learnerTurns });
+    const answered = params.history.filter((h, i) => h.author === "learner" && params.history[i + 1]?.author === "tutor");
+    this.threads.set(threadId, { lessonId: params.lessonId, learnerTurns, previous: answered.at(-1)?.text ?? null });
     return { threadId, model: DEMO_MODEL };
   }
 
@@ -46,7 +49,7 @@ export class DemoAdapter implements TutorAdapter {
     if (!thread) throw new AdapterError("unknown_thread", `No thread ${params.threadId}`);
     if (this.inflight.has(params.turnId)) throw new AdapterError("duplicate_turn", `Turn ${params.turnId} already running`);
     // Count only answered turns, so a stopped or failed turn that is retried reads as the same question.
-    const reply = demoReply(params.text, thread.learnerTurns + 1);
+    const reply = demoReply(params.text, thread.learnerTurns + 1, thread.previous);
     const chunks = chunk(reply);
     const entry: Inflight = { threadId: params.threadId, timer: null, sink };
     this.inflight.set(params.turnId, entry);
@@ -62,6 +65,7 @@ export class DemoAdapter implements TutorAdapter {
       }
       this.inflight.delete(params.turnId);
       thread.learnerTurns += 1;
+      thread.previous = params.text;
       sink.completed(reply, DEMO_MODEL);
     };
     entry.timer = setTimeout(step, 0);
@@ -77,9 +81,18 @@ export class DemoAdapter implements TutorAdapter {
   }
 }
 
-export function demoReply(question: string, learnerTurn: number): string {
-  const q = question.trim().replace(/\s+/g, " ");
-  const topic = q.length > 80 ? `${q.slice(0, 77)}…` : q;
+const quote = (text: string) => {
+  const q = text.trim().replace(/\s+/g, " ");
+  return q.length > 80 ? `${q.slice(0, 77)}…` : q;
+};
+
+/**
+ * The deterministic reply. A follow-up quotes the previous answered question,
+ * so a test can tell that the saved conversation reached the tutor (e.g. after
+ * a host restart reopened the thread from history).
+ */
+export function demoReply(question: string, learnerTurn: number, previous: string | null = null): string {
+  const topic = quote(question);
   if (learnerTurn <= 1) {
     return [
       `Here is a short, concrete start on “${topic}”.`,
@@ -90,7 +103,9 @@ export function demoReply(question: string, learnerTurn: number): string {
     ].join("\n\n");
   }
   return [
-    `Good follow-up — this is message ${learnerTurn} in this lesson, so I'll build on what we already covered.`,
+    previous
+      ? `Good follow-up — this is message ${learnerTurn} in this lesson. Earlier you asked “${quote(previous)}”, so I'll build on that.`
+      : `Good follow-up — this is message ${learnerTurn} in this lesson, so I'll build on what we already covered.`,
     `On “${topic}”: take the example from before and change exactly one thing. What do you expect to stay the same, and what must move to compensate?`,
     "(Demo tutor — deterministic reply, no model was called.)",
   ].join("\n\n");

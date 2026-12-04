@@ -161,14 +161,23 @@ h1, h2, h3 { margin: 0; }
 .ask__bar, .composer__bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 10px; }
 .form-error { color: var(--status-diff-text); font-size: 13px; }
 .section { margin-top: 34px; }
-.section__head { display: flex; justify-content: space-between; margin-bottom: 10px; }
+.section__head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 10px; }
 .section__title { font-size: 12.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-secondary); }
 .continue-card { display: flex; border: 1px solid var(--border-default); border-radius: var(--radius-lg); overflow: hidden; background: var(--bg-surface); }
 .continue-card__thumb {
   width: 240px; flex: none; border-right: 1px solid var(--border-hairline); padding: 10px;
   background-color: var(--bg-canvas); background-image: radial-gradient(var(--bg-canvas-dot) 1.2px, transparent 1.2px); background-size: 16px 16px;
 }
-.continue-card__body { padding: 18px 20px; display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 0; }
+.continue-card__body { padding: 18px 20px; display: flex; flex-direction: column; justify-content: space-between; gap: 12px; flex: 1; min-width: 0; }
+.continue-card__exchange {
+  margin: 6px 0 0; font-size: 13.5px; line-height: 1.55; color: var(--text-secondary);
+  display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;
+}
+.continue-card__who { font-weight: 600; color: var(--text-primary); margin-right: 4px; }
+.continue-card__foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-top: 1px solid var(--border-hairline); padding-top: 12px; }
+.continue-card__state { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; vertical-align: 2px; margin-right: 4px; }
+.dot--accent { background: var(--tutor-ink); }
 .continue-card__title { font-size: 17px; font-weight: 600; }
 .continue-card__actions { display: flex; justify-content: flex-end; margin-top: 10px; border-top: 1px solid var(--border-hairline); padding-top: 12px; }
 .lesson-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border-default); border-radius: var(--radius-lg); overflow: hidden; }

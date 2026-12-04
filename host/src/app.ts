@@ -20,6 +20,7 @@ import {
   pyStrip,
   SCHEMA_VERSION,
 } from "./protocol.ts";
+import { parseClientId, parseReadingUpdate, ReadingStore } from "./reading.ts";
 import { CommandRejected, Store } from "./store.ts";
 import { loadAdapter } from "./tutor.ts";
 import { TurnService } from "./turns.ts";
@@ -88,6 +89,7 @@ export interface Host {
   db: Database;
   store: Store;
   canvas: CanvasStore;
+  reading: ReadingStore;
   auth: AuthManager;
   bus: EventBus;
   turns: TurnService;
@@ -120,6 +122,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   db.migrate();
   const store = new Store(db, settings.adapter);
   const canvas = new CanvasStore(store);
+  const reading = new ReadingStore(db);
   // A turn left streaming by a previous process can never finish: mark it interrupted.
   const restarted = store.interruptIncompleteTurns();
   if (restarted.length) console.info(`[learnt] marked ${restarted.length} incomplete turn(s) interrupted after restart`);
@@ -190,6 +193,9 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
         });
       }
     }
+    if (route === "/continue" && get) {
+      return sendJson(res, 200, reading.continuePreview(parseClientId(query.get("client"))));
+    }
     if (route === "/lessons") {
       if (get) {
         return sendJson(res, 200, { lessons: store.listLessons() });
@@ -203,9 +209,14 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     }
     const canvasResult = await canvasRoute(canvas, method, route, query, () => readJson(req));
     if (canvasResult) return sendJson(res, canvasResult.status, canvasResult.body);
-    const lessonRoute = /^\/lessons\/([^/]+)\/(snapshot|commands)$/.exec(route);
+    const lessonRoute = /^\/lessons\/([^/]+)\/(snapshot|commands|reading)$/.exec(route);
     if (lessonRoute) {
       const lessonId = decodeURIComponent(lessonRoute[1]!);
+      if (lessonRoute[2] === "reading") {
+        if (get) return sendJson(res, 200, reading.get(lessonId, parseClientId(query.get("client"))));
+        if (method === "PUT") return sendJson(res, 200, reading.update(lessonId, parseReadingUpdate(await readJson(req))));
+        return sendError(res, 405, "bad_request", "Method not allowed");
+      }
       if (lessonRoute[2] === "snapshot" && get) {
         return sendJson(res, 200, store.snapshot(lessonId));
       }
@@ -422,6 +433,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     db,
     store,
     canvas,
+    reading,
     auth,
     bus,
     turns,
