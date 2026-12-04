@@ -327,7 +327,7 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
     return () => { current = false; };
   }, [conn, guidanceOpen, lessonId, state?.sequence]);
   function draftGuidance(scope: 'focus' | 'exercise') {
-    setDraft(`/${scope} ${draft.replace(/^\/(?:focus|exercise)\s*/, '')}`);
+    draftState.change(`/${scope} ${draft.replace(/^\/(?:focus|exercise)\s*/, '')}`);
     input.current?.focus();
   }
 
