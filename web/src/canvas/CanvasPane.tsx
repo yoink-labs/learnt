@@ -200,7 +200,7 @@ export function CanvasPane({
   const readOnly = preview !== null;
   const attemptPreview = !!preview?.attempt;
   const [citationView, setCitationView] = useState<{ sequence: number; viewport?: Viewport } | null>(null);
-  const citationPreview = !!preview && preview.sequence === citationView?.sequence;
+  const citationPreview = !!searchTarget?.citation && !!preview && !preview.attempt && preview.sequence === citationView?.sequence;
   const viewport = citationPreview && citationView.viewport ? citationView.viewport : !readOnly && follow.mode === "following" ? follow.viewport : workViewport;
   const onViewport = useCallback((next: Viewport) => {
     if (citationPreview) {
@@ -226,6 +226,7 @@ export function CanvasPane({
   const focusedResult = useRef<typeof searchTarget>(null);
   const [jumped, setJumped] = useState<string | null>(null);
   useEffect(() => {
+    setCitationView(null);
     if (!searchTarget?.citation) return;
     let active = true;
     setJumped("Loading cited canvas revision…");
@@ -1120,8 +1121,7 @@ export function CanvasPane({
         </div>
       )}
 
-      {citationPreview && <div className="canvas-notice" role="status">Cited canvas revision {searchTarget?.revision}</div>}
-      {preview && <PreviewBanner view={historyView} total={steps.length} onReturn={() => history.returnToLive()} />}
+      {preview && <PreviewBanner citation={citationPreview ? searchTarget.revision : undefined} view={historyView} total={steps.length} onReturn={() => { setCitationView(null); history.returnToLive(); }} />}
 
       {!readOnly && live.length === 0 && state.sequence > 0 && !editing && (
         <div className="canvas__empty">
@@ -1326,7 +1326,7 @@ function HistoryScrubber({ history, view }: { history: HistoryStore; view: Histo
   );
 }
 
-function PreviewBanner({ view, total, onReturn }: { view: HistoryView; total: number; onReturn(): void }) {
+function PreviewBanner({ view, total, onReturn, citation }: { citation?: number; view: HistoryView; total: number; onReturn(): void }) {
   const p = view.preview!;
   if (p.attempt) {
     const a = p.attempt;
@@ -1345,7 +1345,7 @@ function PreviewBanner({ view, total, onReturn }: { view: HistoryView; total: nu
   }
   return (
     <div className="canvas__preview-banner" role="status" data-testid="history-preview">
-      <span className="canvas__preview-kicker">Viewing history</span>
+      <span className="canvas__preview-kicker">{citation ? `Cited canvas revision ${citation}` : "Viewing history"}</span>
       <span>
         Step {p.position} of {total}
         {p.step ? (

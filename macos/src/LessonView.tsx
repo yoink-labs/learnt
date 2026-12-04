@@ -348,11 +348,11 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
             }}>
               <Text style={styles.buttonSecondaryText}>Open classroom canvas in browser</Text>
             </Pressable>
-        <Pressable accessibilityRole="link" onPress={() => {
-          Linking.openURL(`${conn.hostUrl}/#/lessons/${encodeURIComponent(lessonId)}?connections=1`).catch((err) => setSendError(errorText(err)));
-        }}>
-          <Text style={styles.buttonSecondaryText}>Connections in browser</Text>
-        </Pressable>
+            <Pressable accessibilityRole="link" onPress={() => {
+              Linking.openURL(`${conn.hostUrl}/#/lessons/${encodeURIComponent(lessonId)}?connections=1`).catch((err) => setSendError(errorText(err)));
+            }}>
+              <Text style={styles.buttonSecondaryText}>Connections in browser</Text>
+            </Pressable>
             <Pressable onPress={() => setNotebook(!notebook)} accessibilityRole="button" accessibilityState={{ selected: notebook }}>
               <Text style={styles.switchView}>{notebook ? 'Chat' : 'Notebook'}</Text>
             </Pressable>

@@ -150,12 +150,12 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
           style={[styles.lessonRow, panel === 'search' && styles.lessonRowActive]}>
           <Text style={styles.lessonTitle}>Search library</Text>
         </Pressable>
-        <Pressable accessibilityRole="link" style={styles.lessonRow} onPress={() => {
+        {conn && <Pressable accessibilityRole="link" style={styles.lessonRow} onPress={() => {
           setConceptError(null);
           Linking.openURL(`${conn.hostUrl}/#/concepts`).catch(() => setConceptError('Could not open the concept map in the browser.'));
         }}>
           <Text style={styles.lessonTitle}>Concept map in browser</Text>
-        </Pressable>
+        </Pressable>}
         {conceptError && <Text accessibilityRole="alert" style={styles.errorPad}>{conceptError}</Text>}
         <Pressable
           testID="open-bank"

@@ -958,6 +958,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
   useEffect(() => {
     if (target && state && placed.current && handledTarget.current !== target) {
       handledTarget.current = target;
+      if (!connections) setConnectionsOpen(false);
       if (target.kind === "message" && explorations.data?.origin && !state.messages.some(({ id }) => id === target.id)) {
         navigate(`/lessons/${explorations.data.origin.parentId}?message=${encodeURIComponent(target.id)}`);
       } else {

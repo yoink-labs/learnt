@@ -299,7 +299,7 @@ export class TurnService {
     const unavailable = (message: string) => new CommandRejected("tutor_unavailable", message, 503);
     if (this.closed) throw unavailable("The tutor is shutting down.");
     const turnId = newId("compare");
-    const live: Live = { lessonId, abort: new AbortController(), index: -1, deltaOffset: 0, text: "", chunks: new Map(), checkpoint: [] };
+    const live: Live = { lessonId, teaching: {}, abort: new AbortController(), index: -1, deltaOffset: 0, text: "", chunks: new Map(), checkpoint: [] };
     this.live.set(turnId, live);
     try {
       const routing = this.router.config()?.routing;
