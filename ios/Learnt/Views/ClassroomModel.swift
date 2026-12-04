@@ -10,6 +10,7 @@ final class ClassroomModel {
     let clientId: String
     let feed: LessonFeed
     let canvas: CanvasModel
+    let questions: QuestionsModel
 
     var draft = "" { didSet { if !restoringDraft, draft != oldValue { keeper.change(draft) } } }
     private(set) var sending = false
@@ -30,7 +31,9 @@ final class ClassroomModel {
         self.clientId = clientId
         let feed = feed ?? LessonFeed(lessonId: lessonId, api: api)
         self.feed = feed
-        self.canvas = CanvasModel(lessonId: lessonId, api: api, clientId: clientId, feed: feed)
+        let canvas = CanvasModel(lessonId: lessonId, api: api, clientId: clientId, feed: feed)
+        self.canvas = canvas
+        self.questions = QuestionsModel(lessonId: lessonId, api: api, canvas: canvas)
         self.keeper = DraftKeeper(lessonId: lessonId, clientId: clientId) { [api] update in
             try await api.saveReading(lessonId: lessonId, update)
         }

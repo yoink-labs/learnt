@@ -17,6 +17,11 @@ final class CanvasModel {
     var selectedId: String? { didSet { if selectedId != oldValue { scheduleViewSave() } } }
     private(set) var viewLoaded = false
     var error: String?
+    /// Mark mode: a tap places a candidate mark (or removes one).
+    var marking = false
+    /// The latest graded attempt's marks: true within tolerance.
+    var gradedMarks: [String: Bool] = [:]
+
     /// The object whose label editor is open, with the revision the learner started from.
     var labelEditor: LabelEditor?
 
@@ -169,6 +174,45 @@ final class CanvasModel {
     }
 
     func discardConflict(_ objectId: String) { state.discard(objectId: objectId) }
+
+    // MARK: marks
+
+    /// Place a candidate mark at a world point (one gesture). Shown at once; the host assigns nothing but the revision.
+    func placeMark(at p: PathPoint) async {
+        let objectId = "mark_" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(20)
+        let box = Rings.markBox(PathPoint(x: p.x.rounded(), y: p.y.rounded()))
+        let commandId = newCommandId()
+        state.submit(.init(commandId: commandId, objectId: String(objectId), op: .create, baseRevision: 0,
+                           patch: ObjectPatch(x: box.x, y: box.y, width: box.width, height: box.height, text: ""), kind: .mark))
+        error = nil
+        do {
+            let receipt = try await api.command(lessonId: lessonId, .createObject(commandId: commandId, objectId: String(objectId), kind: .mark, box: box, gestureId: "gst:\(commandId)"), result: ObjectCommandResult.self)
+            state.settle(commandId: commandId, object: receipt.result.object)
+        } catch {
+            state.drop(commandId: commandId)
+            self.error = errorText(error)
+        }
+    }
+
+    /// Live candidate marks (committed only: a pending mark can't be submitted yet).
+    var committedMarks: [CanvasObject] { state.visible.filter { $0.kind == .mark && $0.revision > 0 } }
+
+    /// The revision of every live object, as the learner reviewed it (sent with Check my answer).
+    var liveRevisions: [String: Int] {
+        Dictionary(state.objects.values.filter { !$0.deleted }.map { ($0.id, $0.revision) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    /// A ring whose center is within `radius` screen points of `p`, for dragging centers without selecting first.
+    func ringCenter(near p: CGPoint, radius: Double = 28) -> CanvasObject? {
+        placed.map(\.object).filter { $0.kind == .ring }.min { a, b in
+            dist(a, p) < dist(b, p)
+        }.flatMap { dist($0, p) <= radius ? $0 : nil }
+    }
+
+    private func dist(_ o: CanvasObject, _ p: CGPoint) -> Double {
+        let c = ViewportMath.worldToScreen(viewport, o.geometry.center)
+        return hypot(c.x - p.x, c.y - p.y)
+    }
 
     // MARK: images
 

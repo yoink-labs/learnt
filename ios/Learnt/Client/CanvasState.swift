@@ -14,6 +14,8 @@ struct CanvasState: Equatable, Sendable {
         /// expectedRevision sent with the command.
         var baseRevision: Int
         var patch: ObjectPatch
+        /// For create.
+        var kind: ObjectKind? = nil
     }
 
     struct Conflict: Equatable, Sendable {
@@ -100,6 +102,13 @@ struct CanvasState: Equatable, Sendable {
     var visible: [CanvasObject] {
         var view = objects
         for edit in pending {
+            if edit.op == .create, view[edit.objectId] == nil {
+                // Drawn on top until the host answers.
+                view[edit.objectId] = edit.patch.applied(to: CanvasObject(
+                    id: edit.objectId, lessonId: "", kind: edit.kind ?? .text, x: 0, y: 0, width: 1, height: 1, text: "",
+                    revision: 0, deleted: false, author: .learner, createdBy: .learner, createdAt: "~pending", updatedAt: "~pending"))
+                continue
+            }
             guard let base = view[edit.objectId] else { continue }
             switch edit.op {
             case .update: view[edit.objectId] = edit.patch.applied(to: base)

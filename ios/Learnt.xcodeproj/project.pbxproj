@@ -9,9 +9,15 @@
 /* Begin PBXBuildFile section */
 		04A6B8D871A315166C720F57 /* Intents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65B3232CD520A3A07E643F36 /* Intents.swift */; };
 		0F9782DDCB789AEB685E63B4 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDB8DECA6DB825279A332623 /* Models.swift */; };
+		14D95FDC14F221225A9CFE95 /* MathTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79160FD86F67C515B1E6B3FB /* MathTests.swift */; };
+		1E0F44ECDC69CD9683883865 /* QuestionUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EE475DB472205D046923040 /* QuestionUITests.swift */; };
+		1E15CA955CB7D41E88891DE9 /* MathLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 466BFA3A4F2F01BE3CA9B644 /* MathLayout.swift */; };
+		1EE04C36CDBE2B6A76409188 /* LaTeXParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2B06C0E209857D9F53D13C8 /* LaTeXParser.swift */; };
 		234B2B320C4AB19B37E19EA1 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 547DCA8CF0423B679AE959B0 /* HomeView.swift */; };
 		2696A17A102D9F91E99B33C4 /* ChatText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02AD484E5B78F6549C5B0FB2 /* ChatText.swift */; };
+		30EA6BFA1E1ED52E2CB98A1A /* Questions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9424EE62BC1893C5DB72FFA2 /* Questions.swift */; };
 		34D74FCA82B67C310B49054B /* DraftKeeper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1192BC99DA515E499EAE3FF7 /* DraftKeeper.swift */; };
+		36702F2F56BF8034C8495825 /* MathKeyboardRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = D50D3134D81EA218B39636C7 /* MathKeyboardRow.swift */; };
 		3BC83BEB1BCF1F1FE01B945D /* IntentsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34B7F73B572A33CAA97E99A3 /* IntentsTests.swift */; };
 		3DBFB2AFDF5939BB8BBB1711 /* ReducerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FFF8FC53ABFB2AF07A0D0BF /* ReducerTests.swift */; };
 		4125A7E3700F29BCB979B13E /* ClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB6B2BC7C90AC257A530EB3E /* ClientTests.swift */; };
@@ -25,17 +31,25 @@
 		7CD9C9AA69247CDE7171D373 /* LessonState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19D5180369372FE220CEF18F /* LessonState.swift */; };
 		8AC890F609983A34597D4BAA /* ProtocolFixtureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20673B88E0A10F298A331346 /* ProtocolFixtureTests.swift */; };
 		8D0A862ADE3CA2ADF21AC69E /* PairView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CDCBEE4E22CB4211209E13F /* PairView.swift */; };
+		8E1EE7033C1686778183BFAD /* Rings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43FE3C4F14AC6380708B858D /* Rings.swift */; };
 		9194E373EC0A6EA618554092 /* Fixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20AB14485237A68E4AA0342A /* Fixture.swift */; };
+		9610C43E05C34A2F1684C0BC /* MathSpeech.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1853E2519634807A59867592 /* MathSpeech.swift */; };
 		A4E988C7F0673CA45A8FF193 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 741131A83AF15595CABB5E19 /* AppModel.swift */; };
+		A6E93F0F2431489920D0D8A7 /* MathText.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7AE8B4125537F300EBB533C /* MathText.swift */; };
+		B34D531A7B2196B95E4761AE /* QuestionsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C30C8E456FAD7E801EC44D6 /* QuestionsTests.swift */; };
 		BC2D1864D253BFD542CF671C /* CanvasTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F79F5084F496C5BD8F6CF7D /* CanvasTests.swift */; };
 		BEF31819E8FCC6C283F0C0C4 /* CanvasModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D4B0FAC484CDAD03FB46BB2 /* CanvasModel.swift */; };
+		CA449F0996DC3565B337B68E /* MathTokenizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = ECCF57068B4E148F4499504D /* MathTokenizer.swift */; };
 		CD8607CCAA9177F42146400C /* LearntApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = E695F8A2146985B6AF609023 /* LearntApp.swift */; };
+		D5FE8B24C2F346CFE4081836 /* QuestionCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BAD5A9DD36CA463844AB27A /* QuestionCardView.swift */; };
 		D81FC40FEE77179DCCF1A28F /* CanvasUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18297F60DB4B5E64362FD50B /* CanvasUITests.swift */; };
 		D91FD0A2E14C4EF5EB8B25B9 /* Events.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D6CB49EF4ADF055DBB8C0ED /* Events.swift */; };
 		DC598FED3C9744D1E9C640E4 /* ClassroomModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B02E5EA3071C29F3BA78D3A1 /* ClassroomModel.swift */; };
 		E23B458ACF1E016A491B601D /* CanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC5347FE62AF75980EBEEA8C /* CanvasView.swift */; };
 		EEC6153C9DB0F83568F5F76F /* protocol.json in Resources */ = {isa = PBXBuildFile; fileRef = 665A60EFA4444A99DC445F94 /* protocol.json */; };
 		F181E42F706EDDB7D50DE217 /* FeedTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B25337200496919EF838E64 /* FeedTests.swift */; };
+		F3245359549DDE7724BF7E17 /* QuestionsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89FA89FD7260AE948ABFEA1D /* QuestionsModel.swift */; };
+		F47DDC7EEE8976814C5C7346 /* MathView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E92D7F459766BF5342FDB264 /* MathView.swift */; };
 		F7A809F7F2E8F8AAE84D0E43 /* PairAndChatUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBB2CF3CA043356A6E06112E /* PairAndChatUITests.swift */; };
 		FE0C23E4AF4879AF76F24AC2 /* Canvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E603AAED6D90584EF2BF8AC /* Canvas.swift */; };
 /* End PBXBuildFile section */
@@ -62,16 +76,22 @@
 		1192BC99DA515E499EAE3FF7 /* DraftKeeper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DraftKeeper.swift; sourceTree = "<group>"; };
 		153B03F43D3865097A4D654C /* LessonFeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LessonFeed.swift; sourceTree = "<group>"; };
 		18297F60DB4B5E64362FD50B /* CanvasUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasUITests.swift; sourceTree = "<group>"; };
+		1853E2519634807A59867592 /* MathSpeech.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MathSpeech.swift; sourceTree = "<group>"; };
 		19D5180369372FE220CEF18F /* LessonState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LessonState.swift; sourceTree = "<group>"; };
 		20673B88E0A10F298A331346 /* ProtocolFixtureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProtocolFixtureTests.swift; sourceTree = "<group>"; };
 		20AB14485237A68E4AA0342A /* Fixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Fixture.swift; sourceTree = "<group>"; };
+		2C30C8E456FAD7E801EC44D6 /* QuestionsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuestionsTests.swift; sourceTree = "<group>"; };
 		33B98F9FAA1490CF7152CA8D /* ClassroomView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClassroomView.swift; sourceTree = "<group>"; };
 		34B7F73B572A33CAA97E99A3 /* IntentsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IntentsTests.swift; sourceTree = "<group>"; };
+		3EE475DB472205D046923040 /* QuestionUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuestionUITests.swift; sourceTree = "<group>"; };
+		43FE3C4F14AC6380708B858D /* Rings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Rings.swift; sourceTree = "<group>"; };
+		466BFA3A4F2F01BE3CA9B644 /* MathLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MathLayout.swift; sourceTree = "<group>"; };
 		547DCA8CF0423B679AE959B0 /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
 		5FFF8FC53ABFB2AF07A0D0BF /* ReducerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReducerTests.swift; sourceTree = "<group>"; };
 		626855340538BECFE8A2FD08 /* HostAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostAPI.swift; sourceTree = "<group>"; };
 		65B3232CD520A3A07E643F36 /* Intents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Intents.swift; sourceTree = "<group>"; };
 		665A60EFA4444A99DC445F94 /* protocol.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = protocol.json; sourceTree = "<group>"; };
+		6BAD5A9DD36CA463844AB27A /* QuestionCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuestionCardView.swift; sourceTree = "<group>"; };
 		6CDCBEE4E22CB4211209E13F /* PairView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairView.swift; sourceTree = "<group>"; };
 		6D6CB49EF4ADF055DBB8C0ED /* Events.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Events.swift; sourceTree = "<group>"; };
 		6E603AAED6D90584EF2BF8AC /* Canvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Canvas.swift; sourceTree = "<group>"; };
@@ -79,19 +99,27 @@
 		741131A83AF15595CABB5E19 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		753A2E091B428746CB85FD01 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		77AE99846330794BFEADDC55 /* Learnt.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Learnt.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		79160FD86F67C515B1E6B3FB /* MathTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MathTests.swift; sourceTree = "<group>"; };
 		7D4B0FAC484CDAD03FB46BB2 /* CanvasModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasModel.swift; sourceTree = "<group>"; };
 		851AED8C83D6BAD5F3F9670E /* LearntUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = LearntUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		89FA89FD7260AE948ABFEA1D /* QuestionsModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuestionsModel.swift; sourceTree = "<group>"; };
+		9424EE62BC1893C5DB72FFA2 /* Questions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Questions.swift; sourceTree = "<group>"; };
 		972A6E0BF6D5F3BD3E223587 /* LearntTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = LearntTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		9B25337200496919EF838E64 /* FeedTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeedTests.swift; sourceTree = "<group>"; };
 		9FB5008B43EAEE13E0D2588A /* JSONValue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JSONValue.swift; sourceTree = "<group>"; };
 		A6DB9A49A7395C14A487FF77 /* CanvasState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasState.swift; sourceTree = "<group>"; };
 		A7E53563A113C10EAC7DAC9A /* CanvasGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasGeometry.swift; sourceTree = "<group>"; };
 		B02E5EA3071C29F3BA78D3A1 /* ClassroomModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClassroomModel.swift; sourceTree = "<group>"; };
+		C2B06C0E209857D9F53D13C8 /* LaTeXParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaTeXParser.swift; sourceTree = "<group>"; };
 		C4E1308477928BC55757017B /* Pairing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Pairing.swift; sourceTree = "<group>"; };
 		CBB2CF3CA043356A6E06112E /* PairAndChatUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairAndChatUITests.swift; sourceTree = "<group>"; };
 		CDB8DECA6DB825279A332623 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
+		D50D3134D81EA218B39636C7 /* MathKeyboardRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MathKeyboardRow.swift; sourceTree = "<group>"; };
 		E695F8A2146985B6AF609023 /* LearntApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LearntApp.swift; sourceTree = "<group>"; };
+		E92D7F459766BF5342FDB264 /* MathView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MathView.swift; sourceTree = "<group>"; };
 		EC5347FE62AF75980EBEEA8C /* CanvasView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasView.swift; sourceTree = "<group>"; };
+		ECCF57068B4E148F4499504D /* MathTokenizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MathTokenizer.swift; sourceTree = "<group>"; };
+		F7AE8B4125537F300EBB533C /* MathText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MathText.swift; sourceTree = "<group>"; };
 		FB6B2BC7C90AC257A530EB3E /* ClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClientTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -141,7 +169,10 @@
 				B02E5EA3071C29F3BA78D3A1 /* ClassroomModel.swift */,
 				33B98F9FAA1490CF7152CA8D /* ClassroomView.swift */,
 				547DCA8CF0423B679AE959B0 /* HomeView.swift */,
+				D50D3134D81EA218B39636C7 /* MathKeyboardRow.swift */,
 				6CDCBEE4E22CB4211209E13F /* PairView.swift */,
+				6BAD5A9DD36CA463844AB27A /* QuestionCardView.swift */,
+				89FA89FD7260AE948ABFEA1D /* QuestionsModel.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -152,6 +183,7 @@
 				753A2E091B428746CB85FD01 /* Info.plist */,
 				03B932C4C696648B5F862691 /* App */,
 				5769FBBDDF3CD3ECAD8C410B /* Client */,
+				FDABC2ECD61FECA82DF5F679 /* Math */,
 				C8D0E92F2CB2A27A1ABBE7F9 /* Protocol */,
 				37F8BAE99566112D3FB8B839 /* Views */,
 			);
@@ -170,6 +202,7 @@
 				153B03F43D3865097A4D654C /* LessonFeed.swift */,
 				19D5180369372FE220CEF18F /* LessonState.swift */,
 				C4E1308477928BC55757017B /* Pairing.swift */,
+				43FE3C4F14AC6380708B858D /* Rings.swift */,
 			);
 			path = Client;
 			sourceTree = "<group>";
@@ -179,6 +212,7 @@
 			children = (
 				18297F60DB4B5E64362FD50B /* CanvasUITests.swift */,
 				CBB2CF3CA043356A6E06112E /* PairAndChatUITests.swift */,
+				3EE475DB472205D046923040 /* QuestionUITests.swift */,
 			);
 			path = LearntUITests;
 			sourceTree = "<group>";
@@ -208,6 +242,7 @@
 				6D6CB49EF4ADF055DBB8C0ED /* Events.swift */,
 				9FB5008B43EAEE13E0D2588A /* JSONValue.swift */,
 				CDB8DECA6DB825279A332623 /* Models.swift */,
+				9424EE62BC1893C5DB72FFA2 /* Questions.swift */,
 			);
 			path = Protocol;
 			sourceTree = "<group>";
@@ -220,10 +255,25 @@
 				9B25337200496919EF838E64 /* FeedTests.swift */,
 				20AB14485237A68E4AA0342A /* Fixture.swift */,
 				34B7F73B572A33CAA97E99A3 /* IntentsTests.swift */,
+				79160FD86F67C515B1E6B3FB /* MathTests.swift */,
 				20673B88E0A10F298A331346 /* ProtocolFixtureTests.swift */,
+				2C30C8E456FAD7E801EC44D6 /* QuestionsTests.swift */,
 				5FFF8FC53ABFB2AF07A0D0BF /* ReducerTests.swift */,
 			);
 			path = LearntTests;
+			sourceTree = "<group>";
+		};
+		FDABC2ECD61FECA82DF5F679 /* Math */ = {
+			isa = PBXGroup;
+			children = (
+				C2B06C0E209857D9F53D13C8 /* LaTeXParser.swift */,
+				466BFA3A4F2F01BE3CA9B644 /* MathLayout.swift */,
+				1853E2519634807A59867592 /* MathSpeech.swift */,
+				F7AE8B4125537F300EBB533C /* MathText.swift */,
+				ECCF57068B4E148F4499504D /* MathTokenizer.swift */,
+				E92D7F459766BF5342FDB264 /* MathView.swift */,
+			);
+			path = Math;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -346,6 +396,7 @@
 			files = (
 				D81FC40FEE77179DCCF1A28F /* CanvasUITests.swift in Sources */,
 				F7A809F7F2E8F8AAE84D0E43 /* PairAndChatUITests.swift in Sources */,
+				1E0F44ECDC69CD9683883865 /* QuestionUITests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -358,7 +409,9 @@
 				F181E42F706EDDB7D50DE217 /* FeedTests.swift in Sources */,
 				9194E373EC0A6EA618554092 /* Fixture.swift in Sources */,
 				3BC83BEB1BCF1F1FE01B945D /* IntentsTests.swift in Sources */,
+				14D95FDC14F221225A9CFE95 /* MathTests.swift in Sources */,
 				8AC890F609983A34597D4BAA /* ProtocolFixtureTests.swift in Sources */,
+				B34D531A7B2196B95E4761AE /* QuestionsTests.swift in Sources */,
 				3DBFB2AFDF5939BB8BBB1711 /* ReducerTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -382,12 +435,23 @@
 				53AF5217D54E5DC8F92937E3 /* HostAPI.swift in Sources */,
 				04A6B8D871A315166C720F57 /* Intents.swift in Sources */,
 				77E2278798AE699914ECF43D /* JSONValue.swift in Sources */,
+				1EE04C36CDBE2B6A76409188 /* LaTeXParser.swift in Sources */,
 				CD8607CCAA9177F42146400C /* LearntApp.swift in Sources */,
 				72F6326678229884809495E6 /* LessonFeed.swift in Sources */,
 				7CD9C9AA69247CDE7171D373 /* LessonState.swift in Sources */,
+				36702F2F56BF8034C8495825 /* MathKeyboardRow.swift in Sources */,
+				1E15CA955CB7D41E88891DE9 /* MathLayout.swift in Sources */,
+				9610C43E05C34A2F1684C0BC /* MathSpeech.swift in Sources */,
+				A6E93F0F2431489920D0D8A7 /* MathText.swift in Sources */,
+				CA449F0996DC3565B337B68E /* MathTokenizer.swift in Sources */,
+				F47DDC7EEE8976814C5C7346 /* MathView.swift in Sources */,
 				0F9782DDCB789AEB685E63B4 /* Models.swift in Sources */,
 				8D0A862ADE3CA2ADF21AC69E /* PairView.swift in Sources */,
 				6C3537D2FACC979BE7E802F2 /* Pairing.swift in Sources */,
+				D5FE8B24C2F346CFE4081836 /* QuestionCardView.swift in Sources */,
+				30EA6BFA1E1ED52E2CB98A1A /* Questions.swift in Sources */,
+				F3245359549DDE7724BF7E17 /* QuestionsModel.swift in Sources */,
+				8E1EE7033C1686778183BFAD /* Rings.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

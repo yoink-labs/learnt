@@ -40,7 +40,16 @@ struct CanvasView: View {
                     if let hit = hit(at: tap.location) { beginEditing(hit.object) }
                 })
                 .simultaneousGesture(SpatialTapGesture().onEnded { tap in
-                    model.selectedId = hit(at: tap.location)?.id
+                    if model.marking {
+                        if let mark = hit(at: tap.location), mark.object.kind == .mark {
+                            Task { await model.delete(mark.id) }
+                        } else {
+                            let p = ViewportMath.screenToWorld(model.viewport, tap.location)
+                            Task { await model.placeMark(at: p) }
+                        }
+                    } else {
+                        model.selectedId = hit(at: tap.location)?.id
+                    }
                 })
                 overlays
             }
@@ -151,8 +160,9 @@ struct CanvasView: View {
         DragGesture(minimumDistance: 6)
             .onChanged { value in
                 if drag == nil {
-                    // Dragging the selected object moves it; anything else pans the canvas.
-                    if let id = model.selectedId, hit(at: value.startLocation)?.id == id { drag = .object(id: id, translation: .zero) }
+                    // A ring's center drags the ring; the selected object drags itself; anything else pans.
+                    if let ring = model.ringCenter(near: value.startLocation) { drag = .object(id: ring.id, translation: .zero) }
+                    else if let id = model.selectedId, hit(at: value.startLocation)?.id == id { drag = .object(id: id, translation: .zero) }
                     else { drag = .pan(start: model.viewport) }
                 }
                 switch drag {
@@ -192,10 +202,31 @@ struct CanvasView: View {
     // MARK: drawing
 
     private func draw(_ context: inout GraphicsContext) {
-        let v = model.viewport
+        CanvasPainter(placed: model.placed, viewport: model.viewport, selectedId: model.selectedId,
+                      pendingIds: Set(model.state.pending.map(\.objectId)), conflictIds: Set(model.state.conflicts.keys),
+                      images: model.images, offset: dragOffset, graded: model.gradedMarks).draw(&context)
+    }
+}
+
+/// Draws placed objects in world coordinates for a viewport. Shared by the live canvas and the read-only view of a
+/// submitted attempt's canvas version.
+struct CanvasPainter {
+    var placed: [PlacedObject]
+    var viewport: Viewport
+    var selectedId: String? = nil
+    var pendingIds: Set<String> = []
+    var conflictIds: Set<String> = []
+    var images: [String: UIImage] = [:]
+    var offset: (id: String, dx: Double, dy: Double)? = nil
+    /// Graded marks: green within tolerance, red not.
+    var graded: [String: Bool] = [:]
+
+    func draw(_ context: inout GraphicsContext) {
+        let v = viewport
         var ringIndex = 0
-        let offset = dragOffset
-        for var item in model.placed {
+        let offset = offset
+        var drawnRings: [CanvasObject] = []
+        for var item in placed {
             if let offset, offset.id == item.id {
                 item.object.x += offset.dx
                 item.object.y += offset.dy
@@ -210,7 +241,7 @@ struct CanvasView: View {
             let ink: Color = o.tutorAuthored ? .tutorInk : .primary
             let rect = o.geometry.cgRect
             let line = 1.5 / v.zoom * max(1, v.zoom)
-            let pending = model.state.isPending(o.id)
+            let pending = pendingIds.contains(o.id)
             if pending { ctx.opacity = 0.6 }
             switch o.kind {
             case .rect:
@@ -236,6 +267,7 @@ struct CanvasView: View {
                 if let first = pts.first { path.move(to: first); for p in pts.dropFirst() { path.addLine(to: p) } }
                 ctx.stroke(path, with: .color(ink), style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
             case .ring:
+                drawnRings.append(o)
                 let color = Color.ringColors[ringIndex % Color.ringColors.count]
                 ringIndex += 1
                 ctx.stroke(Path(ellipseIn: rect), with: .color(color), lineWidth: 2 / v.zoom * max(1, v.zoom))
@@ -247,13 +279,14 @@ struct CanvasView: View {
             case .mark:
                 let c = o.geometry.center
                 let r = min(o.width, o.height) / 2
-                ctx.stroke(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), with: .color(.red), lineWidth: 2)
+                let markColor: Color = graded[o.id].map { $0 ? .green : .red } ?? .purple
+                ctx.stroke(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), with: .color(markColor), lineWidth: 2)
                 var cross = Path()
                 cross.move(to: CGPoint(x: c.x - r, y: c.y)); cross.addLine(to: CGPoint(x: c.x + r, y: c.y))
                 cross.move(to: CGPoint(x: c.x, y: c.y - r)); cross.addLine(to: CGPoint(x: c.x, y: c.y + r))
-                ctx.stroke(cross, with: .color(.red), lineWidth: 1.5)
+                ctx.stroke(cross, with: .color(markColor), lineWidth: 1.5)
             case .image:
-                if let hash = o.assetHash, let image = model.images[hash] {
+                if let hash = o.assetHash, let image = images[hash] {
                     ctx.draw(Image(uiImage: image), in: rect)
                 } else {
                     ctx.fill(Path(rect), with: .color(Color(.tertiarySystemFill)))
@@ -270,16 +303,17 @@ struct CanvasView: View {
                     ctx.draw(tag, at: CGPoint(x: b.x + b.width, y: b.y - 2), anchor: .bottomTrailing)
                 }
             }
-            if o.id == model.selectedId {
+            if o.id == selectedId {
                 let b = item.bounds.cgRect.insetBy(dx: -6 / v.zoom, dy: -6 / v.zoom)
                 ctx.stroke(Path(roundedRect: b, cornerRadius: 4 / v.zoom), with: .color(.accentColor),
                            style: StrokeStyle(lineWidth: 2 / v.zoom, dash: [6 / v.zoom, 4 / v.zoom]))
             }
-            if model.state.conflicts[o.id] != nil {
+            if conflictIds.contains(o.id) {
                 let b = item.bounds
                 ctx.draw(Text("⚠︎").font(.system(size: 16)).foregroundStyle(.orange), at: CGPoint(x: b.x - 4, y: b.y - 4))
             }
         }
+        if drawnRings.count >= 2 { drawIntersections(&context, rings: drawnRings) }
     }
 
     private func drawLabel(_ ctx: inout GraphicsContext, _ o: CanvasObject, in rect: CGRect, ink: Color, centered: Bool = false) {
@@ -301,6 +335,15 @@ struct CanvasView: View {
         tip.addLine(to: CGPoint(x: b.x - head * cos(angle + .pi / 7), y: b.y - head * sin(angle + .pi / 7)))
         tip.closeSubpath()
         ctx.fill(tip, with: .color(ink))
+    }
+
+    /// Where the rings cross, live while a center moves.
+    func drawIntersections(_ ctx: inout GraphicsContext, rings: [CanvasObject]) {
+        let v = viewport
+        for p in Rings.pairwise(rings.map(Rings.circle)) {
+            let s = ViewportMath.worldToScreen(v, p)
+            ctx.stroke(Path(ellipseIn: CGRect(x: s.x - 5, y: s.y - 5, width: 10, height: 10)), with: .color(.secondary), lineWidth: 1.5)
+        }
     }
 }
 
@@ -348,8 +391,35 @@ private struct AccessibilityLayer: View {
                     .accessibilityAction { model.selectedId = item.id }
                     .allowsHitTesting(false)
             }
+            ForEach(Array(crossings.enumerated()), id: \.offset) { i, c in
+                let p = ViewportMath.worldToScreen(model.viewport, c.point)
+                Rectangle().fill(Color.white.opacity(0.001))
+                    .frame(width: 24, height: 24)
+                    .position(x: p.x, y: p.y)
+                    .accessibilityElement()
+                    .accessibilityLabel("\(c.names) cross here")
+                    .accessibilityHint(model.marking ? "Double-tap to place a candidate mark" : "")
+                    .accessibilityIdentifier("ring-crossing-\(i)")
+                    .accessibilityAction { Task { await model.placeMark(at: c.point) } }
+                    .allowsHitTesting(false)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    /// Every pairwise ring crossing, named by its rings.
+    private var crossings: [(point: PathPoint, names: String)] {
+        let rings = model.placed.map(\.object).filter { $0.kind == .ring }
+        var out: [(PathPoint, String)] = []
+        for i in rings.indices {
+            for j in rings.indices where j > i {
+                let name = { (o: CanvasObject) in o.text.isEmpty ? "A ring" : o.text }
+                for p in Rings.intersect(Rings.circle(rings[i]), Rings.circle(rings[j])).1 {
+                    out.append((p, "\(name(rings[i])) and \(name(rings[j]))"))
+                }
+            }
+        }
+        return out
     }
 
     private func describe(_ o: CanvasObject) -> String {

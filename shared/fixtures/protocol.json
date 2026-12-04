@@ -604,5 +604,258 @@
         }
       }
     }
+  },
+  "questions": {
+    "_comment": "Question card (S10/S11/S12), captured from a demo-tutor GPS lesson: the tutor opens a question, the learner asks for a hint and submits an attempt. GET /lessons/{id}/questions is `list`.",
+    "commands": [
+      {
+        "commandId": "cmd_fx_hint",
+        "kind": "question.record",
+        "questionId": "gps-question-bc-lsn_01",
+        "questionVersion": 1,
+        "evidence": {
+          "kind": "hint"
+        }
+      },
+      {
+        "commandId": "cmd_fx_submit",
+        "kind": "question.submit",
+        "questionId": "gps-question-bc-lsn_01",
+        "questionVersion": 1,
+        "markIds": [
+          "mark_a",
+          "mark_b"
+        ],
+        "expectedRevisions": {
+          "mark_a": 1,
+          "mark_b": 1
+        }
+      },
+      {
+        "commandId": "cmd_fx_numeric",
+        "kind": "question.submit",
+        "questionId": "q_fractions",
+        "questionVersion": 2,
+        "answer": "\\frac{11}{12}"
+      }
+    ],
+    "events": [
+      {
+        "schemaVersion": 1,
+        "sequence": 12,
+        "type": "question.opened",
+        "lessonId": "lsn_01",
+        "commandId": "tcmd_76525f6d7330470893f39e0062ab960b",
+        "result": {
+          "question": {
+            "id": "gps-question-bc-lsn_01",
+            "lessonId": "lsn_01",
+            "version": 1,
+            "kind": "diagram_selection",
+            "prompt": "Bonus — two rings can also just touch. Drag satellite C until rings B and C touch at a single point, mark that point, then Check my answer. (Skip this if you like.)",
+            "criteria": {
+              "kind": "ring_intersection",
+              "ringIds": [
+                "gps-ring-b-lsn_01",
+                "gps-ring-c-lsn_01"
+              ],
+              "tolerance": 12
+            },
+            "author": "tutor",
+            "turnId": "turn_b0fc05b1696346ad9887e31afb587207",
+            "createdAt": "2026-12-04T16:34:38.836Z",
+            "skill": {
+              "id": "gps.touching-rings",
+              "label": "When two rings touch at one point"
+            },
+            "hintCount": 2,
+            "topic": "gps",
+            "target": null
+          }
+        }
+      },
+      {
+        "schemaVersion": 1,
+        "sequence": 15,
+        "type": "evidence.recorded",
+        "lessonId": "lsn_01",
+        "commandId": "cmd_fx_hint",
+        "result": {
+          "evidence": {
+            "id": "evd_0aa42835fa2b4af4b714d42deea357e4",
+            "lessonId": "lsn_01",
+            "questionId": "gps-question-bc-lsn_01",
+            "questionVersion": 1,
+            "author": "learner",
+            "turnId": null,
+            "messageId": null,
+            "sequence": 15,
+            "createdAt": "2026-12-04T16:39:44.412Z",
+            "kind": "hint",
+            "level": 1,
+            "text": "Rings touch when the distance between their centers equals the sum of their radii (12,500 km + 10,000 km)."
+          }
+        }
+      },
+      {
+        "schemaVersion": 1,
+        "sequence": 16,
+        "type": "attempt.submitted",
+        "lessonId": "lsn_01",
+        "commandId": "cmd_fx_submit",
+        "result": {
+          "attempt": {
+            "id": "att_8097ca36798443a4ba90a67ee6fb91a8",
+            "lessonId": "lsn_01",
+            "questionId": "gps-question-bc-lsn_01",
+            "questionVersion": 1,
+            "number": 1,
+            "selected": [],
+            "canvasSequence": 15,
+            "objectRevisions": {
+              "gps-ring-a-lsn_01": 2,
+              "gps-label-a-lsn_01": 1,
+              "gps-ring-b-lsn_01": 1,
+              "gps-label-b-lsn_01": 1,
+              "gps-ring-c-lsn_01": 1,
+              "gps-label-c-lsn_01": 1
+            },
+            "assistance": [
+              {
+                "kind": "hint",
+                "evidenceId": "evd_0aa42835fa2b4af4b714d42deea357e4",
+                "level": 1
+              }
+            ],
+            "result": {
+              "status": "incorrect",
+              "correct": false,
+              "expected": [
+                {
+                  "x": 300,
+                  "y": 260
+                },
+                {
+                  "x": 451.219512195122,
+                  "y": 299.0243902439024
+                }
+              ],
+              "found": 0,
+              "extra": 0,
+              "marks": [],
+              "tolerance": 12,
+              "feedback": "Mark where the receiver could be: a point that lies on every ring."
+            },
+            "submittedAt": "2026-12-04T16:39:44.422Z",
+            "revisionOf": null,
+            "sequence": 16,
+            "answer": null
+          }
+        }
+      }
+    ],
+    "list": {
+      "lessonId": "lsn_01",
+      "questions": [
+        {
+          "question": {
+            "id": "gps-question-bc-lsn_01",
+            "lessonId": "lsn_01",
+            "version": 1,
+            "kind": "diagram_selection",
+            "prompt": "Bonus — two rings can also just touch. Drag satellite C until rings B and C touch at a single point, mark that point, then Check my answer. (Skip this if you like.)",
+            "criteria": {
+              "kind": "ring_intersection",
+              "ringIds": [
+                "gps-ring-b-lsn_01",
+                "gps-ring-c-lsn_01"
+              ],
+              "tolerance": 12
+            },
+            "author": "tutor",
+            "turnId": "turn_b0fc05b1696346ad9887e31afb587207",
+            "createdAt": "2026-12-04T16:34:38.836Z",
+            "skill": {
+              "id": "gps.touching-rings",
+              "label": "When two rings touch at one point"
+            },
+            "hintCount": 2,
+            "topic": "gps",
+            "target": null
+          },
+          "attempts": [
+            {
+              "id": "att_8097ca36798443a4ba90a67ee6fb91a8",
+              "lessonId": "lsn_01",
+              "questionId": "gps-question-bc-lsn_01",
+              "questionVersion": 1,
+              "number": 1,
+              "selected": [],
+              "canvasSequence": 15,
+              "objectRevisions": {
+                "gps-ring-a-lsn_01": 2,
+                "gps-label-a-lsn_01": 1,
+                "gps-ring-b-lsn_01": 1,
+                "gps-label-b-lsn_01": 1,
+                "gps-ring-c-lsn_01": 1,
+                "gps-label-c-lsn_01": 1
+              },
+              "assistance": [
+                {
+                  "kind": "hint",
+                  "evidenceId": "evd_0aa42835fa2b4af4b714d42deea357e4",
+                  "level": 1
+                }
+              ],
+              "result": {
+                "status": "incorrect",
+                "correct": false,
+                "expected": [
+                  {
+                    "x": 300,
+                    "y": 260
+                  },
+                  {
+                    "x": 451.219512195122,
+                    "y": 299.0243902439024
+                  }
+                ],
+                "found": 0,
+                "extra": 0,
+                "marks": [],
+                "tolerance": 12,
+                "feedback": "Mark where the receiver could be: a point that lies on every ring."
+              },
+              "answer": null,
+              "submittedAt": "2026-12-04T16:39:44.422Z",
+              "revisionOf": null,
+              "sequence": 16
+            }
+          ],
+          "evidence": [
+            {
+              "id": "evd_0aa42835fa2b4af4b714d42deea357e4",
+              "lessonId": "lsn_01",
+              "questionId": "gps-question-bc-lsn_01",
+              "questionVersion": 1,
+              "author": "learner",
+              "turnId": null,
+              "messageId": null,
+              "sequence": 15,
+              "createdAt": "2026-12-04T16:39:44.412Z",
+              "kind": "hint",
+              "level": 1,
+              "text": "Rings touch when the distance between their centers equals the sum of their radii (12,500 km + 10,000 km)."
+            }
+          ],
+          "status": {
+            "status": "difficulty",
+            "attemptId": "att_8097ca36798443a4ba90a67ee6fb91a8",
+            "correctionId": null
+          },
+          "draft": null
+        }
+      ]
+    }
   }
 }

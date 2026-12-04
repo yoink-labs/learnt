@@ -54,4 +54,10 @@ describe("shared protocol fixture against host validators", () => {
     expect(lessonCommand({ commandId: "c", kind: "object.create", object: { kind: "pen", x: 0, y: 0, width: 1, height: 1, points: [{ x: 0, y: 0 }] } }, "c")).toMatch(/at least 2 points/);
     expect(lessonCommand({ commandId: "c", kind: "canvas.undo", gestureId: "g" }, "c")).toMatch(/unexpected field/);
   });
+
+  it("questions: record evidence, submit (marks or a typed answer) and their events", () => {
+    for (const command of fixture.questions.commands) expectValid(lessonCommand, command);
+    for (const event of fixture.questions.events) expectValid(lessonEvent, event);
+    expect(fixture.questions.events.map((e) => e.type)).toEqual(["question.opened", "evidence.recorded", "attempt.submitted"]);
+  });
 });

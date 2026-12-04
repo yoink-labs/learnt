@@ -30,6 +30,9 @@ struct ClassroomView: View {
             }
         }
         .onChange(of: model?.feed.signedOut ?? false) { _, out in if out { app.revoked() } }
+        .task(id: "\(model?.feed.state?.sequence ?? -1) \(model?.feed.snapshotGeneration ?? -1)") {
+            if let model { await model.questions.sync(model.feed) }
+        }
         .onChange(of: scenePhase) { _, phase in
             guard let model else { return }
             if phase == .background { Task { await model.keeper.flush() } }
@@ -53,7 +56,7 @@ private struct ClassroomContent: View {
                 HStack(spacing: 0) {
                     chat.frame(width: 380)
                     Divider()
-                    CanvasView(model: model.canvas)
+                    canvasPane
                 }
             } else {
                 VStack(spacing: 0) {
@@ -65,11 +68,12 @@ private struct ClassroomContent: View {
                     .accessibilityIdentifier("pane-picker")
                     switch pane {
                     case .chat: chat
-                    case .canvas: CanvasView(model: model.canvas)
+                    case .canvas: canvasPane
                     }
                 }
             }
         }
+        .sheet(item: Bindable(model.questions).reopened) { a in AttemptCanvasSheet(model: model.questions, attempt: a) }
         .navigationTitle(model.state?.title ?? "Lesson")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -82,8 +86,26 @@ private struct ClassroomContent: View {
         }
     }
 
+    /// The canvas, with the pending diagram question docked under it (S26 mockup).
+    private var canvasPane: some View {
+        CanvasView(model: model.canvas)
+            .safeAreaInset(edge: .bottom) {
+                if let q = model.questions.current, q.question.isDiagram, q.isOpen || !q.attempts.isEmpty {
+                    QuestionCardView(model: model.questions, state: q, compact: true)
+                        .padding(.horizontal).padding(.bottom, 6)
+                }
+            }
+    }
+
     private var chat: some View {
         VStack(spacing: 0) {
+            if let q = model.questions.current {
+                QuestionCardView(model: model.questions, state: q, onMarkOnCanvas: q.question.isDiagram ? {
+                    pane = .canvas
+                    model.canvas.marking = true
+                } : nil)
+                .padding(.horizontal).padding(.top, 4)
+            }
             if model.feed.connection == .reconnecting {
                 Label("Reconnecting to learnt… your draft is kept.", systemImage: "arrow.triangle.2.circlepath")
                     .font(.footnote).foregroundStyle(.secondary)
@@ -191,7 +213,7 @@ struct MessageBubble: View {
                 if author == .tutor {
                     Text(provisional ? "Tutor · replying…" : "Tutor").font(.caption).foregroundStyle(.secondary)
                 }
-                Text(markdownText(text))
+                MathText(text)
                     .textSelection(.enabled)
                     .foregroundStyle(provisional ? .secondary : .primary)
             }
@@ -226,7 +248,6 @@ private struct NoticeView: View {
 
 private struct Composer: View {
     @Bindable var model: ClassroomModel
-    @FocusState private var focused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -238,10 +259,10 @@ private struct Composer: View {
             HStack(alignment: .bottom, spacing: 8) {
                 TextField("Reply to the tutor…", text: $model.draft, axis: .vertical)
                     .lineLimit(1...6)
-                    .focused($focused)
                     .padding(.horizontal, 12).padding(.vertical, 8)
                     .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 18))
                     .accessibilityIdentifier("composer")
+                    .mathKeyboardRow(text: $model.draft, delimiters: true)
                 if model.streaming {
                     Button { Task { await model.stop() } } label: {
                         Image(systemName: "stop.circle.fill").font(.title)
