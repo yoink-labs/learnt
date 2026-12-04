@@ -164,7 +164,8 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
   const [pane, setPane] = useState<"chat" | "canvas">("chat");
   const [editor, setEditor] = useState<ReturnType<typeof equationAt> | null>(null);
   const [searching, setSearching] = useState(false);
-  const [canvasTarget, setCanvasTarget] = useState<{ id: string } | null>(null);
+  const [canvasTarget, setCanvasTarget] = useState<{ id: string; revision?: number } | null>(null);
+  const [messageTarget, setMessageTarget] = useState<string | null>(null);
   const [answer, setAnswer] = useState(false);
   // The canvas renders its pending question card here, above the composer (as in the classroom mockup).
   const [attemptPreview, setAttemptPreview] = useState(false);
@@ -244,10 +245,14 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
   useLayoutEffect(() => {
     const el = scroller.current;
     if (placed.current || !el || !state || !restored || !view.restored) return;
-    el.scrollTop = anchorScrollTop(restored.anchor, el, messageTops());
-    pinned.current = !restored.anchor || restored.anchor.atEnd;
+    if (target?.kind === "message") {
+      pinned.current = false;
+    } else {
+      el.scrollTop = anchorScrollTop(restored.anchor, el, messageTops());
+      pinned.current = !restored.anchor || restored.anchor.atEnd;
+    }
     placed.current = true;
-  }, [state !== null, restored, view.restored]);
+  }, [state !== null, restored, view.restored, target?.kind]);
 
   useLayoutEffect(() => {
     const el = scroller.current;
@@ -536,16 +541,22 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
       }).catch((err: unknown) => setSendError(errorText(err)));
     } else if (match.kind === "canvas") {
       setPane("canvas");
-      setCanvasTarget({ id: match.id });
+      setCanvasTarget({ id: match.id, ...(match.revision ? { revision: match.revision } : {}) });
     } else {
       setPane("chat");
-      requestAnimationFrame(() => {
-        const message = scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(match.id)}"]`);
-        message?.scrollIntoView({ block: "center" });
-        message?.focus({ preventScroll: true });
-      });
+      pinned.current = false;
+      placed.current = true;
+      setMessageTarget(match.id);
     }
   }
+
+  useLayoutEffect(() => {
+    if (!messageTarget || pane !== "chat" || !view.restored) return;
+    const message = scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageTarget)}"]`);
+    message?.scrollIntoView({ block: "center" });
+    message?.focus({ preventScroll: true });
+    setMessageTarget(null);
+  }, [messageTarget, pane, view.restored]);
 
   const previewText = answer && draft.trim() ? (mathAnswer(draft) || draft) : draft;
   const showPreview = tokenizeMath(previewText, true).some((token) => token.kind === "math");

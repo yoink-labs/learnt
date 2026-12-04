@@ -19,3 +19,4 @@ export * from "./assets.ts";
 export * from "./observations.ts";
 export * from "./study.ts";
 export * from "./bank.ts";
+export * from "./search.ts";

@@ -27,6 +27,7 @@ import { type Database, type Row, utcnow } from "./db.ts";
 import { resolveSelection, toCanvasObject } from "./canvas.ts";
 import { notebookPages } from "./notebook.ts";
 import { RECOVERY_ACTIONS, SCHEMA_VERSION } from "./protocol.ts";
+import { indexEvent } from "./search.ts";
 
 export type Receipt = { turnId?: string; attemptId?: string; commandId: string; lessonId: string; sequence: number; result: Record<string, unknown> };
 
@@ -287,7 +288,10 @@ export class Store {
       JSON.stringify(result),
       ts,
     );
-    return { schemaVersion: SCHEMA_VERSION, sequence, type, lessonId, commandId, result } as LessonEvent;
+    const event = { schemaVersion: SCHEMA_VERSION, sequence, type, lessonId, commandId, result } as LessonEvent;
+    // S14: library search follows the sequenced events, in the same transaction.
+    indexEvent(this.db, event);
+    return event;
   }
 
   /** The stored receipt for a retried command ID, or null. Throws when the ID was used for different content. */
