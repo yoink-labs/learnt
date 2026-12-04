@@ -14,6 +14,8 @@ import type { BankCommand, CardSavedEvent } from "./bank.ts";
 
 import type { ObjectReference, SelectionAttachment, SelectionReference } from "./discussion.ts";
 
+import type { NotebookCommand, NotebookOrderResult, NotebookPage, NotebookPageResult } from "./notebook.ts";
+
 export const SCHEMA_VERSION = 1 as const;
 export const API_PREFIX = "/api/v1" as const;
 
@@ -68,6 +70,8 @@ export interface LessonSnapshot {
   messages: Message[];
   /** Live (not deleted) canvas objects at latestSequence. */
   objects: CanvasObject[];
+  /** Ordered live pages. Older hosts may omit the notebook. */
+  notebook?: NotebookPage[];
 }
 
 // ---------------------------------------------------------------- commands
@@ -109,7 +113,7 @@ export interface KeepReplyCommand {
   y: number;
 }
 
-export type LessonCommand = KeepReplyCommand | SendMessageCommand | CancelTurnCommand | RetryTurnCommand | ObjectCommand | HistoryCommand | QuestionCommand | ObservationCommand | BankCommand;
+export type LessonCommand = KeepReplyCommand | SendMessageCommand | CancelTurnCommand | RetryTurnCommand | ObjectCommand | HistoryCommand | QuestionCommand | ObservationCommand | BankCommand | NotebookCommand;
 export type LessonCommandKind = LessonCommand["kind"];
 
 export interface CreateLessonRequest {
@@ -157,6 +161,9 @@ export type ApiErrorCode =
   | "turn_not_retryable"
   | "tutor_unavailable"
   | "stale_revision"
+  | "page_exists"
+  | "nothing_to_undo"
+  | "composition_undone"
   | "object_exists"
   | "object_deleted"
   | "object_not_deleted"
@@ -203,6 +210,8 @@ export type TurnFailedEvent = EventBase<
 export type TutorViewEvent = EventBase<"canvas.focus" | "canvas.highlight", ObjectReference & { turnId: string }>;
 
 export type StudyChangedEvent = EventBase<"study.changed", { revision: number; change: "created" | "research" | "proposed" | "edited" | "archived" | "started" }>;
+export type NotebookPageEvent = EventBase<"notebook.page_changed", NotebookPageResult>;
+export type NotebookOrderEvent = EventBase<"notebook.reordered", NotebookOrderResult>;
 
 export type LessonEvent =
   | LessonCreatedEvent
@@ -217,7 +226,9 @@ export type LessonEvent =
   | QuestionEvent
   | ObservationRecordedEvent
   | StudyChangedEvent
-  | CardSavedEvent;
+  | CardSavedEvent
+  | NotebookPageEvent
+  | NotebookOrderEvent;
 
 export type LessonEventType = LessonEvent["type"];
 

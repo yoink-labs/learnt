@@ -1,0 +1,248 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  applyEvent, emptyCanvas, fromSnapshot, type Attempt, type CanvasObject, type NotebookPage, type NotebookPageEvent,
+} from "@learnt/protocol";
+import { Classroom } from "../components/Classroom.tsx";
+
+const mocks = vi.hoisted(() => ({
+  command: vi.fn(), label: vi.fn(), position: vi.fn(), savePosition: vi.fn(),
+  history: vi.fn(), adopt: vi.fn(), working: { state: null as unknown },
+  feed: { state: null as unknown, connection: "live", error: null },
+  getSelected: vi.fn((): string | null => null),
+  setSelected: vi.fn(),
+}));
+vi.mock("../useLesson.ts", () => ({ useLesson: () => mocks.feed }));
+vi.mock("../useResume.ts", () => ({
+  CLIENT_ID: "test-client",
+  useResume: () => ({ restored: { draft: "", anchor: null }, keeper: { change() {}, flush() {} }, noteAnchor() {} }),
+}));
+vi.mock("../canvas/useViewState.ts", () => ({
+  useViewState: () => ({
+    view: { viewport: { x: 0, y: 0, zoom: 1 }, selectedObjectId: mocks.getSelected(), split: null },
+    restored: true, setViewport() {}, setSelected: mocks.setSelected, setSplit() {},
+  }),
+}));
+vi.mock("../canvas/useCanvas.ts", () => ({
+  useCanvas: () => ({
+    state: mocks.working.state, historyView: { preview: null },
+    history: { showVersion: mocks.history }, sync: { idle: async () => {}, adopt: mocks.adopt },
+  }),
+}));
+vi.mock("../canvas/CanvasPane.tsx", () => ({
+  CanvasPane: ({ notebookLinks, attemptTarget, work }: {
+    notebookLinks: React.ReactNode; attemptTarget: { attempt: Attempt } | null;
+    work: { state: { objects: Record<string, CanvasObject> } };
+  }) => <div aria-label="Test canvas">
+    {Object.values(work.state.objects).map((obj) => <span key={obj.id}>{obj.text} · {obj.createdBy}</span>)}
+    {notebookLinks}
+    {attemptTarget && <span>Attempt {attemptTarget.attempt.number}</span>}
+  </div>,
+}));
+vi.mock("../api.ts", async (original) => {
+  const actual = await original<typeof import("../api.ts")>();
+  return {
+    ...actual,
+    api: {
+      command: mocks.command,
+      tutor: async () => null,
+      observations: async () => null,
+      notebookPosition: mocks.position,
+      saveNotebookPosition: mocks.savePosition,
+    },
+  };
+});
+vi.mock("../canvas/canvasApi.ts", () => ({ canvasApi: { command: mocks.label } }));
+vi.mock("../math/typesetQueue.ts", async () => {
+  const { typeset } = await import("../math/typeset.ts");
+  return { queueTypeset: (job: { latex: string; display: boolean; done(value: string | null): void }) => {
+    job.done(typeset(job.latex, job.display));
+    return () => {};
+  } };
+});
+
+const id = "lesson-1";
+const date = "2026-12-04T00:00:00Z";
+const source = { turnId: "turn-1", messageId: "message-1", canvasSequence: 1 };
+const page: NotebookPage = {
+  id: "rings", title: "Distance rings", revision: 1, createdBy: "tutor", author: "tutor", source, updatedAt: date,
+  blocks: [
+    { kind: "passage", id: "explanation", text: "A radius $r$ follows $$r=ct$$", createdBy: "tutor", author: "tutor", source },
+    { kind: "diagram", id: "placement", objectIds: ["ring-a"], createdBy: "tutor", author: "tutor", source },
+  ],
+};
+const ring: CanvasObject = {
+  id: "ring-a", lessonId: id, kind: "ring", x: 10, y: 20, width: 200, height: 200, text: "Satellite A",
+  revision: 1, deleted: false, author: "tutor", createdBy: "tutor", createdAt: date, updatedAt: date,
+};
+const starter = fromSnapshot({
+  schemaVersion: 1, lesson: { id, title: "GPS", createdAt: date, updatedAt: date, latestSequence: 1 },
+  latestSequence: 1, messages: [], turns: [], objects: [ring],
+});
+
+let root: Root;
+let mount: HTMLElement;
+const get = <T extends HTMLElement = HTMLElement>(selector: string) => {
+  const el = mount.querySelector<T>(selector);
+  expect(el, selector).toBeTruthy();
+  return el!;
+};
+const click = async (element: HTMLElement) => { await act(async () => { element.click(); }); };
+const button = (text: string, parent: ParentNode = mount) => {
+  const el = [...parent.querySelectorAll("button")].find((item) => item.textContent?.trim() === text);
+  expect(el, text).toBeTruthy();
+  return el!;
+};
+const type = async (input: HTMLInputElement | HTMLTextAreaElement, value: string) => {
+  const prototype = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(prototype, "value")!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+};
+const render = () => act(async () => { root.render(<Classroom lessonId={id} demo />); });
+const workspace = () => get("main.classroom");
+const notebook = () => get('[aria-label="Lesson notebook"]');
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const storage = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => { storage.set(key, value); },
+  });
+  mocks.position.mockResolvedValue({ position: null });
+  mocks.savePosition.mockResolvedValue({});
+  mocks.command.mockResolvedValue({ result: {} });
+  mocks.getSelected.mockReturnValue(null);
+  mocks.feed.state = starter;
+  mocks.working.state = { ...emptyCanvas(id), objects: { [ring.id]: ring } };
+  mount = document.createElement("div");
+  document.body.append(mount);
+  root = createRoot(mount);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  mount.remove();
+  vi.unstubAllGlobals();
+});
+
+describe("notebook in the classroom", () => {
+  it("keeps the same chat input, draft, cursor and canvas view when a tutor edit is replayed, then offers Undo", async () => {
+    await render();
+    const input = get<HTMLTextAreaElement>(".composer__input");
+    input.focus();
+    await type(input, "My follow-up draft");
+    input.setSelectionRange(3, 8);
+    const event: NotebookPageEvent = {
+      schemaVersion: 1, sequence: 2, type: "notebook.page_changed", lessonId: id, commandId: "tutor-edit",
+      result: { pageId: page.id, page },
+    };
+    mocks.feed.state = applyEvent(starter, event);
+    await render();
+
+    expect(workspace().classList.contains("classroom--notebook")).toBe(false);
+    expect(get(".composer__input")).toBe(input);
+    expect(document.activeElement).toBe(input);
+    expect([input.value, input.selectionStart, input.selectionEnd]).toEqual(["My follow-up draft", 3, 8]);
+    await click(button("Notebook"));
+    expect(get(".composer__input")).toBe(input);
+    expect(input.value).toBe("My follow-up draft");
+    expect(get('section[aria-label="Tutor edit"]').textContent).toContain("Composed this page");
+    await click(button("Undo", notebook()));
+    expect(mocks.command).toHaveBeenCalledWith(id, expect.objectContaining({ kind: "notebook.undo", pageId: page.id, expectedRevision: 1 }));
+  });
+
+  it("places editable diagrams beside passages, uses the math renderer and links both live views and the source exchange", async () => {
+    mocks.feed.state = { ...starter, notebook: [page] };
+    mocks.getSelected.mockReturnValue(ring.id);
+    await render();
+    await click(button("Notebook"));
+    expect(get(".notebook-sheet__split").querySelector("figure")).toBeTruthy();
+    expect(get(".notebook-prose").querySelectorAll("math")).toHaveLength(2);
+    expect(get(".equation--block math").getAttribute("display")).toBe("block");
+
+    await click(button("Edit label", notebook()));
+    await type(get<HTMLInputElement>('[aria-label="Diagram label"]'), "Measured range A");
+    const updated = { ...ring, text: "Measured range A", revision: 2, author: "learner" as const };
+    mocks.label.mockResolvedValue({ result: { object: updated } });
+    await click(button("Save label", notebook()));
+    expect(mocks.label).toHaveBeenCalledWith(id, expect.objectContaining({ kind: "object.label", objectId: ring.id, expectedRevision: 1, text: updated.text }));
+    expect(mocks.adopt).toHaveBeenCalledWith([updated]);
+    mocks.working.state = { ...emptyCanvas(id), objects: { [ring.id]: updated } };
+    await render();
+    expect(get(".notebook-diagram__caption").textContent).toContain("Measured range ATutor");
+    await click(button("Open on canvas ↗", notebook()));
+    expect(workspace().classList.contains("classroom--notebook")).toBe(false);
+    expect(get('[aria-label="Test canvas"]').textContent).toContain("Measured range A · tutor");
+    await click(button("Notebook · Distance rings ↗"));
+    expect(document.activeElement).toBe(get("figure"));
+    await click(button("From this exchange ↗", notebook()));
+    expect(mocks.history).toHaveBeenCalledWith(1);
+    expect(workspace().classList.contains("classroom--notebook")).toBe(false);
+  });
+
+  it("creates from the keyboard, moves by stable ID, and restores the saved page and scroll position", async () => {
+    const second = { ...page, id: "second", title: "Second page" };
+    mocks.feed.state = { ...starter, notebook: [page, second] };
+    mocks.position.mockResolvedValue({ position: { pageId: second.id, scrollTop: 240 } });
+    localStorage.setItem(`learnt:workspace:${id}`, "notebook");
+    await render();
+    expect(get("h1").textContent).toBe("Second page");
+    expect(get(".notebook__scroll").scrollTop).toBe(240);
+    const item = button("2Second page", notebook());
+    item.focus();
+    await act(async () => { item.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", altKey: true, bubbles: true })); });
+    expect(mocks.command).toHaveBeenCalledWith(id, expect.objectContaining({ kind: "notebook.reorder", pageId: second.id, direction: -1, expectedOrder: [page.id, second.id] }));
+    // Synthesized activation is the same click emitted by a native button on Enter/Space.
+    const create = button("+ Page", notebook());
+    create.focus();
+    await click(create);
+    expect(mocks.command).toHaveBeenCalledWith(id, expect.objectContaining({ kind: "notebook.compose", title: "Untitled page" }));
+  });
+
+  it("adds a live placement after a written explanation", async () => {
+    const custom = { ...page, blocks: [page.blocks[0]!] };
+    mocks.feed.state = { ...starter, notebook: [custom] };
+    await render();
+    await click(button("Notebook"));
+    await click(button("Place diagram beside passage", notebook()));
+    await click(get('fieldset input[type="checkbox"]'));
+    await click(button("Place diagram", notebook()));
+    expect(mocks.command).toHaveBeenCalledWith(id, expect.objectContaining({
+      kind: "notebook.compose", pageId: page.id, expectedRevision: page.revision,
+      blocks: [
+        { id: "explanation", kind: "passage", text: expect.any(String) },
+        { id: expect.any(String), kind: "diagram", objectIds: [ring.id] },
+      ],
+    }));
+  });
+
+  it("keeps a passage draft visible when a tutor edits the same passage and waits for explicit review", async () => {
+    mocks.feed.state = { ...starter, notebook: [page] };
+    await render();
+    await click(button("Notebook"));
+    await click(button("Edit passage", notebook()));
+    await type(get<HTMLTextAreaElement>(".notebook-editor textarea"), "My explanation");
+    mocks.feed.state = {
+      ...starter, sequence: 2, notebook: [{
+        ...page, revision: 2, blocks: page.blocks.map((block) => block.kind === "passage" ? { ...block, text: "Tutor changed this" } : block),
+      }],
+    };
+    await render();
+    expect(get<HTMLTextAreaElement>(".notebook-editor textarea").value).toBe("My explanation");
+    expect(get(".notebook-editor__conflict").textContent).toContain("Tutor changed this");
+    expect(button("Save passage", notebook()).disabled).toBe(true);
+    await click(button("Keep my draft", notebook()));
+    await click(button("Save passage", notebook()));
+    expect(mocks.command).toHaveBeenCalledWith(id, expect.objectContaining({
+      kind: "notebook.compose", expectedRevision: 2, blocks: [
+        { id: "explanation", kind: "passage", text: "My explanation" },
+        { id: "placement", kind: "diagram", objectIds: [ring.id] },
+      ],
+    }));
+  });
+});

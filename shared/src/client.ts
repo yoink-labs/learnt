@@ -18,6 +18,7 @@ import type { ImageAsset } from "./assets.ts";
 import { LessonSync } from "./lessonSync.ts";
 import type { EquationMatch, LibraryEquationMatch } from "./math.ts";
 import type { Attempt, LessonQuestions } from "./questions.ts";
+import type { NotebookPage, NotebookPosition } from "./notebook.ts";
 import type { LessonObservations } from "./observations.ts";
 import type { CardRevisit, QuestionBank } from "./bank.ts";
 import type { ContinuePreview, ReadingState, ReadingUpdate } from "./reading.ts";
@@ -134,6 +135,14 @@ export function createHostApi(opts: HostApiOptions = {}) {
     /** S13: Revisit — a card with the diagram frozen as it was answered. */
     revisitCard: (lessonId: string, cardId: string) =>
       call<CardRevisit>(`/lessons/${encodeURIComponent(lessonId)}/cards/${encodeURIComponent(cardId)}`),
+    notebookRevision: (lessonId: string, pageId: string, revision: number) =>
+      call<{ page: NotebookPage }>(`/lessons/${encodeURIComponent(lessonId)}/notebook/pages/${encodeURIComponent(pageId)}/revisions/${revision}`),
+    notebookPosition: (lessonId: string, client: string) =>
+      call<{ position: NotebookPosition | null }>(`/lessons/${encodeURIComponent(lessonId)}/notebook/position?client=${encodeURIComponent(client)}`),
+    saveNotebookPosition: (lessonId: string, client: string, position: NotebookPosition, keepalive = false) =>
+      call<{ position: NotebookPosition }>(`/lessons/${encodeURIComponent(lessonId)}/notebook/position?client=${encodeURIComponent(client)}`, {
+        method: "PUT", body: JSON.stringify(position), keepalive,
+      }),
     command: <R>(lessonId: string, command: LessonCommand) =>
       call<CommandReceipt<R>>(`/lessons/${encodeURIComponent(lessonId)}/commands`, {
         method: "POST",

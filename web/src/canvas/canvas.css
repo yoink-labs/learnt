@@ -113,9 +113,9 @@
 .canvas__toolbar { left: 14px; right: 250px; margin-inline: auto; width: max-content; max-width: calc(100% - 264px); transform: none; overflow-x: auto; }
 
 /* S10: GPS distance rings, candidate marks, crossings and the question card. */
-.canvas { --ring-0: #0f766e; --ring-0-fill: rgba(15, 118, 110, 0.055); --ring-1: #6d28d9; --ring-1-fill: rgba(109, 40, 217, 0.05); --ring-2: #b45309; --ring-2-fill: rgba(180, 83, 9, 0.05); --mark: #c2410c; --mark-fill: rgba(194, 65, 12, 0.14); }
+.canvas, .notebook-diagram__art { --ring-0: #0f766e; --ring-0-fill: rgba(15, 118, 110, 0.055); --ring-1: #6d28d9; --ring-1-fill: rgba(109, 40, 217, 0.05); --ring-2: #b45309; --ring-2-fill: rgba(180, 83, 9, 0.05); --mark: #c2410c; --mark-fill: rgba(194, 65, 12, 0.14); }
 @media (prefers-color-scheme: dark) {
-  .canvas { --ring-0: #2dd4bf; --ring-0-fill: rgba(45, 212, 191, 0.07); --ring-1: #a78bfa; --ring-1-fill: rgba(167, 139, 250, 0.07); --ring-2: #fbbf24; --ring-2-fill: rgba(251, 191, 36, 0.06); --mark: #fb923c; --mark-fill: rgba(251, 146, 60, 0.18); }
+  .canvas, .notebook-diagram__art { --ring-0: #2dd4bf; --ring-0-fill: rgba(45, 212, 191, 0.07); --ring-1: #a78bfa; --ring-1-fill: rgba(167, 139, 250, 0.07); --ring-2: #fbbf24; --ring-2-fill: rgba(251, 191, 36, 0.06); --mark: #fb923c; --mark-fill: rgba(251, 146, 60, 0.18); }
 }
 .cobj--ring { --ring: var(--ring-0); --ring-fill: var(--ring-0-fill); cursor: default; }
 .cobj--ring-1 { --ring: var(--ring-1); --ring-fill: var(--ring-1-fill); }

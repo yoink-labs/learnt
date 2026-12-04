@@ -25,6 +25,7 @@ import type {
 } from "@learnt/protocol";
 import { type Database, type Row, utcnow } from "./db.ts";
 import { resolveSelection, toCanvasObject } from "./canvas.ts";
+import { notebookPages } from "./notebook.ts";
 import { RECOVERY_ACTIONS, SCHEMA_VERSION } from "./protocol.ts";
 
 export type Receipt = { turnId?: string; attemptId?: string; commandId: string; lessonId: string; sequence: number; result: Record<string, unknown> };
@@ -159,6 +160,7 @@ export class Store {
         schemaVersion: SCHEMA_VERSION,
         lesson: toLesson(lesson),
         latestSequence: Number(lesson.last_sequence),
+        notebook: notebookPages(this.db, lessonId),
         turns: turns.map(toTurn),
         messages: messages.map(toMessage),
         objects: this.db

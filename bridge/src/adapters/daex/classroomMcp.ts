@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { McpServerConfig } from "@daex-dev/sdk";
-import { LABEL_MAX, OBJECT_KINDS, POINTS_MAX, SIZE_MAX, STUDY_SOURCE_KINDS, WORLD_LIMIT } from "@learnt/protocol";
+import { LABEL_MAX, NOTEBOOK_BLOCK_LIMIT, NOTEBOOK_PASSAGE_LIMIT, NOTEBOOK_TITLE_LIMIT, OBJECT_KINDS, POINTS_MAX, SIZE_MAX, STUDY_SOURCE_KINDS, WORLD_LIMIT } from "@learnt/protocol";
 import type { TutorToolCall, TutorToolOutcome } from "../types.ts";
 
 const coord = { type: "number", minimum: -WORLD_LIMIT, maximum: WORLD_LIMIT };
@@ -25,6 +25,20 @@ const props = {
 };
 
 const tools = [
+  { name: "read_notebook", description: "Read this lesson’s ordered notebook pages, their blocks and current revisions.", inputSchema: shape({}) },
+  {
+    name: "compose_notebook",
+    description: "Create or update an editable notebook page quietly. Use a new pageId to create, or the exact current expectedRevision from read_notebook to update. Supply a title and/or the complete ordered list of blocks. Keep existing IDs when editing passages. Use new IDs for new blocks and reference current canvas object IDs for a diagram. Put a passage immediately before its diagram to place them beside each other. Write LaTeX with $…$ or $$…$$. One call is one attributed edit.",
+    inputSchema: shape({
+      pageId: id,
+      expectedRevision: target.expectedRevision,
+      title: { type: "string", minLength: 1, maxLength: NOTEBOOK_TITLE_LIMIT },
+      blocks: { type: "array", maxItems: NOTEBOOK_BLOCK_LIMIT, items: { oneOf: [
+        shape({ id, kind: { const: "passage" }, text: { type: "string", maxLength: NOTEBOOK_PASSAGE_LIMIT } }, ["id", "kind", "text"]),
+        shape({ id, kind: { const: "diagram" }, objectIds: { type: "array", minItems: 1, maxItems: 12, items: id } }, ["id", "kind", "objectIds"]),
+      ] } },
+    }, ["pageId"]),
+  },
   { name: "read_photo", description: "See the actual image attached to this turn, or the source photo of the selected transcription line.", inputSchema: shape({}) },
   {
     name: "write_transcription",

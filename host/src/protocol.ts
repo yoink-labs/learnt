@@ -9,6 +9,10 @@ import { STUDY_SOURCE_KINDS, type StudyCommand, type StudyProposal } from "@lear
  */
 import {
   LABEL_MAX,
+  NOTEBOOK_BLOCK_LIMIT,
+  NOTEBOOK_PAGE_LIMIT,
+  NOTEBOOK_PASSAGE_LIMIT,
+  NOTEBOOK_TITLE_LIMIT,
   OBJECT_KINDS,
   tokenizeMath,
   POINTS_MAX,
@@ -16,11 +20,13 @@ import {
   WORLD_LIMIT,
   ZOOM_MAX,
   ZOOM_MIN,
+  type NotebookPosition,
   type SaveViewStateRequest,
   type TutorRouting,
 } from "@learnt/protocol";
 import type {
   CancelTurnCommand,
+  ComposeNotebookCommand,
   RetryTurnCommand,
   ClientFrame,
   CreateLessonRequest,
@@ -200,6 +206,7 @@ export const lessonSnapshot = obj({
   messages: arr(message),
   // Lazy: canvasObject is declared with the canvas validators below.
   objects: (v, p) => arr(canvasObject)(v, p),
+  notebook: optional((v, p) => arr(notebookPage)(v, p)),
 });
 
 // ---------------------------------------------------------------- commands
@@ -707,6 +714,38 @@ export const cardRevisit = obj({ ...bankEntryShape, canvasSequence: int({ min: 0
 export const QUESTION_DRAFT_MAX = EVIDENCE_TEXT_MAX;
 export const saveDraftRequest = obj({ text: str({ max: QUESTION_DRAFT_MAX }) });
 
+// ---------------------------------------------------------------- editable notebook
+
+const boundedArray = (check: Check, min: number, max: number): Check => (v, p) =>
+  arr(check)(v, p) ?? ((v as unknown[]).length < min || (v as unknown[]).length > max ? `${p}: expected ${min} to ${max} entries` : null);
+
+const notebookTitle = str({ max: NOTEBOOK_TITLE_LIMIT, nonBlank: "Page title must not be blank" });
+const notebookPassage = str({ max: NOTEBOOK_PASSAGE_LIMIT });
+const notebookSource = obj({ turnId: objectIdCheck, messageId: objectIdCheck, canvasSequence: int({ min: 1 }) });
+const notebookObjectIds = boundedArray(objectIdCheck, 1, 12);
+const notebookBlocks = (meta: Record<string, Check>) => boundedArray(union("kind", {
+  passage: obj({ id: objectIdCheck, kind: lit("passage"), text: notebookPassage, ...meta }),
+  diagram: obj({ id: objectIdCheck, kind: lit("diagram"), objectIds: notebookObjectIds, ...meta }),
+}), 0, NOTEBOOK_BLOCK_LIMIT);
+const notebookPageIds = boundedArray(objectIdCheck, 1, NOTEBOOK_PAGE_LIMIT);
+const notebookAttribution = { author, createdBy: author, source: nullable(notebookSource) };
+
+export const notebookPage = obj({
+  id: objectIdCheck, title: notebookTitle, blocks: notebookBlocks(notebookAttribution), revision: revisionNo,
+  updatedAt: str(), ...notebookAttribution,
+});
+export const notebookPosition = obj({ pageId: objectIdCheck, scrollTop: int({ min: 0 }) });
+
+const composeNotebookFields = {
+  pageId: objectIdCheck, expectedRevision: optional(revisionNo), title: optional(notebookTitle),
+  blocks: optional(notebookBlocks({})),
+};
+const notebookCommands = {
+  "notebook.compose": obj({ commandId, kind: lit("notebook.compose"), ...composeNotebookFields }),
+  "notebook.reorder": obj({ commandId, kind: lit("notebook.reorder"), pageId: objectIdCheck, direction: lit(-1, 1), expectedOrder: notebookPageIds }),
+  "notebook.undo": obj({ commandId, kind: lit("notebook.undo"), pageId: objectIdCheck, expectedRevision: revisionNo }),
+};
+
 export const lessonCommand = union("kind", {
   "message.send": sendMessageCommand,
   "turn.cancel": cancelTurnCommand,
@@ -717,6 +756,7 @@ export const lessonCommand = union("kind", {
   ...questionCommands,
   ...observationCommands,
   ...bankCommands,
+  ...notebookCommands,
 });
 
 export const createLessonRequest = obj({
@@ -760,6 +800,8 @@ export const lessonEvent = union("type", {
   "study.changed": event("study.changed", obj({ revision: int({ min: 1 }),
     change: lit("created", "research", "proposed", "edited", "archived", "started") })),
   "card.saved": event("card.saved", obj({ card: bankCard })),
+  "notebook.page_changed": event("notebook.page_changed", obj({ pageId: objectIdCheck, page: nullable(notebookPage) })),
+  "notebook.reordered": event("notebook.reordered", obj({ pageIds: notebookPageIds })),
 });
 
 // ---------------------------------------------------------------- websocket frames
@@ -802,6 +844,14 @@ export function parseLessonCommand(value: unknown): LessonCommand {
   }
   return command;
 }
+export const parseNotebookPosition = (v: unknown) => parse<NotebookPosition>(notebookPosition, v, "body");
+
+export const parseTutorComposition = (v: unknown, id: string) => ({
+  ...parse<Omit<ComposeNotebookCommand, "kind" | "commandId">>(obj(composeNotebookFields), v, "tool"),
+  kind: "notebook.compose" as const,
+  commandId: id,
+});
+
 export const parseSaveDraft = (v: unknown) => parse<{ text: string }>(saveDraftRequest, v, "body");
 export const parseSaveViewState = (v: unknown) => parse<SaveViewStateRequest>(saveViewStateRequest, v, "body");
 export const parseClientFrame = (v: unknown) => parse<ClientFrame>(clientFrame, v, "frame");

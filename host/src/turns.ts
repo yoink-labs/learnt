@@ -21,6 +21,7 @@ import {
 import { resolveSelection, type CanvasStore } from "./canvas.ts";
 import type { StudyStore } from "./study.ts";
 import { runClassroomTool } from "./classroomTools.ts";
+import type { NotebookStore } from "./notebook.ts";
 import type { QuestionStore } from "./questions.ts";
 import type { ObservationStore } from "./observations.ts";
 import type { BankStore } from "./bank.ts";
@@ -96,6 +97,7 @@ export class TurnService {
   observations: ObservationStore | null = null;
   /** Set by the host so a Practice turn knows its saved card and the tutor can save cards (S13). */
   bank: BankStore | null = null;
+  notebook: NotebookStore | null = null;
 
   constructor(
     private readonly store: Store,
@@ -316,9 +318,11 @@ export class TurnService {
         this.stopAdapterTurn(attempt.threadId, attempt.id);
       }, consultant ? Math.min(this.idleTimeoutMs, 45_000) : this.idleTimeoutMs).unref();
       try {
-        void Promise.resolve(this.adapter.send(consultant ? prompt : {
+        const learnerMessageId = consultant ? undefined : this.store.learnerMessage(turnId).id;
+        void Promise.resolve(this.adapter.send(learnerMessageId === undefined ? prompt : {
           ...prompt,
-          study: this.study?.turnContext(live.lessonId, this.store.learnerMessage(turnId).id),
+          learnerMessageId,
+          study: this.study?.turnContext(live.lessonId, learnerMessageId),
         }, {
           ...(consultant ? { delta: () => {} } : sink),
           completed: (text, model) => finish({ status: "completed", text, model }),
@@ -409,7 +413,7 @@ export class TurnService {
     const live = this.live.get(turnId);
     if (this.closed || !live || !this.canvas) return { ok: false, code: "turn_ended", message: "This turn has ended." };
     try {
-      const { result, events } = runClassroomTool(this.canvas, live.lessonId, turnId, call, this.questions, this.observations, attemptId, this.study, this.bank);
+      const { result, events } = runClassroomTool(this.canvas, live.lessonId, turnId, call, this.questions, this.observations, attemptId, this.study, this.bank, this.notebook);
       if (events.length && result.ok) live.checkpoint.push({ tool: call.name, result: result.value });
       this.bus.publish(events);
       live.idleTimer?.refresh();
