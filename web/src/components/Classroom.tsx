@@ -186,7 +186,7 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
     <section className="chat" aria-label="Conversation">
       {connection === "reconnecting" && (
         <div className="chat__banner" role="status" data-testid="reconnecting">
-          Connection to learnt lost — reconnecting. Replies keep going on your Mac and appear when it's back.
+          Connection to learnt lost — reconnecting. Everything you sent is saved; a reply that was cut off will offer Retry.
         </div>
       )}
       <div

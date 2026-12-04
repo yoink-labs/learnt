@@ -36,7 +36,7 @@ export class DemoAdapter implements TutorAdapter {
 
   async openThread(params: { lessonId: string; model: string | null; history: HistoryEntry[] }) {
     const threadId = `demo-thread-${this.nextThread++}`;
-    const learnerTurns = params.history.filter((h) => h.author === "learner").length;
+    const learnerTurns = params.history.filter((h) => h.author === "tutor").length;
     this.threads.set(threadId, { lessonId: params.lessonId, learnerTurns });
     return { threadId, model: DEMO_MODEL };
   }
@@ -45,8 +45,8 @@ export class DemoAdapter implements TutorAdapter {
     const thread = this.threads.get(params.threadId);
     if (!thread) throw new AdapterError("unknown_thread", `No thread ${params.threadId}`);
     if (this.inflight.has(params.turnId)) throw new AdapterError("duplicate_turn", `Turn ${params.turnId} already running`);
-    thread.learnerTurns += 1;
-    const reply = demoReply(params.text, thread.learnerTurns);
+    // Count only answered turns, so a stopped or failed turn that is retried reads as the same question.
+    const reply = demoReply(params.text, thread.learnerTurns + 1);
     const chunks = chunk(reply);
     const entry: Inflight = { threadId: params.threadId, timer: null, sink };
     this.inflight.set(params.turnId, entry);
@@ -61,6 +61,7 @@ export class DemoAdapter implements TutorAdapter {
         return;
       }
       this.inflight.delete(params.turnId);
+      thread.learnerTurns += 1;
       sink.completed(reply, DEMO_MODEL);
     };
     entry.timer = setTimeout(step, 0);
