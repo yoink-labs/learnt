@@ -2,7 +2,7 @@
  * Library search (S14): a full-text index over the learner's library.
  *
  * Indexed: lesson titles, messages, question prompts, saved cards, and
- * canvas objects (their text, the labels attached to them, photo
+ * notebook passages and placed captions, and canvas objects (their text, the labels attached to them, photo
  * transcriptions and plain words for each shape). Equations are indexed by
  * their LaTeX source with whitespace removed. See migration 0018.
  *
@@ -25,6 +25,8 @@ import {
   tokenizeMath,
   type CanvasObject,
   type LessonEvent,
+  type NotebookBlock,
+  type NotebookPage,
   type ObjectKind,
   type SearchFilter,
   type SearchHitKind,
@@ -175,6 +177,56 @@ function indexObjectAndNeighbours(db: Database, object: CanvasObject): void {
   for (const id of ids) indexObject(db, id);
 }
 
+// IDs are validated independently and may repeat across pages or lessons.
+function notebookRef(lessonId: string, pageId: string, blockId?: string): string {
+  return `${lessonId}/${pageId}${blockId ? `/${blockId}` : ""}`;
+}
+
+function placedObjects(db: Database, lessonId: string, objectIds: string[]): CanvasObject[] {
+  return db.all(
+    `SELECT * FROM canvas_objects WHERE lesson_id = ? AND deleted = 0
+      AND id IN (${objectIds.map(() => "?").join(", ")}) ORDER BY created_at, id`,
+    lessonId, ...objectIds,
+  ).map(toCanvasObject);
+}
+
+function indexNotebookBlock(db: Database, lessonId: string, page: NotebookPage, block: NotebookBlock): void {
+  const refId = notebookRef(lessonId, page.id, block.id);
+  const body = block.kind === "passage" ? block.text
+    : placedObjects(db, lessonId, block.objectIds).map((object) => object.text).filter(Boolean).join("\n");
+  if (!body.trim()) return drop(db, "notebook", refId);
+  put(db, { kind: "notebook", refId, lessonId, revision: page.revision, label: page.title, title: "", body, context: "" });
+}
+
+const CURRENT_NOTEBOOK_PAGES = `FROM notebook_pages p JOIN notebook_revisions r
+  ON r.lesson_id = p.lesson_id AND r.page_id = p.id AND r.revision = p.revision
+  WHERE p.deleted = 0`;
+
+function indexNotebookPage(db: Database, lessonId: string, pageId: string, page: NotebookPage | null): void {
+  const refId = notebookRef(lessonId, pageId);
+  db.run("DELETE FROM search_entries WHERE kind = 'notebook' AND (ref_id = ? OR ref_id GLOB ?)", refId, `${refId}/*`);
+  if (!page) return;
+  put(db, { kind: "notebook", refId, lessonId, revision: page.revision, label: page.title, title: page.title, body: "", context: "" });
+  for (const block of page.blocks) indexNotebookBlock(db, lessonId, page, block);
+}
+
+function indexPlacementsOf(db: Database, object: CanvasObject): void {
+  const pages = db.all(
+    `SELECT r.page_json ${CURRENT_NOTEBOOK_PAGES} AND p.lesson_id = ? AND EXISTS (
+       SELECT 1 FROM json_each(r.page_json, '$.blocks') AS block,
+                     json_each(block.value, '$.objectIds') AS placement
+        WHERE placement.value = ?
+     )`,
+    object.lessonId, object.id,
+  );
+  for (const row of pages) {
+    const page = JSON.parse(s(row.page_json)) as NotebookPage;
+    for (const block of page.blocks) {
+      if (block.kind === "diagram" && block.objectIds.includes(object.id)) indexNotebookBlock(db, object.lessonId, page, block);
+    }
+  }
+}
+
 /** Bring the index up to date with one sequenced event, inside its transaction. */
 export function indexEvent(db: Database, event: LessonEvent): void {
   switch (event.type) {
@@ -198,18 +250,21 @@ export function indexEvent(db: Database, event: LessonEvent): void {
         context: [q.skill_label, card.reason, card.note, "saved card question bank"].filter(Boolean).join("\n"),
       });
     }
+    case "notebook.page_changed":
+      return indexNotebookPage(db, event.lessonId, event.result.pageId, event.result.page);
     case "object.created":
     case "object.updated":
     case "object.deleted":
     case "object.restored":
-      return indexObjectAndNeighbours(db, event.result.object);
+      indexObjectAndNeighbours(db, event.result.object);
+      return indexPlacementsOf(db, event.result.object);
     default:
       return;
   }
 }
 
 /** Derive the whole index from the library tables (migration 0018, and tests). */
-export function rebuildSearchIndex(db: Database): void {
+export function rebuildSearchIndex(db: Database, { includeNotebook = true } = {}): void {
   db.run("DELETE FROM search_entries");
   db.run("DELETE FROM search_text");
   db.run("DELETE FROM search_latex");
@@ -226,6 +281,11 @@ export function rebuildSearchIndex(db: Database): void {
   }
   for (const c of db.all("SELECT id FROM bank_cards")) indexCard(db, s(c.id));
   for (const o of db.all("SELECT id FROM canvas_objects WHERE deleted = 0")) indexObject(db, s(o.id));
+  if (includeNotebook) {
+    for (const row of db.all(`SELECT p.lesson_id, p.id, r.page_json ${CURRENT_NOTEBOOK_PAGES}`)) {
+      indexNotebookPage(db, s(row.lesson_id), s(row.id), JSON.parse(s(row.page_json)) as NotebookPage);
+    }
+  }
 }
 
 // ---------------------------------------------------------------- queries
@@ -235,7 +295,7 @@ const STOP_WORDS = new Set(
 );
 
 const KINDS_FOR: Record<SearchFilter, SearchHitKind[]> = {
-  all: ["lesson", "message", "question", "diagram", "card"],
+  all: Object.keys(FILTER_OF) as SearchHitKind[],
   lessons: (Object.keys(FILTER_OF) as SearchHitKind[]).filter((k) => FILTER_OF[k] === "lessons"),
   diagrams: ["diagram"],
   cards: ["card"],
@@ -360,6 +420,20 @@ export class LibrarySearch {
         location = { kind: "object", lessonId, objectId: refId, revision };
         preview = this.preview(lessonId, refId);
         break;
+      case "notebook": {
+        const [, pageId, blockId] = refId.split("/");
+        location = { kind: "notebook", lessonId, pageId: pageId!, ...(blockId ? { blockId } : {}) };
+        if (blockId) {
+          const row = this.db.get("SELECT page_json FROM notebook_revisions WHERE lesson_id = ? AND page_id = ? AND revision = ?", lessonId, pageId!, revision);
+          const page = row ? JSON.parse(s(row.page_json)) as NotebookPage : null;
+          const block = page?.blocks.find((item) => item.id === blockId);
+          if (block?.kind === "diagram") {
+            const objects = placedObjects(this.db, lessonId, block.objectIds);
+            if (objects[0]) preview = { focusId: objects[0].id, objects };
+          }
+        }
+        break;
+      }
       case "card":
         location = { kind: "card", lessonId, cardId: refId, questionVersion: revision };
         break;

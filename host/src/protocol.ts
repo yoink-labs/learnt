@@ -751,6 +751,7 @@ const searchLocation = union("kind", {
   message: obj({ kind: lit("message"), lessonId: str(), messageId: str() }),
   question: obj({ kind: lit("question"), lessonId: str(), questionId: str(), version: int({ min: 1 }), messageId: nullable(str()) }),
   object: obj({ kind: lit("object"), lessonId: str(), objectId: str(), revision: revisionNo }),
+  notebook: obj({ kind: lit("notebook"), lessonId: str(), pageId: str(), blockId: optional(str()) }),
   card: obj({ kind: lit("card"), lessonId: str(), cardId: str(), questionVersion: int({ min: 1 }) }),
 });
 
@@ -759,7 +760,7 @@ export const searchResponse = obj({
   filter: lit("all", "lessons", "diagrams", "cards"),
   results: arr(obj({
     key: str(),
-    kind: lit("lesson", "message", "question", "diagram", "card"),
+    kind: lit("lesson", "message", "question", "diagram", "card", "notebook"),
     title: str(),
     snippet: str(),
     lessonId: str(),

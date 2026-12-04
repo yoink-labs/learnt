@@ -8,7 +8,7 @@
  * revision, or saved card). When nothing matches, the query stays in the box
  * and can be asked as a new question.
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type Ref } from "react";
 import {
   HIT_LABEL,
   noMatchText,
@@ -65,11 +65,17 @@ export function openLabel(result: SearchResult): string {
       return `Go to diagram (rev ${result.location.revision})`;
     case "card":
       return "Revisit card";
+    case "notebook":
+      return result.location.blockId ? "Go to match in notebook" : "Open notebook page";
   }
 }
 
 /** A result previewed in place: the larger diagram, the equation or the full match, and Open. */
-export function ResultPreview({ result, onUse }: { result: SearchResult; onUse?(result: SearchResult): void }) {
+export function ResultPreview({ result, onOpen, onUse }: {
+  result: SearchResult;
+  onOpen?: (event: MouseEvent<HTMLAnchorElement>) => void;
+  onUse?(result: SearchResult): void;
+}) {
   return (
     <div className="search-preview" data-testid="search-preview">
       <div className="search-preview__head">
@@ -89,7 +95,7 @@ export function ResultPreview({ result, onUse }: { result: SearchResult; onUse?(
       {onUse ? (
         <button type="button" className="btn btn--primary btn--small" onClick={() => onUse(result)}>Use this passage</button>
       ) : (
-        <a className="btn btn--primary btn--small" href={`#${searchLink(result.location)}`} data-testid="search-open">
+        <a className="btn btn--primary btn--small" href={`#${searchLink(result.location)}`} data-testid="search-open" onClick={onOpen}>
           {openLabel(result)}
         </a>
       )}
@@ -105,16 +111,18 @@ export interface SearchResultsProps {
   selected: string | null;
   layout: "panel" | "page";
   asking: boolean;
+  listRef?: Ref<HTMLUListElement>;
+  onOpen?: (event: MouseEvent<HTMLAnchorElement>) => void;
   onSelect(key: string | null): void;
   onAsk?(query: string): void;
   onUse?(result: SearchResult): void;
 }
 
 /** The result list, the no-match offer and the in-place preview. Presentational. */
-export function SearchResults({ query, response, loading, error, selected, layout, asking, onSelect, onAsk, onUse }: SearchResultsProps) {
+export function SearchResults({ query, response, loading, error, selected, layout, asking, listRef, onOpen, onSelect, onAsk, onUse }: SearchResultsProps) {
   if (error) return <p className="form-error" role="alert">{error}</p>;
   if (!query.trim()) {
-    return <p className="meta search-hint">Search lesson titles, chat, captions on diagrams, question cards and equations such as <code>$x^2$</code>.</p>;
+    return <p className="meta search-hint">Search lesson titles, chat, notebook passages, captions on diagrams, question cards and equations such as <code>$x^2$</code>.</p>;
   }
   if (!response) return <p className="meta search-hint" role="status">{loading ? "Searching…" : ""}</p>;
   if (!response.results.length) {
@@ -132,7 +140,7 @@ export function SearchResults({ query, response, loading, error, selected, layou
   }
   const chosen = response.results.find((r) => r.key === selected) ?? null;
   const list = (
-    <ul className="search-results" aria-label="Search results" data-testid="search-results">
+    <ul ref={listRef} className="search-results" aria-label="Search results" data-testid="search-results">
       {response.results.map((r) => (
         <li key={r.key} className={`search-hit${r.key === selected ? " search-hit--selected" : ""}`} data-testid="search-hit" data-kind={r.kind}>
           <button type="button" className="search-hit__main" aria-expanded={r.key === selected} onClick={() => onSelect(r.key === selected ? null : r.key)}>
@@ -154,7 +162,7 @@ export function SearchResults({ query, response, loading, error, selected, layou
     <div className="search-page__split">
       {list}
       <aside className="search-page__preview" aria-label="Preview">
-        {chosen ? <ResultPreview result={chosen} onUse={onUse} /> : <p className="meta">Select a result to preview it here.</p>}
+        {chosen ? <ResultPreview result={chosen} onOpen={onOpen} onUse={onUse} /> : <p className="meta">Select a result to preview it here.</p>}
       </aside>
     </div>
   );
@@ -191,7 +199,18 @@ export function LibrarySearch({ initialQuery = "", initialFilter = "all", layout
   const [response, setResponse] = useState<SearchResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [restored] = useState(() => layout === "page" ? history.state?.librarySearch as {
+    query: string; filter: SearchFilter; selected: string | null; scroll: number;
+  } | undefined : undefined);
+  const [selected, setSelected] = useState<string | null>(restored?.selected ?? null);
+  const list = useRef<HTMLUListElement>(null);
+  const restoreScroll = useRef(restored);
+  useLayoutEffect(() => {
+    const previous = restoreScroll.current;
+    if (!list.current || !response || !previous) return;
+    restoreScroll.current = undefined;
+    if (response.query === previous.query && response.filter === previous.filter) list.current.scrollTop = previous.scroll;
+  }, [response]);
   const latest = useRef(0);
 
   useEffect(() => {
@@ -256,6 +275,11 @@ export function LibrarySearch({ initialQuery = "", initialFilter = "all", layout
         selected={selected}
         layout={layout}
         asking={asking}
+        listRef={list}
+        onOpen={layout === "page" ? (event) => {
+          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+          history.replaceState({ ...history.state, librarySearch: { query: query.trim(), filter, selected, scroll: list.current?.scrollTop ?? 0 } }, "");
+        } : undefined}
         onSelect={setSelected}
         onAsk={onAsk}
         onUse={pick?.choose}

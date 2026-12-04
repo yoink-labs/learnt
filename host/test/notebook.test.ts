@@ -1,9 +1,9 @@
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { DemoAdapter, gpsIds } from "@learnt/bridge";
-import { fromSnapshot, applyEvent, type LessonCommand, type NotebookBlockInput } from "@learnt/protocol";
+import { fromSnapshot, applyEvent, type LessonCommand, type NotebookBlockInput, type SearchResult } from "@learnt/protocol";
 import { Database, MIGRATIONS } from "../src/db.ts";
-import { lessonCommand, lessonEvent, lessonSnapshot, notebookPage, notebookPosition } from "../src/protocol.ts";
+import { lessonCommand, lessonEvent, lessonSnapshot, notebookPage, notebookPosition, searchResponse } from "../src/protocol.ts";
 import { FakeAdapter } from "./fakes.ts";
 import { cid, expectValid, startHost, tempDir, type Running } from "./harness.ts";
 
@@ -47,6 +47,11 @@ describe("editable notebook", () => {
     expectValid(lessonSnapshot, saved);
     expect(saved.notebook?.map((page) => page.id)).toEqual(["second", "first"]);
     expect(saved.notebook?.[0]?.blocks[0]).toMatchObject(passage);
+    const search = (await restarted.get("/api/v1/search?q=r%3Dct&filter=lessons")).json();
+    expectValid(searchResponse, search);
+    expect(search.results.map((hit: SearchResult) => hit.location)).toEqual(expect.arrayContaining(["first", "second"].map((pageId) =>
+      ({ kind: "notebook", lessonId: lesson, pageId, blockId: passage.id }))));
+
     expect((await restarted.get(url)).json().position).toEqual(position);
   });
 
@@ -114,6 +119,7 @@ describe("editable notebook", () => {
     const reopened = await startHost(dataDir);
     const undo = await command(reopened, lesson, undoIntent, undoId);
     expect(undo.json().result).toEqual({ pageId: "tutor-page", page: null });
+    expect((await reopened.get("/api/v1/search?q=r%3Dct")).json().results).toEqual([]);
     await reopened.stop();
 
     const nextFake = new FakeAdapter({ auto: false });
@@ -160,14 +166,60 @@ describe("editable notebook", () => {
       { kind: "diagram", objectIds: expect.arrayContaining([original.id]) },
     ] });
 
-    const label = await command(host, lesson, { kind: "object.label", objectId: original.id, expectedRevision: original.revision, text: "Receiver range A" });
+    const search = async (query: string) =>
+      (await host.get(`/api/v1/search?q=${encodeURIComponent(query)}`)).json().results as SearchResult[];
+    const match = (await search("r=ct")).find((hit) => hit.kind === "notebook");
+    expect(match?.location).toEqual({ kind: "notebook", lessonId: lesson, pageId: page.id, blockId: page.blocks[0]!.id });
+
+    const rename = await command(host, lesson, {
+      kind: "notebook.compose", pageId: page.id, expectedRevision: page.revision, title: "Receiver geometry",
+    });
+    expect(rename.status, rename.text).toBe(200);
+    expect((await search("r=ct")).find((hit) => hit.kind === "notebook")).toMatchObject({
+      title: "Receiver geometry", location: match?.location,
+    });
+    const label = await command(host, lesson, { kind: "object.label", objectId: original.id, expectedRevision: original.revision, text: "Calibrated receiver range" });
     expect(label.status, label.text).toBe(200);
-    expect(label.json().result.object).toMatchObject({ id: original.id, createdBy: "tutor", author: "learner", text: "Receiver range A" });
-    expect((await host.snapshot(lesson)).notebook![0]).toEqual(page);
+    expect(label.json().result.object).toMatchObject({ id: original.id, createdBy: "tutor", author: "learner", text: "Calibrated receiver range" });
+    expect((await host.snapshot(lesson)).notebook![0]).toEqual(rename.json().result.page);
+    expect((await search("calibrated")).find((hit) => hit.kind === "notebook")).toMatchObject({
+      title: "Receiver geometry",
+      location: { kind: "notebook", lessonId: lesson, pageId: page.id, blockId: page.blocks[1]!.id },
+      preview: { objects: expect.arrayContaining([expect.objectContaining({ id: original.id, text: "Calibrated receiver range" })]) },
+    });
+    expect((await search("r=ct")).find((hit) => hit.kind === "notebook")?.location).toEqual(match?.location);
     const historical = (await host.get(`/api/v1/lessons/${lesson}/attempts/${attemptId}`)).json();
     const fromExchange = (await host.get(`/api/v1/lessons/${lesson}/canvas?atSequence=${page.source!.canvasSequence}`)).json();
     expect(historical.objects.find((object: { id: string }) => object.id === original.id)).toEqual(original);
     expect(fromExchange.objects.find((object: { id: string }) => object.id === original.id)).toEqual(original);
+  });
+
+  it("backfills existing notebook passages when applying migration 0029", async () => {
+    const dataDir = tempDir();
+    const host = await startHost(dataDir);
+    const lessonId = await host.createLesson();
+    await command(host, lessonId, { kind: "notebook.compose", pageId: "notes", title: "Field recordings", blocks: [
+      { kind: "passage", id: "setup", text: "Microphone calibration needs a reference tone." },
+    ] });
+    await host.stop();
+
+    const db = new Database(join(dataDir, "library.sqlite3"));
+    db.write(() => {
+      db.conn.exec("DROP TRIGGER search_entries_forget; DROP TABLE search_entries; DROP TABLE search_text; DROP TABLE search_latex;");
+      const [, searchSql, populate] = MIGRATIONS.find(([name]) => name === "0018_library_search.sql")!;
+      db.conn.exec(searchSql);
+      populate?.(db);
+      db.run("DELETE FROM schema_migrations WHERE version = 29");
+    });
+    expect(db.migrate()).toEqual(["0029_notebook_search.sql"]);
+    db.close();
+
+    const restarted = await startHost(dataDir);
+    const search = (await restarted.get("/api/v1/search?q=microphone")).json();
+    expectValid(searchResponse, search);
+    expect(search.results[0]).toMatchObject({
+      title: "Field recordings", location: { kind: "notebook", lessonId, pageId: "notes", blockId: "setup" },
+    });
   });
 
   it("rejects out-of-lesson placements and rolls back the page and event if the receipt write fails", async () => {

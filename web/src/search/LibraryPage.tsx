@@ -54,7 +54,7 @@ export function LibraryPage({ query, filter, demo }: { query: string; filter: Se
             asking={asking}
             onAsk={(q) => void ask(q)}
             // Keep the query in the address without a navigation, so Back and reload return to it.
-            onChange={(q, f) => history.replaceState(null, "", `#${libraryPath(q.trim(), f)}`)}
+            onChange={(q, f) => history.replaceState(history.state, "", `#${libraryPath(q.trim(), f)}`)}
           />
         </div>
       </main>

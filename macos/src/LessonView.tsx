@@ -176,7 +176,7 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
     );
     return () => { live = false; };
   }, [conn, lessonId, state?.sequence, refresh]);
-  const [notebook, setNotebook] = useState(false);
+  const [notebook, setNotebook] = useState(target?.kind === 'notebook');
   const [embedded, setEmbedded] = useState(false);
   const [request, setRequest] = useState<ClassroomRequest>({ mode: 'canvas', id: 0, draft: '' });
   const forwarded = useRef<{ draft: string; since: number; revision: number } | null>(null);
@@ -365,7 +365,7 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
       </View>
       <View style={styles.content}>
       <View style={notebook ? styles.workspace : styles.hidden}>
-        <NotebookView conn={conn} lessonId={lessonId} pages={state?.notebook ?? []} />
+        <NotebookView conn={conn} lessonId={lessonId} pages={state?.notebook ?? []} target={target?.kind === 'notebook' ? target : undefined} />
       </View>
       <View style={[styles.nativeChat, embedded && styles.concealed, notebook && styles.hidden]} accessibilityElementsHidden={embedded} pointerEvents={embedded ? 'none' : 'auto'}>
       {origin && (
