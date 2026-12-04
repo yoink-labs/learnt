@@ -171,7 +171,8 @@ export function demoGpsLesson(lessonId: string, sink: TurnSink): void {
         ...ring.label,
         width: 200,
         height: 40,
-        text: `r = ${(ring.r * KM_PER_UNIT).toLocaleString("en-US")} km from ${ring.name.slice(-1)}`,
+        // Math source, rendered by the S43 math renderer (and findable by equation search).
+        text: `$r_${ring.name.slice(-1)} = ${(ring.r * KM_PER_UNIT).toLocaleString("en-US").replace(",", "{,}")}\\,\\text{km}$`,
       },
     });
   }

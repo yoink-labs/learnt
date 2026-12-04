@@ -66,10 +66,13 @@ describe("the GPS lesson fixture (demo tutor)", () => {
     );
     // Labels state the distance each radius represents and are attached to their ring.
     expect(objects.filter((o) => o.anchorId).map((o) => [o.anchorId, o.text])).toEqual([
-      [ids.ring("a"), "r = 15,000 km from A"],
-      [ids.ring("b"), "r = 12,500 km from B"],
-      [ids.ring("c"), "r = 10,000 km from C"],
+      [ids.ring("a"), "$r_A = 15{,}000\\,\\text{km}$"],
+      [ids.ring("b"), "$r_B = 12{,}500\\,\\text{km}$"],
+      [ids.ring("c"), "$r_C = 10{,}000\\,\\text{km}$"],
     ]);
+    // The distance labels are math (S43): rendered by the math renderer and found by equation search.
+    const found = (await host.get(`/api/v1/lessons/${lesson}/equations?q=${encodeURIComponent("$r_B = 12{,}500\\,\\text{km}$")}`)).json();
+    expect(found.matches).toEqual([{ kind: "canvas", id: ids.label("b"), latex: "r_B = 12{,}500\\,\\text{km}", display: false }]);
     // Their geometry is the fixture: all three rings meet only at the receiver.
     const fix = commonIntersections(rings.map(ringCircle), 1e-6);
     expect(fix).toHaveLength(1);

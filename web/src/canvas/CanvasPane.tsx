@@ -1260,10 +1260,10 @@ function QuestionCard({
           {markCount} candidate mark{markCount === 1 ? "" : "s"}
         </span>
       </div>
-      <p className="question-card__prompt">{question.prompt}</p>
+      <p className="question-card__prompt"><MathText text={question.prompt} /></p>
       {last && (
         <div className={`question-result question-result--${last.result.status}`} role="status" data-testid="answer-result">
-          <strong>{STATUS_TEXT[last.result.status]}.</strong> {last.result.feedback}
+          <strong>{STATUS_TEXT[last.result.status]}.</strong> <MathText text={last.result.feedback} />
         </div>
       )}
       {view.error && (
