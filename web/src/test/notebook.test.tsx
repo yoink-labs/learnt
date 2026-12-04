@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   applyEvent, emptyCanvas, fromSnapshot, type Attempt, type CanvasObject, type NotebookPage, type NotebookPageEvent,
 } from "@learnt/protocol";
-import { Classroom } from "../components/Classroom.tsx";
+import { App } from "../App.tsx";
 
 const mocks = vi.hoisted(() => ({
   command: vi.fn(), label: vi.fn(), position: vi.fn(), savePosition: vi.fn(),
@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
   feed: { state: null as unknown, connection: "live", error: null },
   getSelected: vi.fn((): string | null => null),
   setSelected: vi.fn(),
+  explorations: vi.fn(),
+  explorationCommand: vi.fn(),
 }));
 vi.mock("../useLesson.ts", () => ({ useLesson: () => mocks.feed }));
 vi.mock("../useResume.ts", () => ({
@@ -47,10 +49,12 @@ vi.mock("../api.ts", async (original) => {
     ...actual,
     api: {
       command: mocks.command,
+      session: async () => ({ demo: true }),
       tutor: async () => null,
       observations: async () => null,
       lessonCards: async () => ({ cards: [] }),
-      explorations: async () => ({ origin: null, branches: [], suggestions: {}, pending: null }),
+      explorations: mocks.explorations,
+      explorationCommand: mocks.explorationCommand,
       notebookPosition: mocks.position,
       saveNotebookPosition: mocks.savePosition,
     },
@@ -104,13 +108,14 @@ const type = async (input: HTMLInputElement | HTMLTextAreaElement, value: string
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
 };
-const render = () => act(async () => { root.render(<Classroom lessonId={id} demo />); });
+const render = () => act(async () => { root.render(<App />); });
 const workspace = () => get("main.classroom");
 const notebook = () => get('[aria-label="Lesson notebook"]');
 
 beforeEach(() => {
   vi.clearAllMocks();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  history.replaceState(null, "", `#/lessons/${id}`);
   const storage = new Map<string, string>();
   vi.stubGlobal("localStorage", {
     getItem: (key: string) => storage.get(key) ?? null,
@@ -119,6 +124,7 @@ beforeEach(() => {
   mocks.position.mockResolvedValue({ position: null });
   mocks.savePosition.mockResolvedValue({});
   mocks.command.mockResolvedValue({ result: {} });
+  mocks.explorations.mockResolvedValue({ origin: null, branches: [], suggestions: {}, pending: null });
   mocks.getSelected.mockReturnValue(null);
   mocks.feed.state = starter;
   mocks.working.state = { ...emptyCanvas(id), objects: { [ring.id]: ring } };
@@ -130,6 +136,33 @@ afterEach(async () => {
   await act(async () => root.unmount());
   mount.remove();
   vi.unstubAllGlobals();
+});
+
+it("keeps a picked file with the original lesson after exploring and returning", async () => {
+  const childId = "detour";
+  const message = { id: "original", turnId: "original-turn", author: "learner" as const, text: "Original question", createdAt: date, position: 1 };
+  mocks.feed.state = { ...starter, messages: [message] };
+  mocks.explorations.mockImplementation(async (lessonId: string) => ({
+    origin: lessonId === childId ? { lessonId: childId, parentId: id, anchor: message } : null,
+    branches: [], suggestions: {}, pending: null,
+  }));
+  mocks.explorationCommand.mockResolvedValueOnce({ result: { lessonId: childId } })
+    .mockResolvedValueOnce({ result: { parentId: id } });
+  await render();
+  const picker = get<HTMLInputElement>('[aria-label="Choose attachment files"]');
+  Object.defineProperty(picker, "files", { value: [new File(["image"], "working.png", { type: "image/png" })] });
+  await act(async () => { picker.dispatchEvent(new Event("change", { bubbles: true })); });
+  expect(get('[aria-label="Attachments"]').textContent).toContain("working.png");
+
+  await click(button("Explore from here"));
+  expect(location.hash).toBe(`#/lessons/${childId}`);
+  await act(async () => { window.dispatchEvent(new Event("hashchange")); });
+  expect(mount.querySelector('[aria-label="Attachments"]')).toBeNull();
+
+  await click(button("Save tangent & return"));
+  expect(location.hash).toBe(`#/lessons/${id}`);
+  await act(async () => { window.dispatchEvent(new Event("hashchange")); });
+  expect(get('[aria-label="Attachments"]').textContent).toContain("working.png");
 });
 
 describe("notebook in the classroom", () => {

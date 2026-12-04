@@ -176,7 +176,13 @@ function Item({ item, model, onAsk, onKeep, onPlace, kept, attemptPreview, why, 
   return null; // status items render through TurnStatus
 }
 
-export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: boolean; target?: LessonTarget }) {
+export function Classroom({ lessonId, demo, target, files, setFiles }: {
+  lessonId: string;
+  demo: boolean;
+  target?: LessonTarget;
+  files: PickedFile[];
+  setFiles: (update: (current: PickedFile[]) => PickedFile[]) => void;
+}) {
   const { state, error, connection } = useLesson(lessonId);
   const view = useViewState(lessonId);
   const work = useCanvas(lessonId);
@@ -204,7 +210,6 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
   const [searching, setSearching] = useState(false);
   const [canvasTarget, setCanvasTarget] = useState<{ id: string; sequence?: number } | null>(null);
   const [assetsOpen, setAssetsOpen] = useState(false);
-  const [files, setFiles] = useState<PickedFile[]>([]);
   const composerPicker = useRef<AttachPicker>(null);
   const [answer, setAnswer] = useState(false);
   // The canvas renders its pending question card here, above the composer (as in the classroom mockup).
@@ -611,7 +616,7 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
       return;
     }
     setSendError(null);
-    setFiles([...files, ...picked]);
+    setFiles((current) => [...current, ...picked]);
   };
 
   const onSend = (e?: FormEvent) => {
@@ -633,7 +638,11 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
         clientId: CLIENT_ID, draftAt: keeper.revision, selection: selectionReference(attachment),
       };
       void outbox.queue({ lessonId, command, files }).then((queued) => {
-        if (queued) { setFiles([]); setUnsent(null); setSendError(null); }
+        if (queued) {
+          setFiles((current) => current.filter((file) => !files.includes(file)));
+          setUnsent(null);
+          setSendError(null);
+        }
       }).catch(() => setSendError("Could not save the attachment draft on this device."));
     } else void send(text, answer, attachment);
   };
@@ -789,7 +798,7 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
             {(outbox.first?.files ?? files).map((file, index) => <li key={index}>
               {attachmentTitle(file)}
               {!outbox.first && <button type="button" className="link-btn" aria-label={`Remove ${attachmentTitle(file)}`}
-                onClick={() => setFiles(files.filter((_, i) => i !== index))}>×</button>}
+                onClick={() => setFiles((current) => current.filter((_, i) => i !== index))}>×</button>}
             </li>)}
           </ul>}
           {outbox.first && <div className="composer__selection" role={outbox.error ? "alert" : "status"}>
@@ -797,7 +806,7 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
               ? "Attachment will send when learnt reconnects." : streaming ? "Attachment will send when the tutor finishes." : "Attachment queued to send.")}</span>
             {outbox.error && <button type="button" className="link-btn" onClick={() => {
               const intent = outbox.first;
-              void outbox.discard().then(() => { if (intent) setFiles(intent.files); }).catch((err) => setSendError(errorText(err)));
+              void outbox.discard().then(() => { if (intent) setFiles(() => intent.files); }).catch((err) => setSendError(errorText(err)));
             }}>Edit attachments</button>}
           </div>}
           {attachment && (

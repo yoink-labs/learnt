@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import type { TranscriptAnchor } from '@learnt/protocol';
 import type { HostConnection } from './host';
+import { clearSentLessonDraft, type LessonDraft } from './lessonDraft';
 
 export const MAC_CLIENT = 'macos';
-type Draft = { text: string; at: number };
-const drafts = new Map<string, Draft>();
+const drafts = new Map<string, LessonDraft>();
 
 export function useLessonDraft(conn: HostConnection, lessonId: string) {
   const key = `${conn.hostUrl}/${lessonId}`;
@@ -13,7 +13,7 @@ export function useLessonDraft(conn: HostConnection, lessonId: string) {
 
   const [initialAnchor, setInitialAnchor] = useState<TranscriptAnchor | null>();
 
-  const store = (next: Draft) => {
+  const store = (next: LessonDraft) => {
     drafts.set(key, next);
     current.current = next;
     setDraft(next.text);
@@ -46,7 +46,10 @@ export function useLessonDraft(conn: HostConnection, lessonId: string) {
     change: (text: string) => store({ text, at: Math.max(Date.now(), current.current.at + 1) }),
     revision: () => current.current.at,
     sent: (at: number) => {
-      if (at === current.current.at) store({ text: '', at });
+      const cleared = clearSentLessonDraft(current.current, at);
+      if (!cleared) return;
+      store(cleared);
+      void conn.api.saveReading(lessonId, { clientId: MAC_CLIENT, draft: cleared.text, draftAt: cleared.at }).catch(() => {});
     },
   };
 }
