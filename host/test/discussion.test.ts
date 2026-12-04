@@ -93,6 +93,29 @@ describe("discussion context", () => {
     expect((await host.waitSettled(lesson)).messages.find((m) => m.id === asked.messageId)?.selection)
       .toEqual({ ...selection, preview: "Angular momentum" });
   });
+
+  it("keeps the original LaTeX searchable and attaches a math passage to a math answer", async () => {
+    const reply = String.raw`The ratio is $\frac{1}{2}$.`;
+    const host = await startHost(tempDir(), { tutor: new FakeAdapter({ reply }) });
+    const lesson = await host.createLesson();
+    await host.send(lesson, "What's the ratio?");
+    const source = (await host.waitSettled(lesson)).messages[1]!;
+    const { objectId } = await ok(host, lesson, { kind: "canvas.keep_reply", messageId: source.id, x: 0, y: 0 });
+    const formula = String.raw`$\frac{1}{2}$`;
+    const matches = await host.get(`/api/v1/lessons/${lesson}/equations?q=${encodeURIComponent(formula)}`);
+    expect(matches.json().matches).toEqual([
+      { kind: "message", id: source.id, latex: formula.slice(1, -1), display: false },
+      { kind: "canvas", id: objectId, latex: formula.slice(1, -1), display: false },
+    ]);
+
+    const start = reply.indexOf(formula);
+    const selection = { kind: "passage", messageId: source.id, start, end: start + formula.length };
+    await ok(host, lesson, { kind: "message.send", text: "$x$", purpose: "math_answer", selection });
+    const snapshot = await host.waitSettled(lesson);
+    expectValid(lessonSnapshot, snapshot);
+    expect(snapshot.messages[2]).toMatchObject({ purpose: "math_answer", selection: { ...selection, preview: formula } });
+    expect(snapshot.objects[0]).toMatchObject({ sourceMessageId: source.id, text: reply });
+  });
 });
 
 describe("classroom tool receipts", () => {

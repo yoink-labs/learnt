@@ -219,7 +219,7 @@ export function CanvasPane({
   const focusTarget = tutorFocus ? byId.get(tutorFocus.result.objectId) : null;
   useLayoutEffect(() => {
     if (!tutorFocus || tutorFocus.sequence <= handledFocus.current || !restored || state.sequence < tutorFocus.sequence) return;
-    if (drag && !readOnly) return;
+    if ((drag && !readOnly) || !size.width || !size.height || !svg.current?.clientWidth) return;
     handledFocus.current = tutorFocus.sequence;
     if (readOnly || !focusTarget || focusTarget.revision < tutorFocus.result.revision) return;
     const destination = centerOn(viewport, placedBounds(focusTarget), size);

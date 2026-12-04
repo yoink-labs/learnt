@@ -8,7 +8,7 @@ import { CLIENT_ID, useResume } from "../useResume.ts";
 import { ClassroomIcon, HomeIcon, NotebookIcon } from "./icons.tsx";
 import { SplitPane } from "./SplitPane.tsx";
 import { CanvasPane } from "../canvas/CanvasPane.tsx";
-import { exchangeTop, keepReplyCommand, quotedPassage, selectionReference } from "../discussion.ts";
+import { exchangeTop, keepReplyCommand, quotedPassage, replySelectionRange, selectionReference } from "../discussion.ts";
 import { useViewState } from "../canvas/useViewState.ts";
 import { EquationEditor } from "../math/EquationEditor.tsx";
 import { EquationSearch } from "../math/EquationSearch.tsx";
@@ -67,11 +67,8 @@ function Item({ item, model, onAsk, onKeep, kept }: {
         return;
       }
       const range = selection.getRangeAt(0);
-      const prefix = range.cloneRange();
-      prefix.selectNodeContents(node);
-      prefix.setEnd(range.startContainer, range.startOffset);
-      const start = prefix.toString().length;
-      setPassage(quotedPassage(message.id, message.text, start, start + range.toString().length));
+      const { start, end } = replySelectionRange(node, range, message.text);
+      setPassage(quotedPassage(message.id, message.text, start, end));
     };
     document.addEventListener("selectionchange", readSelection);
     return () => document.removeEventListener("selectionchange", readSelection);
@@ -240,7 +237,8 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
 
   const askAbout = (value: SelectionAttachment) => {
     attach(value);
-    input.current?.focus();
+    setPane("chat");
+    requestAnimationFrame(() => input.current?.focus());
   };
 
   const keepReply = (messageId: string) => {
@@ -251,6 +249,7 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
       const receipt = await api.command<ObjectCommandResult>(lessonId, keepReplyCommand(messageId, commandId, position));
       keepPositions.current.delete(messageId);
       view.setSelected(receipt.result.objectId);
+      setPane("canvas");
       setKept((saved) => new Set(saved).add(messageId));
     }).catch((error) => {
       if ((error as HttpError).status !== 0) keepPositions.current.delete(messageId);
@@ -259,12 +258,15 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
   };
 
   const openReply = (messageId: string) => {
-    const el = scroller.current;
-    if (!el) return;
-    const top = exchangeTop(messageTops(), messageId);
-    if (top === undefined) return;
-    el.scrollTop = top;
-    el.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`)?.focus({ preventScroll: true });
+    setPane("chat");
+    requestAnimationFrame(() => {
+      const el = scroller.current;
+      if (!el) return;
+      const top = exchangeTop(messageTops(), messageId);
+      if (top === undefined) return;
+      el.scrollTop = top;
+      el.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`)?.focus({ preventScroll: true });
+    });
   };
 
   const send = async (text: string, isAnswer: boolean, attached: SelectionAttachment | null) => {

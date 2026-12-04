@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { followTutor, pauseFollowing, returnPosition, type CanvasPosition } from "../canvas/follow.ts";
-import { exchangeTop, keepReplyCommand, quotedPassage, selectionReference } from "../discussion.ts";
+import { exchangeTop, keepReplyCommand, quotedPassage, replyTextSourceOffset, selectionReference } from "../discussion.ts";
 
 describe("discussing a selection", () => {
   it("stops following on manual pan and returns to the original position and selection", () => {
@@ -16,6 +16,13 @@ describe("discussing a selection", () => {
     expect(returnPosition(paused)).toEqual(origin);
     expect(passage?.preview).toBe("Exact");
     expect(selectionReference(passage)).toEqual({ kind: "passage", messageId: "reply", start: 3, end: 8 });
+  });
+
+  it("uses stored offsets for escaped dollars in rendered replies", () => {
+    const source = "A \\$5 note";
+    expect(replyTextSourceOffset(source, "A $5 note", 2)).toBe(2);
+    expect(replyTextSourceOffset(source, "A $5 note", 4)).toBe(5);
+    expect(replyTextSourceOffset(source, source, 4)).toBe(4);
   });
 
   it("keeps a reply using its original message ID and scrolls to that reply on backlink open", () => {
