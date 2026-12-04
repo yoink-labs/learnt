@@ -4,7 +4,7 @@ import type { Database } from "./db.ts";
 export function learningPreferences(db: Database) {
   const saved = Object.fromEntries(db.all("SELECT key, value_json FROM learning_preferences")
     .map((row) => [String(row.key), JSON.parse(String(row.value_json))]));
-  return { values: { ...DEFAULT_LEARNING_PREFERENCES, studyDate, ...saved } as LearningPreferences, saved };
+  return { values: { ...DEFAULT_LEARNING_PREFERENCES, ...saved } as LearningPreferences, saved };
 }
 
 export function teachingPreferences(db: Database): InstructionPart[] {
