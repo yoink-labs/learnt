@@ -8,6 +8,7 @@ import type {
   Question,
   Readiness,
   RecoveryAction,
+  TutorCanvasContext,
 } from "@learnt/protocol";
 
 type WithoutCommandId<T> = T extends unknown ? Omit<T, "commandId"> & { commandId?: string } : never;
@@ -21,6 +22,24 @@ export type TutorCanvasOutcome = { ok: true; object: CanvasObject } | { ok: fals
 export type TutorQuestionCommand = Omit<OpenQuestionCommand, "commandId" | "kind"> & { commandId?: string };
 
 export type TutorQuestionOutcome = { ok: true; question: Question } | { ok: false; code: string; message: string };
+
+export interface TutorToolCall {
+  name: string;
+  actionId: string;
+  args: Record<string, unknown>;
+}
+
+export type TutorToolOutcome =
+  | { ok: true; value: unknown }
+  | { ok: false; code: string; message: string; current?: CanvasObject };
+
+export interface TutorPrompt {
+  threadId: string;
+  turnId: string;
+  text: string;
+  /** Immutable selection plus changes since the last acknowledged turn on this model thread. */
+  context?: TutorCanvasContext;
+}
 
 /** Receives the streamed outcome of one turn. Exactly one terminal call. */
 export interface TurnSink {
@@ -38,6 +57,8 @@ export interface TurnSink {
    * with the same content is a no-op. Optional, like `canvas`.
    */
   question?(command: TutorQuestionCommand): TutorQuestionOutcome;
+
+  tool?(call: TutorToolCall): TutorToolOutcome;
   completed(text: string, model: string): void;
   cancelled(): void;
   error(error: BridgeErrorBody): void;
@@ -58,7 +79,7 @@ export interface TutorAdapter {
     model: string;
   }>;
   /** Start a turn. Must return promptly; stream results through `sink`. */
-  send(params: { threadId: string; turnId: string; text: string }, sink: TurnSink): void;
+  send(params: TutorPrompt, sink: TurnSink): void;
   /** Cancel an in-flight turn. Returns false when the turn is unknown or already finished. */
   cancel(params: { threadId: string; turnId: string }): boolean;
   /** Release underlying resources (e.g. embedded SDK runtime). Optional for stateless adapters. */

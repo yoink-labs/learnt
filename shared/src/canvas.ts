@@ -58,9 +58,11 @@ export interface ObjectProps extends ObjectGeometry {
   anchorId?: string | null;
   fromId?: string | null;
   toId?: string | null;
+  /** Host-owned backlink on a note kept from a tutor reply. */
+  sourceMessageId?: string;
 }
 
-export type ObjectPatch = Partial<ObjectProps>;
+export type ObjectPatch = Partial<Omit<ObjectProps, "sourceMessageId">>;
 
 export interface CanvasObject extends ObjectProps {
   /** Stable for the object's whole life, including after delete and restore. */

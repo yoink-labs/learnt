@@ -1,0 +1,145 @@
+import { describe, expect, it, vi } from "vitest";
+import type { TutorToolCall } from "@learnt/bridge";
+import { REPLY, FakeAdapter } from "./fakes.ts";
+import { cid, expectValid, startHost, tempDir, type Running } from "./harness.ts";
+import { lessonEvent, lessonSnapshot } from "../src/protocol.ts";
+
+const box = { kind: "rect", x: 4, y: 8, width: 100, height: 100, text: "Original" };
+
+async function command(host: Running, lessonId: string, body: Record<string, unknown>) {
+  return host.post(`/api/v1/lessons/${lessonId}/commands`, { commandId: cid(), ...body });
+}
+
+async function ok(host: Running, lessonId: string, body: Record<string, unknown>) {
+  const response = await command(host, lessonId, body);
+  expect(response.status, response.text).toBe(200);
+  return response.json().result;
+}
+
+async function hold(host: Running, lessonId: string, body = {}) {
+  const { turnId } = await ok(host, lessonId, { kind: "message.send", text: "What does this mean?", ...body });
+  await vi.waitFor(() => expect(host.fake.sinks.has(turnId)).toBe(true));
+  return { turnId, tool: (call: TutorToolCall) => host.fake.sinks.get(turnId)!.tool!(call) };
+}
+
+describe("discussion context", () => {
+  it("attaches an immutable object revision and sends per-thread changes", async () => {
+    const host = await startHost(tempDir(), { tutor: new FakeAdapter({ auto: false }) });
+    const lesson = await host.createLesson();
+    const { objectId } = await ok(host, lesson, { kind: "object.create", object: box });
+    await ok(host, lesson, { kind: "object.label", objectId, expectedRevision: 1, text: "New" });
+    const first = await hold(host, lesson, { selection: { kind: "object", objectId, revision: 1 } });
+    expect(host.fake.held.get(first.turnId)).toMatchObject({
+      context: {
+        selection: { objectId, revision: 1, preview: "Box · rev 1 · Original" },
+        selectedObject: { id: objectId, revision: 1, text: "Original" },
+        changes: [{ id: objectId, revision: 2, text: "New" }],
+      },
+    });
+    expect(first.tool({ name: "read_selection", args: {}, actionId: "read" })).toMatchObject({
+      ok: true, value: { selectedObject: { id: objectId, revision: 1 } },
+    });
+    expectValid(lessonSnapshot, await host.snapshot(lesson));
+    host.fake.release(first.turnId);
+    const unchanged = await hold(host, lesson);
+    expect(host.fake.held.get(unchanged.turnId)).not.toHaveProperty("context");
+    host.fake.release(unchanged.turnId);
+    await ok(host, lesson, { kind: "object.label", objectId, expectedRevision: 2, text: "Newest" });
+    const changed = await hold(host, lesson);
+    expect(host.fake.held.get(changed.turnId)).toMatchObject({ context: { changes: [{ id: objectId, revision: 3 }] } });
+    expect(host.fake.count("thread.open")).toBe(1);
+  });
+
+  it("rebuilds the canvas baseline and resolves the same selected revision when a retry opens a new model thread", async () => {
+    const dataDir = tempDir();
+    const host = await startHost(dataDir, { tutor: new FakeAdapter({ auto: false }) });
+    const lesson = await host.createLesson();
+    const { objectId } = await ok(host, lesson, { kind: "object.create", object: box });
+    const { turnId } = await hold(host, lesson, { selection: { kind: "object", objectId, revision: 1 } });
+    await ok(host, lesson, { kind: "object.label", objectId, expectedRevision: 1, text: "Edited while replying" });
+    await host.stop();
+    const successor = await startHost(dataDir, { tutor: new FakeAdapter({ auto: false }) });
+    const retry = await ok(successor, lesson, { kind: "turn.retry", turnId });
+    await vi.waitFor(() => expect(successor.fake.held.get(retry.turnId)).toMatchObject({
+      context: {
+        selectedObject: { id: objectId, revision: 1, text: "Original" },
+        changes: [{ id: objectId, revision: 2, text: "Edited while replying" }],
+      },
+    }));
+    expect((await successor.snapshot(lesson)).messages).toHaveLength(1);
+  });
+
+  it("keeps a full reply with a stable backlink and resolves quoted passages in the same lesson", async () => {
+    const host = await startHost(tempDir());
+    const lesson = await host.createLesson();
+    await host.send(lesson, "Explain angular momentum");
+    const { messages } = await host.waitSettled(lesson);
+    const reply = messages[1]!;
+    const otherLesson = await host.createLesson("Other lesson");
+    const keep = { kind: "canvas.keep_reply", messageId: reply.id, x: 40, y: 50, commandId: cid() };
+    expect((await command(host, otherLesson, keep)).status).toBe(404);
+    const kept = await ok(host, lesson, keep);
+    expect(kept.object).toMatchObject({ kind: "text", text: REPLY, sourceMessageId: reply.id, author: "learner" });
+    expect(await ok(host, lesson, keep)).toEqual(kept);
+    expect((await host.snapshot(lesson)).messages).toEqual(messages);
+    expect((await command(host, lesson, { ...keep, commandId: cid(), messageId: messages[0]!.id })).status).toBe(404);
+
+    const selection = { kind: "passage", messageId: reply.id, start: 0, end: "Angular momentum".length };
+    expect((await command(host, otherLesson, { kind: "message.send", text: "Why?", selection })).status).toBe(404);
+    expect((await command(host, lesson, {
+      kind: "message.send", text: "Why?", selection: { ...selection, end: 20_000 },
+    })).status).toBe(400);
+    const asked = await ok(host, lesson, { kind: "message.send", text: "Why?", selection });
+    expect((await host.waitSettled(lesson)).messages.find((m) => m.id === asked.messageId)?.selection)
+      .toEqual({ ...selection, preview: "Angular momentum" });
+  });
+});
+
+describe("classroom tool receipts", () => {
+  it("shares kind, bounds, scope and stale-revision validation with learner edits", async () => {
+    const host = await startHost(tempDir(), { tutor: new FakeAdapter({ auto: false }) });
+    const lesson = await host.createLesson();
+    const foreign = await host.createLesson("Other lesson");
+    const { objectId: foreignId } = await ok(host, foreign, { kind: "object.create", object: box });
+    const { objectId } = await ok(host, lesson, { kind: "object.create", object: box });
+    const { tool } = await hold(host, lesson);
+    const call = (name: string, args: Record<string, unknown>) => tool({ name, args, actionId: cid() });
+    expect(call("create_object", { object: { ...box, kind: "executable" } })).toMatchObject({ ok: false, code: "bad_request" });
+    expect(call("create_object", { object: { ...box, x: 2_000_000 } })).toMatchObject({ ok: false, code: "bad_request" });
+    expect(call("create_object", { object: { ...box, kind: "pen" } })).toMatchObject({ ok: false, code: "bad_request" });
+    expect(call("add_label", { objectId: foreignId, expectedRevision: 1, text: "Other" })).toMatchObject({ ok: false, code: "not_found" });
+    expect(call("update_object", { objectId, expectedRevision: 2, patch: { x: 10 } }))
+      .toMatchObject({ ok: false, code: "stale_revision", current: { revision: 1 } });
+    expect(call("move_view", { objectId, expectedRevision: 2 })).toMatchObject({ ok: false, code: "stale_revision" });
+    expect(call("highlight", { objectId: foreignId, expectedRevision: 1 })).toMatchObject({ ok: false, code: "not_found" });
+    expect(call("read_current_objects", {})).toMatchObject({ ok: true, value: [{ id: objectId }] });
+    expect(call("read_current_objects", { lessonId: foreign })).toMatchObject({ ok: false, code: "bad_request" });
+    expect((await host.snapshot(lesson)).objects).toHaveLength(1);
+  });
+
+  it("reuses committed edits on redelivery and on learner retry without publishing twice", async () => {
+    const host = await startHost(tempDir(), { tutor: new FakeAdapter({ auto: false }) });
+    const lesson = await host.createLesson();
+    const { tool, turnId } = await hold(host, lesson);
+    const create = { name: "create_object", actionId: "create", args: { object: box } };
+    const made = tool(create);
+    expect(made).toMatchObject({ ok: true, value: { revision: 1, author: "tutor" } });
+    expect(tool(create)).toEqual(made);
+    expect(tool({ ...create, args: { object: { ...box, text: "different" } } })).toMatchObject({ code: "command_id_reused" });
+    if (!made.ok) throw new Error(made.message);
+    const objectId = (made.value as { id: string }).id;
+    const focus = { name: "move_view", actionId: "focus", args: { objectId, expectedRevision: 1 } };
+    expect(tool(focus)).toMatchObject({ ok: true });
+    expect(tool(focus)).toMatchObject({ ok: true });
+    const events = host.host.store.eventsAfter(lesson, 0).filter((e) => e.type === "canvas.focus");
+    expect(events).toHaveLength(1);
+    expectValid(lessonEvent, events[0]);
+    expect(Number(host.host.db.get("SELECT count(*) AS n FROM command_receipts WHERE kind GLOB 'tool.*'")?.n)).toBe(2);
+    await ok(host, lesson, { kind: "turn.cancel", turnId });
+    expect(tool(focus)).toMatchObject({ code: "turn_ended" });
+    const retry = await ok(host, lesson, { kind: "turn.retry", turnId });
+    await vi.waitFor(() => expect(host.fake.sinks.has(retry.turnId)).toBe(true));
+    expect(host.fake.sinks.get(retry.turnId)!.tool!({ ...create, actionId: "new-transport-id" })).toEqual(made);
+    expect((await host.snapshot(lesson)).objects).toHaveLength(1);
+  });
+});

@@ -18,10 +18,11 @@ import type {
   Message,
   RetryTurnCommand,
   SendMessageCommand,
+  SelectionAttachment,
   Turn,
 } from "@learnt/protocol";
 import { type Database, type Row, utcnow } from "./db.ts";
-import { toCanvasObject } from "./canvas.ts";
+import { resolveSelection, toCanvasObject } from "./canvas.ts";
 import { RECOVERY_ACTIONS, SCHEMA_VERSION } from "./protocol.ts";
 
 export type Receipt = { commandId: string; lessonId: string; sequence: number; result: Record<string, unknown> };
@@ -115,6 +116,7 @@ function toMessage(row: Row): Message {
     lessonId: s(row.lesson_id),
     turnId: s(row.turn_id),
     author: s(row.author) as Message["author"],
+    ...(row.selection_json ? { selection: JSON.parse(s(row.selection_json)) as SelectionAttachment } : {}),
     text: s(row.text),
     ...(row.purpose === "math_answer" ? { purpose: row.purpose } : {}),
     createdAt: s(row.created_at),
@@ -208,16 +210,29 @@ export class Store {
    * Committed conversation of this lesson only, for (re)opening a model thread
    * (PRD "Model context"). The learner message the turn is answering is sent as
    * the turn itself, so it is left out here, including when a retry reuses it.
-   * Only stored message text goes out: no paths, settings or credentials.
+   * Only committed lesson text and lesson references go out.
    */
   history(lessonId: string, turnId: string | null = null): HistoryEntry[] {
     return this.db.read(() => {
       const current = turnId ? this.db.get("SELECT learner_message_id FROM turns WHERE id = ?", turnId) : undefined;
-      const rows = this.db.all("SELECT id, author, text, turn_id, purpose FROM messages WHERE lesson_id = ? ORDER BY position", lessonId);
+      const rows = this.db.all("SELECT id, author, text, turn_id, purpose, selection_json FROM messages WHERE lesson_id = ? ORDER BY position", lessonId);
       return rows
         .filter((r) => r.turn_id !== turnId && r.id !== current?.learner_message_id)
-        .map((r) => ({ author: s(r.author) as HistoryEntry["author"], text: tutorMessageText(s(r.text), r.purpose) }));
+        .map((r) => ({
+          author: s(r.author) as HistoryEntry["author"], text: tutorMessageText(s(r.text), r.purpose),
+          ...(r.selection_json ? { selection: JSON.parse(s(r.selection_json)) as SelectionAttachment } : {}),
+        }));
     });
+  }
+
+  tutorReply(lessonId: string, messageId: string): Message {
+    const row = this.db.get("SELECT * FROM messages WHERE lesson_id = ? AND id = ? AND author = 'tutor'", lessonId, messageId);
+    if (!row) throw new CommandRejected("not_found", "Tutor reply not found in this lesson", 404);
+    return toMessage(row);
+  }
+
+  learnerMessage(turnId: string): Message {
+    return this.messageRow(this.turnRow(turnId).learnerMessageId);
   }
 
   turn(turnId: string): Turn | null {
@@ -323,7 +338,7 @@ export class Store {
 
   sendMessage(lessonId: string, cmd: SendMessageCommand): Outcome {
     const digest = payloadHash(`lesson:${lessonId}`, {
-      commandId: cmd.commandId, kind: cmd.kind, text: cmd.text, purpose: cmd.purpose,
+      commandId: cmd.commandId, kind: cmd.kind, text: cmd.text, purpose: cmd.purpose, selection: cmd.selection,
     });
     return this.db.write(() => {
       const existing = this.existingReceipt(cmd.commandId, digest);
@@ -335,6 +350,7 @@ export class Store {
       const now = utcnow();
       const turnId = newId("turn");
       const messageId = newId("msg");
+      const selection = cmd.selection ? resolveSelection(this, lessonId, cmd.selection).attachment : undefined;
       const position = this.nextPosition(lessonId);
       this.db.run(
         "INSERT INTO turns (id, lesson_id, status, learner_message_id, adapter, created_at) VALUES (?, ?, 'streaming', ?, ?, ?)",
@@ -345,7 +361,7 @@ export class Store {
         now,
       );
       this.db.run(
-        "INSERT INTO messages (id, lesson_id, turn_id, author, text, created_at, position, purpose) VALUES (?, ?, ?, 'learner', ?, ?, ?, ?)",
+        "INSERT INTO messages (id, lesson_id, turn_id, author, text, created_at, position, purpose, selection_json) VALUES (?, ?, ?, 'learner', ?, ?, ?, ?, ?)",
         messageId,
         lessonId,
         turnId,
@@ -353,6 +369,7 @@ export class Store {
         now,
         position,
         cmd.purpose ?? null,
+        selection ? JSON.stringify(selection) : null,
       );
       if (cmd.clientId) {
         // Commit the draft cutoff with the receipt. Replaying the receipt skips this write.

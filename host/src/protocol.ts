@@ -169,7 +169,7 @@ const turn = obj({
   reason: optional(str()),
   error: optional(errorBody),
 });
-const message = obj({ id: str(), lessonId: str(), turnId: str(), author, text: str(), purpose: optional(lit("math_answer")), createdAt: str() });
+const message = obj({ id: str(), lessonId: str(), turnId: str(), author, text: str(), purpose: optional(lit("math_answer")), createdAt: str(), selection: optional((v, p) => selectionAttachment(v, p)) });
 
 export const lessonSnapshot = obj({
   schemaVersion: lit(SCHEMA_VERSION),
@@ -199,6 +199,7 @@ export const sendMessageCommand = obj({
   // Optional, outside the payload hash: the sending client's saved draft is cleared on commit.
   clientId: optional(clientId),
   draftAt: optional(int({ min: 0 })),
+  selection: optional((v, p) => selectionReference(v, p)),
 });
 
 export const cancelTurnCommand = obj({ commandId, kind: lit("turn.cancel"), turnId: str() });
@@ -217,6 +218,14 @@ const coord = num({ min: -WORLD_LIMIT, max: WORLD_LIMIT });
 const size = num({ gt: 0, max: SIZE_MAX });
 const label = str({ max: LABEL_MAX });
 const revisionNo = int({ min: 1 });
+const objectReference = { objectId: objectIdCheck, revision: revisionNo };
+const passageReference = { messageId: objectIdCheck, start: int({ min: 0 }), end: int({ min: 1 }) };
+const selectionShape = (extra: Record<string, Check>) => union("kind", {
+  object: obj({ kind: lit("object"), ...objectReference, ...extra }),
+  passage: obj({ kind: lit("passage"), ...passageReference, ...extra }),
+});
+const selectionReference = selectionShape({});
+const selectionAttachment = selectionShape({ preview: str({ max: 180 }) });
 const gestureId = optional(str({ min: 1, max: 128 }));
 
 const pathPoint = obj({ x: coord, y: coord });
@@ -257,6 +266,7 @@ export const canvasObject = obj({
   width: size,
   height: size,
   text: str(),
+  sourceMessageId: optional(objectIdCheck),
   points: optional(points),
   anchorId: optional(nullable(str())),
   fromId: optional(nullable(str())),
@@ -415,6 +425,7 @@ export const lessonCommand = union("kind", {
   "message.send": sendMessageCommand,
   "turn.cancel": cancelTurnCommand,
   "turn.retry": retryTurnCommand,
+  "canvas.keep_reply": obj({ commandId, kind: lit("canvas.keep_reply"), messageId: objectIdCheck, x: coord, y: coord }),
   ...objectCommands,
   ...historyCommands,
   ...questionCommands,
@@ -447,6 +458,8 @@ export const lessonEvent = union("type", {
   "turn.completed": event("turn.completed", obj({ turn, message })),
   "turn.interrupted": event("turn.interrupted", obj({ turn, reason: str() })),
   "turn.failed": event("turn.failed", obj({ turn, error: errorBody })),
+  "canvas.focus": event("canvas.focus", obj({ ...objectReference, turnId: str() })),
+  "canvas.highlight": event("canvas.highlight", obj({ ...objectReference, turnId: str() })),
   "object.created": event("object.created", obj({ object: canvasObject, revision: revisionMeta })),
   "object.updated": event("object.updated", obj({ object: canvasObject, revision: revisionMeta })),
   "object.deleted": event("object.deleted", obj({ object: canvasObject, revision: revisionMeta })),
@@ -495,3 +508,7 @@ export const parseSaveViewState = (v: unknown) => parse<SaveViewStateRequest>(sa
 export const parseClientFrame = (v: unknown) => parse<ClientFrame>(clientFrame, v, "frame");
 
 export type { CancelTurnCommand, RetryTurnCommand, SendMessageCommand };
+
+export function parseTutorTarget(value: unknown): { objectId: string; expectedRevision: number } {
+  return parse(obj({ objectId: objectIdCheck, expectedRevision: revisionNo }), value, "target");
+}

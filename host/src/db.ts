@@ -8,6 +8,7 @@ import revisionRetention0004 from "./migrations/0004_revision_retention.sql";
 import canvas0003 from "./migrations/0003_canvas.sql";
 import readingState0005 from "./migrations/0005_reading_state.sql";
 import mathAnswers0007 from "./migrations/0007_math_answers.sql";
+import discussion0009 from "./migrations/0009_discussion.sql";
 import annotations0006 from "./migrations/0006_annotations.sql";
 import ringsQuestions0008 from "./migrations/0008_rings_questions.sql";
 
@@ -21,6 +22,7 @@ export const MIGRATIONS: ReadonlyArray<readonly [name: string, sql: string]> = [
   ["0006_annotations.sql", annotations0006],
   ["0007_math_answers.sql", mathAnswers0007],
   ["0008_rings_questions.sql", ringsQuestions0008],
+  ["0009_discussion.sql", discussion0009],
 ];
 
 // Loaded with require: Vite 5 (vitest) predates node:sqlite and can't resolve a static import of it.

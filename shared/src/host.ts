@@ -10,6 +10,8 @@ import type { BridgeErrorBody } from "./tutor.ts";
 import type { CanvasObject, HistoryCommand, ObjectCommand, ObjectEvent } from "./canvas.ts";
 import type { QuestionCommand, QuestionEvent } from "./questions.ts";
 
+import type { ObjectReference, SelectionAttachment, SelectionReference } from "./discussion.ts";
+
 export const SCHEMA_VERSION = 1 as const;
 export const API_PREFIX = "/api/v1" as const;
 
@@ -50,6 +52,7 @@ export interface Message {
   author: MessageAuthor;
   text: string;
   purpose?: "math_answer";
+  selection?: SelectionAttachment;
   createdAt: string;
 }
 
@@ -75,6 +78,7 @@ export interface SendMessageCommand {
   clientId?: string;
   /** Revision of the composer draft submitted by this intent. */
   draftAt?: number;
+  selection?: SelectionReference;
 }
 
 export interface CancelTurnCommand {
@@ -94,7 +98,15 @@ export interface RetryTurnCommand {
   turnId: string;
 }
 
-export type LessonCommand = SendMessageCommand | CancelTurnCommand | RetryTurnCommand | ObjectCommand | HistoryCommand | QuestionCommand;
+export interface KeepReplyCommand {
+  kind: "canvas.keep_reply";
+  commandId: string;
+  messageId: string;
+  x: number;
+  y: number;
+}
+
+export type LessonCommand = KeepReplyCommand | SendMessageCommand | CancelTurnCommand | RetryTurnCommand | ObjectCommand | HistoryCommand | QuestionCommand;
 export type LessonCommandKind = LessonCommand["kind"];
 
 export interface CreateLessonRequest {
@@ -175,6 +187,8 @@ export type TurnFailedEvent = EventBase<
   { turn: Turn; error: BridgeErrorBody }
 >;
 
+export type TutorViewEvent = EventBase<"canvas.focus" | "canvas.highlight", ObjectReference & { turnId: string }>;
+
 export type LessonEvent =
   | LessonCreatedEvent
   | MessageCommittedEvent
@@ -182,6 +196,7 @@ export type LessonEvent =
   | TurnCompletedEvent
   | TurnInterruptedEvent
   | TurnFailedEvent
+  | TutorViewEvent
   | ObjectEvent
   | QuestionEvent;
 

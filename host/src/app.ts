@@ -243,9 +243,9 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       }
       if (lessonRoute[2] === "commands" && method === "POST") {
         const cmd = parseLessonCommand(await readJson(req));
-        if (isObjectCommand(cmd) || isHistoryCommand(cmd)) {
+        if (isObjectCommand(cmd) || isHistoryCommand(cmd) || cmd.kind === "canvas.keep_reply") {
           // The author is the caller: an HTTP session is the learner.
-          const outcome = isObjectCommand(cmd) ? canvas.apply(lessonId, cmd, LEARNER) : canvas.applyHistory(lessonId, cmd, LEARNER);
+          const outcome = isHistoryCommand(cmd) ? canvas.applyHistory(lessonId, cmd, LEARNER) : canvas.apply(lessonId, cmd, LEARNER);
           bus.publish(outcome.events); // after commit
           return sendJson(res, 200, outcome.receipt);
         }
