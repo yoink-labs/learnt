@@ -17,6 +17,7 @@ import {
   ZOOM_MAX,
   ZOOM_MIN,
   type SaveViewStateRequest,
+  type TutorRouting,
 } from "@learnt/protocol";
 import type {
   CancelTurnCommand,
@@ -157,6 +158,23 @@ const errorBody = obj({
   message: str(),
   recoverable: bool,
   recovery: optional(lit(...RECOVERY_ACTIONS)),
+  resetAt: optional(str()),
+});
+
+const routedModel = obj({ id: str(), label: str(), provider: str() });
+const tutorRoute = obj({
+  configVersion: str(),
+  consultedAttemptId: optional(str()),
+  active: routedModel,
+  consultant: optional(routedModel),
+  switches: arr(obj({ from: routedModel, to: routedModel, reason: lit("usage_limit", "provider_failure", "model_unavailable") })),
+});
+const modelChoice = obj({ modelId: str({ min: 1, max: 200 }), effort: nullable(str({ min: 1, max: 100 })) });
+export const tutorRouting = obj({
+  tutors: (v, p) => Array.isArray(v) && v.length <= 20 ? arr(modelChoice)(v, p) : `${p}: expected up to 20 models`,
+  consultant: nullable(modelChoice),
+  auto: bool,
+  fallbackOnProviderFailure: bool,
 });
 
 const turn = obj({
@@ -170,6 +188,7 @@ const turn = obj({
   completedAt: nullable(str()),
   reason: optional(str()),
   error: optional(errorBody),
+  route: optional(tutorRoute),
 });
 const message = obj({ id: str(), lessonId: str(), turnId: str(), author, text: str(), purpose: optional(lit("math_answer")), createdAt: str(), selection: optional((v, p) => selectionAttachment(v, p)) });
 
@@ -672,6 +691,7 @@ export const lessonEvent = union("type", {
   "lesson.created": event("lesson.created", obj({ lesson })),
   "message.committed": event("message.committed", obj({ message })),
   "turn.started": event("turn.started", obj({ turn })),
+  "turn.routed": event("turn.routed", obj({ turn, resetPreview: bool })),
   "turn.completed": event("turn.completed", obj({ turn, message })),
   "turn.interrupted": event("turn.interrupted", obj({ turn, reason: str() })),
   "turn.failed": event("turn.failed", obj({ turn, error: errorBody })),
@@ -715,6 +735,10 @@ function parse<T>(check: Check, value: unknown, name: string): T {
 }
 
 export const parseCreateLesson = (v: unknown) => parse<CreateLessonRequest>(createLessonRequest, v, "body");
+export function parseTutorRouting(value: unknown): TutorRouting {
+  return parse(tutorRouting, value, "routing");
+}
+
 export function parseLessonCommand(value: unknown): LessonCommand {
   const command = parse<LessonCommand>(lessonCommand, value, "body");
   if (command.kind === "message.send" && command.purpose === "math_answer") {

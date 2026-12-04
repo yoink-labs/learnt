@@ -6,7 +6,7 @@
  * shared/fixtures/protocol.json is checked by tests on both sides.
  */
 
-import type { BridgeErrorBody } from "./tutor.ts";
+import type { BridgeErrorBody, TutorRoute } from "./tutor.ts";
 import type { CanvasObject, HistoryCommand, ObjectCommand, ObjectEvent } from "./canvas.ts";
 import type { QuestionCommand, QuestionEvent } from "./questions.ts";
 import type { ObservationCommand, ObservationRecordedEvent } from "./observations.ts";
@@ -44,6 +44,7 @@ export interface Turn {
   reason?: string;
   /** Failed turns: the tutor error with its recovery hint. Omitted otherwise. */
   error?: BridgeErrorBody;
+  route?: TutorRoute;
 }
 
 export interface Message {
@@ -189,6 +190,7 @@ interface EventBase<T extends string, R> {
 export type LessonCreatedEvent = EventBase<"lesson.created", { lesson: Lesson }>;
 export type MessageCommittedEvent = EventBase<"message.committed", { message: Message }>;
 export type TurnStartedEvent = EventBase<"turn.started", { turn: Turn }>;
+export type TurnRoutedEvent = EventBase<"turn.routed", { turn: Turn; resetPreview: boolean }>;
 export type TurnCompletedEvent = EventBase<"turn.completed", { turn: Turn; message: Message }>;
 export type TurnInterruptedEvent = EventBase<"turn.interrupted", { turn: Turn; reason: string }>;
 export type TurnFailedEvent = EventBase<
@@ -204,6 +206,7 @@ export type LessonEvent =
   | LessonCreatedEvent
   | MessageCommittedEvent
   | TurnStartedEvent
+  | TurnRoutedEvent
   | TurnCompletedEvent
   | TurnInterruptedEvent
   | TurnFailedEvent

@@ -99,7 +99,7 @@ export function isSendKey(e: { key: string; shiftKey: boolean; isComposing?: boo
 
 const RECOVERY_HINT: Record<RecoveryAction, string | null> = {
   retry: "Try again.",
-  choose_model: "This model can't answer right now (for example, a usage limit). Retry later, or start learnt with another model.",
+  choose_model: "This model can't answer right now (for example, a usage limit). Choose another tutor in the classroom or retry later.",
   sign_in: "The provider needs you to sign in again on this Mac, then retry.",
   install: "The tutor runtime isn't installed on this Mac. Install it, then retry.",
   wait_for_turn: "Another reply is still finishing. Try again in a moment.",

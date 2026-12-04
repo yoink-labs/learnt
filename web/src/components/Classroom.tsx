@@ -1,6 +1,6 @@
 import type { LessonTarget } from "../router.ts";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { activeTurn, retryableTurn, timeline, tokenizeMath, type TimelineItem, type Turn, type SelectionAttachment, type ObjectCommandResult, type Viewport, type Attempt, type LessonObservations, type Message, type SkillStatus } from "@learnt/protocol";
+import { activeTurn, handoffLabel, retryableTurn, timeline, tokenizeMath, type TimelineItem, type Turn, type SelectionAttachment, type ObjectCommandResult, type Viewport, type Attempt, type LessonObservations, type Message, type SkillStatus } from "@learnt/protocol";
 import { api, type HttpError, type TutorInfo } from "../api.ts";
 import { composerHint, composerMode, errorText, Intents, isSendKey, turnNotice, tutorLabel } from "../chat.ts";
 import { useLesson } from "../useLesson.ts";
@@ -16,6 +16,7 @@ import { EquationSearch } from "../math/EquationSearch.tsx";
 import { MathText } from "../math/MathText.tsx";
 import { delimit, equationAt, mathAnswer } from "../math/source.ts";
 import { EvidencePanel } from "../evidence/EvidencePanel.tsx";
+import { ModelRouting, RouteNotice } from "./ModelRouting.tsx";
 import { whyByTurn } from "../evidence/whyText.ts";
 
 const MESSAGE_LIMIT = 20_000;
@@ -29,7 +30,9 @@ interface RetryState {
   error: string | null;
 }
 
-function TurnStatus({ turn, retryable, retry, onRetry }: { turn: Turn; retryable: boolean; retry: RetryState; onRetry: () => void }) {
+function TurnStatus({ turn, retryable, retry, onRetry, onChooseModel }: {
+  turn: Turn; retryable: boolean; retry: RetryState; onRetry: () => void; onChooseModel?: () => void;
+}) {
   const notice = turnNotice(turn);
   return (
     <div className={`turn-status turn-status--${notice.tone}`} role="status" data-testid="turn-status" data-reason={turn.reason ?? turn.error?.code ?? ""}>
@@ -43,6 +46,9 @@ function TurnStatus({ turn, retryable, retry, onRetry }: { turn: Turn; retryable
           <button type="button" className="btn btn--secondary btn--small" disabled={retry.busy} onClick={onRetry} data-testid="retry">
             {retry.busy ? "Retrying…" : "Retry"}
           </button>
+          {notice.recovery === "choose_model" && onChooseModel && (
+            <button type="button" className="btn btn--secondary btn--small" onClick={onChooseModel}>Choose model</button>
+          )}
           {retry.error && <span className="turn-status__error" role="alert">{retry.error}</span>}
         </div>
       )}
@@ -96,7 +102,8 @@ function Item({ item, model, onAsk, onKeep, kept, attemptPreview, why }: {
       <div className="msg msg--tutor" data-testid="tutor-message" data-message-id={m.id} tabIndex={-1}>
         <div className="msg__head">
           <span className="badge badge--tutor">Tutor</span>
-          <span className="msg__time" title={model(m.turnId) ?? undefined}>
+          {model(m.turnId) && <span className="msg__model">{model(m.turnId)}</span>}
+          <span className="msg__time">
             {time(m.createdAt)}
           </span>
         </div>
@@ -160,6 +167,7 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
   const [sendError, setSendError] = useState<string | null>(null);
   const [retry, setRetry] = useState<RetryState>({ busy: false, error: null });
   const [tutor, setTutor] = useState<TutorInfo | null>(null);
+  const [modelRoutingOpen, setModelRoutingOpen] = useState(false);
   const intents = useRef(new Intents());
   /** “Why does the tutor think this?” (S12): open with a focus (observation IDs) or everything (null). */
   const [why, setWhy] = useState<{ focus: string[] | null } | null>(null);
@@ -410,11 +418,20 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
       .catch((err: unknown) => setRetry({ busy: false, error: errorText(err) }));
   };
 
-  const label = tutorLabel(tutor ? { demo, model: tutor.readiness.model, provider: tutor.readiness.provider } : demo ? { demo } : null);
+  const routedTurns = Object.values(state?.turns ?? {}).filter((turn) => turn.route);
+  const activeRoute = routedTurns.filter((turn) => turn.route?.configVersion === tutor?.routingVersion).at(-1)?.route;
+  const configuredModel = tutor?.models.find((model) => model.id === tutor.routing?.tutors[0]?.modelId);
+  const label = activeRoute?.active.label ?? configuredModel?.label
+    ?? tutorLabel(tutor ? { demo, model: tutor.readiness.model, provider: tutor.readiness.provider } : demo ? { demo } : null);
+  const provider = activeRoute?.active.provider ?? configuredModel?.provider ?? tutor?.readiness.provider;
+  const lastSwitch = activeRoute?.switches.at(-1);
+  const canConfigure = !!(tutor?.routing || tutor?.models.some((model) => model.classroom));
+  const noticeByMessage = new Map(routedTurns.map((turn) => [turn.learnerMessageId, turn.route!]));
   const notReady = tutor && !tutor.readiness.ready;
   const modelOf = (turnId: string) => {
     const t = state?.turns[turnId];
-    return t?.model ? `Answered by ${t.model}` : null;
+    if (!t?.model) return null;
+    return `Answered by ${t.route?.active.label ?? t.model}${t.route?.consultant ? ` · Consulted ${t.route.consultant.label}` : ""}`;
   };
 
   function openEditor() {
@@ -467,7 +484,7 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
           <div className="tutor-intro" data-testid="tutor-intro">
             <div>
               Your tutor is <strong>{label}</strong>
-              {tutor?.readiness.provider && !demo ? <> via {tutor.readiness.provider} on this Mac</> : null}.
+              {provider && !demo ? <> via {provider} on this Mac</> : null}.
             </div>
             <div className="meta">
               {demo
@@ -490,10 +507,15 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
               retryable={retryable?.id === item.turn.id}
               retry={retry}
               onRetry={() => onRetry(item.turn)}
+              onChooseModel={canConfigure ? () => setModelRoutingOpen(true) : undefined}
             />
           ) : (
-            <Item key={item.kind === "message" ? item.message.id : `provisional-${item.turnId}`} item={item} model={modelOf}
-              onKeep={keepReply} onAsk={askAbout} attemptPreview={attemptPreview} kept={item.kind === "message" && kept.has(item.message.id)} why={whyFor} />
+            <div key={item.kind === "message" ? item.message.id : `provisional-${item.turnId}`}>
+              <Item item={item} model={modelOf}
+                onKeep={keepReply} onAsk={askAbout} attemptPreview={attemptPreview} kept={item.kind === "message" && kept.has(item.message.id)} why={whyFor} />
+              {item.kind === "message" && item.message.author === "learner" && noticeByMessage.has(item.message.id)
+                && <RouteNotice route={noticeByMessage.get(item.message.id)!} />}
+            </div>
           ),
         )}
       </div>
@@ -630,18 +652,22 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
             onClick={() => setWhy(why ? null : { focus: null })} data-testid="open-evidence">
             Evidence{observations?.observations.length ? ` · ${observations.observations.length}` : ""}
           </button>
-          <div
-            className="model-chip"
-            data-testid="model-chip"
-            title={[connection === "live" ? "Connected to learnt" : "Connecting to learnt", tutor?.readiness.detail].filter(Boolean).join(" · ")}
-          >
+          <button type="button" className="model-chip" data-testid="model-chip" disabled={!canConfigure}
+            title={canConfigure ? "Configure tutor models" : tutor?.readiness.detail ?? "Tutor"}
+            onClick={() => setModelRoutingOpen(true)}>
             <span className={`status-dot${connection === "live" && !notReady ? "" : " status-dot--off"}`} />
             <strong>{label}</strong>
-            {demo ? <span className="pill pill--demo">Demo</span> : tutor?.readiness.provider ? <span className="meta">· {tutor.readiness.provider}</span> : null}
-          </div>
+            {demo ? <span className="pill pill--demo">Demo</span> : provider ? <span className="meta">· {provider}</span> : null}
+            {lastSwitch && <span className="model-chip__reason">{handoffLabel(lastSwitch.reason)}</span>}
+          </button>
         </header>
         <SplitPane storageKey={`learnt:split:${lessonId}`} left={chat} right={canvas} value={view.view.split} onChange={view.setSplit} />
       </main>
+      {modelRoutingOpen && tutor && <ModelRouting tutor={tutor} onClose={() => setModelRoutingOpen(false)}
+        onSave={async (routing) => {
+          const saved = await api.saveTutorRouting(routing);
+          setTutor((current) => current && { ...current, ...saved });
+        }} />}
       {editor && <EquationEditor latex={editor.latex} display={editor.display}
         maxLength={MESSAGE_LIMIT - draft.length + editor.end - editor.start}
         onClose={() => setEditor(null)}

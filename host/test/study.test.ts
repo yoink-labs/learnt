@@ -276,7 +276,7 @@ describe("study plans", () => {
     try {
       db.migrate(MIGRATIONS.slice(0, 12));
       db.run("INSERT INTO lessons (id, title, created_at, updated_at) VALUES ('existing', 'Existing lesson', 'a', 'a')");
-      expect(db.migrate()).toEqual(["0013_study_plans.sql"]);
+      expect(db.migrate(MIGRATIONS.slice(0, 13))).toEqual(["0013_study_plans.sql"]);
       expect(db.get("SELECT title FROM lessons WHERE id = 'existing'")?.title).toBe("Existing lesson");
       expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
       expect(db.all("SELECT * FROM study_goals")).toEqual([]);

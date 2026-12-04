@@ -13,6 +13,7 @@ export class FakeThread implements SdkThreadLike {
   model: SdkThreadLike["model"];
   listeners: Record<"event" | "status" | "usage", Set<Listener>> = { event: new Set(), status: new Set(), usage: new Set() };
   sent: string[] = [];
+  efforts: (string | null | undefined)[] = [];
   interrupts = 0;
   turnCount = 0;
   /** What the next `send` plays. `"hold"` leaves the turn running until interrupted. */
@@ -41,9 +42,10 @@ export class FakeThread implements SdkThreadLike {
     for (const ch of ["event", "status"] as const) for (const l of [...this.listeners[ch]]) l(env);
   }
 
-  async send(text: string): Promise<void> {
+  async send(text: string, options?: Parameters<SdkThreadLike["send"]>[1]): Promise<void> {
     if (this.sendError) throw this.sendError;
     this.sent.push(text);
+    this.efforts.push(options?.reasoningEffort);
     const turnId = `turn-${++this.turnCount}`;
     this.running = turnId;
     const steps = this.script(turnId, text);

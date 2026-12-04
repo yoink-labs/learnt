@@ -136,6 +136,7 @@ export type TutorErrorCode =
   | "disposed";
 
 export type TutorErrorPayload = {
+  resetAt?: string;
   code: TutorErrorCode;
   message: string;
   /** Resending (after the recovery action) can succeed; the bridge stays usable. */

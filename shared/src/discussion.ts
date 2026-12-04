@@ -38,7 +38,7 @@ export interface TutorCanvasContext {
    */
   exercise?: {
     question: Question;
-    recentAttempts: (Pick<Attempt, "id" | "number" | "selected" | "result" | "questionVersion"> & Partial<Pick<Attempt, "assistance" | "revisionOf">>)[];
+    recentAttempts: (Pick<Attempt, "id" | "number" | "answer" | "selected" | "result" | "questionVersion"> & Partial<Pick<Attempt, "assistance" | "revisionOf">>)[];
     evidence?: Evidence[];
     status?: StatusBasis;
     skills?: { skill: QuestionSkill; status: SkillStatus; questionIds: string[] }[];

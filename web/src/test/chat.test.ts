@@ -141,7 +141,7 @@ describe("composer and turn status", () => {
     expect(failed).toMatchObject({ tone: "failed", recovery: "sign_in" });
     expect(failed.title).toContain("Sign in to Claude.");
     expect(failed.detail).toMatch(/sign in/);
-    expect(turnNotice(turn("t", "failed", { error: { code: "x", message: "", recoverable: true, recovery: "choose_model" } })).detail).toMatch(/another model/);
+    expect(turnNotice(turn("t", "failed", { error: { code: "x", message: "", recoverable: true, recovery: "choose_model" } })).detail).toMatch(/another tutor in the classroom/);
     expect(turnNotice(turn("t", "failed")).recovery).toBe("retry");
   });
 

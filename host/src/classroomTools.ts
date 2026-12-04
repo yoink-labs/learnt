@@ -39,6 +39,7 @@ export function runClassroomTool(
   call: TutorToolCall,
   questions: QuestionStore | null = null,
   observations: ObservationStore | null = null,
+  attemptId = turnId,
   study?: StudyStore,
 ): { result: TutorToolOutcome; events: LessonEvent[] } {
   const { store } = canvas;
@@ -57,7 +58,7 @@ export function runClassroomTool(
       || call.name === "propose_study_plan" || call.name === "ask_question" || call.name === "record_observation" || call.name === "correct_observation";
     const actionScope = publishesEvent ? String(turn.learner_message_id) : turnId;
     const digest = payloadHash(`tool:${lessonId}:${actionScope}`, { name: call.name, args });
-    const commandId = `tool_${payloadHash(turnId, { actionId: call.actionId })}`;
+    const commandId = `tool_${payloadHash(attemptId, { actionId: call.actionId })}`;
     const previous = store.existingReceipt(commandId, digest);
     if (previous) return { result: previous.result as TutorToolOutcome, events: [] };
     if (turn.status !== "streaming") throw new CommandRejected("turn_ended", "This turn has ended.", 409);
@@ -70,16 +71,16 @@ export function runClassroomTool(
          AND NOT EXISTS (
            SELECT 1 FROM command_receipts used
            WHERE used.kind GLOB 'tool.*' AND used.kind = prior.kind AND used.payload_hash = prior.payload_hash
-             AND json_extract(used.receipt_json, '$.turnId') = ?
+             AND COALESCE(json_extract(used.receipt_json, '$.attemptId'), json_extract(used.receipt_json, '$.turnId')) = ?
              AND json_extract(used.receipt_json, '$.sequence') = json_extract(prior.receipt_json, '$.sequence')
              AND json_extract(used.receipt_json, '$.result.ok') = 1
          )
        ORDER BY json_extract(prior.receipt_json, '$.sequence') LIMIT 1`,
-      kind, digest, turnId,
+      kind, digest, attemptId,
     );
     if (committedEdit) {
       const original = JSON.parse(String(committedEdit.receipt_json));
-      const receipt = { ...original, commandId, turnId };
+      const receipt = { ...original, commandId, turnId, attemptId };
       store.saveReceipt(commandId, lessonId, kind, digest, receipt);
       return { result: receipt.result as TutorToolOutcome, events: [] };
     }
@@ -196,7 +197,7 @@ export function runClassroomTool(
     // Remember rejected calls for redelivery on this turn. An explicit user
     // retry can try the same edit again if the earlier edit never committed.
     store.saveReceipt(commandId, lessonId, kind, digest, {
-      turnId, commandId, lessonId, sequence: Number(store.lessonRow(lessonId).last_sequence), result,
+      turnId, attemptId, commandId, lessonId, sequence: Number(store.lessonRow(lessonId).last_sequence), result,
     });
     return { result, events };
   });

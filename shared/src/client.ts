@@ -22,7 +22,7 @@ import type { LessonObservations } from "./observations.ts";
 import type { ContinuePreview, ReadingState, ReadingUpdate } from "./reading.ts";
 import type { LessonViewState } from "./reconcile.ts";
 import type { StudyCommand, StudyCommandResult, StudyLibrary, StudyPlan } from "./study.ts";
-import type { Readiness } from "./tutor.ts";
+import type { CatalogModel, Readiness, TutorRouting } from "./tutor.ts";
 
 // ---------------------------------------------------------------- HTTP
 
@@ -39,7 +39,9 @@ export class HttpError extends Error {
 export interface TutorInfo {
   adapter: string;
   readiness: Readiness;
-  models: { id: string; label: string; provider: string; demo: boolean }[];
+  models: CatalogModel[];
+  routing?: TutorRouting | null;
+  routingVersion?: string | null;
 }
 
 export interface HostApiOptions {
@@ -89,6 +91,10 @@ export function createHostApi(opts: HostApiOptions = {}) {
     studyCommand: (command: StudyCommand) => call<CommandReceipt<StudyCommandResult>>("/study/commands", {
       method: "POST",
       body: JSON.stringify(command),
+    }),
+    saveTutorRouting: (routing: TutorRouting) => call<{ routing: TutorRouting | null; routingVersion: string | null }>("/tutor/routing", {
+      method: "PUT",
+      body: JSON.stringify(routing),
     }),
     lessons: () => call<{ lessons: Lesson[] }>("/lessons"),
     createLesson: (title: string, commandId = newCommandId()) =>

@@ -604,5 +604,68 @@
         }
       }
     }
+  },
+  "routing": {
+    "config": {
+      "tutors": [
+        {
+          "modelId": "haiku",
+          "effort": "low"
+        },
+        {
+          "modelId": "sonnet",
+          "effort": null
+        }
+      ],
+      "consultant": {
+        "modelId": "opus",
+        "effort": "high"
+      },
+      "auto": true,
+      "fallbackOnProviderFailure": false
+    },
+    "handoff": {
+      "schemaVersion": 1,
+      "sequence": 4,
+      "type": "turn.routed",
+      "lessonId": "lsn_01",
+      "commandId": "cmd_send_1",
+      "result": {
+        "turn": {
+          "id": "turn_01",
+          "lessonId": "lsn_01",
+          "status": "streaming",
+          "learnerMessageId": "msg_01",
+          "adapter": "demo",
+          "model": null,
+          "createdAt": "2026-12-04T10:00:00Z",
+          "completedAt": null,
+          "route": {
+            "configVersion": "route_01",
+            "active": {
+              "id": "sonnet",
+              "label": "Claude Sonnet",
+              "provider": "claude"
+            },
+            "switches": [
+              {
+                "from": {
+                  "id": "haiku",
+                  "label": "Claude Haiku",
+                  "provider": "claude"
+                },
+                "to": {
+                  "id": "sonnet",
+                  "label": "Claude Sonnet",
+                  "provider": "claude"
+                },
+                "reason": "usage_limit"
+              }
+            ]
+          }
+        },
+        "resetPreview": true
+      }
+    }
   }
 }
