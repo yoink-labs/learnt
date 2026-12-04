@@ -2,8 +2,6 @@ import { describe, expect, it } from "vitest";
 import fixture from "../fixtures/protocol.json" with { type: "json" };
 import {
   SCHEMA_VERSION,
-  type BridgeOutbound,
-  type BridgeRequest,
   type ClientFrame,
   type CommandReceipt,
   type CreateLessonRequest,
@@ -23,8 +21,6 @@ const receipts = fixture.receipts as CommandReceipt[];
 const create = fixture.createLesson as CreateLessonRequest;
 const clientFrames = fixture.clientFrames as ClientFrame[];
 const serverFrames = fixture.serverFrames as ServerFrame[];
-const bridgeRequests = fixture.bridge.requests as BridgeRequest[];
-const bridgeOutbound = fixture.bridge.outbound as BridgeOutbound[];
 
 const EVENT_TYPES = new Set([
   "lesson.created",
@@ -62,16 +58,8 @@ describe("shared protocol fixture", () => {
     expect(snapshot.lesson.latestSequence).toBe(snapshot.latestSequence);
   });
 
-  it("frames and bridge messages use known discriminants", () => {
+  it("frames use known discriminants", () => {
     expect(clientFrames.map((f) => f.kind)).toEqual(["subscribe", "unsubscribe"]);
     expect(serverFrames.map((f) => f.kind)).toEqual(["event", "delta", "subscribed", "reset", "error"]);
-    expect(bridgeRequests.map((r) => r.method)).toEqual([
-      "catalog",
-      "readiness",
-      "thread.open",
-      "thread.send",
-      "thread.cancel",
-    ]);
-    expect(bridgeOutbound.map((m) => m.type)).toContain("turn.delta");
   });
 });

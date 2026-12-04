@@ -100,11 +100,16 @@ export class DaexSession implements DaexSessionApi {
 
   async openThread(options: OpenThreadOptions): Promise<ThreadInfo> {
     this.assertLive();
+    options.signal?.throwIfAborted();
     this.beginUpdate(options.key);
+    const release = () => this.updating.delete(options.key);
+    options.signal?.addEventListener("abort", release, { once: true });
     try {
       return await this.open(options);
     } finally {
-      this.updating.delete(options.key);
+      options.signal?.removeEventListener("abort", release);
+      // An aborted open released its slot and a retry may now own it.
+      if (!options.signal?.aborted) release();
     }
   }
 
@@ -113,8 +118,10 @@ export class DaexSession implements DaexSessionApi {
     try {
       // `open` resumes an existing key with its stored settings. Instructions
       // (and any prior conversation) only take effect when the key is new.
+      options.signal?.throwIfAborted();
       const existing = options.priorConversation ? await this.client.threads.get(options.key) : null;
       const text = [options.instructions, existing ? null : options.priorConversation].filter(Boolean).join("\n\n");
+      options.signal?.throwIfAborted();
       const thread = await this.client.threads.open(options.key, {
         provider,
         model: options.model,
@@ -129,6 +136,7 @@ export class DaexSession implements DaexSessionApi {
         active: null,
       };
       this.assertLive();
+      options.signal?.throwIfAborted();
       this.threads.set(options.key, entry);
       return this.info(entry);
     } catch (err) {
@@ -142,6 +150,13 @@ export class DaexSession implements DaexSessionApi {
   }
 
   async send(key: string, text: string): Promise<TurnStream> {
+    const { recorder, accepted } = this.startTurn(key, text);
+    await accepted;
+    return recorder;
+  }
+
+  /** Expose the stream immediately so the host can interrupt before SDK acknowledgement. */
+  startTurn(key: string, text: string) {
     const entry = this.entry(key);
     if (entry.active || this.updating.has(key)) {
       throw bridgeError("turn_in_flight", "A thread operation is already in progress.", entry);
@@ -157,15 +172,17 @@ export class DaexSession implements DaexSessionApi {
     void recorder.outcome.then(() => {
       if (entry.active === recorder) entry.active = null;
     });
-    try {
-      await entry.thread.send(text);
-    } catch (err) {
-      const error = fromSdkError(err, entry);
-      if (entry.active === recorder) entry.active = null;
-      recorder.abort(error);
-      throw error;
-    }
-    return recorder;
+    const accepted = (async () => {
+      try {
+        await entry.thread.send(text);
+      } catch (err) {
+        const error = fromSdkError(err, entry);
+        if (entry.active === recorder) entry.active = null;
+        recorder.abort(error);
+        throw error;
+      }
+    })();
+    return { recorder, accepted };
   }
 
   async cancel(key: string): Promise<void> {

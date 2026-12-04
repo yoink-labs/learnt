@@ -16,19 +16,11 @@ learnt-spec.zip
 node_modules/
 *.tsbuildinfo
 
-# Python
-.venv/
-venv/
-__pycache__/
-*.pyc
-.pytest_cache/
-.ruff_cache/
-
 # Build output
 dist/
 build/
 web/dist/
-bridge/dist/
+host/dist/
 coverage/
 
 # Local library data

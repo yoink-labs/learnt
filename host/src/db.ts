@@ -1,0 +1,129 @@
+/** SQLite access: one connection, foreign keys on, versioned migrations, serialized writes. */
+import { join } from "node:path";
+import { createRequire } from "node:module";
+import type { DatabaseSync as DatabaseSyncType, SQLInputValue } from "node:sqlite";
+import init0001 from "./migrations/0001_init.sql";
+
+/** Migrations in order. Add new files here; names are `NNNN_snake_case.sql`, numbered without gaps. */
+export const MIGRATIONS: ReadonlyArray<readonly [name: string, sql: string]> = [["0001_init.sql", init0001]];
+
+// Loaded with require: Vite 5 (vitest) predates node:sqlite and can't resolve a static import of it.
+const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+
+/** A separate SQLite writer lock identifies the live host, even across ports.
+ * The OS releases it after a crash, allowing the next host to recover turns. */
+export function lockLibrary(dir: string): DatabaseSyncType {
+  const lock = new DatabaseSync(join(dir, "host-lock.sqlite3"));
+  try {
+    lock.exec("BEGIN IMMEDIATE");
+    return lock;
+  } catch (cause) {
+    lock.close();
+    throw new Error("Could not lock library for this host", { cause });
+  }
+}
+
+const MIGRATION_NAME = /^(\d{4})_[a-z0-9_]+\.sql$/;
+
+export function utcnow(): string {
+  return new Date().toISOString();
+}
+
+export type Row = Record<string, SQLInputValue>;
+export type Params = SQLInputValue[];
+
+function numbered(migrations: ReadonlyArray<readonly [string, string]>): Array<[number, string, string]> {
+  const found = migrations.map(([name, sql]): [number, string, string] => {
+    const m = MIGRATION_NAME.exec(name);
+    if (!m) throw new Error(`Bad migration name ${name}`);
+    return [Number(m[1]), name, sql];
+  });
+  found.sort((a, b) => a[0] - b[0]);
+  const versions = found.map(([v]) => v);
+  if (versions.some((v, i) => v !== i + 1)) {
+    throw new Error(`Migrations must be numbered 0001.. without gaps, found ${versions.join(",")}`);
+  }
+  return found;
+}
+
+/**
+ * The single connection. node:sqlite is synchronous and the host runs on one
+ * thread, so each transaction below runs to completion before any other
+ * request is handled: writes are serialized by construction.
+ */
+export class Database {
+  readonly conn: DatabaseSyncType;
+
+  constructor(readonly path: string) {
+    this.conn = new DatabaseSync(path, { enableForeignKeyConstraints: true, timeout: 5000 });
+    this.conn.exec("PRAGMA foreign_keys = ON");
+    this.conn.exec("PRAGMA busy_timeout = 5000");
+    if (path !== ":memory:") {
+      this.conn.exec("PRAGMA journal_mode = WAL");
+      this.conn.exec("PRAGMA synchronous = NORMAL");
+    }
+  }
+
+  close(): void {
+    if (this.conn.isOpen) this.conn.close();
+  }
+
+  get(sql: string, ...params: Params): Row | undefined {
+    return this.conn.prepare(sql).get(...params) as Row | undefined;
+  }
+
+  all(sql: string, ...params: Params): Row[] {
+    return this.conn.prepare(sql).all(...params) as Row[];
+  }
+
+  run(sql: string, ...params: Params): void {
+    this.conn.prepare(sql).run(...params);
+  }
+
+  schemaVersion(): number {
+    this.conn.exec(
+      "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)",
+    );
+    return Number(this.get("SELECT MAX(version) AS v FROM schema_migrations")?.v ?? 0);
+  }
+
+  /** Apply pending migrations, each in its own transaction. Returns applied names. */
+  migrate(migrations: ReadonlyArray<readonly [string, string]> = MIGRATIONS): string[] {
+    const applied: string[] = [];
+    const current = this.schemaVersion();
+    for (const [version, name, sql] of numbered(migrations)) {
+      if (version <= current) continue;
+      this.transaction("BEGIN IMMEDIATE", () => {
+        this.conn.exec(sql);
+        this.run("INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)", version, name, utcnow());
+      });
+      applied.push(name);
+    }
+    const fk = this.all("PRAGMA foreign_key_check");
+    if (fk.length) throw new Error(`Foreign key check failed after migration: ${JSON.stringify(fk.slice(0, 3))}`);
+    return applied;
+  }
+
+  /** One serialized write transaction. Commit on success, roll back on error. */
+  write<T>(fn: () => T): T {
+    return this.transaction("BEGIN IMMEDIATE", fn);
+  }
+
+  /** A consistent read (one deferred transaction). */
+  read<T>(fn: () => T): T {
+    return this.transaction("BEGIN", fn);
+  }
+
+  private transaction<T>(begin: string, fn: () => T): T {
+    this.conn.exec(begin);
+    try {
+      const result = fn();
+      if (this.conn.isTransaction) this.conn.exec("COMMIT");
+      return result;
+    } catch (err) {
+      // Also covers a failed COMMIT (e.g. a deferred constraint), which leaves the transaction open.
+      if (this.conn.isTransaction) this.conn.exec("ROLLBACK");
+      throw err;
+    }
+  }
+}

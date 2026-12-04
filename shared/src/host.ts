@@ -1,11 +1,12 @@
 /**
  * Host ⇄ client protocol (versioned API under /api/v1).
  *
- * The Python models in host/learnt_host/protocol.py mirror these types.
+ * The host validates these shapes at runtime (host/src/protocol.ts); the iOS
+ * app mirrors them as Codable models.
  * shared/fixtures/protocol.json is checked by tests on both sides.
  */
 
-import type { BridgeErrorBody } from "./bridge.ts";
+import type { BridgeErrorBody } from "./tutor.ts";
 
 export const SCHEMA_VERSION = 1 as const;
 export const API_PREFIX = "/api/v1" as const;

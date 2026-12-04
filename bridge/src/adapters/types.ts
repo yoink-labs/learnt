@@ -9,7 +9,7 @@ export interface TurnSink {
 }
 
 /**
- * A tutor backend. The bridge speaks the stdio protocol; adapters only
+ * A tutor backend. The host loads it in-process (host/src/turns.ts); adapters only
  * implement this interface. Two implementations are planned:
  *  - demo: deterministic, offline (adapters/demo/)
  *  - daex: the real DAEX SDK (adapters/daex/, story S01; see adapters/index.ts)
@@ -18,7 +18,7 @@ export interface TutorAdapter {
   readonly name: string;
   catalog(): Promise<CatalogModel[]>;
   readiness(): Promise<Readiness>;
-  openThread(params: { lessonId: string; model: string | null; history: HistoryEntry[] }): Promise<{
+  openThread(params: { lessonId: string; model: string | null; history: HistoryEntry[]; signal?: AbortSignal }): Promise<{
     threadId: string;
     model: string;
   }>;

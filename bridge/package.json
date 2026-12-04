@@ -3,21 +3,23 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Model bridge subprocess: typed JSON lines over stdio between the learnt host and a tutor adapter.",
+  "description": "Tutor adapters (demo, DAEX SDK) that the learnt host loads in-process.",
+  "exports": {
+    ".": "./src/adapters/index.ts"
+  },
   "scripts": {
-    "build": "esbuild src/main.ts --bundle --platform=node --format=esm --target=node22 --external:@daex-dev/sdk --outfile=dist/bridge.mjs",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
-    "probe:daex": "esbuild scripts/probe-daex.ts --bundle --platform=node --format=esm --target=node22 --external:@daex-dev/sdk --log-level=warning --outfile=dist/probe-daex.mjs && node dist/probe-daex.mjs"
+    "probe:daex": "esbuild scripts/probe-daex.ts --bundle --platform=node --format=esm --target=node26 --external:@daex-dev/sdk --log-level=warning --outfile=dist/probe-daex.mjs && node dist/probe-daex.mjs"
   },
   "dependencies": {
     "@daex-dev/sdk": "0.8.2",
     "@learnt/protocol": "0.1.0"
   },
   "devDependencies": {
-    "@types/node": "^22.10.0",
-    "esbuild": "^0.24.0",
+    "@types/node": "^26.6.0",
     "typescript": "^5.6.0",
-    "vitest": "^2.1.0"
+    "vitest": "^2.1.0",
+    "esbuild": "^0.24.0"
   }
 }

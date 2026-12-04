@@ -3,12 +3,21 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "workspaces": ["shared", "bridge", "web"],
-  "engines": { "node": ">=22" },
+  "workspaces": [
+    "shared",
+    "bridge",
+    "host",
+    "web"
+  ],
+  "engines": {
+    "node": ">=26"
+  },
   "scripts": {
-    "build": "npm run build -w bridge && npm run build -w web",
+    "build": "npm run build -w host && npm run smoke -w host && npm run build -w web",
     "typecheck": "npm run typecheck --workspaces",
     "test": "npm run test --workspaces",
+    "check": "npm run typecheck && npm test && npm run build",
+    "start": "npm run start -w host --",
     "dev:web": "npm run dev -w web"
   }
 }
