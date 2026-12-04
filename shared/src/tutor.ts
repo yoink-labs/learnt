@@ -1,11 +1,9 @@
 /**
- * Host ⇄ model bridge protocol: newline-delimited JSON over the bridge's
- * stdin (host → bridge) and stdout (bridge → host). stderr is free-form logs.
+ * Tutor adapter types shared by the host and the adapters in bridge/src/adapters.
  *
- * The Python side (host/learnt_host/bridge.py) mirrors these shapes.
+ * Adapters run in-process inside the host (see bridge/src/adapters/types.ts);
+ * there is no separate bridge process or wire protocol between them.
  */
-
-export const BRIDGE_PROTOCOL_VERSION = 1 as const;
 
 export interface CatalogModel {
   id: string;
@@ -28,26 +26,6 @@ export interface HistoryEntry {
   text: string;
 }
 
-export interface BridgeMethods {
-  catalog: { params: Record<string, never>; result: { models: CatalogModel[] } };
-  readiness: { params: Record<string, never>; result: Readiness };
-  "thread.open": {
-    params: { lessonId: string; model: string | null; history: HistoryEntry[] };
-    result: { threadId: string; model: string };
-  };
-  "thread.send": {
-    params: { threadId: string; turnId: string; text: string };
-    result: { accepted: true };
-  };
-  "thread.cancel": { params: { threadId: string; turnId: string }; result: { cancelled: boolean } };
-}
-
-export type BridgeMethod = keyof BridgeMethods;
-
-export type BridgeRequest = {
-  [M in BridgeMethod]: { type: "request"; id: number; method: M; params: BridgeMethods[M]["params"] };
-}[BridgeMethod];
-
 /**
  * What the learner can do about an error. Optional: older senders omit it.
  *  - retry: send the same message again (possibly after a short wait)
@@ -59,24 +37,11 @@ export type BridgeRequest = {
  */
 export type RecoveryAction = "retry" | "choose_model" | "sign_in" | "install" | "wait_for_turn" | "none";
 
+/** A tutor failure as recorded on a failed turn. */
 export interface BridgeErrorBody {
   code: string;
   message: string;
-  /** Resending, after `recovery`, can succeed; the bridge stays usable. */
+  /** Resending, after `recovery`, can succeed; the adapter stays usable. */
   recoverable: boolean;
   recovery?: RecoveryAction;
 }
-
-export type BridgeResponse =
-  | { type: "response"; id: number; ok: true; result: unknown }
-  | { type: "response"; id: number; ok: false; error: BridgeErrorBody };
-
-export type BridgeEvent =
-  | { type: "ready"; protocolVersion: typeof BRIDGE_PROTOCOL_VERSION; adapter: string }
-  /** `text` is this chunk only; `index` counts chunks from 0 within the turn. */
-  | { type: "turn.delta"; threadId: string; turnId: string; index: number; text: string }
-  | { type: "turn.completed"; threadId: string; turnId: string; text: string; model: string }
-  | { type: "turn.cancelled"; threadId: string; turnId: string }
-  | { type: "turn.error"; threadId: string; turnId: string; error: BridgeErrorBody };
-
-export type BridgeOutbound = BridgeResponse | BridgeEvent;

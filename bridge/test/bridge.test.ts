@@ -2,22 +2,26 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { BridgeOutbound } from "@learnt/protocol";
-import { makeAdapter, type TutorAdapter } from "../src/adapters/index.ts";
+import type { BridgeErrorBody } from "@learnt/protocol";
+import { AdapterError, makeAdapter, type TurnSink } from "../src/adapters/index.ts";
 import { DemoAdapter, chunk, demoReply } from "../src/adapters/demo/index.ts";
-import { BridgeServer } from "../src/server.ts";
 
-function harness(adapter: TutorAdapter = new DemoAdapter(0)) {
-  const out: BridgeOutbound[] = [];
-  const server = new BridgeServer(adapter, (m) => out.push(m));
-  let id = 0;
-  const call = async (method: string, params: unknown) => {
-    const reqId = ++id;
-    await server.handleLine(JSON.stringify({ type: "request", id: reqId, method, params }));
-    return out.find((m) => m.type === "response" && m.id === reqId);
+type Out =
+  | { type: "delta"; index: number; text: string }
+  | { type: "completed"; text: string; model: string }
+  | { type: "cancelled" }
+  | { type: "error"; error: BridgeErrorBody };
+
+function recorder() {
+  const out: Out[] = [];
+  const sink: TurnSink = {
+    delta: (index, text) => out.push({ type: "delta", index, text }),
+    completed: (text, model) => out.push({ type: "completed", text, model }),
+    cancelled: () => out.push({ type: "cancelled" }),
+    error: (error) => out.push({ type: "error", error }),
   };
-  const waitFor = (pred: (m: BridgeOutbound) => boolean) =>
-    new Promise<BridgeOutbound>((resolve, reject) => {
+  const waitFor = (pred: (m: Out) => boolean) =>
+    new Promise<Out>((resolve, reject) => {
       const started = Date.now();
       const tick = () => {
         const hit = out.find(pred);
@@ -27,60 +31,63 @@ function harness(adapter: TutorAdapter = new DemoAdapter(0)) {
       };
       tick();
     });
-  return { out, server, call, waitFor };
+  return { out, sink, waitFor };
 }
 
-describe("demo adapter over the bridge protocol", () => {
+describe("demo adapter (in-process TutorAdapter contract)", () => {
   it("announces readiness and catalog", async () => {
-    const h = harness();
-    h.server.start();
-    expect(h.out[0]).toEqual({ type: "ready", protocolVersion: 1, adapter: "demo" });
-    const cat = await h.call("catalog", {});
-    expect(cat).toMatchObject({ ok: true, result: { models: [{ id: "demo-tutor", demo: true }] } });
-    expect(await h.call("readiness", {})).toMatchObject({ ok: true, result: { ready: true } });
+    const adapter = new DemoAdapter(0);
+    expect(await adapter.catalog()).toMatchObject([{ id: "demo-tutor", demo: true }]);
+    expect(await adapter.readiness()).toEqual({ ready: true, adapter: "demo", provider: "demo", detail: null });
   });
 
   it("streams deterministic deltas that join to the completed text", async () => {
-    const h = harness();
-    const open = await h.call("thread.open", { lessonId: "l1", model: null, history: [] });
-    const threadId = (open as { result: { threadId: string } }).result.threadId;
-    await h.call("thread.send", { threadId, turnId: "t1", text: "Why is the sky blue?" });
-    const done = await h.waitFor((m) => m.type === "turn.completed");
-    const deltas = h.out.filter((m) => m.type === "turn.delta");
-    expect(deltas.map((d) => (d.type === "turn.delta" ? d.index : -1))).toEqual(deltas.map((_, i) => i));
-    const joined = deltas.map((d) => (d.type === "turn.delta" ? d.text : "")).join("");
-    expect(done.type === "turn.completed" && done.text).toBe(joined);
+    const adapter = new DemoAdapter(0);
+    const { threadId } = await adapter.openThread({ lessonId: "l1", model: null, history: [] });
+    const r = recorder();
+    adapter.send({ threadId, turnId: "t1", text: "Why is the sky blue?" }, r.sink);
+    const done = await r.waitFor((m) => m.type === "completed");
+    const deltas = r.out.filter((m) => m.type === "delta");
+    expect(deltas.map((d) => d.index)).toEqual(deltas.map((_, i) => i));
+    const joined = deltas.map((d) => d.text).join("");
+    expect(done.type === "completed" && done.text).toBe(joined);
+    expect(done.type === "completed" && done.model).toBe("demo-tutor");
     expect(joined).toBe(demoReply("Why is the sky blue?", 1));
   });
 
   it("cancels an in-flight turn with no completion", async () => {
-    const h = harness(new DemoAdapter(20));
-    const open = await h.call("thread.open", { lessonId: "l1", model: null, history: [] });
-    const threadId = (open as { result: { threadId: string } }).result.threadId;
-    await h.call("thread.send", { threadId, turnId: "t1", text: "hello" });
-    await h.waitFor((m) => m.type === "turn.delta");
-    expect(await h.call("thread.cancel", { threadId: "wrong-thread", turnId: "t1" })).toMatchObject({ ok: true, result: { cancelled: false } });
-    expect(await h.call("thread.cancel", { threadId, turnId: "t1" })).toMatchObject({ ok: true, result: { cancelled: true } });
-    await h.waitFor((m) => m.type === "turn.cancelled");
-    await new Promise((r) => setTimeout(r, 80));
-    expect(h.out.some((m) => m.type === "turn.completed")).toBe(false);
+    const adapter = new DemoAdapter(20);
+    const { threadId } = await adapter.openThread({ lessonId: "l1", model: null, history: [] });
+    const r = recorder();
+    adapter.send({ threadId, turnId: "t1", text: "hello" }, r.sink);
+    await r.waitFor((m) => m.type === "delta");
+    expect(adapter.cancel({ threadId: "wrong-thread", turnId: "t1" })).toBe(false);
+    expect(adapter.cancel({ threadId, turnId: "t1" })).toBe(true);
+    await r.waitFor((m) => m.type === "cancelled");
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(r.out.some((m) => m.type === "completed")).toBe(false);
   });
 
   it("uses history for follow-ups and rejects unknown threads", async () => {
-    const h = harness();
-    const open = await h.call("thread.open", {
+    const adapter = new DemoAdapter(0);
+    const { threadId } = await adapter.openThread({
       lessonId: "l1",
       model: null,
-      history: [{ author: "learner", text: "first" }, { author: "tutor", text: "reply" }],
+      history: [
+        { author: "learner", text: "first" },
+        { author: "tutor", text: "reply" },
+      ],
     });
-    const threadId = (open as { result: { threadId: string } }).result.threadId;
-    await h.call("thread.send", { threadId, turnId: "t2", text: "next" });
-    const done = await h.waitFor((m) => m.type === "turn.completed");
-    expect(done.type === "turn.completed" && done.text).toContain("message 2");
-    expect(await h.call("thread.send", { threadId: "nope", turnId: "t3", text: "x" })).toMatchObject({
-      ok: false,
-      error: { code: "unknown_thread" },
-    });
+    const r = recorder();
+    adapter.send({ threadId, turnId: "t2", text: "next" }, r.sink);
+    const done = await r.waitFor((m) => m.type === "completed");
+    expect(done.type === "completed" && done.text).toContain("message 2");
+    expect(() => adapter.send({ threadId: "nope", turnId: "t3", text: "x" }, recorder().sink)).toThrow(AdapterError);
+    try {
+      adapter.send({ threadId: "nope", turnId: "t3", text: "x" }, recorder().sink);
+    } catch (err) {
+      expect((err as AdapterError).code).toBe("unknown_thread");
+    }
   });
 
   it("chunks without losing text", () => {

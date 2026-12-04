@@ -1,0 +1,415 @@
+/**
+ * Lesson library: domain writes, command receipts and sequenced events.
+ *
+ * Every mutation runs in one serialized transaction that writes the command
+ * receipt (when there is one), the domain rows and the ordered events together.
+ * Callers publish the returned events only after this module has committed.
+ */
+import { createHash, randomUUID } from "node:crypto";
+import type {
+  BridgeErrorBody,
+  CancelTurnCommand,
+  HistoryEntry,
+  Lesson,
+  LessonEvent,
+  LessonSnapshot,
+  Message,
+  SendMessageCommand,
+  Turn,
+} from "@learnt/protocol";
+import { type Database, type Row, utcnow } from "./db.ts";
+import { SCHEMA_VERSION } from "./protocol.ts";
+
+export type Receipt = { commandId: string; lessonId: string; sequence: number; result: Record<string, unknown> };
+
+export class CommandRejected extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+export function newId(prefix: string): string {
+  return `${prefix}_${randomUUID().replaceAll("-", "")}`;
+}
+
+/** JSON with sorted keys, compact separators and non-ASCII escaped: byte-identical to Python's `json.dumps(sort_keys=True, separators=(",", ":"))`. */
+export function canonicalJson(value: unknown): string {
+  const sort = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(sort);
+    if (v && typeof v === "object") {
+      return Object.fromEntries(
+        Object.keys(v)
+          .sort()
+          .map((k) => [k, sort((v as Record<string, unknown>)[k])]),
+      );
+    }
+    return v;
+  };
+  return JSON.stringify(sort(value)).replace(
+    /[\u007f-￿]/g,
+    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+}
+
+/** Stable across the Python → TypeScript port, so receipts from older libraries still match retries. */
+export function payloadHash(scope: string, payload: Record<string, unknown>): string {
+  return createHash("sha256").update(canonicalJson({ scope, payload })).digest("hex");
+}
+
+export interface Outcome {
+  receipt: Receipt;
+  events: LessonEvent[];
+  /** False when the command ID was already committed and the stored receipt was returned. */
+  fresh: boolean;
+}
+
+// ---------------------------------------------------------------- row mapping
+
+const s = (v: unknown) => v as string;
+const sn = (v: unknown) => (v ?? null) as string | null;
+
+function toLesson(row: Row): Lesson {
+  return {
+    id: s(row.id),
+    title: s(row.title),
+    createdAt: s(row.created_at),
+    updatedAt: s(row.updated_at),
+    latestSequence: Number(row.last_sequence),
+  };
+}
+
+function toTurn(row: Row): Turn {
+  return {
+    id: s(row.id),
+    lessonId: s(row.lesson_id),
+    status: s(row.status) as Turn["status"],
+    learnerMessageId: s(row.learner_message_id),
+    adapter: s(row.adapter),
+    model: sn(row.model),
+    createdAt: s(row.created_at),
+    completedAt: sn(row.completed_at),
+  };
+}
+
+function toMessage(row: Row): Message {
+  return {
+    id: s(row.id),
+    lessonId: s(row.lesson_id),
+    turnId: s(row.turn_id),
+    author: s(row.author) as Message["author"],
+    text: s(row.text),
+    createdAt: s(row.created_at),
+  };
+}
+
+function toEvent(row: Row): LessonEvent {
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    sequence: Number(row.sequence),
+    type: s(row.type),
+    lessonId: s(row.lesson_id),
+    commandId: sn(row.command_id),
+    result: JSON.parse(s(row.result_json)),
+  } as LessonEvent;
+}
+
+export class Store {
+  constructor(
+    readonly db: Database,
+    readonly adapter = "demo",
+  ) {}
+
+  // ------------------------------------------------------------ reads
+
+  listLessons(): Lesson[] {
+    return this.db.read(() => this.db.all("SELECT * FROM lessons ORDER BY updated_at DESC, id")).map(toLesson);
+  }
+
+  snapshot(lessonId: string): LessonSnapshot {
+    return this.db.read(() => {
+      const lesson = this.db.get("SELECT * FROM lessons WHERE id = ?", lessonId);
+      if (!lesson) throw new CommandRejected("not_found", "Lesson not found", 404);
+      const turns = this.db.all("SELECT * FROM turns WHERE lesson_id = ? ORDER BY created_at, id", lessonId);
+      const messages = this.db.all("SELECT * FROM messages WHERE lesson_id = ? ORDER BY position", lessonId);
+      return {
+        schemaVersion: SCHEMA_VERSION,
+        lesson: toLesson(lesson),
+        latestSequence: Number(lesson.last_sequence),
+        turns: turns.map(toTurn),
+        messages: messages.map(toMessage),
+      };
+    });
+  }
+
+  latestSequence(lessonId: string): number | null {
+    const row = this.db.read(() => this.db.get("SELECT last_sequence FROM lessons WHERE id = ?", lessonId));
+    return row ? Number(row.last_sequence) : null;
+  }
+
+  eventsAfter(lessonId: string, after: number): LessonEvent[] {
+    return this.db
+      .read(() =>
+        this.db.all("SELECT * FROM events WHERE lesson_id = ? AND sequence > ? ORDER BY sequence", lessonId, after),
+      )
+      .map(toEvent);
+  }
+
+  /** Committed conversation for (re)opening a model thread. */
+  history(lessonId: string, excludeTurn: string | null = null): HistoryEntry[] {
+    const rows = this.db.read(() =>
+      this.db.all("SELECT author, text, turn_id FROM messages WHERE lesson_id = ? ORDER BY position", lessonId),
+    );
+    return rows
+      .filter((r) => r.turn_id !== excludeTurn)
+      .map((r) => ({ author: s(r.author) as HistoryEntry["author"], text: s(r.text) }));
+  }
+
+  turn(turnId: string): Turn | null {
+    const row = this.db.read(() => this.db.get("SELECT * FROM turns WHERE id = ?", turnId));
+    return row ? toTurn(row) : null;
+  }
+
+  // ------------------------------------------------------------ write helpers (inside a write transaction)
+
+  appendEvent(
+    lessonId: string,
+    type: LessonEvent["type"],
+    commandId: string | null,
+    result: Record<string, unknown>,
+    now?: string,
+  ): LessonEvent {
+    const ts = now ?? utcnow();
+    const row = this.db.get(
+      "UPDATE lessons SET last_sequence = last_sequence + 1, updated_at = ? WHERE id = ? RETURNING last_sequence",
+      ts,
+      lessonId,
+    );
+    const sequence = Number(row!.last_sequence);
+    this.db.run(
+      "INSERT INTO events (lesson_id, sequence, type, command_id, result_json, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      lessonId,
+      sequence,
+      type,
+      commandId,
+      JSON.stringify(result),
+      ts,
+    );
+    return { schemaVersion: SCHEMA_VERSION, sequence, type, lessonId, commandId, result } as LessonEvent;
+  }
+
+  private existingReceipt(commandId: string, digest: string): Receipt | null {
+    const row = this.db.get("SELECT payload_hash, receipt_json FROM command_receipts WHERE command_id = ?", commandId);
+    if (!row) return null;
+    if (row.payload_hash !== digest) {
+      throw new CommandRejected("command_id_reused", "This command ID was already used with different content.", 409);
+    }
+    return JSON.parse(s(row.receipt_json)) as Receipt;
+  }
+
+  private saveReceipt(commandId: string, lessonId: string, kind: string, digest: string, receipt: Receipt): void {
+    this.db.run(
+      "INSERT INTO command_receipts (command_id, lesson_id, kind, payload_hash, receipt_json, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      commandId,
+      lessonId,
+      kind,
+      digest,
+      JSON.stringify(receipt),
+      utcnow(),
+    );
+  }
+
+  private lessonRow(lessonId: string): Row {
+    const row = this.db.get("SELECT * FROM lessons WHERE id = ?", lessonId);
+    if (!row) throw new CommandRejected("not_found", "Lesson not found", 404);
+    return row;
+  }
+
+  private nextPosition(lessonId: string): number {
+    return Number(
+      this.db.get("SELECT COALESCE(MAX(position), -1) + 1 AS p FROM messages WHERE lesson_id = ?", lessonId)!.p,
+    );
+  }
+
+  private turnRow(turnId: string): Turn {
+    return toTurn(this.db.get("SELECT * FROM turns WHERE id = ?", turnId)!);
+  }
+
+  private messageRow(messageId: string): Message {
+    return toMessage(this.db.get("SELECT * FROM messages WHERE id = ?", messageId)!);
+  }
+
+  // ------------------------------------------------------------ commands
+
+  createLesson(commandId: string, title: string): Outcome {
+    const digest = payloadHash("lesson.create", { title });
+    return this.db.write(() => {
+      const existing = this.existingReceipt(commandId, digest);
+      if (existing) return { receipt: existing, events: [], fresh: false };
+      const lessonId = newId("lsn");
+      const now = utcnow();
+      this.db.run(
+        "INSERT INTO lessons (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
+        lessonId,
+        title,
+        now,
+        now,
+      );
+      // The created event carries the lesson as of this sequence.
+      const created: Lesson = { id: lessonId, title, createdAt: now, updatedAt: now, latestSequence: 1 };
+      const event = this.appendEvent(lessonId, "lesson.created", commandId, { lesson: created }, now);
+      const lesson = toLesson(this.lessonRow(lessonId));
+      const receipt: Receipt = { commandId, lessonId, sequence: event.sequence, result: { lesson } };
+      this.saveReceipt(commandId, lessonId, "lesson.create", digest, receipt);
+      return { receipt, events: [event], fresh: true };
+    });
+  }
+
+  sendMessage(lessonId: string, cmd: SendMessageCommand): Outcome {
+    const digest = payloadHash(`lesson:${lessonId}`, { commandId: cmd.commandId, kind: cmd.kind, text: cmd.text });
+    return this.db.write(() => {
+      const existing = this.existingReceipt(cmd.commandId, digest);
+      if (existing) return { receipt: existing, events: [], fresh: false };
+      this.lessonRow(lessonId);
+      if (this.db.get("SELECT id FROM turns WHERE lesson_id = ? AND status = 'streaming'", lessonId)) {
+        throw new CommandRejected("turn_in_progress", "The tutor is still replying. Stop it or wait.", 409);
+      }
+      const now = utcnow();
+      const turnId = newId("turn");
+      const messageId = newId("msg");
+      const position = this.nextPosition(lessonId);
+      this.db.run(
+        "INSERT INTO turns (id, lesson_id, status, learner_message_id, adapter, created_at) VALUES (?, ?, 'streaming', ?, ?, ?)",
+        turnId,
+        lessonId,
+        messageId,
+        this.adapter,
+        now,
+      );
+      this.db.run(
+        "INSERT INTO messages (id, lesson_id, turn_id, author, text, created_at, position) VALUES (?, ?, ?, 'learner', ?, ?, ?)",
+        messageId,
+        lessonId,
+        turnId,
+        cmd.text,
+        now,
+        position,
+      );
+      const message = this.messageRow(messageId);
+      const turn = this.turnRow(turnId);
+      const events = [
+        this.appendEvent(lessonId, "message.committed", cmd.commandId, { message }),
+        this.appendEvent(lessonId, "turn.started", cmd.commandId, { turn }),
+      ];
+      const receipt: Receipt = {
+        commandId: cmd.commandId,
+        lessonId,
+        sequence: events.at(-1)!.sequence,
+        result: { turnId, messageId },
+      };
+      this.saveReceipt(cmd.commandId, lessonId, cmd.kind, digest, receipt);
+      return { receipt, events, fresh: true };
+    });
+  }
+
+  /** Stop a turn: it is marked interrupted now, and later adapter output for it is ignored. */
+  cancelTurn(lessonId: string, cmd: CancelTurnCommand): Outcome {
+    const digest = payloadHash(`lesson:${lessonId}`, { commandId: cmd.commandId, kind: cmd.kind, turnId: cmd.turnId });
+    return this.db.write(() => {
+      const existing = this.existingReceipt(cmd.commandId, digest);
+      if (existing) return { receipt: existing, events: [], fresh: false };
+      const lesson = this.lessonRow(lessonId);
+      const row = this.db.get("SELECT * FROM turns WHERE id = ? AND lesson_id = ?", cmd.turnId, lessonId);
+      if (!row) throw new CommandRejected("not_found", "Turn not found in this lesson", 404);
+      const events: LessonEvent[] = [];
+      if (row.status === "streaming") events.push(this.interrupt(row, "cancelled", cmd.commandId));
+      const sequence = events.length ? events.at(-1)!.sequence : Number(lesson.last_sequence);
+      const status = events.length ? "interrupted" : s(row.status);
+      const receipt: Receipt = { commandId: cmd.commandId, lessonId, sequence, result: { turnId: cmd.turnId, status } };
+      this.saveReceipt(cmd.commandId, lessonId, cmd.kind, digest, receipt);
+      return { receipt, events, fresh: true };
+    });
+  }
+
+  // ------------------------------------------------------------ turn lifecycle (driven by the adapter)
+
+  private interrupt(row: Row, reason: string, commandId: string | null): LessonEvent {
+    this.db.run("UPDATE turns SET status = 'interrupted', completed_at = ? WHERE id = ?", utcnow(), s(row.id));
+    const turn = this.turnRow(s(row.id));
+    return this.appendEvent(s(row.lesson_id), "turn.interrupted", commandId, { turn, reason });
+  }
+
+  private streamingTurn(turnId: string): Row | undefined {
+    return this.db.get("SELECT * FROM turns WHERE id = ? AND status = 'streaming'", turnId);
+  }
+
+  /** Commit the tutor reply. No-op (returns []) when the turn already settled. */
+  completeTurn(turnId: string, text: string, model: string | null): LessonEvent[] {
+    return this.db.write(() => {
+      const row = this.streamingTurn(turnId);
+      if (!row) return [];
+      const lessonId = s(row.lesson_id);
+      const now = utcnow();
+      const messageId = newId("msg");
+      const position = this.nextPosition(lessonId);
+      this.db.run(
+        "INSERT INTO messages (id, lesson_id, turn_id, author, text, created_at, position) VALUES (?, ?, ?, 'tutor', ?, ?, ?)",
+        messageId,
+        lessonId,
+        turnId,
+        text,
+        now,
+        position,
+      );
+      this.db.run("UPDATE turns SET status = 'completed', model = ?, completed_at = ? WHERE id = ?", model, now, turnId);
+      const turn = this.turnRow(turnId);
+      const message = this.messageRow(messageId);
+      return [this.appendEvent(lessonId, "turn.completed", this.originCommand(lessonId, turnId), { turn, message })];
+    });
+  }
+
+  interruptTurn(turnId: string, reason: string): LessonEvent[] {
+    return this.db.write(() => {
+      const row = this.streamingTurn(turnId);
+      if (!row) return [];
+      return [this.interrupt(row, reason, this.originCommand(s(row.lesson_id), turnId))];
+    });
+  }
+
+  failTurn(turnId: string, error: Partial<BridgeErrorBody>): LessonEvent[] {
+    return this.db.write(() => {
+      const row = this.streamingTurn(turnId);
+      if (!row) return [];
+      this.db.run("UPDATE turns SET status = 'failed', completed_at = ? WHERE id = ?", utcnow(), turnId);
+      const turn = this.turnRow(turnId);
+      const body: BridgeErrorBody = {
+        code: String(error.code ?? "unknown"),
+        message: String(error.message ?? ""),
+        recoverable: Boolean(error.recoverable ?? false),
+      };
+      const lessonId = s(row.lesson_id);
+      return [this.appendEvent(lessonId, "turn.failed", this.originCommand(lessonId, turnId), { turn, error: body })];
+    });
+  }
+
+  /** On startup: a turn left streaming by a previous process is interrupted; its learner message stays. */
+  interruptIncompleteTurns(reason = "host_restart"): LessonEvent[] {
+    return this.db.write(() =>
+      this.db
+        .all("SELECT * FROM turns WHERE status = 'streaming'")
+        .map((r) => this.interrupt(r, reason, this.originCommand(s(r.lesson_id), s(r.id)))),
+    );
+  }
+
+  private originCommand(lessonId: string, turnId: string): string | null {
+    const row = this.db.get(
+      "SELECT command_id FROM events WHERE lesson_id = ? AND type = 'turn.started' AND json_extract(result_json, '$.turn.id') = ?",
+      lessonId,
+      turnId,
+    );
+    return row ? sn(row.command_id) : null;
+  }
+}

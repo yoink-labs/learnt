@@ -1,0 +1,161 @@
+/**
+ * Runs tutor turns through the in-process adapter and commits their outcome.
+ *
+ * Deltas are transient: they go to subscribers only. The committed tutor message
+ * (turn.completed) replaces the streaming preview on clients.
+ */
+import type { BridgeErrorBody, LessonEvent, ServerFrame } from "@learnt/protocol";
+import { AdapterError, type TurnSink, type TutorAdapter } from "@learnt/bridge";
+import type { EventBus } from "./bus.ts";
+import type { Store } from "./store.ts";
+
+interface Live {
+  lessonId: string;
+  threadId: string | null;
+  index: number;
+  text: string;
+  chunks: Map<number, string>;
+}
+
+const errorBody = (err: unknown): BridgeErrorBody =>
+  err instanceof AdapterError
+    ? { code: err.code, message: err.message, recoverable: err.recoverable }
+    : { code: "internal", message: err instanceof Error ? err.message : String(err), recoverable: true };
+
+export class TurnService {
+  /** lesson ID → adapter thread ID (this process only). */
+  private threads = new Map<string, string>();
+  /** turn ID → streaming state. */
+  private live = new Map<string, Live>();
+  private tasks = new Set<Promise<void>>();
+  private closed = false;
+
+  constructor(
+    private readonly store: Store,
+    private readonly bus: EventBus,
+    readonly adapter: TutorAdapter,
+  ) {}
+
+  private settle(turnId: string, events: LessonEvent[]): void {
+    this.live.delete(turnId);
+    this.bus.publish(events);
+  }
+
+  private async thread(lessonId: string, turnId: string): Promise<string> {
+    let thread = this.threads.get(lessonId);
+    if (thread === undefined) {
+      const opened = await this.adapter.openThread({
+        lessonId,
+        model: null,
+        history: this.store.history(lessonId, turnId),
+      });
+      thread = String(opened.threadId);
+      this.threads.set(lessonId, thread);
+    }
+    return thread;
+  }
+
+  /** Register the turn synchronously before starting so an immediate cancel sees it. */
+  startTurn(lessonId: string, turnId: string, text: string): void {
+    this.live.set(turnId, { lessonId, threadId: null, index: -1, text: "", chunks: new Map() });
+    const task = this.run(lessonId, turnId, text);
+    this.tasks.add(task);
+    void task.finally(() => this.tasks.delete(task));
+  }
+
+  private async run(lessonId: string, turnId: string, text: string): Promise<void> {
+    const live = this.live.get(turnId);
+    if (!live) return;
+    try {
+      const threadId = await this.thread(lessonId, turnId);
+      if (this.closed || !this.live.has(turnId)) return; // cancelled while opening
+      live.threadId = threadId;
+      this.adapter.send({ threadId, turnId, text }, this.sinkFor(turnId));
+    } catch (err) {
+      if (this.closed) return;
+      if (!(err instanceof AdapterError)) console.error(`[learnt] turn ${turnId} crashed`, err);
+      else console.warn(`[learnt] turn ${turnId} failed: ${err.message}`);
+      // Never leave a turn streaming because of an adapter or host bug.
+      this.guard(() => this.settle(turnId, this.store.failTurn(turnId, errorBody(err))));
+    }
+  }
+
+  /** The turn is already interrupted in the store; drop live state now and stop the adapter if started. */
+  cancelTurn(turnId: string): void {
+    const live = this.live.get(turnId);
+    this.live.delete(turnId);
+    if (live?.threadId != null) this.stopAdapterTurn(live.threadId, turnId);
+  }
+
+  private stopAdapterTurn(threadId: string, turnId: string): void {
+    try {
+      this.adapter.cancel({ threadId, turnId });
+    } catch (err) {
+      console.info(`[learnt] adapter cancel for ${turnId}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  /** Adapter output for one turn. Output after the turn settled (or after Stop) is ignored. */
+  sinkFor(turnId: string): TurnSink {
+    return {
+      delta: (index, text) => this.guard(() => this.onDelta(turnId, index, text)),
+      completed: (text, model) => this.guard(() => this.settle(turnId, this.store.completeTurn(turnId, text, model))),
+      cancelled: () => this.guard(() => this.settle(turnId, this.store.interruptTurn(turnId, "cancelled"))),
+      error: (error) => this.guard(() => this.settle(turnId, this.store.failTurn(turnId, error))),
+    };
+  }
+
+  /** Adapter callbacks run on the adapter's timers: a host error must be logged, not crash the process. */
+  private guard(fn: () => void): void {
+    if (this.closed) return;
+    try {
+      fn();
+    } catch (err) {
+      console.error("[learnt] handling tutor output failed", err);
+    }
+  }
+
+  private onDelta(turnId: string, index: number, text: string): void {
+    const live = this.live.get(turnId);
+    if (!live) return; // cancelled or settled: block later output from that turn
+    if (live.chunks.has(index)) return;
+    live.chunks.set(index, String(text));
+    // Only extend the preview over a contiguous prefix of chunks.
+    const prev = live.index;
+    while (live.chunks.has(live.index + 1)) {
+      live.index += 1;
+      live.text += live.chunks.get(live.index);
+    }
+    if (live.index > prev) {
+      this.bus.publishFrame(live.lessonId, {
+        kind: "delta",
+        lessonId: live.lessonId,
+        turnId,
+        index: live.index,
+        text: live.text,
+      });
+    }
+  }
+
+  /** Current previews, so a client that subscribes mid-stream catches up. */
+  provisionalFrames(lessonId: string): ServerFrame[] {
+    const frames: ServerFrame[] = [];
+    for (const [turnId, live] of this.live) {
+      if (live.lessonId === lessonId && live.index >= 0) {
+        frames.push({ kind: "delta", lessonId, turnId, index: live.index, text: live.text });
+      }
+    }
+    return frames;
+  }
+
+  /**
+   * Host shutdown: stop in-flight adapter turns and ignore their output. The
+   * turns stay streaming in the library and are marked interrupted on the next start.
+   */
+  async close(): Promise<void> {
+    this.closed = true;
+    for (const [turnId, live] of this.live) if (live.threadId != null) this.stopAdapterTurn(live.threadId, turnId);
+    this.live.clear();
+    await Promise.allSettled([...this.tasks]);
+  }
+}

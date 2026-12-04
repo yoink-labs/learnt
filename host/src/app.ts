@@ -1,0 +1,396 @@
+/** The host: versioned API, event WebSocket, bootstrap exchange and the built web UI, all on one origin. */
+import { mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import type { Duplex } from "node:stream";
+import type { ServerFrame } from "@learnt/protocol";
+import type { TutorAdapter } from "@learnt/bridge";
+import { WebSocketServer, type WebSocket } from "ws";
+import { AuthManager, HostOriginGuard, loopbackHosts, SESSION_COOKIE, sessionCookie } from "./auth.ts";
+import { EventBus, type Subscriber } from "./bus.ts";
+import { dbPath, type Settings } from "./config.ts";
+import { Database } from "./db.ts";
+import { InvalidPayload, parseClientFrame, parseCreateLesson, parseLessonCommand, SCHEMA_VERSION } from "./protocol.ts";
+import { CommandRejected, Store } from "./store.ts";
+import { loadAdapter } from "./tutor.ts";
+import { TurnService } from "./turns.ts";
+
+export const API = "/api/v1";
+const MAX_BODY = 1024 * 1024;
+const TUTOR_TIMEOUT_MS = 5000;
+
+const MIME: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json",
+  ".map": "application/json",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".ico": "image/x-icon",
+  ".woff2": "font/woff2",
+  ".txt": "text/plain; charset=utf-8",
+  ".wasm": "application/wasm",
+};
+
+function sendJson(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
+  const data = JSON.stringify(body);
+  res.writeHead(status, { "content-type": "application/json", "content-length": Buffer.byteLength(data), ...headers });
+  res.end(data);
+}
+
+function sendError(res: ServerResponse, status: number, code: string, message: string): void {
+  sendJson(res, status, { error: { code, message } });
+}
+
+function sendHtml(res: ServerResponse, status: number, html: string): void {
+  res.writeHead(status, { "content-type": "text/html; charset=utf-8", "content-length": Buffer.byteLength(html) });
+  res.end(html);
+}
+
+async function readJson(req: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length;
+    if (size > MAX_BODY) throw new CommandRejected("bad_request", "Request body too large", 400);
+    chunks.push(chunk as Buffer);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    throw new CommandRejected("bad_request", "Body must be JSON", 400);
+  }
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`The tutor did not answer ${what}`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+export interface Host {
+  settings: Settings;
+  db: Database;
+  store: Store;
+  auth: AuthManager;
+  bus: EventBus;
+  turns: TurnService;
+  adapter: TutorAdapter;
+  server: Server;
+  /** Bind 127.0.0.1 and resolve with the bound port (settings.port 0 picks a free one). */
+  listen(): Promise<number>;
+  close(): Promise<void>;
+}
+
+export function createHost(settings: Settings, opts: { adapter?: TutorAdapter } = {}): Host {
+  mkdirSync(settings.dataDir, { recursive: true });
+  const db = new Database(dbPath(settings));
+  db.migrate();
+  const store = new Store(db, settings.adapter);
+  // A turn left streaming by a previous process can never finish: mark it interrupted.
+  const restarted = store.interruptIncompleteTurns();
+  if (restarted.length) console.info(`[learnt] marked ${restarted.length} incomplete turn(s) interrupted after restart`);
+  const auth = new AuthManager(db, settings.bootstrapTtl, settings.sessionTtl);
+  const bus = new EventBus();
+  const adapter = opts.adapter ?? loadAdapter(settings.adapter);
+  const turns = new TurnService(store, bus, adapter);
+  const guard = new HostOriginGuard(loopbackHosts(settings.port, settings.extraHosts));
+
+  const requireSession = (req: IncomingMessage) => {
+    if (!auth.validSession(sessionCookie(req))) {
+      throw new CommandRejected("unauthorized", "Open learnt from its launcher to sign in.", 401);
+    }
+  };
+
+  // ------------------------------------------------------------ bootstrap
+
+  function bootstrap(res: ServerResponse, url: URL): void {
+    const session = auth.redeemBootstrap(url.searchParams.get("token"));
+    if (!session) {
+      sendHtml(
+        res,
+        401,
+        "<!doctype html><title>learnt</title><p>This sign-in link has expired or was already used. Restart learnt to get a new one.</p>",
+      );
+      return;
+    }
+    res.writeHead(303, {
+      location: "/",
+      "set-cookie": `${SESSION_COOKIE}=${session}; HttpOnly; Max-Age=${Math.trunc(settings.sessionTtl)}; Path=/; SameSite=strict`,
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "content-length": 0,
+    });
+    res.end();
+  }
+
+  // ------------------------------------------------------------ API
+
+  async function api(req: IncomingMessage, res: ServerResponse, method: string, path: string): Promise<void> {
+    const route = path.slice(API.length);
+    const get = method === "GET" || method === "HEAD";
+
+    if (route === "/health") {
+      if (!get) return sendError(res, 405, "bad_request", "Method not allowed");
+      return sendJson(res, 200, { ok: true, schemaVersion: SCHEMA_VERSION });
+    }
+    if (route === "/session" && get) {
+      requireSession(req);
+      return sendJson(res, 200, {
+        authenticated: true,
+        schemaVersion: SCHEMA_VERSION,
+        adapter: settings.adapter,
+        demo: settings.adapter === "demo",
+      });
+    }
+    if (route === "/tutor" && get) {
+      requireSession(req);
+      try {
+        const readiness = await withTimeout(adapter.readiness(), TUTOR_TIMEOUT_MS, "readiness");
+        const models = await withTimeout(adapter.catalog(), TUTOR_TIMEOUT_MS, "catalog");
+        return sendJson(res, 200, { adapter: settings.adapter, readiness, models });
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : String(err);
+        return sendJson(res, 200, {
+          adapter: settings.adapter,
+          readiness: { ready: false, adapter: settings.adapter, provider: null, detail },
+          models: [],
+        });
+      }
+    }
+    if (route === "/lessons") {
+      if (get) {
+        requireSession(req);
+        return sendJson(res, 200, { lessons: store.listLessons() });
+      }
+      if (method === "POST") {
+        requireSession(req);
+        const body = parseCreateLesson(await readJson(req));
+        const outcome = store.createLesson(body.commandId, body.title.trim());
+        bus.publish(outcome.events);
+        return sendJson(res, outcome.fresh ? 201 : 200, outcome.receipt);
+      }
+    }
+    const lessonRoute = /^\/lessons\/([^/]+)\/(snapshot|commands)$/.exec(route);
+    if (lessonRoute) {
+      const lessonId = decodeURIComponent(lessonRoute[1]!);
+      if (lessonRoute[2] === "snapshot" && get) {
+        requireSession(req);
+        return sendJson(res, 200, store.snapshot(lessonId));
+      }
+      if (lessonRoute[2] === "commands" && method === "POST") {
+        requireSession(req);
+        const cmd = parseLessonCommand(await readJson(req));
+        if (cmd.kind === "message.send") {
+          const outcome = store.sendMessage(lessonId, cmd);
+          bus.publish(outcome.events); // after commit
+          if (outcome.fresh) turns.startTurn(lessonId, String(outcome.receipt.result.turnId), cmd.text);
+          return sendJson(res, 200, outcome.receipt);
+        }
+        const outcome = store.cancelTurn(lessonId, cmd);
+        bus.publish(outcome.events);
+        if (outcome.fresh && outcome.events.length) turns.cancelTurn(cmd.turnId);
+        return sendJson(res, 200, outcome.receipt);
+      }
+      return sendError(res, 405, "bad_request", "Method not allowed");
+    }
+    return sendError(res, 404, "not_found", "No such endpoint");
+  }
+
+  // ------------------------------------------------------------ web UI (same origin)
+
+  const dist = settings.webDist && statSafe(join(settings.webDist, "index.html"))?.isFile() ? realpathSync(settings.webDist) : null;
+
+  function web(res: ServerResponse, path: string): void {
+    if (!dist) {
+      if (path === "/") {
+        return sendHtml(
+          res,
+          200,
+          "<!doctype html><title>learnt</title><p>The web UI is not built. Run <code>make build</code>, or use <code>make dev</code> for the Vite dev server.</p>",
+        );
+      }
+      return sendError(res, 404, "not_found", "Not found");
+    }
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(path);
+    } catch {
+      decoded = "";
+    }
+    const candidate = resolve(dist, `.${sep}${decoded}`);
+    const rel = relative(dist, candidate);
+    const inside = rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel) && !decoded.includes("\0");
+    if (inside && statSafe(candidate)?.isFile()) {
+      let real: string;
+      try {
+        real = realpathSync(candidate);
+      } catch {
+        real = "";
+      }
+      if (real.startsWith(dist + sep)) return sendFile(res, real, {});
+    }
+    return sendFile(res, join(dist, "index.html"), { "cache-control": "no-cache" });
+  }
+
+  function sendFile(res: ServerResponse, file: string, headers: Record<string, string>): void {
+    const data = readFileSync(file);
+    res.writeHead(200, {
+      "content-type": MIME[extname(file).toLowerCase()] ?? "application/octet-stream",
+      "content-length": data.length,
+      ...headers,
+    });
+    res.end(data);
+  }
+
+  // ------------------------------------------------------------ HTTP
+
+  async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const reason = guard.check(req, false);
+    if (reason) return sendError(res, 403, "forbidden", reason);
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    const method = req.method ?? "GET";
+    const path = url.pathname;
+    try {
+      if (path === "/auth/bootstrap" && (method === "GET" || method === "HEAD")) return bootstrap(res, url);
+      if (path === API || path.startsWith(`${API}/`)) return await api(req, res, method, path);
+      if (path.startsWith("/api/")) return sendError(res, 404, "not_found", "No such endpoint");
+      if (method === "GET" || method === "HEAD") return web(res, path);
+      return sendError(res, 404, "not_found", "Not found");
+    } catch (err) {
+      if (err instanceof CommandRejected) return sendError(res, err.status, err.code, err.message);
+      if (err instanceof InvalidPayload) return sendError(res, 400, "bad_request", err.message);
+      console.error(`[learnt] ${method} ${path} failed`, err);
+      if (!res.headersSent) sendError(res, 500, "internal", "Internal error");
+      else res.destroy();
+    }
+  }
+
+  // ------------------------------------------------------------ events
+
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
+
+  function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): void {
+    const reject = (status: number, text: string) => {
+      socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+    };
+    const path = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
+    if (path !== `${API}/events`) return reject(404, "Not Found");
+    if (guard.check(req, true)) return reject(403, "Forbidden");
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      // Accept, then close with 4401 so the client can tell "signed out" from "host down".
+      if (!auth.validSession(sessionCookie(req))) return ws.close(4401, "unauthorized");
+      events(ws);
+    });
+  }
+
+  function events(ws: WebSocket): void {
+    /** lesson → last sequence delivered on this connection. */
+    const sent = new Map<string, number>();
+    const send = (frame: ServerFrame) => ws.send(JSON.stringify(frame));
+
+    const deliver: Subscriber = (frame) => {
+      const lessonId = frame.kind === "event" ? frame.event.lessonId : "lessonId" in frame ? frame.lessonId : null;
+      if (lessonId === null) return;
+      const last = sent.get(lessonId);
+      if (last === undefined) return;
+      if (frame.kind === "event") {
+        if (frame.event.sequence <= last) return; // already delivered during replay
+        sent.set(lessonId, frame.event.sequence);
+      }
+      send(frame);
+    };
+
+    function subscribe(lessonId: string, afterSequence: number): void {
+      const latest = store.latestSequence(lessonId);
+      if (latest === null) return send({ kind: "error", code: "not_found", message: `Unknown lesson ${lessonId}` });
+      if (afterSequence > latest) return send({ kind: "reset", lessonId, reason: "ahead_of_host" });
+      // Synchronous from here to the last replayed event, so nothing committed meanwhile can be missed or duplicated.
+      bus.subscribe(lessonId, deliver);
+      let last = afterSequence;
+      for (const event of store.eventsAfter(lessonId, afterSequence)) {
+        send({ kind: "event", event });
+        last = event.sequence;
+      }
+      sent.set(lessonId, last);
+      send({ kind: "subscribed", lessonId, latestSequence: last });
+      for (const delta of turns.provisionalFrames(lessonId)) send(delta);
+    }
+
+    ws.on("message", (data, isBinary) => {
+      let frame;
+      try {
+        if (isBinary) throw new Error("binary");
+        frame = parseClientFrame(JSON.parse(String(data)));
+      } catch {
+        return send({ kind: "error", code: "bad_frame", message: "Unrecognized frame" });
+      }
+      try {
+        if (frame.kind === "subscribe") subscribe(frame.lessonId, frame.afterSequence);
+        else {
+          bus.unsubscribe(frame.lessonId, deliver);
+          sent.delete(frame.lessonId);
+        }
+      } catch (err) {
+        console.error("[learnt] event frame failed", err);
+        send({ kind: "error", code: "internal", message: "Internal error" });
+      }
+    });
+    ws.on("close", () => {
+      for (const lessonId of sent.keys()) bus.unsubscribe(lessonId, deliver);
+      sent.clear();
+    });
+    ws.on("error", () => ws.terminate());
+  }
+
+  const server = createServer((req, res) => void handle(req, res));
+  server.on("upgrade", upgrade);
+
+  return {
+    settings,
+    db,
+    store,
+    auth,
+    bus,
+    turns,
+    adapter,
+    server,
+    listen() {
+      return new Promise((resolveListen, rejectListen) => {
+        server.once("error", rejectListen);
+        // Loopback only. Never bind a public interface.
+        server.listen(settings.port, "127.0.0.1", () => {
+          server.off("error", rejectListen);
+          const port = (server.address() as AddressInfo).port;
+          guard.allow(loopbackHosts(port, settings.extraHosts));
+          resolveListen(port);
+        });
+      });
+    },
+    async close() {
+      for (const client of wss.clients) client.terminate();
+      wss.close();
+      await new Promise<void>((done) => {
+        if (!server.listening) return done();
+        server.close(() => done());
+        server.closeAllConnections();
+      });
+      await turns.close();
+      db.close();
+    },
+  };
+}
+
+function statSafe(path: string) {
+  try {
+    return statSync(path);
+  } catch {
+    return undefined;
+  }
+}
