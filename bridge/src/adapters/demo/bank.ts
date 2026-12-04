@@ -84,6 +84,9 @@ const lcm = (a: number, b: number): number => {
  */
 export function demoPractice(lessonId: string, practice: PracticeRequest | null | undefined, lesson: LessonQuestions | null, sink: TurnSink): string | null {
   if (!practice || !sink.question) return null;
+  if (practice.openedQuestionId) return `Your practice question for “${practice.skill.label}” is ready on the question card.
+
+${FOOTER}`;
   const n = (lesson?.questions.filter((q) => q.question.practiceOf).length ?? 0) + 1;
   const skill = practice.skill;
   let opened = false;

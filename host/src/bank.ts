@@ -9,7 +9,7 @@
  * A card stores only what was decided when saving (who, why, the tutor's
  * correction, the version). Everything it shows is read from records that are
  * themselves never edited: the question version, attempt 1 (the first answer),
- * the canvas history at that attempt's sequence (the frozen diagram) and the
+ * the canvas history when asked (plus the submitted marks) and the
  * messages of the exchange that asked it.
  *
  * `card.practice` commits a learner message asking for a fresh example and
@@ -181,7 +181,7 @@ export class BankStore {
     });
   }
 
-  /** Revisit: the card with the canvas as it was when first answered (or when asked) and the exchange's messages. */
+  /** Revisit: the card with the canvas as it was when asked and the exchange's messages. */
   revisit(lessonId: string, cardId: string): CardRevisit {
     const { entry, sequence } = this.db.read(() => {
       this.store.lessonRow(lessonId);
@@ -189,14 +189,20 @@ export class BankStore {
       if (!row) throw new CommandRejected("card_not_found", "No saved card with this ID in this lesson", 404);
       const entry = this.entry(row);
       const asked = Number(this.db.get("SELECT sequence FROM questions WHERE id = ? AND version = ?", entry.card.questionId, entry.card.questionVersion)!.sequence);
-      return { entry, sequence: entry.firstAttempt?.canvasSequence ?? asked };
+      return { entry, sequence: asked };
     });
     const messages = this.db.read(() =>
       entry.exchange.turnId
         ? this.db.all("SELECT * FROM messages WHERE turn_id = ? ORDER BY position", entry.exchange.turnId).map(toMessage)
         : [],
     );
-    return { ...entry, canvasSequence: sequence, objects: this.canvas.objectsAt(lessonId, sequence), messages };
+    const original = this.canvas.objectsAt(lessonId, sequence);
+    const first = entry.firstAttempt;
+    const selected = new Set(first?.selected.map((mark) => mark.objectId));
+    const marks = first && selected.size
+      ? this.canvas.objectsAt(lessonId, first.canvasSequence).filter((o) => selected.has(o.id))
+      : [];
+    return { ...entry, canvasSequence: sequence, objects: [...original.filter((o) => !selected.has(o.id)), ...marks], messages };
   }
 
   /** The card a Practice turn is for, as the tutor is told it. Null on any other turn. */
@@ -207,7 +213,7 @@ export class BankStore {
   practiceForIn(turnId: string): PracticeRequest | null {
     // A retried Practice turn answers the same learner message, so it is for the same card.
     const link = this.db.get(
-      `SELECT cp.card_id FROM card_practice cp JOIN turns t ON t.id = cp.turn_id
+      `SELECT cp.card_id, t.learner_message_id FROM card_practice cp JOIN turns t ON t.id = cp.turn_id
        WHERE t.learner_message_id = (SELECT learner_message_id FROM turns WHERE id = ?)`,
       turnId,
     );
@@ -221,15 +227,19 @@ export class BankStore {
       `status ${entry.status.status}`,
       entry.practice.length ? `${entry.practice.length} earlier practice question${entry.practice.length === 1 ? "" : "s"}` : "",
     ].filter(Boolean).join("; ");
-    return { cardId: entry.card.id, questionId: q.id, kind: q.kind, prompt: q.prompt, skill: q.skill, topic: q.topic, summary };
+    const opened = this.db.get(
+      `SELECT q.id FROM questions q JOIN turns t ON t.id = q.turn_id
+       WHERE q.practice_of = ? AND t.learner_message_id = ? LIMIT 1`, entry.card.id, s(link.learner_message_id),
+    );
+    return { ...(opened && { openedQuestionId: s(opened.id) }), cardId: entry.card.id, questionId: q.id, kind: q.kind, prompt: q.prompt, skill: q.skill, topic: q.topic, summary };
   }
 
   /** A card's entry, read inside the caller's transaction. */
   private entry(row: Row): BankEntry {
     const card = toCard(row);
     const question = toQuestion(this.db.get("SELECT * FROM questions WHERE id = ? AND version = ?", card.questionId, card.questionVersion)!);
-    const attempts = this.db.all("SELECT * FROM attempts WHERE question_id = ? ORDER BY number", card.questionId).map(toAttempt);
-    const evidence = this.db.all("SELECT * FROM question_evidence WHERE question_id = ? ORDER BY sequence", card.questionId).map(toEvidence);
+    const attempts = this.db.all("SELECT * FROM attempts WHERE question_id = ? AND question_version = ? ORDER BY number", card.questionId, card.questionVersion).map(toAttempt);
+    const evidence = this.db.all("SELECT * FROM question_evidence WHERE question_id = ? AND question_version = ? ORDER BY sequence", card.questionId, card.questionVersion).map(toEvidence);
     const firstAttempt = attempts[0] ?? null;
     const lessonTitle = s(this.db.get("SELECT title FROM lessons WHERE id = ?", card.lessonId)!.title);
     const asking = question.turnId ? this.db.get("SELECT id FROM messages WHERE turn_id = ? AND author = 'tutor' ORDER BY position LIMIT 1", question.turnId) : undefined;
@@ -261,7 +271,7 @@ export class BankStore {
 
   /**
    * What corrected the first answer: the tutor's note when it saved the card,
-   * else the first tutor reply committed after the first answer.
+   * else a later save tool call explicitly naming this card.
    */
   private correction(card: BankCard, first: Attempt | null): CardCorrection | null {
     if (card.note) {
@@ -269,14 +279,18 @@ export class BankStore {
       return { text: card.note, messageId: reply ? s(reply.id) : null, turnId: card.turnId, createdAt: card.createdAt };
     }
     if (!first) return null;
+    // A tutor can supply a correction after the learner has already saved the card.
     const reply = this.db.get(
-      `SELECT m.* FROM events e JOIN messages m ON m.id = json_extract(e.result_json, '$.message.id')
-       WHERE e.lesson_id = ? AND e.type = 'turn.completed' AND e.sequence > ? AND m.author = 'tutor'
-       ORDER BY e.sequence LIMIT 1`,
-      card.lessonId,
-      first.sequence,
+      `SELECT json_extract(r.receipt_json, '$.result.value.note') AS note,
+              m.id, m.turn_id, m.created_at
+       FROM command_receipts r JOIN messages m ON m.turn_id = json_extract(r.receipt_json, '$.turnId') AND m.author = 'tutor'
+       WHERE r.lesson_id = ? AND r.kind = 'tool.save_to_bank'
+         AND json_extract(r.receipt_json, '$.result.value.card.id') = ?
+         AND json_extract(r.receipt_json, '$.result.value.note') IS NOT NULL
+       ORDER BY m.position LIMIT 1`,
+      card.lessonId, card.id,
     );
-    return reply ? { text: s(reply.text), messageId: s(reply.id), turnId: s(reply.turn_id), createdAt: s(reply.created_at) } : null;
+    return reply ? { text: s(reply.note), messageId: s(reply.id), turnId: s(reply.turn_id), createdAt: s(reply.created_at) } : null;
   }
 }
 

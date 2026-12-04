@@ -7,9 +7,7 @@
  * (the `save_to_bank` classroom tool, when an exchange is worth revisiting).
  * It points at one question and keeps, together:
  *  - the prompt, at the version saved;
- *  - the diagram as it was when the learner first answered (the first
- *    attempt's canvas version: `GET /canvas?atSequence=` of it), or as it was
- *    when asked if there is no answer yet;
+ *  - the diagram as asked, with the marks submitted in the first attempt;
  *  - the first answer (attempt 1, never edited) and any correction after it;
  *  - a link back to the exchange that asked it.
  *
@@ -42,7 +40,7 @@ export interface BankCard {
   createdAt: string;
 }
 
-/** What corrected the first answer: the tutor's note, or the first tutor reply after it. */
+/** What corrected the first answer: the tutor's note, or a correction explicitly linked to the card. */
 export interface CardCorrection {
   text: string;
   /** The tutor message it is (or came with), when there is one. */
@@ -85,7 +83,7 @@ export interface QuestionBank {
 
 /** Revisit: a card with the diagram as it was frozen. GET /lessons/{id}/cards/{cardId} */
 export interface CardRevisit extends BankEntry {
-  /** The canvas version shown: the first attempt's, or the one the question was asked at. */
+  /** The canvas version shown: the question's sequence, with the submitted marks overlaid. */
   canvasSequence: number;
   objects: CanvasObject[];
   /** The exchange's messages, when they still exist. */
@@ -142,6 +140,8 @@ export interface CardSavedEvent {
 
 /** What the tutor is told on a Practice turn (part of TutorLearnerContext). */
 export interface PracticeRequest {
+  /** Already issued by this learner request before the tutor turn was retried. */
+  openedQuestionId?: string;
   cardId: string;
   questionId: string;
   kind: Question["kind"];

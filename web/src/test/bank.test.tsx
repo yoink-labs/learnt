@@ -40,10 +40,10 @@ describe("question bank list", () => {
 });
 
 describe("Revisit", () => {
-  it("shows the diagram frozen at the first answer, the preserved first answer, the correction and the practice history", () => {
+  it("shows the diagram frozen when asked, the preserved first answer, the correction and the practice history", () => {
     const html = renderToStaticMarkup(<CardDetail data={revisit} practicing={false} onPractice={noop} error={null} />);
     expect(html).toContain("Saved automatically by Tutor");
-    expect(html).toContain(`Original diagram (frozen at your first answer, version ${revisit.canvasSequence})`);
+    expect(html).toContain(`Original diagram (frozen as asked, version ${revisit.canvasSequence})`);
     expect(html).toContain('data-testid="frozen-diagram"');
     expect(html).toContain("First answer (preserved)");
     expect(html).toContain("1 mark placed: (300, 260)");

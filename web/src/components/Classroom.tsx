@@ -259,6 +259,7 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
   // S13: which questions are saved to the bank (a save may also come from the tutor, so refresh with the lesson).
   const [savedCards, setSavedCards] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [savingQuestion, setSavingQuestion] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const saveIds = useRef(new Map<string, string>());
   useEffect(() => {
     let live = true;
@@ -271,12 +272,13 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
     const commandId = saveIds.current.get(questionId) ?? newCommandId();
     saveIds.current.set(questionId, commandId);
     setSavingQuestion(questionId);
+    setSaveError(null);
     api.command<SaveCardResult>(lessonId, { commandId, kind: "card.save", questionId }).then(
       (r) => {
         saveIds.current.delete(questionId);
         setSavedCards((m) => new Map(m).set(questionId, r.result.card.id));
       },
-      () => {},
+      (err: unknown) => setSaveError(errorText(err)),
     ).finally(() => setSavingQuestion(null));
   };
   const whyTurns = whyByTurn(observations);
@@ -693,6 +695,7 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
             {lastSwitch && <span className="model-chip__reason">{handoffLabel(lastSwitch.reason)}</span>}
           </button>
         </header>
+        {saveError && <p className="form-error" role="alert">Couldn’t confirm the save. {saveError}</p>}
         <SplitPane storageKey={`learnt:split:${lessonId}`} left={chat} right={canvas} value={view.view.split} onChange={view.setSplit} />
       </main>
       {modelRoutingOpen && tutor && <ModelRouting tutor={tutor} onClose={() => setModelRoutingOpen(false)}
