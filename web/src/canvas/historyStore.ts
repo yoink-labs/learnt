@@ -11,6 +11,7 @@
  *    reverts exactly the latest finished gesture.
  */
 import type {
+  Attempt,
   CanvasAtSequence,
   CanvasHistory,
   CanvasObject,
@@ -37,6 +38,8 @@ export interface Preview {
   /** The version at `sequence`; while it loads, the previous preview's objects (null if none). */
   objects: CanvasObject[] | null;
   loading: boolean;
+  /** Set when this preview reopens a submitted attempt (the version it was graded on). */
+  attempt?: Attempt | null;
 }
 
 export interface HistoryView {
@@ -133,9 +136,26 @@ export class HistoryStore {
     if (p >= steps.length) return this.returnToLive();
     const step = p === 0 ? null : steps[p - 1]!;
     const sequence = step ? step.sequence : steps.reduce((earliest, s) => Math.min(earliest, s.firstSequence), Infinity) - 1;
+    return this.load(p, sequence, step, null);
+  }
+
+  /**
+   * Preview the canvas exactly as it was at a lesson sequence — e.g. a
+   * submitted attempt's `canvasSequence`. The scrubber shows the last step at
+   * or before it. Read-only like any preview, even when nothing changed since.
+   */
+  async showVersion(sequence: number, attempt: Attempt | null = null): Promise<void> {
+    if (!this.view.history) await this.refresh();
+    const steps = this.steps;
+    let p = 0;
+    while (p < steps.length && steps[p]!.sequence <= sequence) p++;
+    return this.load(p, sequence, p === 0 ? null : steps[p - 1]!, attempt);
+  }
+
+  private async load(p: number, sequence: number, step: HistoryStep | null, attempt: Attempt | null): Promise<void> {
     const cached = this.cache.get(sequence) ?? null;
     // While a version loads keep showing the last one, so scrubbing doesn't flash an empty canvas.
-    this.set({ preview: { position: p, sequence, step, objects: cached ?? this.view.preview?.objects ?? null, loading: !cached }, error: null });
+    this.set({ preview: { position: p, sequence, step, objects: cached ?? this.view.preview?.objects ?? null, loading: !cached, attempt }, error: null });
     if (cached) return;
     try {
       const at = await this.transport.canvasAt(this.lessonId, sequence);

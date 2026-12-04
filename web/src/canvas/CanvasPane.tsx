@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import {
   centerOn,
   conflictFor,
@@ -14,6 +15,13 @@ import {
   visibleObjects,
   worldToScreen,
   zoomAt,
+  commonIntersections,
+  markBox,
+  markPoint,
+  pairwiseIntersections,
+  ringCenter,
+  ringCircle,
+  type Attempt,
   type CanvasObject,
   type Conflict,
   type ObjectGeometry,
@@ -23,6 +31,8 @@ import {
   type Viewport,
 } from "@learnt/protocol";
 import { useCanvas } from "./useCanvas.ts";
+import { KeyboardDrag, nudgeFor } from "./keyboardDrag.ts";
+import { STATUS_TEXT, type AnswerStore, type AnswerView } from "./answerStore.ts";
 import type { HistoryStore, HistoryView } from "./historyStore.ts";
 import { EquationEditor } from "../math/EquationEditor.tsx";
 import { MathText } from "../math/MathText.tsx";
@@ -37,10 +47,12 @@ const NEW_SIZE: Record<"rect" | "ellipse", { width: number; height: number }> = 
 };
 const NOTE = { width: 200, height: 56 };
 const LABEL = { width: 180, height: 40 };
-const NUDGE = 10;
-const NUDGE_COMMIT_MS = 450;
+/** Screen pixels within which a new mark snaps to a ring crossing. */
+const SNAP_PX = 14;
+/** World tolerance for "rings cross here" while drawing (hand-placed rings are rarely exact). */
+const CROSS_TOLERANCE = 0.5;
 
-export type Tool = "select" | "text" | "pen" | "arrow";
+export type Tool = "select" | "text" | "pen" | "arrow" | "mark";
 
 const TOOLS: Array<{ id: Tool; label: string; key: string; hint: string; icon: ReactNode }> = [
   { id: "select", label: "Select", key: "V", hint: "Select and move", icon: <path d="M5 3l14 9-6.5 1.5L9 20z" /> },
@@ -69,6 +81,18 @@ const TOOLS: Array<{ id: Tool; label: string; key: string; hint: string; icon: R
       </>
     ),
   },
+  {
+    id: "mark",
+    label: "Mark",
+    key: "M",
+    hint: "Click to mark a candidate position (snaps to a crossing); click a mark to remove it",
+    icon: (
+      <>
+        <circle cx="12" cy="12" r="7" />
+        <path d="M9 9l6 6M15 9l-6 6" />
+      </>
+    ),
+  },
 ];
 
 type Drag =
@@ -91,15 +115,10 @@ interface Editing {
   stored?: Point;
 }
 
-interface Nudge {
-  id: string;
-  base: number;
-  gestureId: string;
-  timer: ReturnType<typeof setTimeout>;
-}
-
 const gesture = () => `gst_${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`;
-const isBoxLike = (o: CanvasObject | undefined) => !!o && !o.anchorId && o.kind !== "arrow" && o.kind !== "pen";
+const isBoxLike = (o: CanvasObject | undefined) => !!o && !o.anchorId && o.kind !== "arrow" && o.kind !== "pen" && o.kind !== "mark";
+const r1 = (n: number) => Math.round(n * 10) / 10;
+const at = (p: Point) => `(${Math.round(p.x)}, ${Math.round(p.y)})`;
 
 function scrollableMath(target: Element): boolean {
   const math = target.closest(".equation__typeset");
@@ -107,9 +126,11 @@ function scrollableMath(target: Element): boolean {
   return !!(math && label && (math.scrollWidth > math.clientWidth || label.scrollHeight > label.clientHeight));
 }
 
-function describe(o: CanvasObject): string {
+function describe(o: CanvasObject, markName?: string): string {
+  if (o.kind === "mark") return `Candidate mark ${markName ?? ""} at ${at(markPoint(o))}. Arrow keys move it; Delete removes it.`.replace("  ", " ");
   const label = o.text.trim() ? `“${o.text.trim()}”` : o.kind === "arrow" || o.kind === "pen" ? "" : "no label";
   const parts = [nameOf(o), label, o.createdBy === "tutor" ? "made by the tutor" : ""];
+  if (o.kind === "ring") parts.push(`center ${at(ringCenter(o))}, radius ${r1(o.width / 2)}. Arrow keys move the center: Shift for 50, Option for 1`);
   if (o.createdBy === "learner" && o.author === "tutor") parts.push("last edited by the tutor");
   if (o.createdBy === "tutor" && o.author === "learner") parts.push("last edited by you");
   return parts.filter(Boolean).join(", ");
@@ -122,10 +143,12 @@ export interface CanvasPaneProps {
   searchTarget?: { id: string } | null;
   onViewport(v: Viewport): void;
   onSelect(id: string | null): void;
+  /** Where the question card renders (above the composer in the chat column); inside the canvas when absent. */
+  questionSlot?: HTMLElement | null;
 }
 
-export function CanvasPane({ lessonId, viewport, selectedObjectId, searchTarget, onViewport, onSelect }: CanvasPaneProps) {
-  const { sync, state, history, historyView } = useCanvas(lessonId);
+export function CanvasPane({ lessonId, viewport, selectedObjectId, searchTarget, onViewport, onSelect, questionSlot }: CanvasPaneProps) {
+  const { sync, state, history, historyView, answers, answerView, beforeSubmit } = useCanvas(lessonId);
   const svg = useRef<SVGSVGElement>(null);
   const [size, setSize] = useState({ width: 800, height: 600 });
   const [tool, setTool] = useState<Tool>("select");
@@ -135,7 +158,6 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, searchTarget,
   const textField = useRef<HTMLTextAreaElement>(null);
   const [equation, setEquation] = useState<ReturnType<typeof equationAt> | null>(null);
   const focusedResult = useRef<typeof searchTarget>(null);
-  const nudge = useRef<Nudge | null>(null);
   // Mirrors for handlers that run outside render (timers, blur after unmount).
   const offsetsRef = useRef(offsets);
   offsetsRef.current = offsets;
@@ -156,6 +178,12 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, searchTarget,
   const ordered = [...placed.filter((o) => !o.anchorId), ...placed.filter((o) => o.anchorId)];
   const byId = new Map(placed.map((o) => [o.id, o]));
   const selected = selectedObjectId && !readOnly ? (byId.get(selectedObjectId) ?? null) : null;
+  // GPS rings: crossings recomputed from the drawn (possibly mid-drag) centers and radii.
+  const rings = placed.filter((o) => o.kind === "ring");
+  const marks = placed.filter((o) => o.kind === "mark");
+  const markNames = new Map(marks.map((m, i) => [m.id, `P${i + 1}`]));
+  const crossings = useMemo(() => ringCrossings(rings), [rings.map((r) => `${r.id}:${r.x}:${r.y}:${r.width}`).join("|")]); // eslint-disable-line react-hooks/exhaustive-deps
+  const ringIndex = new Map(rings.map((r, i) => [r.id, i]));
   const conflicts = Object.values(state.conflicts);
   const deleted = sync.lastDeleted ? state.objects[sync.lastDeleted] : undefined;
 
@@ -215,18 +243,26 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, searchTarget,
 
   // ------------------------------------------------------------ edits
 
-  const flushNudge = useCallback(() => {
-    const n = nudge.current;
-    if (!n) return;
-    clearTimeout(n.timer);
-    nudge.current = null;
-    const off = offsetsRef.current[n.id];
-    const o = visibleObjects(sync.state).find((v) => v.id === n.id);
-    if (off && o && (off.x || off.y)) sync.update(n.id, { x: o.x + off.x, y: o.y + off.y }, { gestureId: n.gestureId, baseRevision: n.base });
-    const { [n.id]: _done, ...rest } = offsetsRef.current;
-    offsetsRef.current = rest;
-    setOffsets(rest);
-  }, [sync]);
+  // Keyboard equivalent of dragging: arrow presses on one object coalesce into one move (one gesture).
+  const keyboard = useMemo(
+    () =>
+      new KeyboardDrag({
+        newGestureId: gesture,
+        commit: (id, off, gestureId, baseRevision) => {
+          const o = visibleObjects(sync.state).find((v) => v.id === id);
+          if (o) sync.update(id, { x: o.x + off.x, y: o.y + off.y }, { gestureId, baseRevision });
+        },
+        onOffset: (id, off) => {
+          const { [id]: _done, ...rest } = offsetsRef.current;
+          const next = off ? { ...rest, [id]: off } : rest;
+          offsetsRef.current = next;
+          setOffsets(next);
+        },
+      }),
+    [sync],
+  );
+  const flushNudge = useCallback(() => keyboard.flush(), [keyboard]);
+  beforeSubmit.current = flushNudge;
 
   useEffect(() => flushNudge, [flushNudge]);
 
@@ -301,6 +337,55 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, searchTarget,
     svg.current?.focus();
   };
 
+  /** A candidate mark at a world point: one gesture. */
+  const placeMark = (p: Point) => {
+    flushNudge();
+    history.returnToLive();
+    sync.create("mark", markBox({ x: r1(p.x), y: r1(p.y) }), "", {}, gesture());
+  };
+
+  /** The crossing nearest a world point, within the snap distance on screen. */
+  const snapToCrossing = (w: Point): Point => {
+    let best: Point = w;
+    let dist = SNAP_PX / viewport.zoom;
+    for (const c of crossings.points) {
+      const d = Math.hypot(c.p.x - w.x, c.p.y - w.y);
+      if (d <= dist) {
+        dist = d;
+        best = c.p;
+      }
+    }
+    return best;
+  };
+
+  /** The mark already on a crossing, if any. */
+  const markAt = (p: Point) => marks.find((m) => Math.hypot(markPoint(m).x - p.x, markPoint(m).y - p.y) <= 1);
+
+  /** Keyboard: Enter on a crossing marks it, or removes the mark that is there. */
+  const toggleCrossing = (p: Point) => {
+    if (readOnly) return;
+    const there = markAt(p);
+    if (there) {
+      flushNudge();
+      sync.delete(there.id, { gestureId: gesture() });
+    } else {
+      placeMark(p);
+    }
+  };
+
+  /** Check my answer: commit any pending edit, then submit the marks on the canvas. */
+  const checkAnswer = () => {
+    const q = answers.current;
+    if (!q) return;
+    if (editingRef.current) commitEditing();
+    flushNudge();
+    void answers.submit(q.question.id, q.question.version, () =>
+      visibleObjects(sync.state)
+        .filter((o) => o.kind === "mark")
+        .map((o) => o.id),
+    );
+  };
+
   const chooseTool = (t: Tool) => {
     if (readOnly) history.returnToLive();
     commitEditing();
@@ -321,6 +406,12 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, searchTarget,
     e.preventDefault();
     if (!readOnly && tool === "text") {
       startNewText(w, o);
+      return;
+    }
+    if (!readOnly && tool === "mark") {
+      // Click a mark to remove it; anywhere else places one (snapped to a nearby crossing).
+      if (o?.kind === "mark") remove(o.id);
+      else placeMark(snapToCrossing(w));
       return;
     }
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -429,25 +520,15 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, searchTarget,
 
   const onKeyDown = (e: KeyboardEvent<SVGSVGElement>) => {
     if (editing || e.metaKey || e.ctrlKey || (e.target as Element).closest(".equation__typeset")) return;
-    const arrows: Record<string, Point> = { ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 }, ArrowUp: { x: 0, y: -1 }, ArrowDown: { x: 0, y: 1 } };
-    const dir = arrows[e.key];
-    if (dir) {
+    const step = nudgeFor(e);
+    if (step) {
       e.preventDefault();
       if (!selected) {
-        onViewport(panBy(viewport, -dir.x * 60, -dir.y * 60));
+        onViewport(panBy(viewport, -Math.sign(step.x) * 60, -Math.sign(step.y) * 60));
         return;
       }
-      // Keyboard equivalent of dragging: nudges coalesce into one move after a pause.
-      const step = e.shiftKey ? NUDGE * 5 : e.altKey ? 1 : NUDGE;
-      if (nudge.current && nudge.current.id !== selected.id) flushNudge();
-      const n = nudge.current ?? { id: selected.id, base: sync.baseRevision(selected.id), gestureId: gesture(), timer: 0 as unknown as ReturnType<typeof setTimeout> };
-      clearTimeout(n.timer);
-      n.timer = setTimeout(flushNudge, NUDGE_COMMIT_MS);
-      nudge.current = n;
-      setOffsets((all) => {
-        const cur = all[selected.id] ?? { x: 0, y: 0 };
-        return { ...all, [selected.id]: { x: cur.x + dir.x * step, y: cur.y + dir.y * step } };
-      });
+      // Keyboard equivalent of dragging (a ring's center, a mark, any object): one gesture after a pause.
+      keyboard.nudge(selected.id, sync.baseRevision(selected.id), step);
       return;
     }
     const key = e.key.toLowerCase();
@@ -502,6 +583,98 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, searchTarget,
     requestAnimationFrame(() => textField.current?.focus());
   };
   const steps = history.steps;
+  const graded = preview?.attempt ? gradedMarks(preview.attempt) : null;
+
+  const renderObject = (o: PlacedObject) => {
+    const isSelected = o.id === selected?.id;
+    const tutor = o.createdBy === "tutor" || o.author === "tutor";
+    const cls = [
+      "cobj",
+      `cobj--${o.kind}`,
+      o.anchorId ? "cobj--label" : "",
+      tutor ? "cobj--tutor" : "",
+      isSelected ? "cobj--selected" : "",
+      offsets[o.id] ? "cobj--moving" : "",
+      !readOnly && conflictFor(state, o.id) ? "cobj--conflict" : "",
+      o.kind === "ring" ? `cobj--ring-${(ringIndex.get(o.id) ?? 0) % RING_COLORS}` : "",
+      graded && o.kind === "mark" ? (graded.get(o.id) ? "cobj--hit" : graded.has(o.id) ? "cobj--miss" : "") : "",
+    ].join(" ");
+    const bounds = placedBounds(o);
+    const anchor = o.anchorId ? byId.get(o.anchorId) : undefined;
+    return (
+      <g
+        key={o.id}
+        className={cls}
+        data-object-id={o.id}
+        data-author={o.author}
+        tabIndex={readOnly ? -1 : 0}
+        role={readOnly ? "img" : "button"}
+        aria-pressed={readOnly ? undefined : isSelected}
+        aria-label={describe(o, markNames.get(o.id)) + (graded?.has(o.id) ? (graded.get(o.id) ? ". Graded: on every ring" : ". Graded: not on every ring") : "")}
+        onFocus={() => {
+          if (!readOnly && selectedObjectId !== o.id) {
+            flushNudge();
+            onSelect(o.id);
+          }
+        }}
+      >
+        {anchor && <Tether label={o} anchor={anchor} />}
+        {o.kind === "rect" && <rect x={o.x} y={o.y} width={o.width} height={o.height} rx={10} className="cobj__shape" />}
+        {o.kind === "ellipse" && (
+          <ellipse cx={o.x + o.width / 2} cy={o.y + o.height / 2} rx={o.width / 2} ry={o.height / 2} className="cobj__shape" />
+        )}
+        {o.kind === "text" && (
+          <>
+            <rect x={o.x} y={o.y} width={o.width} height={o.height} rx={6} className="cobj__note" />
+            {tutor && <line x1={o.x + 1.5} y1={o.y + 4} x2={o.x + 1.5} y2={o.y + o.height - 4} className="cobj__margin" />}
+          </>
+        )}
+        {o.kind === "pen" && <Stroke o={o} />}
+        {o.kind === "ring" && (
+          <RingShape o={o} tutor={tutor} selected={isSelected} z={z} labels={placed.filter((l) => l.anchorId === o.id)} />
+        )}
+        {o.kind === "mark" && <MarkShape o={o} name={markNames.get(o.id) ?? ""} grade={graded?.get(o.id)} />}
+        {o.kind === "arrow" && o.ends && (
+          <>
+            <line x1={o.ends[0].x} y1={o.ends[0].y} x2={o.ends[1].x} y2={o.ends[1].y} className="cobj__hit" />
+            <line
+              x1={o.ends[0].x}
+              y1={o.ends[0].y}
+              x2={o.ends[1].x}
+              y2={o.ends[1].y}
+              className="cobj__line"
+              markerEnd={`url(#${tutor ? "head-tutor" : "head"}-${lessonId})`}
+            />
+          </>
+        )}
+        {(o.kind === "text" || o.kind === "rect" || o.kind === "ellipse") && editing?.id !== o.id && (
+          <foreignObject x={o.x} y={o.y} width={o.width} height={o.height} pointerEvents="none">
+            <div className={`cobj__label cobj__label--${o.kind}${o.anchorId ? " cobj__label--attached" : ""}`}>
+              {tutor && <span className="badge badge--tutor cobj__badge">Tutor</span>}
+              {o.text ? <span className="cobj__text"><MathText text={o.text} /></span> : <span className="cobj__placeholder">{o.kind === "text" ? "Empty note" : ""}</span>}
+            </div>
+          </foreignObject>
+        )}
+        {(o.kind === "pen" || o.kind === "arrow") && tutor && (
+          <foreignObject x={bounds.x} y={bounds.y - 22} width={52} height={20} pointerEvents="none">
+            <span className="badge badge--tutor cobj__badge">Tutor</span>
+          </foreignObject>
+        )}
+        {isSelected && o.kind !== "ring" && (
+          <rect
+            x={bounds.x - 5 / z}
+            y={bounds.y - 5 / z}
+            width={bounds.width + 10 / z}
+            height={bounds.height + 10 / z}
+            rx={4 / z}
+            className="cobj__selection"
+            strokeWidth={1.5 / z}
+            strokeDasharray={`${4 / z} ${3 / z}`}
+          />
+        )}
+      </g>
+    );
+  };
 
   return (
     <section
@@ -518,7 +691,7 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, searchTarget,
         aria-label={
           readOnly
             ? "Canvas history preview, read-only. Escape returns to the live canvas."
-            : "Lesson canvas. Tools: V select, T text, P pen, A arrow. Drag or scroll to pan, pinch or Ctrl-scroll to zoom. Tab to an object; arrow keys move it, Enter edits its label, L attaches a label, Delete removes it. Cmd-Z undoes one step."
+            : "Lesson canvas. Tools: V select, T text, P pen, A arrow, M mark a candidate. Drag or scroll to pan, pinch or Ctrl-scroll to zoom. Tab to an object; arrow keys move it, Enter edits its label, L attaches a label, Delete removes it. Cmd-Z undoes one step."
         }
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
@@ -547,90 +720,21 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, searchTarget,
           {z >= 0.35 && (
             <rect x={viewport.x} y={viewport.y} width={size.width / z} height={size.height / z} fill={`url(#dots-${lessonId})`} pointerEvents="none" />
           )}
-          {ordered.map((o) => {
-            const isSelected = o.id === selected?.id;
-            const tutor = o.createdBy === "tutor" || o.author === "tutor";
-            const cls = [
-              "cobj",
-              `cobj--${o.kind}`,
-              o.anchorId ? "cobj--label" : "",
-              tutor ? "cobj--tutor" : "",
-              isSelected ? "cobj--selected" : "",
-              offsets[o.id] ? "cobj--moving" : "",
-              !readOnly && conflictFor(state, o.id) ? "cobj--conflict" : "",
-            ].join(" ");
-            const bounds = placedBounds(o);
-            const anchor = o.anchorId ? byId.get(o.anchorId) : undefined;
-            return (
-              <g
-                key={o.id}
-                className={cls}
-                data-object-id={o.id}
-                data-author={o.author}
-                tabIndex={readOnly ? -1 : 0}
-                role={readOnly ? "img" : "button"}
-                aria-pressed={readOnly ? undefined : isSelected}
-                aria-label={describe(o)}
-                onFocus={() => {
-                  if (!readOnly && selectedObjectId !== o.id) {
-                    flushNudge();
-                    onSelect(o.id);
-                  }
-                }}
-              >
-                {anchor && <Tether label={o} anchor={anchor} />}
-                {o.kind === "rect" && <rect x={o.x} y={o.y} width={o.width} height={o.height} rx={10} className="cobj__shape" />}
-                {o.kind === "ellipse" && (
-                  <ellipse cx={o.x + o.width / 2} cy={o.y + o.height / 2} rx={o.width / 2} ry={o.height / 2} className="cobj__shape" />
-                )}
-                {o.kind === "text" && (
-                  <>
-                    <rect x={o.x} y={o.y} width={o.width} height={o.height} rx={6} className="cobj__note" />
-                    {tutor && <line x1={o.x + 1.5} y1={o.y + 4} x2={o.x + 1.5} y2={o.y + o.height - 4} className="cobj__margin" />}
-                  </>
-                )}
-                {o.kind === "pen" && <Stroke o={o} />}
-                {o.kind === "arrow" && o.ends && (
-                  <>
-                    <line x1={o.ends[0].x} y1={o.ends[0].y} x2={o.ends[1].x} y2={o.ends[1].y} className="cobj__hit" />
-                    <line
-                      x1={o.ends[0].x}
-                      y1={o.ends[0].y}
-                      x2={o.ends[1].x}
-                      y2={o.ends[1].y}
-                      className="cobj__line"
-                      markerEnd={`url(#${tutor ? "head-tutor" : "head"}-${lessonId})`}
-                    />
-                  </>
-                )}
-                {(o.kind === "text" || o.kind === "rect" || o.kind === "ellipse") && editing?.id !== o.id && (
-                  <foreignObject x={o.x} y={o.y} width={o.width} height={o.height} pointerEvents="none">
-                    <div className={`cobj__label cobj__label--${o.kind}${o.anchorId ? " cobj__label--attached" : ""}`}>
-                      {tutor && <span className="badge badge--tutor cobj__badge">Tutor</span>}
-                      {o.text ? <span className="cobj__text"><MathText text={o.text} /></span> : <span className="cobj__placeholder">{o.kind === "text" ? "Empty note" : ""}</span>}
-                    </div>
-                  </foreignObject>
-                )}
-                {(o.kind === "pen" || o.kind === "arrow") && tutor && (
-                  <foreignObject x={bounds.x} y={bounds.y - 22} width={52} height={20} pointerEvents="none">
-                    <span className="badge badge--tutor cobj__badge">Tutor</span>
-                  </foreignObject>
-                )}
-                {isSelected && (
-                  <rect
-                    x={bounds.x - 5 / z}
-                    y={bounds.y - 5 / z}
-                    width={bounds.width + 10 / z}
-                    height={bounds.height + 10 / z}
-                    rx={4 / z}
-                    className="cobj__selection"
-                    strokeWidth={1.5 / z}
-                    strokeDasharray={`${4 / z} ${3 / z}`}
-                  />
-                )}
-              </g>
-            );
-          })}
+          {ordered.filter((o) => o.kind !== "mark").map(renderObject)}
+          {rings.length > 1 && (
+            <Crossings
+              crossings={crossings}
+              names={rings.map((r) => r.text.trim() || "a ring")}
+              marked={(p) => !!markAt(p)}
+              interactive={!readOnly}
+              onToggle={toggleCrossing}
+              onFocus={() => {
+                flushNudge();
+                onSelect(null);
+              }}
+            />
+          )}
+          {ordered.filter((o) => o.kind === "mark").map(renderObject)}
           {drag?.kind === "pen" && (
             <polyline points={drag.points.map((p) => `${p.x},${p.y}`).join(" ")} className="cobj__stroke cobj__stroke--draft" />
           )}
@@ -794,8 +898,24 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, searchTarget,
 
       <HistoryScrubber history={history} view={historyView} />
 
+      {(() => {
+        const card = (
+          <QuestionCard
+            view={answerView}
+            answers={answers}
+            markCount={live.filter((o) => o.kind === "mark").length}
+            marking={tool === "mark" && !readOnly}
+            viewing={preview?.attempt ?? null}
+            onMarkTool={() => chooseTool(tool === "mark" ? "select" : "mark")}
+            onCheck={checkAnswer}
+          />
+        );
+        return questionSlot ? createPortal(card, questionSlot) : <div className="canvas__question">{card}</div>;
+      })()}
+
       <div className="sr-only" aria-live="polite">
-        {selected ? `Selected ${describe(selected)}, revision ${selected.revision}.` : ""}
+        {selected ? `Selected ${describe(selected, markNames.get(selected.id))}, revision ${selected.revision}.` : ""}
+        {selected?.kind === "ring" ? ` The rings cross at ${crossings.points.length} point${crossings.points.length === 1 ? "" : "s"}.` : ""}
       </div>
     </section>
   );
@@ -892,6 +1012,21 @@ function HistoryScrubber({ history, view }: { history: HistoryStore; view: Histo
 
 function PreviewBanner({ view, total, onReturn }: { view: HistoryView; total: number; onReturn(): void }) {
   const p = view.preview!;
+  if (p.attempt) {
+    const a = p.attempt;
+    return (
+      <div className="canvas__preview-banner canvas__preview-banner--attempt" role="status" data-testid="history-preview">
+        <span className="canvas__preview-kicker">Submitted answer</span>
+        <span>
+          Attempt {a.number} · {STATUS_TEXT[a.result.status]} · {clock(a.submittedAt)} · read-only, exactly as checked
+          {p.loading && " · loading…"}
+        </span>
+        <button type="button" className="btn btn--primary btn--small" onClick={onReturn}>
+          Return to live
+        </button>
+      </div>
+    );
+  }
   return (
     <div className="canvas__preview-banner" role="status" data-testid="history-preview">
       <span className="canvas__preview-kicker">Viewing history</span>
@@ -944,5 +1079,229 @@ function ConflictNotice({ conflict, onReapply, onDiscard, onShow }: { conflict: 
         </button>
       </div>
     </div>
+  );
+}
+
+// ---------------------------------------------------------------- GPS rings (S10)
+
+/** Ring colours cycle through this many CSS variants (cobj--ring-N). */
+const RING_COLORS = 3;
+
+interface Crossing {
+  p: Point;
+  /** Indexes of the rings through this point. */
+  rings: number[];
+}
+
+/** Where the drawn rings cross, merged so three rings through one point give one crossing. */
+function ringCrossings(rings: readonly PlacedObject[]): { points: Crossing[] } {
+  const circles = rings.map(ringCircle);
+  const points: Crossing[] = [];
+  for (const pair of pairwiseIntersections(circles, CROSS_TOLERANCE)) {
+    for (const p of pair.points) {
+      const near = points.find((c) => Math.hypot(c.p.x - p.x, c.p.y - p.y) <= CROSS_TOLERANCE * 2);
+      if (near) near.rings = [...new Set([...near.rings, pair.i, pair.j])].sort();
+      else points.push({ p, rings: [pair.i, pair.j] });
+    }
+  }
+  // Snap a crossing shared by every ring to their common point, so a mark placed on it is exact.
+  for (const c of commonIntersections(circles, CROSS_TOLERANCE)) {
+    const near = points.find((x) => Math.hypot(x.p.x - c.x, x.p.y - c.y) <= CROSS_TOLERANCE * 2);
+    if (near) near.p = c;
+  }
+  return { points: points.sort((a, b) => a.p.y - b.p.y || a.p.x - b.p.x) };
+}
+
+function listNames(names: string[]): string {
+  return names.length <= 2 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}
+
+/** Ring crossings as small hollow points. Each is a focusable button: Enter marks it (or removes its mark). */
+function Crossings({
+  crossings,
+  names,
+  marked,
+  interactive,
+  onToggle,
+  onFocus,
+}: {
+  crossings: { points: Crossing[] };
+  names: string[];
+  marked(p: Point): boolean;
+  interactive: boolean;
+  onToggle(p: Point): void;
+  onFocus(): void;
+}) {
+  return (
+    <g className="crossings" aria-label={`${crossings.points.length} ring crossing${crossings.points.length === 1 ? "" : "s"}`} role="group">
+      {crossings.points.map((c) => {
+        const isMarked = marked(c.p);
+        return (
+          <g
+            key={`${c.rings.join("-")}:${Math.round(c.p.x)}:${Math.round(c.p.y)}`}
+            className={`crossing${isMarked ? " crossing--marked" : ""}`}
+            data-crossing={`${r1(c.p.x)},${r1(c.p.y)}`}
+            tabIndex={interactive ? 0 : -1}
+            role={interactive ? "button" : "img"}
+            aria-pressed={interactive ? isMarked : undefined}
+            aria-label={`Crossing of ${listNames(c.rings.map((i) => names[i] ?? "a ring"))} at ${at(c.p)}${
+              interactive ? `. Enter ${isMarked ? "removes the mark here" : "marks it as a candidate"}` : ""
+            }`}
+            onFocus={onFocus}
+            onKeyDown={(e) => {
+              if (!interactive || (e.key !== "Enter" && e.key !== " ")) return;
+              e.preventDefault();
+              e.stopPropagation();
+              onToggle(c.p);
+            }}
+          >
+            <circle cx={c.p.x} cy={c.p.y} r={9} className="crossing__focus" />
+            <circle cx={c.p.x} cy={c.p.y} r={4.5} className="crossing__dot" />
+          </g>
+        );
+      })}
+    </g>
+  );
+}
+
+/** A distance ring: the circle, a draggable center handle, and a radius line pointing at its distance label. */
+function RingShape({ o, tutor, selected, z, labels }: { o: PlacedObject; tutor: boolean; selected: boolean; z: number; labels: PlacedObject[] }) {
+  const c = ringCenter(o);
+  const r = o.width / 2;
+  const label = labels[0];
+  const toward = label ? { x: label.x + label.width / 2, y: label.y + label.height / 2 } : { x: c.x - r, y: c.y - r };
+  const edge = edgePoint({ ...o, kind: "ring" }, toward);
+  return (
+    <>
+      <circle cx={c.x} cy={c.y} r={r} className="cobj__ring" />
+      <circle cx={c.x} cy={c.y} r={r} className="cobj__hit" />
+      <line x1={c.x} y1={c.y} x2={edge.x} y2={edge.y} className="cobj__radius" />
+      <circle cx={c.x} cy={c.y} r={11} className="cobj__center-hit" />
+      <circle cx={c.x} cy={c.y} r={7} className="cobj__center" />
+      <circle cx={c.x} cy={c.y} r={2.5} className="cobj__center-dot" />
+      <text x={c.x} y={c.y + 24} textAnchor="middle" className="cobj__ring-name">
+        {o.text}
+      </text>
+      {tutor && (
+        <foreignObject x={c.x - 26} y={c.y + 30} width={52} height={20} pointerEvents="none">
+          <span className="badge badge--tutor cobj__badge">Tutor</span>
+        </foreignObject>
+      )}
+      {selected && (
+        <circle
+          cx={c.x}
+          cy={c.y}
+          r={15}
+          className="cobj__selection"
+          strokeWidth={1.5 / z}
+          strokeDasharray={`${4 / z} ${3 / z}`}
+        />
+      )}
+    </>
+  );
+}
+
+/** A candidate mark: a ringed cross with its name (P1, P2…). In a reopened attempt, ✓ / ✗ shows how it was graded. */
+function MarkShape({ o, name, grade }: { o: PlacedObject; name: string; grade: boolean | undefined }) {
+  const p = markPoint(o);
+  const r = o.width / 2;
+  return (
+    <>
+      <circle cx={p.x} cy={p.y} r={r} className="cobj__mark" />
+      <path d={`M ${p.x - 5} ${p.y - 5} L ${p.x + 5} ${p.y + 5} M ${p.x + 5} ${p.y - 5} L ${p.x - 5} ${p.y + 5}`} className="cobj__mark-x" />
+      <text x={p.x} y={p.y - r - 6} textAnchor="middle" className="cobj__mark-name">
+        {name}
+        {grade === undefined ? "" : grade ? " ✓" : " ✗"}
+      </text>
+    </>
+  );
+}
+
+/** For a reopened attempt: submitted mark ID → whether it was on every ring. */
+function gradedMarks(attempt: Attempt): Map<string, boolean> {
+  return new Map(attempt.selected.map((s, i) => [s.objectId, attempt.result.marks[i] ?? false]));
+}
+
+const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+
+/** The pending question: prompt, Mark tool, Check my answer, the latest feedback and every attempt (reopenable). */
+function QuestionCard({
+  view,
+  answers,
+  markCount,
+  marking,
+  viewing,
+  onMarkTool,
+  onCheck,
+}: {
+  view: AnswerView;
+  answers: AnswerStore;
+  markCount: number;
+  marking: boolean;
+  viewing: Attempt | null;
+  onMarkTool(): void;
+  onCheck(): void;
+}) {
+  const state = view.questions.at(-1);
+  if (!state) return null;
+  const { question, attempts } = state;
+  const last = attempts.at(-1);
+  return (
+    <section className="question-card" aria-label="Question" data-testid="question-card">
+      <div className="question-card__head">
+        <span className="question-tag">
+          <span className="question-tag__dot" aria-hidden="true" />
+          {last ? `Question · ${attempts.length} attempt${attempts.length === 1 ? "" : "s"}` : "Pending question"} · diagram
+          {question.version > 1 ? ` · v${question.version}` : ""}
+        </span>
+        <span className="meta">
+          {markCount} candidate mark{markCount === 1 ? "" : "s"}
+        </span>
+      </div>
+      <p className="question-card__prompt">{question.prompt}</p>
+      {last && (
+        <div className={`question-result question-result--${last.result.status}`} role="status" data-testid="answer-result">
+          <strong>{STATUS_TEXT[last.result.status]}.</strong> {last.result.feedback}
+        </div>
+      )}
+      {view.error && (
+        <div className="question-card__error" role="alert">
+          {view.error}
+          <button type="button" className="link-btn" onClick={() => answers.clearError()}>
+            Dismiss
+          </button>
+        </div>
+      )}
+      <div className="question-card__foot">
+        <button type="button" className="btn btn--secondary btn--small" aria-pressed={marking} aria-keyshortcuts="M" onClick={onMarkTool}>
+          {marking ? "Marking — click the canvas" : "Mark candidates"}
+        </button>
+        <button type="button" className="btn btn--primary btn--small" disabled={!!view.submitting} onClick={onCheck} data-testid="check-answer">
+          {view.submitting ? "Checking…" : "Check my answer"}
+        </button>
+      </div>
+      {attempts.length > 0 && (
+        <ol className="attempt-list" aria-label="Your attempts">
+          {attempts.map((a) => (
+            <li key={a.id} className="attempt-list__item">
+              <span>Attempt {a.number}</span>
+              <span className={`attempt-list__status attempt-list__status--${a.result.status}`}>{STATUS_TEXT[a.result.status]}</span>
+              <span className="meta">
+                {a.selected.length} mark{a.selected.length === 1 ? "" : "s"} · {clock(a.submittedAt)}
+              </span>
+              <button
+                type="button"
+                className="link-btn"
+                aria-pressed={viewing?.id === a.id}
+                aria-label={`Open attempt ${a.number} as submitted`}
+                onClick={() => void answers.open(a)}
+              >
+                {viewing?.id === a.id ? "Viewing" : "Open"}
+              </button>
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
   );
 }

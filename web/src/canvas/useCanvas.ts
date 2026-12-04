@@ -4,6 +4,7 @@ import { api, eventsUrl, newCommandId } from "../api.ts";
 import { canvasApi } from "./canvasApi.ts";
 import { CanvasSync, type CanvasTransport } from "./canvasSync.ts";
 import { HistoryStore, type HistoryTransport, type HistoryView } from "./historyStore.ts";
+import { AnswerStore, type AnswerTransport, type AnswerView } from "./answerStore.ts";
 
 const browserTransport: CanvasTransport = {
   snapshot: (lessonId) => api.snapshot(lessonId),
@@ -35,6 +36,12 @@ const historyTransport: HistoryTransport = {
   newId: () => newCommandId(),
 };
 
+const answerTransport: AnswerTransport = {
+  questions: (lessonId) => canvasApi.questions(lessonId),
+  submit: (lessonId, command) => canvasApi.submitAnswer(lessonId, command),
+  newId: () => newCommandId(),
+};
+
 /** The lesson canvas: committed objects, this client's pending edits and kept drafts, plus its history. */
 export function useCanvas(lessonId: string) {
   const sync = useMemo(() => new CanvasSync(lessonId, browserTransport), [lessonId]);
@@ -42,7 +49,23 @@ export function useCanvas(lessonId: string) {
     () => new HistoryStore(lessonId, historyTransport, () => sync.idle(), (objects) => sync.adopt(objects), () => sync.pendingGesture),
     [lessonId, sync],
   );
+  // `beforeSubmit` lets the pane commit a pending keyboard move before the canvas is graded.
+  const beforeSubmit = useMemo(() => ({ current: () => {} }), [lessonId]);
+  const answers = useMemo(
+    () =>
+      new AnswerStore(
+        lessonId,
+        answerTransport,
+        async () => {
+          beforeSubmit.current();
+          await sync.idle();
+        },
+        history,
+      ),
+    [lessonId, sync, history, beforeSubmit],
+  );
   const [state, setState] = useState<CanvasState>(sync.state);
+  const [answerView, setAnswerView] = useState<AnswerView>(answers.state);
   const [historyView, setHistoryView] = useState<HistoryView>(history.state);
   const [, setTick] = useState(0);
 
@@ -52,13 +75,19 @@ export function useCanvas(lessonId: string) {
       setState(s);
       setTick((t) => t + 1); // error / lastDeleted live on the sync object
       history.noteSequence(s.sequence);
+      answers.noteSequence(s.sequence);
     });
     void sync.start();
     return () => {
       off();
       sync.stop();
     };
-  }, [sync, history]);
+  }, [sync, history, answers]);
+
+  useEffect(() => {
+    setAnswerView(answers.state);
+    return answers.subscribe(setAnswerView);
+  }, [answers]);
 
   useEffect(() => {
     setHistoryView(history.state);
@@ -69,5 +98,5 @@ export function useCanvas(lessonId: string) {
     };
   }, [history]);
 
-  return { sync, state, history, historyView };
+  return { sync, state, history, historyView, answers, answerView, beforeSubmit };
 }
