@@ -17,6 +17,7 @@ import type {
   Lesson,
   LessonEvent,
   LessonSnapshot,
+  PackLessonMaterial,
   Message,
   RetryTurnCommand,
   SendMessageCommand,
@@ -171,6 +172,7 @@ export class Store {
       if (!lesson) throw new CommandRejected("not_found", "Lesson not found", 404);
       const turns = this.db.all("SELECT * FROM turns WHERE lesson_id = ? AND background = 0 ORDER BY rowid", lessonId);
       const coaching = this.db.get("SELECT state_json FROM coaching_sessions WHERE lesson_id = ?", lessonId);
+      const packLesson = this.db.get("SELECT material_json FROM pack_lessons WHERE lesson_id = ?", lessonId);
       const messages = this.db.all("SELECT * FROM messages WHERE lesson_id = ? ORDER BY position", lessonId);
       return {
         schemaVersion: SCHEMA_VERSION,
@@ -180,6 +182,7 @@ export class Store {
         turns: turns.map(toTurn),
         messages: messages.map(toMessage),
         ...(coaching && { coaching: JSON.parse(s(coaching.state_json)) }),
+        ...(packLesson && { packMaterial: JSON.parse(s(packLesson.material_json)) as PackLessonMaterial }),
         objects: this.db
           .all("SELECT * FROM canvas_objects WHERE lesson_id = ? AND deleted = 0 ORDER BY created_at, id", lessonId)
           .map(toCanvasObject),

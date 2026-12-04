@@ -14,6 +14,7 @@ import type { CanvasObject, HistoryCommand, ObjectCommand, ObjectEvent } from ".
 import type { QuestionCommand, QuestionEvent } from "./questions.ts";
 import type { ObservationCommand, ObservationRecordedEvent } from "./observations.ts";
 import type { BankCommand, CardSavedEvent } from "./bank.ts";
+import type { PackLessonMaterial } from "./packages.ts";
 
 import type { ObjectReference, SelectionAttachment, SelectionReference } from "./discussion.ts";
 
@@ -77,6 +78,7 @@ export interface LessonSnapshot {
   /** Ordered live pages. Older hosts may omit the notebook. */
   notebook?: NotebookPage[];
   coaching?: CoachingState;
+  packMaterial?: PackLessonMaterial;
 }
 
 // ---------------------------------------------------------------- commands

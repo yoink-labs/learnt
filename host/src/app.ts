@@ -45,7 +45,7 @@ import { NotebookStore, notebookRoute } from "./notebook.ts";
 import { QuestionStore, questionRoute } from "./questions.ts";
 import { ObservationStore, observationRoute } from "./observations.ts";
 import { BankStore, bankRoute } from "./bank.ts";
-import { parseInstallPackage, parsePackageSource } from "./packageProtocol.ts";
+import { parseInstallPackage, parsePackActivity, parsePackExport, parsePackageSource } from "./packageProtocol.ts";
 import { PackageStore } from "./packages.ts";
 import { parseClientId, parseReadingUpdate, ReadingStore } from "./reading.ts";
 import { CommandRejected, newId, tutorMessageText, Store } from "./store.ts";
@@ -462,6 +462,14 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       return sendJson(res, 200, packages.install(parseInstallPackage(await readJson(req))));
     }
     if (route === "/library/packages" && get) return sendJson(res, 200, packages.library());
+    if (route === "/library/packages/export" && method === "POST") {
+      return sendJson(res, 200, packages.exportPack(parsePackExport(await readJson(req))), { "cache-control": "no-store" });
+    }
+    if (route === "/library/packages/open-activity" && method === "POST") {
+      const { lessonId, events } = packages.openActivity(store, parsePackActivity(await readJson(req)));
+      bus.publish(events);
+      return sendJson(res, 200, { lessonId }, { "cache-control": "no-store" });
+    }
     if (route === "/library/package-events" && get) {
       const raw = query.get("after") ?? "0";
       const after = Number(raw);

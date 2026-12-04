@@ -12,6 +12,9 @@ import {
 } from "@learnt/protocol";
 import { api, HttpError, newCommandId } from "../api.ts";
 import { CatalogIcon, HomeIcon, NotebookIcon } from "../components/icons.tsx";
+import { navigate } from "../router.ts";
+import { PackExport } from "./PackExport.tsx";
+import { ActivityContent, SourceCredits } from "./PackMaterial.tsx";
 import "./catalog.css";
 
 const permissionNames: Record<PackagePermission, string> = {
@@ -35,43 +38,33 @@ function ToolPermissions({ tool }: { tool: CapabilityManifest }) {
   );
 }
 
-function PackMaterials({ pack }: { pack: LessonPackManifest }) {
+function PackMaterials({ pack, openActivity, busy }: { pack: LessonPackManifest; openActivity?: (id: string) => void; busy: boolean }) {
   return (
     <section className="catalog-section" aria-label="Pack materials">
       <h3>Activities</h3>
       {pack.activities.map((activity) => (
-        <details key={activity.id} className="catalog-activity">
+        <div className="catalog-activity__row" key={activity.id}><details className="catalog-activity">
           <summary>{activity.title}</summary>
-          <p>{activity.prompt}</p>
-          {activity.diagram && <pre role="img" aria-label={activity.diagram.description}>{activity.diagram.rows.join("\n")}</pre>}
-          {activity.position && <p className="catalog-meta">Position · {activity.position.value}</p>}
-          <details>
-            <summary>Explanation</summary>
-            <p>{activity.explanation}</p>
-          </details>
+          <ActivityContent activity={activity} />
           <p className="catalog-meta">Sources · {activity.sourceIds.map((id) => pack.sources.find((credit) => credit.id === id)?.title).join(", ")}</p>
         </details>
+        {openActivity && <button className="btn btn--secondary btn--small" type="button" disabled={busy}
+          aria-label={`Open lesson: ${activity.title}`} onClick={() => openActivity(activity.id)}>Open lesson</button>}
+        </div>
       ))}
-      <h3>Source credits</h3>
-      <ul className="catalog-credits">
-        {pack.sources.map((credit) => (
-          <li key={credit.id}>
-            {credit.url ? <a href={credit.url} target="_blank" rel="noreferrer">{credit.title}</a> : credit.title}
-            <span className="catalog-meta"> · {credit.author}{credit.license && ` · ${credit.license}`}</span>
-          </li>
-        ))}
-      </ul>
+      <SourceCredits sources={pack.sources} />
     </section>
   );
 }
 
-export function PackagePreviewCard({ manifest, preview, busy, failure, install, download }: {
+export function PackagePreviewCard({ manifest, preview, busy, failure, install, download, openActivity }: {
   manifest: PackageManifest;
   preview?: PackagePreview;
   busy: boolean;
   failure: { message: string; uncertain: boolean } | null;
   install?: () => void;
   download?: string;
+  openActivity?: (id: string) => void;
 }) {
   const toolsToInstall = preview?.dependencies.some((dependency) => dependency.status === "available");
   const installed = preview?.installedVersion === manifest.version && !preview.issues.length && !toolsToInstall;
@@ -132,14 +125,16 @@ export function PackagePreviewCard({ manifest, preview, busy, failure, install, 
             <span role="status" className="catalog-meta">
               {installed ? "Installed in your library" : preview?.installedVersion ? `In your library · v${preview.installedVersion}` : ""}
             </span>
-            <button className="btn btn--primary" type="button" disabled={busy || installed} onClick={install}>
+            <button className="btn btn--primary" type="button" disabled={busy || installed || blocked} onClick={install}>
               {busy ? "Installing…" : installed ? "Installed" : manifest.kind === "capability" ? "Install capability"
                 : toolsToInstall ? "Install pack and required tools" : "Install pack"}
             </button>
+            {installed && manifest.kind === "lesson-pack" && <a className="btn btn--secondary" href="#/catalog/installed">Open installed library</a>}
           </div>
         </footer>
       )}
-      {manifest.kind === "lesson-pack" && <PackMaterials pack={manifest} />}
+      {manifest.kind === "lesson-pack" && <PackMaterials pack={manifest} busy={busy} openActivity={openActivity} />}
+      {manifest.kind === "lesson-pack" && openActivity && <PackExport key={packageKey(manifest)} pack={manifest} />}
     </article>
   );
 }
@@ -224,6 +219,20 @@ export function Catalog({ installed }: { installed: boolean }) {
     }
   }
 
+  async function openActivity(activityId: string) {
+    if (!opened || busy) return;
+    setBusy(true);
+    setPreviewError(null);
+    try {
+      const { lessonId } = await api.openPackActivity({ id: opened.id, version: opened.version, activityId });
+      navigate(`/lessons/${encodeURIComponent(lessonId)}`);
+    } catch (error) {
+      setPreviewError(errorText(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const manifest = installed ? opened : selection?.preview.manifest;
   const download = manifest?.kind === "lesson-pack" && selection?.source.type === "catalog"
     ? `${API_PREFIX}/catalog/packs/${encodeURIComponent(manifest.id)}/${encodeURIComponent(manifest.version)}/download`
@@ -276,7 +285,12 @@ export function Catalog({ installed }: { installed: boolean }) {
                   <button key={packageKey(item)} className="catalog-list__item" type="button"
                     aria-pressed={Boolean(manifest && packageKey(manifest) === packageKey(item))}
                     disabled={busy || pending} onClick={() => {
-                      if (saved) setOpened(saved);
+                      if (saved) {
+                        setOpened(saved);
+                        void openPreview(() => saved.kind === "lesson-pack"
+                          ? { type: "file", manifest: saved }
+                          : { type: "catalog", kind: saved.kind, id: saved.id, version: saved.version });
+                      }
                       else void openPreview(() => ({ type: "catalog", kind: item.kind, id: item.id, version: item.version }));
                     }}>
                     <span className="catalog-meta">{packageType(item)}</span>
@@ -286,10 +300,12 @@ export function Catalog({ installed }: { installed: boolean }) {
                 ))}
               </div>
               <div className="catalog-detail" aria-busy={pending}>
-                {previewError && <div className="catalog-notice catalog-notice--error" role="alert"><strong>Could not preview the package</strong><p>{previewError}</p></div>}
+                {previewError && <div className="catalog-notice catalog-notice--error" role="alert"><p>{previewError}</p></div>}
                 {manifest ? (
-                  <PackagePreviewCard manifest={manifest} preview={selection?.preview} busy={busy}
-                    failure={failure} download={download} install={installed || pending ? undefined : () => { void install(); }} />
+                  <PackagePreviewCard manifest={manifest} preview={selection && packageKey(selection.preview.manifest) === packageKey(manifest) ? selection.preview : undefined}
+                    busy={busy || pending} failure={failure} download={download}
+                    openActivity={installed ? (id) => { void openActivity(id); } : undefined}
+                    install={installed || pending ? undefined : () => { void install(); }} />
                 ) : (
                   <p className="catalog-empty">{pending ? "Loading preview…" : installed ? "Select an installed package to view its contents." : "Select a package to preview."}</p>
                 )}

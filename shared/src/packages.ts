@@ -124,3 +124,22 @@ export interface PackageEvents {
   latestSequence: number;
   events: PackageInstalledEvent[];
 }
+
+export interface PackActivitySelection {
+  id: string;
+  version: string;
+  activityId: string;
+}
+
+export interface PackExportSelection {
+  id: string;
+  version: string;
+  activityIds: string[];
+}
+
+export interface PackLessonMaterial {
+  packTitle: string;
+  packAuthor: string;
+  activity: PackActivity;
+  sources: PackSourceCredit[];
+}

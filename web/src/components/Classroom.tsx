@@ -20,6 +20,7 @@ import { exchangeTop, keepReplyCommand, quotedPassage, replySelectionRange, sele
 import { useCanvas } from "../canvas/useCanvas.ts";
 import { canvasApi } from "../canvas/canvasApi.ts";
 import { NotebookPane, type NotebookIntent, type NotebookTarget } from "../notebook/NotebookPane.tsx";
+import { PackLesson } from "../catalog/PackMaterial.tsx";
 import { pageForObject } from "../notebook/model.ts";
 import { useViewState } from "../canvas/useViewState.ts";
 import { EquationEditor } from "../math/EquationEditor.tsx";
@@ -828,6 +829,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
           </div>
         )}
         {keepError && <div className="turn-status turn-status--failed" role="alert">{keepError}</div>}
+        {state?.packMaterial && <PackLesson material={state.packMaterial} />}
         {items.map((item) =>
           item.kind === "status" ? (
             <TurnStatus

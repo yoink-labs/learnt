@@ -193,7 +193,16 @@ describe("S30 package API", () => {
 
   it("preserves the public bank card, first attempt and observations when a pack is installed and shared", async () => {
     const host = await startHost(tempDir(), { adapter: "demo", tutor: null });
-    const lesson = await host.createLesson("Personal fractions practice");
+    const activity = pack.activities[0]!;
+    const open = (target: Running) => target.post(libraryUrl + "/open-activity", {
+      id: pack.id, version: pack.version, activityId: activity.id,
+    });
+    expect((await open(host)).status).toBe(404);
+    await install(host, catalog(pack));
+    const started = await open(host);
+    expect(started.status, started.text).toBe(200);
+    const lesson = started.json().lessonId as string;
+    expect((await open(host)).json()).toEqual({ lessonId: lesson });
     await host.send(lesson, "How do I add fractions with different denominators?");
     await host.waitSettled(lesson);
     const questionsUrl = `${url}/lessons/${lesson}/questions`;
@@ -232,13 +241,58 @@ describe("S30 package API", () => {
     expect((await host.get(questionsUrl)).json()).toEqual(beforeQuestions);
     expect((await host.get(observationsUrl)).json()).toEqual(beforeObservations);
     expect(await host.snapshot(lesson)).toEqual(beforeSnapshot);
-    const sharedPack = (await host.get(url + "/catalog/packs/coordinate-grid/1.0.0/download")).json();
+    const exported = await host.post(libraryUrl + "/export", { id: pack.id, version: pack.version, activityIds: [activity.id] });
+    expect(exported.status, exported.text).toBe(200);
+    const sharedPack = exported.json();
     expect(sharedPack).toEqual(pack);
-    const recipient = await startHost(tempDir());
+    const recipient = await startHost(tempDir(), { adapter: "demo", tutor: null });
     await install(recipient, file(sharedPack));
     expect((await library(recipient)).packages.map(({ manifest }) => manifest)).toEqual([tool, pack]);
     expect((await recipient.get(bankUrl)).json()).toEqual({ cards: [] });
     expect((await recipient.get(`${url}/lessons`)).json()).toEqual({ lessons: [] });
+    const opened = await open(recipient);
+    expect(opened.status, opened.text).toBe(200);
+    const freshLesson = opened.json().lessonId as string;
+    expect(freshLesson).not.toBe(lesson);
+    const freshSnapshot = await recipient.snapshot(freshLesson);
+    expect(freshSnapshot.packMaterial).toMatchObject({ activity, sources: pack.sources });
+    expect(freshSnapshot.messages).toEqual([]);
+    const freshQuestions = `${url}/lessons/${freshLesson}/questions`;
+    expect((await recipient.get(freshQuestions)).json()).toMatchObject({ questions: [] });
+    expect((await recipient.get(`${url}/lessons/${freshLesson}/observations`)).json()).toMatchObject({ observations: [] });
+    await recipient.send(freshLesson, "How do I add fractions with different denominators?");
+    await recipient.waitSettled(freshLesson);
+    const freshQuestion = (await recipient.get(freshQuestions)).json().questions[0];
+    expect(freshQuestion.attempts).toEqual([]);
+    const newAttempt = await recipient.post(`${url}/lessons/${freshLesson}/commands`, {
+      commandId: cid(), kind: "question.submit", questionId: freshQuestion.question.id,
+      questionVersion: freshQuestion.question.version, answer: "9",
+    });
+    expect(newAttempt.status, newAttempt.text).toBe(200);
+    expect(newAttempt.json().result.attempt.id).not.toBe(answer.json().result.attempt.id);
+    expect((await host.get(questionsUrl)).json()).toEqual(beforeQuestions);
+  });
+
+  it("exports only chosen activities and their linked teaching materials", async () => {
+    const host = await startHost(tempDir());
+    const activity = {
+      id: "count-squares", title: "Count the squares", prompt: "Count the squares in one row.",
+      explanation: "Count each square once.", capabilities: [], sourceIds: ["counting-example"],
+    };
+    const source = { id: "counting-example", title: "Counting example", author: "Pack author" };
+    const original = { ...pack, id: "mixed-pack", activities: [...pack.activities, activity], sources: [...pack.sources, source] };
+    await install(host, file(original));
+    const selection = { id: original.id, version: original.version, activityIds: [activity.id] };
+    const exported = await host.post(libraryUrl + "/export", selection);
+    expect(exported.status, exported.text).toBe(200);
+    expect(exported.json()).toEqual({ ...original, id: expect.stringMatching(/^share-/), activities: [activity], sources: [source], requires: [] });
+    expect((await host.post(libraryUrl + "/export", selection)).json()).toEqual(exported.json());
+    expect((await host.post(libraryUrl + "/export", { ...selection, activityIds: ["missing"] })).status).toBe(404);
+    expect((await host.post(libraryUrl + "/export", { ...selection, activityIds: [] })).status).toBe(400);
+    expect((await library(host)).packages.map(({ manifest }) => manifest)).toContainEqual(original);
+    const recipient = await startHost(tempDir());
+    await install(recipient, file(exported.json()));
+    expect((await library(recipient)).packages.map(({ manifest }) => manifest)).toEqual([exported.json()]);
   });
 });
 
