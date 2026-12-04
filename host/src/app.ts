@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Duplex } from "node:stream";
-import { isHistoryCommand, isObjectCommand, isObservationCommand, isQuestionCommand, type ServerFrame } from "@learnt/protocol";
+import { isBankCommand, isHistoryCommand, isObjectCommand, isObservationCommand, isQuestionCommand, type ServerFrame } from "@learnt/protocol";
 import type { TutorAdapter } from "@learnt/bridge";
 import { WebSocketServer, type WebSocket } from "ws";
 import { AuthManager, bearerToken, HostOriginGuard, loopbackHosts, SESSION_COOKIE } from "./auth.ts";
@@ -19,11 +19,14 @@ import {
   parseCreateLesson,
   parseLessonCommand,
   parseStudyCommand,
+  parseTutorRouting,
   pyStrip,
   SCHEMA_VERSION,
 } from "./protocol.ts";
+import { NotebookStore, notebookRoute } from "./notebook.ts";
 import { QuestionStore, questionRoute } from "./questions.ts";
 import { ObservationStore, observationRoute } from "./observations.ts";
+import { BankStore, bankRoute } from "./bank.ts";
 import { parseClientId, parseReadingUpdate, ReadingStore } from "./reading.ts";
 import { CommandRejected, tutorMessageText, Store } from "./store.ts";
 import { loadAdapter } from "./tutor.ts";
@@ -96,6 +99,7 @@ export interface Host {
   canvas: CanvasStore;
   questions: QuestionStore;
   observations: ObservationStore;
+  bank: BankStore;
   reading: ReadingStore;
   auth: AuthManager;
   bus: EventBus;
@@ -132,6 +136,8 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   const assets = new AssetStore(db, settings.dataDir);
   const questions = new QuestionStore(store, canvas);
   const observations = new ObservationStore(store, questions);
+  const bank = new BankStore(store, canvas);
+  const notebook = new NotebookStore(store);
   const reading = new ReadingStore(db);
   const study = new StudyStore(store, questions);
   // A turn left streaming by a previous process can never finish: mark it interrupted.
@@ -146,6 +152,8 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   turns.questions = questions;
   turns.observations = observations;
   turns.study = study;
+  turns.bank = bank;
+  turns.notebook = notebook;
   const guard = new HostOriginGuard(loopbackHosts(settings.port, settings.extraHosts));
 
   const requireSession = (req: IncomingMessage) => {
@@ -227,17 +235,24 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
         demo: settings.adapter === "demo",
       });
     }
+    if (route === "/tutor/routing" && method === "PUT") {
+      const routing = parseTutorRouting(await readJson(req));
+      const models = routing.tutors.length ? await withTimeout(adapter.catalog(), TUTOR_TIMEOUT_MS, "catalog") : [];
+      return sendJson(res, 200, turns.router.save(routing, models) ?? { routing: null, routingVersion: null });
+    }
     if (route === "/tutor" && get) {
+      const config = turns.router.config() ?? { routing: null, routingVersion: null };
       try {
         const readiness = await withTimeout(adapter.readiness(), TUTOR_TIMEOUT_MS, "readiness");
         const models = await withTimeout(adapter.catalog(), TUTOR_TIMEOUT_MS, "catalog");
-        return sendJson(res, 200, { adapter: settings.adapter, readiness, models });
+        return sendJson(res, 200, { adapter: settings.adapter, readiness, models, ...config });
       } catch (err) {
         const detail = err instanceof Error ? err.message : String(err);
         return sendJson(res, 200, {
           adapter: settings.adapter,
           readiness: { ready: false, adapter: settings.adapter, provider: null, detail },
           models: [],
+          ...config,
         });
       }
     }
@@ -276,6 +291,10 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     if (questionResult) return sendJson(res, questionResult.status, questionResult.body);
     const observationResult = observationRoute(observations, method, route);
     if (observationResult) return sendJson(res, observationResult.status, observationResult.body);
+    const bankResult = bankRoute(bank, method, route);
+    if (bankResult) return sendJson(res, bankResult.status, bankResult.body);
+    const notebookResult = await notebookRoute(notebook, method, route, query, () => readJson(req));
+    if (notebookResult) return sendJson(res, notebookResult.status, notebookResult.body);
     const lessonRoute = /^\/lessons\/([^/]+)\/(snapshot|commands|reading|equations)$/.exec(route);
     if (lessonRoute) {
       const lessonId = decodeURIComponent(lessonRoute[1]!);
@@ -308,6 +327,18 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
           // An HTTP session is the learner: it can correct an interpretation; observation.record is refused (tutor only).
           const outcome = observations.apply(lessonId, cmd, LEARNER);
           bus.publish(outcome.events); // after commit
+          return sendJson(res, 200, outcome.receipt);
+        }
+        if (isBankCommand(cmd)) {
+          // An HTTP session is the learner: Save keeps an exchange; Practice asks the tutor for a fresh question.
+          const outcome = bank.apply(lessonId, cmd, LEARNER);
+          bus.publish(outcome.events); // after commit
+          if (outcome.fresh && outcome.text !== undefined) turns.startTurn(lessonId, String(outcome.receipt.result.turnId), outcome.text);
+          return sendJson(res, 200, outcome.receipt);
+        }
+        if (cmd.kind === "notebook.compose" || cmd.kind === "notebook.reorder" || cmd.kind === "notebook.undo") {
+          const outcome = notebook.apply(lessonId, cmd);
+          bus.publish(outcome.events);
           return sendJson(res, 200, outcome.receipt);
         }
         if (cmd.kind === "message.send") {
@@ -518,6 +549,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     canvas,
     questions,
     observations,
+    bank,
     reading,
     auth,
     bus,

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { DemoAdapter } from "./demo/index.ts";
 import { DaexAdapter, createDaexClient, sanitizeText } from "./daex/index.ts";
 
-export type { TutorAdapter, TurnSink, TutorCanvasCommand, TutorCanvasOutcome, TutorQuestionCommand, TutorQuestionOutcome, TutorToolCall, TutorToolOutcome } from "./types.ts";
+export type { TutorAdapter, TutorPrompt, TurnSink, TutorCanvasCommand, TutorCanvasOutcome, TutorQuestionCommand, TutorQuestionOutcome, TutorToolCall, TutorToolOutcome } from "./types.ts";
 export { AdapterError } from "./types.ts";
 export {
   DemoAdapter,
@@ -17,6 +17,7 @@ export {
   gpsIds,
   isGpsTopic,
 } from "./demo/index.ts";
+export { BANK_NOTES, demoAutoSave, demoPractice, fractionPracticeId, gpsPracticeIds, worthRevisiting } from "./demo/bank.ts";
 export { withLearnerContext } from "./daex/adapter.ts";
 
 export const ADAPTERS = ["demo", "daex"] as const;

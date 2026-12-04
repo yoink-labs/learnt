@@ -18,11 +18,13 @@ import type { ImageAsset } from "./assets.ts";
 import { LessonSync } from "./lessonSync.ts";
 import type { EquationMatch, LibraryEquationMatch } from "./math.ts";
 import type { Attempt, LessonQuestions } from "./questions.ts";
+import type { NotebookPage, NotebookPosition } from "./notebook.ts";
 import type { LessonObservations } from "./observations.ts";
+import type { CardRevisit, QuestionBank } from "./bank.ts";
 import type { ContinuePreview, ReadingState, ReadingUpdate } from "./reading.ts";
 import type { LessonViewState } from "./reconcile.ts";
 import type { StudyCommand, StudyCommandResult, StudyLibrary, StudyPlan } from "./study.ts";
-import type { Readiness } from "./tutor.ts";
+import type { CatalogModel, Readiness, TutorRouting } from "./tutor.ts";
 
 // ---------------------------------------------------------------- HTTP
 
@@ -39,7 +41,9 @@ export class HttpError extends Error {
 export interface TutorInfo {
   adapter: string;
   readiness: Readiness;
-  models: { id: string; label: string; provider: string; demo: boolean }[];
+  models: CatalogModel[];
+  routing?: TutorRouting | null;
+  routingVersion?: string | null;
 }
 
 export interface HostApiOptions {
@@ -90,6 +94,10 @@ export function createHostApi(opts: HostApiOptions = {}) {
       method: "POST",
       body: JSON.stringify(command),
     }),
+    saveTutorRouting: (routing: TutorRouting) => call<{ routing: TutorRouting | null; routingVersion: string | null }>("/tutor/routing", {
+      method: "PUT",
+      body: JSON.stringify(routing),
+    }),
     lessons: () => call<{ lessons: Lesson[] }>("/lessons"),
     createLesson: (title: string, commandId = newCommandId()) =>
       call<CommandReceipt<CreateLessonResult>>("/lessons", {
@@ -120,6 +128,21 @@ export function createHostApi(opts: HostApiOptions = {}) {
     snapshot: (lessonId: string) => call<LessonSnapshot>(`/lessons/${encodeURIComponent(lessonId)}/snapshot`),
     /** S12: this lesson's observations and those retrieved for it, with their evidence and exchanges. */
     observations: (lessonId: string) => call<LessonObservations>(`/lessons/${encodeURIComponent(lessonId)}/observations`),
+    /** S13: every saved card in the library, newest first. */
+    bank: () => call<QuestionBank>("/bank"),
+    /** S13: this lesson's saved cards. */
+    lessonCards: (lessonId: string) => call<QuestionBank>(`/lessons/${encodeURIComponent(lessonId)}/cards`),
+    /** S13: Revisit — a card with the diagram frozen as it was answered. */
+    revisitCard: (lessonId: string, cardId: string) =>
+      call<CardRevisit>(`/lessons/${encodeURIComponent(lessonId)}/cards/${encodeURIComponent(cardId)}`),
+    notebookRevision: (lessonId: string, pageId: string, revision: number) =>
+      call<{ page: NotebookPage }>(`/lessons/${encodeURIComponent(lessonId)}/notebook/pages/${encodeURIComponent(pageId)}/revisions/${revision}`),
+    notebookPosition: (lessonId: string, client: string) =>
+      call<{ position: NotebookPosition | null }>(`/lessons/${encodeURIComponent(lessonId)}/notebook/position?client=${encodeURIComponent(client)}`),
+    saveNotebookPosition: (lessonId: string, client: string, position: NotebookPosition, keepalive = false) =>
+      call<{ position: NotebookPosition }>(`/lessons/${encodeURIComponent(lessonId)}/notebook/position?client=${encodeURIComponent(client)}`, {
+        method: "PUT", body: JSON.stringify(position), keepalive,
+      }),
     command: <R>(lessonId: string, command: LessonCommand) =>
       call<CommandReceipt<R>>(`/lessons/${encodeURIComponent(lessonId)}/commands`, {
         method: "POST",

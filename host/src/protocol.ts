@@ -9,6 +9,10 @@ import { STUDY_SOURCE_KINDS, type StudyCommand, type StudyProposal } from "@lear
  */
 import {
   LABEL_MAX,
+  NOTEBOOK_BLOCK_LIMIT,
+  NOTEBOOK_PAGE_LIMIT,
+  NOTEBOOK_PASSAGE_LIMIT,
+  NOTEBOOK_TITLE_LIMIT,
   OBJECT_KINDS,
   tokenizeMath,
   POINTS_MAX,
@@ -16,10 +20,13 @@ import {
   WORLD_LIMIT,
   ZOOM_MAX,
   ZOOM_MIN,
+  type NotebookPosition,
   type SaveViewStateRequest,
+  type TutorRouting,
 } from "@learnt/protocol";
 import type {
   CancelTurnCommand,
+  ComposeNotebookCommand,
   RetryTurnCommand,
   ClientFrame,
   CreateLessonRequest,
@@ -157,6 +164,23 @@ const errorBody = obj({
   message: str(),
   recoverable: bool,
   recovery: optional(lit(...RECOVERY_ACTIONS)),
+  resetAt: optional(str()),
+});
+
+const routedModel = obj({ id: str(), label: str(), provider: str() });
+const tutorRoute = obj({
+  configVersion: str(),
+  consultedAttemptId: optional(str()),
+  active: routedModel,
+  consultant: optional(routedModel),
+  switches: arr(obj({ from: routedModel, to: routedModel, reason: lit("usage_limit", "provider_failure", "model_unavailable") })),
+});
+const modelChoice = obj({ modelId: str({ min: 1, max: 200 }), effort: nullable(str({ min: 1, max: 100 })) });
+export const tutorRouting = obj({
+  tutors: (v, p) => Array.isArray(v) && v.length <= 20 ? arr(modelChoice)(v, p) : `${p}: expected up to 20 models`,
+  consultant: nullable(modelChoice),
+  auto: bool,
+  fallbackOnProviderFailure: bool,
 });
 
 const turn = obj({
@@ -170,6 +194,7 @@ const turn = obj({
   completedAt: nullable(str()),
   reason: optional(str()),
   error: optional(errorBody),
+  route: optional(tutorRoute),
 });
 const message = obj({ id: str(), lessonId: str(), turnId: str(), author, text: str(), purpose: optional(lit("math_answer")), createdAt: str(), selection: optional((v, p) => selectionAttachment(v, p)) });
 
@@ -181,6 +206,7 @@ export const lessonSnapshot = obj({
   messages: arr(message),
   // Lazy: canvasObject is declared with the canvas validators below.
   objects: (v, p) => arr(canvasObject)(v, p),
+  notebook: optional((v, p) => arr(notebookPage)(v, p)),
 });
 
 // ---------------------------------------------------------------- commands
@@ -403,6 +429,7 @@ export const questionCommands = {
     solution: optional(str({ min: 1, max: QUESTION_PROMPT_MAX, nonBlank: "The solution must not be blank" })),
     topic: optional(topicCheck),
     target: optional(obj({ observationId: objectIdCheck, step: stepText, freshFor: optional(objectIdCheck) })),
+    practiceOf: optional(objectIdCheck),
   }),
   "question.record": obj({
     commandId,
@@ -441,6 +468,7 @@ export const question = obj({
   hintCount: int({ min: 0 }),
   topic: nullable(str()),
   target: nullable(obj({ observationId: str(), step: str(), freshFor: nullable(str()) })),
+  practiceOf: optional(nullable(str())),
 });
 
 const answerStatus = lit("correct", "partial", "incorrect");
@@ -634,8 +662,89 @@ export const lessonObservations = obj({
   ),
 });
 
+// ---------------------------------------------------------------- question bank (S13)
+
+export const CARD_REASON_MAX = 500;
+export const CARD_NOTE_MAX = 2_000;
+const cardReason = str({ min: 1, max: CARD_REASON_MAX, nonBlank: "Say why it is worth revisiting" });
+
+export const bankCommands = {
+  "card.save": obj({ commandId, kind: lit("card.save"), questionId: questionIdCheck, reason: optional(cardReason) }),
+  "card.practice": obj({ commandId, kind: lit("card.practice"), cardId: objectIdCheck }),
+} satisfies Record<string, Check>;
+
+/** The save_to_bank classroom tool's arguments. */
+export const tutorSaveArgs = obj({
+  questionId: questionIdCheck,
+  reason: cardReason,
+  note: optional(str({ min: 1, max: CARD_NOTE_MAX, nonBlank: "The correction must not be blank" })),
+});
+export const parseTutorSave = (v: unknown) => parse<{ questionId: string; reason: string; note?: string }>(tutorSaveArgs, v, "args");
+
+export const bankCard = obj({
+  id: str(),
+  lessonId: str(),
+  questionId: str(),
+  questionVersion: int({ min: 1 }),
+  savedBy: author,
+  turnId: nullable(str()),
+  messageId: nullable(str()),
+  reason: nullable(str()),
+  note: nullable(str()),
+  sequence: int({ min: 1 }),
+  createdAt: str(),
+});
+
+const bankEntryShape = {
+  card: bankCard,
+  lessonTitle: str(),
+  question,
+  firstAttempt: nullable(attempt),
+  attempts: int({ min: 0 }),
+  hints: int({ min: 0 }),
+  status: statusBasis,
+  correction: nullable(obj({ text: str(), messageId: nullable(str()), turnId: nullable(str()), createdAt: str() })),
+  exchange: obj({ turnId: nullable(str()), messageId: nullable(str()) }),
+  practice: arr(obj({ question, attempts: arr(attempt), status: statusBasis })),
+};
+
+export const questionBank = obj({ cards: arr(obj(bankEntryShape)) });
+export const cardRevisit = obj({ ...bankEntryShape, canvasSequence: int({ min: 0 }), objects: arr(canvasObject), messages: arr(message) });
+
 export const QUESTION_DRAFT_MAX = EVIDENCE_TEXT_MAX;
 export const saveDraftRequest = obj({ text: str({ max: QUESTION_DRAFT_MAX }) });
+
+// ---------------------------------------------------------------- editable notebook
+
+const boundedArray = (check: Check, min: number, max: number): Check => (v, p) =>
+  arr(check)(v, p) ?? ((v as unknown[]).length < min || (v as unknown[]).length > max ? `${p}: expected ${min} to ${max} entries` : null);
+
+const notebookTitle = str({ max: NOTEBOOK_TITLE_LIMIT, nonBlank: "Page title must not be blank" });
+const notebookPassage = str({ max: NOTEBOOK_PASSAGE_LIMIT });
+const notebookSource = obj({ turnId: objectIdCheck, messageId: objectIdCheck, canvasSequence: int({ min: 1 }) });
+const notebookObjectIds = boundedArray(objectIdCheck, 1, 12);
+const notebookBlocks = (meta: Record<string, Check>) => boundedArray(union("kind", {
+  passage: obj({ id: objectIdCheck, kind: lit("passage"), text: notebookPassage, ...meta }),
+  diagram: obj({ id: objectIdCheck, kind: lit("diagram"), objectIds: notebookObjectIds, ...meta }),
+}), 0, NOTEBOOK_BLOCK_LIMIT);
+const notebookPageIds = boundedArray(objectIdCheck, 1, NOTEBOOK_PAGE_LIMIT);
+const notebookAttribution = { author, createdBy: author, source: nullable(notebookSource) };
+
+export const notebookPage = obj({
+  id: objectIdCheck, title: notebookTitle, blocks: notebookBlocks(notebookAttribution), revision: revisionNo,
+  updatedAt: str(), ...notebookAttribution,
+});
+export const notebookPosition = obj({ pageId: objectIdCheck, scrollTop: int({ min: 0 }) });
+
+const composeNotebookFields = {
+  pageId: objectIdCheck, expectedRevision: optional(revisionNo), title: optional(notebookTitle),
+  blocks: optional(notebookBlocks({})),
+};
+const notebookCommands = {
+  "notebook.compose": obj({ commandId, kind: lit("notebook.compose"), ...composeNotebookFields }),
+  "notebook.reorder": obj({ commandId, kind: lit("notebook.reorder"), pageId: objectIdCheck, direction: lit(-1, 1), expectedOrder: notebookPageIds }),
+  "notebook.undo": obj({ commandId, kind: lit("notebook.undo"), pageId: objectIdCheck, expectedRevision: revisionNo }),
+};
 
 export const lessonCommand = union("kind", {
   "message.send": sendMessageCommand,
@@ -646,6 +755,8 @@ export const lessonCommand = union("kind", {
   ...historyCommands,
   ...questionCommands,
   ...observationCommands,
+  ...bankCommands,
+  ...notebookCommands,
 });
 
 export const createLessonRequest = obj({
@@ -672,6 +783,7 @@ export const lessonEvent = union("type", {
   "lesson.created": event("lesson.created", obj({ lesson })),
   "message.committed": event("message.committed", obj({ message })),
   "turn.started": event("turn.started", obj({ turn })),
+  "turn.routed": event("turn.routed", obj({ turn, resetPreview: bool })),
   "turn.completed": event("turn.completed", obj({ turn, message })),
   "turn.interrupted": event("turn.interrupted", obj({ turn, reason: str() })),
   "turn.failed": event("turn.failed", obj({ turn, error: errorBody })),
@@ -687,6 +799,9 @@ export const lessonEvent = union("type", {
   "observation.recorded": event("observation.recorded", obj({ observation })),
   "study.changed": event("study.changed", obj({ revision: int({ min: 1 }),
     change: lit("created", "research", "proposed", "edited", "archived", "started") })),
+  "card.saved": event("card.saved", obj({ card: bankCard })),
+  "notebook.page_changed": event("notebook.page_changed", obj({ pageId: objectIdCheck, page: nullable(notebookPage) })),
+  "notebook.reordered": event("notebook.reordered", obj({ pageIds: notebookPageIds })),
 });
 
 // ---------------------------------------------------------------- websocket frames
@@ -715,6 +830,10 @@ function parse<T>(check: Check, value: unknown, name: string): T {
 }
 
 export const parseCreateLesson = (v: unknown) => parse<CreateLessonRequest>(createLessonRequest, v, "body");
+export function parseTutorRouting(value: unknown): TutorRouting {
+  return parse(tutorRouting, value, "routing");
+}
+
 export function parseLessonCommand(value: unknown): LessonCommand {
   const command = parse<LessonCommand>(lessonCommand, value, "body");
   if (command.kind === "message.send" && command.purpose === "math_answer") {
@@ -725,6 +844,14 @@ export function parseLessonCommand(value: unknown): LessonCommand {
   }
   return command;
 }
+export const parseNotebookPosition = (v: unknown) => parse<NotebookPosition>(notebookPosition, v, "body");
+
+export const parseTutorComposition = (v: unknown, id: string) => ({
+  ...parse<Omit<ComposeNotebookCommand, "kind" | "commandId">>(obj(composeNotebookFields), v, "tool"),
+  kind: "notebook.compose" as const,
+  commandId: id,
+});
+
 export const parseSaveDraft = (v: unknown) => parse<{ text: string }>(saveDraftRequest, v, "body");
 export const parseSaveViewState = (v: unknown) => parse<SaveViewStateRequest>(saveViewStateRequest, v, "body");
 export const parseClientFrame = (v: unknown) => parse<ClientFrame>(clientFrame, v, "frame");

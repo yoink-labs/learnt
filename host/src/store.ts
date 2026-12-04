@@ -21,12 +21,14 @@ import type {
   SendMessageCommand,
   SelectionAttachment,
   Turn,
+  TutorRoute,
 } from "@learnt/protocol";
 import { type Database, type Row, utcnow } from "./db.ts";
 import { resolveSelection, toCanvasObject } from "./canvas.ts";
+import { notebookPages } from "./notebook.ts";
 import { RECOVERY_ACTIONS, SCHEMA_VERSION } from "./protocol.ts";
 
-export type Receipt = { turnId?: string; commandId: string; lessonId: string; sequence: number; result: Record<string, unknown> };
+export type Receipt = { turnId?: string; attemptId?: string; commandId: string; lessonId: string; sequence: number; result: Record<string, unknown> };
 
 export class CommandRejected extends Error {
   constructor(
@@ -95,7 +97,8 @@ function toLesson(row: Row): Lesson {
 }
 
 function toTurn(row: Row): Turn {
-  const outcome: Pick<Turn, "reason" | "error"> = {};
+  const outcome: Pick<Turn, "reason" | "error" | "route"> = {};
+  if (row.route_json != null) outcome.route = JSON.parse(s(row.route_json)) as TutorRoute;
   if (row.stop_reason != null) outcome.reason = s(row.stop_reason);
   if (row.error_json != null) outcome.error = JSON.parse(s(row.error_json)) as BridgeErrorBody;
   return {
@@ -157,6 +160,7 @@ export class Store {
         schemaVersion: SCHEMA_VERSION,
         lesson: toLesson(lesson),
         latestSequence: Number(lesson.last_sequence),
+        notebook: notebookPages(this.db, lessonId),
         turns: turns.map(toTurn),
         messages: messages.map(toMessage),
         objects: this.db
@@ -191,6 +195,12 @@ export class Store {
           AND (json_type(o.state_json, '$.transcription') IS NULL OR EXISTS (
             SELECT 1 FROM canvas_objects p WHERE p.id = json_extract(o.state_json, '$.anchorId') AND p.deleted = 0
           ))
+        UNION ALL
+        SELECT 'notebook', p.id, json_extract(b.value, '$.text'), l.id, l.title
+        FROM notebook_pages p JOIN scoped l ON l.id = p.lesson_id
+        JOIN notebook_revisions r ON r.lesson_id = p.lesson_id AND r.page_id = p.id AND r.revision = p.revision
+        JOIN json_each(r.page_json, '$.blocks') b
+        WHERE p.deleted = 0 AND json_extract(b.value, '$.kind') = 'passage'
       `).iterate({ $lesson: lessonId ?? null });
       const matches: LibraryEquationMatch[] = [];
       for (const row of rows) {
@@ -422,6 +432,33 @@ export class Store {
     return { receipt, events, fresh: true };
   }
 
+  /**
+   * A learner message and its tutor turn, inside the caller's write
+   * transaction (S13's Practice). Same rows and events as `message.send`.
+   */
+  startLearnerTurnIn(lessonId: string, commandId: string, text: string): { turnId: string; messageId: string; events: LessonEvent[] } {
+    this.lessonRow(lessonId);
+    if (this.db.get("SELECT id FROM turns WHERE lesson_id = ? AND status = 'streaming'", lessonId)) {
+      throw new CommandRejected("turn_in_progress", "The tutor is still replying. Stop it or wait.", 409);
+    }
+    const now = utcnow();
+    const turnId = newId("turn");
+    const messageId = newId("msg");
+    this.db.run(
+      "INSERT INTO turns (id, lesson_id, status, learner_message_id, adapter, created_at) VALUES (?, ?, 'streaming', ?, ?, ?)",
+      turnId, lessonId, messageId, this.adapter, now,
+    );
+    this.db.run(
+      "INSERT INTO messages (id, lesson_id, turn_id, author, text, created_at, position, purpose, selection_json) VALUES (?, ?, ?, 'learner', ?, ?, ?, NULL, NULL)",
+      messageId, lessonId, turnId, text, now, this.nextPosition(lessonId),
+    );
+    const events = [
+      this.appendEvent(lessonId, "message.committed", commandId, { message: this.messageRow(messageId) }),
+      this.appendEvent(lessonId, "turn.started", commandId, { turn: this.turnRow(turnId) }),
+    ];
+    return { turnId, messageId, events };
+  }
+
   /** Stop a turn: it is marked interrupted now, and later adapter output for it is ignored. */
   cancelTurn(lessonId: string, cmd: CancelTurnCommand): Outcome {
     const digest = payloadHash(`lesson:${lessonId}`, { commandId: cmd.commandId, kind: cmd.kind, turnId: cmd.turnId });
@@ -501,6 +538,30 @@ export class Store {
     return this.db.get("SELECT * FROM turns WHERE id = ? AND status = 'streaming'", turnId);
   }
 
+  consultedAttempt(lessonId: string, attemptId: string): boolean {
+    return !!this.db.get(
+      "SELECT 1 FROM turns WHERE lesson_id = ? AND status = 'completed' AND json_extract(route_json, '$.consultedAttemptId') = ?",
+      lessonId, attemptId,
+    );
+  }
+
+  routeTurn(
+    turnId: string, route: TutorRoute, resetPreview: boolean,
+    active?: { version: string; contextId: string },
+  ): LessonEvent[] {
+    return this.db.write(() => {
+      const row = this.streamingTurn(turnId);
+      if (!row) return [];
+      const lessonId = s(row.lesson_id);
+      if (active) this.db.run(
+        "INSERT OR REPLACE INTO lesson_tutors (lesson_id, adapter, config_version, context_id, model_id) VALUES (?, ?, ?, ?, ?)",
+        lessonId, this.adapter, active.version, active.contextId, route.active.id,
+      );
+      this.db.run("UPDATE turns SET route_json = ? WHERE id = ?", JSON.stringify(route), turnId);
+      return [this.appendEvent(lessonId, "turn.routed", this.originCommand(lessonId, turnId), { turn: this.turnRow(turnId), resetPreview })];
+    });
+  }
+
   /** Commit the tutor reply. No-op (returns []) when the turn already settled. */
   completeTurn(turnId: string, text: string, model: string | null): LessonEvent[] {
     return this.db.write(() => {
@@ -543,6 +604,7 @@ export class Store {
         message: String(error.message ?? ""),
         recoverable: Boolean(error.recoverable ?? false),
       };
+      if (error.resetAt) body.resetAt = error.resetAt;
       if (error.recovery && (RECOVERY_ACTIONS as readonly string[]).includes(error.recovery)) body.recovery = error.recovery;
       this.db.run(
         "UPDATE turns SET status = 'failed', error_json = ?, completed_at = ? WHERE id = ?",

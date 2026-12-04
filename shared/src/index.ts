@@ -1,3 +1,4 @@
+export * from "./notebook.ts";
 export * from "./host.ts";
 export * from "./tutor.ts";
 export * from "./reconcile.ts";
@@ -17,3 +18,4 @@ export * from "./discussion.ts";
 export * from "./assets.ts";
 export * from "./observations.ts";
 export * from "./study.ts";
+export * from "./bank.ts";

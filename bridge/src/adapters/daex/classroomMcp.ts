@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { McpServerConfig } from "@daex-dev/sdk";
-import { LABEL_MAX, OBJECT_KINDS, POINTS_MAX, SIZE_MAX, STUDY_SOURCE_KINDS, WORLD_LIMIT } from "@learnt/protocol";
+import { LABEL_MAX, NOTEBOOK_BLOCK_LIMIT, NOTEBOOK_PASSAGE_LIMIT, NOTEBOOK_TITLE_LIMIT, OBJECT_KINDS, POINTS_MAX, SIZE_MAX, STUDY_SOURCE_KINDS, WORLD_LIMIT } from "@learnt/protocol";
 import type { TutorToolCall, TutorToolOutcome } from "../types.ts";
 
 const coord = { type: "number", minimum: -WORLD_LIMIT, maximum: WORLD_LIMIT };
@@ -25,6 +25,20 @@ const props = {
 };
 
 const tools = [
+  { name: "read_notebook", description: "Read this lesson’s ordered notebook pages, their blocks and current revisions.", inputSchema: shape({}) },
+  {
+    name: "compose_notebook",
+    description: "Create or update an editable notebook page quietly. Use a new pageId to create, or the exact current expectedRevision from read_notebook to update. Supply a title and/or the complete ordered list of blocks. Keep existing IDs when editing passages. Use new IDs for new blocks and reference current canvas object IDs for a diagram. Put a passage immediately before its diagram to place them beside each other. Write LaTeX with $…$ or $$…$$. One call is one attributed edit.",
+    inputSchema: shape({
+      pageId: id,
+      expectedRevision: target.expectedRevision,
+      title: { type: "string", minLength: 1, maxLength: NOTEBOOK_TITLE_LIMIT },
+      blocks: { type: "array", maxItems: NOTEBOOK_BLOCK_LIMIT, items: { oneOf: [
+        shape({ id, kind: { const: "passage" }, text: { type: "string", maxLength: NOTEBOOK_PASSAGE_LIMIT } }, ["id", "kind", "text"]),
+        shape({ id, kind: { const: "diagram" }, objectIds: { type: "array", minItems: 1, maxItems: 12, items: id } }, ["id", "kind", "objectIds"]),
+      ] } },
+    }, ["pageId"]),
+  },
   { name: "read_photo", description: "See the actual image attached to this turn, or the source photo of the selected transcription line.", inputSchema: shape({}) },
   {
     name: "write_transcription",
@@ -117,7 +131,7 @@ const tools = [
   },
   {
     name: "ask_question",
-    description: "Open a structured question. For fresh practice use a new questionId and link the observation and unresolved step in target.",
+    description: "Open a structured question. For fresh practice use a new questionId and link the observation and unresolved step in target. When the learner chose Practice on a saved card, set practiceOf to that card.",
     inputSchema: shape({
       questionId: id, prompt: { type: "string" }, topic: { type: "string" },
       skill: shape({ id, label: { type: "string" } }, ["id", "label"]),
@@ -127,6 +141,7 @@ const tools = [
       ] },
       hints: { type: "array", items: { type: "string" } }, solution: { type: "string" },
       target: shape({ observationId: id, step: { type: "string" }, freshFor: id }, ["observationId", "step"]),
+      practiceOf: { ...id, description: "On a Practice turn: the saved card ID from the classroom notes. Use a new questionId; skill and topic default to the card's." },
     }, ["questionId", "prompt", "criteria"]),
   },
   // Observations (S12).
@@ -171,6 +186,20 @@ const tools = [
         unresolvedStep: { anyOf: [{ type: "string", minLength: 1, maxLength: 300 }, { type: "null" }] },
       },
       ["observationId", "said"],
+    ),
+  },
+  // Question bank (S13).
+  {
+    name: "save_to_bank",
+    description:
+      "Save an exchange worth revisiting to the learner's question bank: a wrong first answer, a misconception you corrected, or a step that needed a hint. Routine questions stay in the lesson history. Give why it is worth revisiting and, if you corrected the learner, the correction in a sentence or two. The card keeps the prompt, the diagram as asked and the first answer. Saving a saved question returns its card.",
+    inputSchema: shape(
+      {
+        questionId: id,
+        reason: { type: "string", minLength: 1, maxLength: 500 },
+        note: { type: "string", minLength: 1, maxLength: 2000 },
+      },
+      ["questionId", "reason"],
     ),
   },
 ];

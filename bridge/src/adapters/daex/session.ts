@@ -24,6 +24,7 @@ type OpenThread = {
   provider: string;
   model: string;
   active: TurnRecorder | null;
+  priorConversation?: string;
 };
 
 /**
@@ -117,10 +118,10 @@ export class DaexSession implements DaexSessionApi {
     const provider = await this.resolveModel(options.model, options.provider, options.skipCatalogCheck);
     try {
       // `open` resumes an existing key with its stored settings. Instructions
-      // (and any prior conversation) only take effect when the key is new.
+      // only take effect when the key is new. Seed transcript data on the first send.
       options.signal?.throwIfAborted();
       const existing = options.priorConversation ? await this.client.threads.get(options.key) : null;
-      const text = [options.instructions, existing ? null : options.priorConversation].filter(Boolean).join("\n\n");
+      const priorConversation = existing ? this.threads.get(options.key)?.priorConversation : options.priorConversation;
       options.signal?.throwIfAborted();
       const thread = await this.client.threads.open(options.key, {
         provider,
@@ -137,7 +138,7 @@ export class DaexSession implements DaexSessionApi {
           refresh: { mcpServers: options.classroom },
           loadUserMcpServers: false,
         }),
-        ...(text ? { instructions: { mode: "append", text } } : {}),
+        ...(options.instructions ? { instructions: { mode: "append", text: options.instructions } } : {}),
       });
       if (options.classroom && (!thread.mcpCapability?.strictRequested || thread.mcpCapability.level !== "enforced"
         || thread.permissionCapability?.level !== "enforced")) {
@@ -148,6 +149,7 @@ export class DaexSession implements DaexSessionApi {
         provider: thread.model?.provider ?? provider,
         model: thread.model?.modelId ?? options.model,
         active: null,
+        priorConversation,
       };
       this.assertLive();
       options.signal?.throwIfAborted();
@@ -183,7 +185,7 @@ export class DaexSession implements DaexSessionApi {
   }
 
   /** Expose the stream immediately so the host can interrupt before SDK acknowledgement. */
-  startTurn(key: string, text: string) {
+  startTurn(key: string, text: string, effort?: string | null) {
     const entry = this.entry(key);
     if (entry.active || this.updating.has(key)) {
       throw bridgeError("turn_in_flight", "A thread operation is already in progress.", entry);
@@ -201,7 +203,9 @@ export class DaexSession implements DaexSessionApi {
     });
     const accepted = (async () => {
       try {
-        await entry.thread.send(text);
+        const prompt = entry.priorConversation ? `${entry.priorConversation}\n\n${text}` : text;
+        await entry.thread.send(prompt, effort == null ? undefined : { reasoningEffort: effort });
+        entry.priorConversation = undefined;
       } catch (err) {
         const error = fromSdkError(err, entry);
         if (entry.active === recorder) entry.active = null;

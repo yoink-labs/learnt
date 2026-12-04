@@ -1,6 +1,10 @@
 import {
   ANSWER_TOLERANCE,
   ringBox,
+  notebookBlockInput,
+  NOTEBOOK_BLOCK_LIMIT,
+  type CanvasObject,
+  type NotebookPage,
   SKILL_STATUS_TEXT,
   type CatalogModel,
   type Evidence,
@@ -28,8 +32,10 @@ import {
 } from "./adapt.ts";
 
 import { demoStudy } from "./study.ts";
+import { beforeFooter, demoAutoSave, demoPractice, savedLine } from "./bank.ts";
 
 export * from "./adapt.ts";
+export * from "./bank.ts";
 
 export const DEMO_MODEL = "demo-tutor";
 
@@ -80,21 +86,23 @@ export class DemoAdapter implements TutorAdapter {
     const thread = this.threads.get(params.threadId);
     if (!thread) throw new AdapterError("unknown_thread", `No thread ${params.threadId}`);
     if (this.inflight.has(params.turnId)) throw new AdapterError("duplicate_turn", `Turn ${params.turnId} already running`);
-    let reply = this.compose(thread, params, sink);
+    const makeNotebook = !!sink.tool && /\bnotebook\b/i.test(params.text)
+      && /\b(add|append|compose|create|edit|make|put|record|save|update|write)\b/i.test(params.text);
+    let reply = makeNotebook ? "I’m putting the explanation in the notebook." : this.compose(thread, params, sink);
     const entry: Inflight = { threadId: params.threadId, timer: null, sink };
     this.inflight.set(params.turnId, entry);
     const object = params.context?.selectedObject;
     const selection = params.context?.selection;
-    if (object?.kind === "image" && selection?.kind === "object" && selection.intent === "transcribe" && sink.tool) {
+    if (!makeNotebook && object?.kind === "image" && selection?.kind === "object" && selection.intent === "transcribe" && sink.tool) {
       const photo = sink.tool({ name: "read_photo", actionId: "demo-photo", args: {} });
       const written = photo.ok && sink.tool({ name: "write_transcription", actionId: "demo-transcription", args: { lines: [
         { latex: "2x+5=17" }, { latex: "2x=13", uncertainty: "The last digit looks like a 3." }, { latex: "x=6" },
       ] } });
       reply = written && written.ok ? "I added three editable lines beside the photo. Check the last digit on line 2." : "I couldn't add transcription lines for that photo.";
-    } else if (object?.transcription && sink.tool) {
+    } else if (!makeNotebook && object?.transcription && sink.tool) {
       sink.tool({ name: "highlight", actionId: "demo-line", args: { objectId: object.id, expectedRevision: object.revision } });
       reply = "Looking at line " + object.transcription.line + ", " + object.text + " What operation connects this step to the one before it?";
-    } else if (object && sink.tool) {
+    } else if (!makeNotebook && object && sink.tool) {
       const label = sink.tool({
         name: "add_label", actionId: "demo-label",
         args: { objectId: object.id, expectedRevision: object.revision, text: object.text || "Discussed with the tutor" },
@@ -103,7 +111,8 @@ export class DemoAdapter implements TutorAdapter {
       sink.tool({ name: "move_view", actionId: "demo-view", args: { objectId: object.id, expectedRevision: revision } });
     }
 
-    const chunks = chunk(reply);
+    let chunks = chunk(reply);
+    let composedNotebook = false;
     let i = 0;
     const step = () => {
       if (!this.inflight.has(params.turnId)) return;
@@ -113,12 +122,61 @@ export class DemoAdapter implements TutorAdapter {
         entry.timer = setTimeout(step, this.delayMs);
         return;
       }
+      if (makeNotebook && !composedNotebook) {
+        composedNotebook = true;
+        try {
+          reply = this.composeNotebook(thread, params, sink);
+        } catch {
+          this.inflight.delete(params.turnId);
+          sink.error(new AdapterError("notebook_failed", "The demo tutor could not write the notebook.").toBody());
+          return;
+        }
+        // Subsequent deltas are suffixes, so only emit the saved confirmation after the provisional lead-in.
+        chunks = [...chunks, ...chunk(` ${reply}`)];
+        reply = `I’m putting the explanation in the notebook. ${reply}`;
+        entry.timer = setTimeout(step, this.delayMs);
+        return;
+      }
       this.inflight.delete(params.turnId);
       thread.learnerTurns += 1;
       thread.previous = params.text;
       sink.completed(reply, DEMO_MODEL);
     };
-    entry.timer = setTimeout(step, 0);
+    // Keep the turn open long enough to start the next draft before the composition lands.
+    entry.timer = setTimeout(step, makeNotebook ? Math.min(3_500, this.delayMs * 80) : 0);
+  }
+
+  private composeNotebook(thread: DemoThread, params: TutorPrompt, sink: TurnSink): string {
+    const tools = demoTools(sink, params.turnId);
+    if (!tools) return "The notebook is unavailable.";
+    let objects = tools.ok<CanvasObject[]>("read_current_objects") ?? [];
+    if (!objects.length) {
+      demoDiagram(thread.lessonId, sink);
+      objects = tools.ok<CanvasObject[]>("read_current_objects") ?? [];
+    }
+    const rings = objects.filter((object) => object.kind === "ring" || object.kind === "ellipse").slice(0, 3);
+    const diagram = rings.length ? rings : objects.slice(0, 1);
+    const stableId = params.learnerMessageId ?? params.turnId;
+    const pageId = `notebook-${stableId}`;
+    const pages = tools.ok<NotebookPage[]>("read_notebook") ?? [];
+    const editing = /\b(update|edit|append)\b/i.test(params.text);
+    const previous = editing ? pages.at(-1) : undefined;
+    const firstPassage = "A satellite’s distance ring represents every possible position at the same range. If the signal travels for $t$ seconds at speed $c$, its range is $r=ct$.\n\n$$r=c(t_{\\mathrm{receive}}-t_{\\mathrm{send}})$$\n\nWhere two rings cross, both distance measurements agree. A third ring can resolve the ambiguity.";
+    const blocks = previous?.blocks.map(notebookBlockInput) ?? [];
+    if (blocks.some((block) => block.id === `passage-${stableId}`) || (!editing && pages.some((page) => page.id === pageId))) {
+      return "You can find the saved explanation under Notebook.";
+    }
+    const additions = diagram.length && !previous ? 2 : 1;
+    if (blocks.length + additions > NOTEBOOK_BLOCK_LIMIT) return "This page is full.";
+    blocks.push({
+      kind: "passage", id: `passage-${stableId}`,
+      text: previous ? "A third range measurement lets you check which candidate point fits all the distances." : firstPassage,
+    });
+    if (diagram.length && !previous) blocks.push({ kind: "diagram", id: `diagram-${stableId}`, objectIds: diagram.map((object) => object.id) });
+    const result = tools.ok<NotebookPage>("compose_notebook", {
+      pageId: previous?.id ?? pageId, ...(previous ? { expectedRevision: previous.revision } : { title: "Distance rings and range" }), blocks,
+    });
+    return result ? `I saved “${result.title}”. Open Notebook to review or undo my edit.` : "The composition couldn’t be saved.";
   }
 
   /**
@@ -131,10 +189,20 @@ export class DemoAdapter implements TutorAdapter {
    */
   private compose(thread: DemoThread, params: TutorPrompt, sink: TurnSink): string {
     if (params.study) return demoStudy(thread.lessonId, params.study, sink);
+    // S13: keep exchanges worth revisiting in the question bank (first answer wrong, or solved only with help).
+    const t = demoTools(sink, params.turnId);
+    const saved = t ? demoAutoSave(t, t.ok<LessonQuestions>("read_questions")) : [];
+    return beforeFooter(this.reply(thread, params, sink, t), savedLine(saved));
+  }
+
+  /** One DemoTools per turn: its action IDs are numbered, so a second instance would reuse them. */
+  private reply(thread: DemoThread, params: TutorPrompt, sink: TurnSink, t: ReturnType<typeof demoTools>): string {
     const { text, turnId } = params;
     const learner = params.learner ?? null;
     // Observations, corrections and context go through the same classroom tools a real model calls.
-    const t = demoTools(sink, turnId);
+    // S13: Practice on a saved card opens a fresh question testing the same idea.
+    const practiced = learner?.practice ? demoPractice(thread.lessonId, learner.practice, t?.ok<LessonQuestions>("read_questions") ?? null, sink) : null;
+    if (practiced) return practiced;
     const observe = () => demoObserve(t);
     const ctx = () => t?.ok<TutorLearnerContext>("read_learner_context") ?? learner;
     if (t && isObservationCorrection(text)) {

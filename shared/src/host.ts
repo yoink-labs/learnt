@@ -6,12 +6,15 @@
  * shared/fixtures/protocol.json is checked by tests on both sides.
  */
 
-import type { BridgeErrorBody } from "./tutor.ts";
+import type { BridgeErrorBody, TutorRoute } from "./tutor.ts";
 import type { CanvasObject, HistoryCommand, ObjectCommand, ObjectEvent } from "./canvas.ts";
 import type { QuestionCommand, QuestionEvent } from "./questions.ts";
 import type { ObservationCommand, ObservationRecordedEvent } from "./observations.ts";
+import type { BankCommand, CardSavedEvent } from "./bank.ts";
 
 import type { ObjectReference, SelectionAttachment, SelectionReference } from "./discussion.ts";
+
+import type { NotebookCommand, NotebookOrderResult, NotebookPage, NotebookPageResult } from "./notebook.ts";
 
 export const SCHEMA_VERSION = 1 as const;
 export const API_PREFIX = "/api/v1" as const;
@@ -44,6 +47,7 @@ export interface Turn {
   reason?: string;
   /** Failed turns: the tutor error with its recovery hint. Omitted otherwise. */
   error?: BridgeErrorBody;
+  route?: TutorRoute;
 }
 
 export interface Message {
@@ -66,6 +70,8 @@ export interface LessonSnapshot {
   messages: Message[];
   /** Live (not deleted) canvas objects at latestSequence. */
   objects: CanvasObject[];
+  /** Ordered live pages. Older hosts may omit the notebook. */
+  notebook?: NotebookPage[];
 }
 
 // ---------------------------------------------------------------- commands
@@ -107,7 +113,7 @@ export interface KeepReplyCommand {
   y: number;
 }
 
-export type LessonCommand = KeepReplyCommand | SendMessageCommand | CancelTurnCommand | RetryTurnCommand | ObjectCommand | HistoryCommand | QuestionCommand | ObservationCommand;
+export type LessonCommand = KeepReplyCommand | SendMessageCommand | CancelTurnCommand | RetryTurnCommand | ObjectCommand | HistoryCommand | QuestionCommand | ObservationCommand | BankCommand | NotebookCommand;
 export type LessonCommandKind = LessonCommand["kind"];
 
 export interface CreateLessonRequest {
@@ -155,6 +161,9 @@ export type ApiErrorCode =
   | "turn_not_retryable"
   | "tutor_unavailable"
   | "stale_revision"
+  | "page_exists"
+  | "nothing_to_undo"
+  | "composition_undone"
   | "object_exists"
   | "object_deleted"
   | "object_not_deleted"
@@ -168,7 +177,8 @@ export type ApiErrorCode =
   | "evidence_not_found"
   | "answer_unreadable"
   | "study_archived"
-  | "study_not_ready";
+  | "study_not_ready"
+  | "card_not_found";
 
 export interface ApiError {
   /** `current` is set for stale_revision / object_deleted / object_not_deleted conflicts. */
@@ -189,6 +199,7 @@ interface EventBase<T extends string, R> {
 export type LessonCreatedEvent = EventBase<"lesson.created", { lesson: Lesson }>;
 export type MessageCommittedEvent = EventBase<"message.committed", { message: Message }>;
 export type TurnStartedEvent = EventBase<"turn.started", { turn: Turn }>;
+export type TurnRoutedEvent = EventBase<"turn.routed", { turn: Turn; resetPreview: boolean }>;
 export type TurnCompletedEvent = EventBase<"turn.completed", { turn: Turn; message: Message }>;
 export type TurnInterruptedEvent = EventBase<"turn.interrupted", { turn: Turn; reason: string }>;
 export type TurnFailedEvent = EventBase<
@@ -199,11 +210,14 @@ export type TurnFailedEvent = EventBase<
 export type TutorViewEvent = EventBase<"canvas.focus" | "canvas.highlight", ObjectReference & { turnId: string }>;
 
 export type StudyChangedEvent = EventBase<"study.changed", { revision: number; change: "created" | "research" | "proposed" | "edited" | "archived" | "started" }>;
+export type NotebookPageEvent = EventBase<"notebook.page_changed", NotebookPageResult>;
+export type NotebookOrderEvent = EventBase<"notebook.reordered", NotebookOrderResult>;
 
 export type LessonEvent =
   | LessonCreatedEvent
   | MessageCommittedEvent
   | TurnStartedEvent
+  | TurnRoutedEvent
   | TurnCompletedEvent
   | TurnInterruptedEvent
   | TurnFailedEvent
@@ -211,7 +225,10 @@ export type LessonEvent =
   | ObjectEvent
   | QuestionEvent
   | ObservationRecordedEvent
-  | StudyChangedEvent;
+  | StudyChangedEvent
+  | CardSavedEvent
+  | NotebookPageEvent
+  | NotebookOrderEvent;
 
 export type LessonEventType = LessonEvent["type"];
 

@@ -1,7 +1,8 @@
 import React, { useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
   activeTurn,
+  handoffLabel,
   composerHint,
   composerMode,
   errorText,
@@ -14,13 +15,14 @@ import {
 } from '@learnt/protocol';
 import type { HostConnection } from './host';
 import { useLessonFeed } from './useLessonFeed';
+import { NotebookView } from './NotebookView';
 import { colors } from './theme';
 
 function time(iso: string) {
   return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
-function Item({ item }: { item: TimelineItem }) {
+function Item({ item, turn }: { item: TimelineItem; turn?: Turn }) {
   if (item.kind === 'message') {
     const m = item.message;
     if (m.author === 'learner') {
@@ -30,13 +32,17 @@ function Item({ item }: { item: TimelineItem }) {
           <View style={styles.bubble}>
             <Text style={styles.body} selectable>{m.text}</Text>
           </View>
+          {turn?.route?.switches.map(({ from, to, reason }, i) => (
+            <Text key={i} style={styles.meta}>{handoffLabel(reason)} · {from.label} → {to.label}</Text>
+          ))}
+          {turn?.route?.consultant && <Text style={styles.meta}>Consulted for this question · {turn.route.consultant.label}</Text>}
         </View>
       );
     }
     return (
       <View style={styles.tutor} testID="tutor-message">
         <View style={styles.tutorHead}>
-          <Text style={styles.badge}>Tutor</Text>
+          <Text style={styles.badge}>{turn?.route?.active.label ?? turn?.model ?? 'Tutor'}</Text>
           <Text style={styles.meta}>{time(m.createdAt)}</Text>
         </View>
         <Text style={styles.tutorText} selectable>{m.text}</Text>
@@ -47,7 +53,7 @@ function Item({ item }: { item: TimelineItem }) {
     return (
       <View style={[styles.tutor, styles.provisional]} testID="provisional" accessibilityLiveRegion="polite">
         <View style={styles.tutorHead}>
-          <Text style={styles.badge}>Tutor</Text>
+          <Text style={styles.badge}>{turn?.route?.active.label ?? turn?.model ?? 'Tutor'}</Text>
           <Text style={styles.meta}>Replying…</Text>
         </View>
         <Text style={styles.tutorText}>{item.text}▍</Text>
@@ -93,6 +99,7 @@ const submitOnEnter = { submitKeyEvents: [{ key: 'Enter' }] } as object;
 
 export function LessonView({ conn, lessonId }: { conn: HostConnection; lessonId: string }) {
   const { state, error, connection } = useLessonFeed(conn, lessonId);
+  const [notebook, setNotebook] = useState(false);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   /** Text whose send failed on the network: Retry resends it with the same command ID. */
@@ -153,81 +160,97 @@ export function LessonView({ conn, lessonId }: { conn: HostConnection; lessonId:
       .catch((err: unknown) => setRetry({ busy: false, error: errorText(err) }));
   };
 
+  const turnsByMessage = new Map(Object.values(state?.turns ?? {}).map(turn => [turn.learnerMessageId, turn]));
   const canSend = !!draft.trim() && mode === 'ready';
 
   return (
     <View style={styles.root}>
       <View style={styles.header}>
         <Text style={styles.title} numberOfLines={1} testID="lesson-title">{state?.title ?? 'Loading…'}</Text>
+        <Pressable accessibilityRole="link" onPress={() => {
+          Linking.openURL(`${conn.hostUrl}/#/lessons/${encodeURIComponent(lessonId)}`).catch((err) => setSendError(errorText(err)));
+        }}>
+          <Text style={styles.buttonSecondaryText}>Open classroom canvas in browser</Text>
+        </Pressable>
+        <Pressable onPress={() => setNotebook(!notebook)} accessibilityRole="button" accessibilityState={{ selected: notebook }}>
+          <Text style={styles.switchView}>{notebook ? 'Chat' : 'Notebook'}</Text>
+        </Pressable>
         <View style={styles.conn}>
           <View style={[styles.dot, { backgroundColor: connection === 'live' ? colors.ok : colors.warnText }]} />
           <Text style={styles.meta}>{connection === 'live' ? 'Live' : connection === 'connecting' ? 'Connecting' : 'Reconnecting'}</Text>
         </View>
       </View>
-      <ScrollView
-        ref={scroller}
-        style={styles.scroll}
-        contentContainerStyle={styles.scrollContent}
-        onContentSizeChange={() => scroller.current?.scrollToEnd({ animated: false })}>
-        {error && <Text style={[styles.statusTitle, styles.statusTitleFailed]}>{error}</Text>}
-        {state && items.length === 0 && <Text style={styles.empty}>Ask anything to begin.</Text>}
-        {items.map((item) =>
-          item.kind === 'status' ? (
-            <TurnStatus
-              key={`status-${item.turn.id}`}
-              turn={item.turn}
-              retryable={retryable?.id === item.turn.id}
-              retry={retry}
-              onRetry={() => onRetry(item.turn)}
+      <View style={notebook ? styles.workspace : styles.hidden}>
+        <NotebookView conn={conn} lessonId={lessonId} pages={state?.notebook ?? []} />
+      </View>
+      <View style={notebook ? styles.hidden : styles.workspace}>
+        <ScrollView
+          ref={scroller}
+          style={styles.scroll}
+          contentContainerStyle={styles.scrollContent}
+          onContentSizeChange={() => scroller.current?.scrollToEnd({ animated: false })}>
+          {error && <Text style={[styles.statusTitle, styles.statusTitleFailed]}>{error}</Text>}
+          {state && items.length === 0 && <Text style={styles.empty}>Ask anything to begin.</Text>}
+          {items.map((item) =>
+            item.kind === 'status' ? (
+              <TurnStatus
+                key={`status-${item.turn.id}`}
+                turn={item.turn}
+                retryable={retryable?.id === item.turn.id}
+                retry={retry}
+                onRetry={() => onRetry(item.turn)}
+              />
+            ) : (
+              <Item key={item.kind === 'message' ? item.message.id : `provisional-${item.turnId}`} item={item}
+                turn={item.kind === 'message' && item.message.author === 'learner' ? turnsByMessage.get(item.message.id)
+                  : state?.turns[item.kind === 'message' ? item.message.turnId : item.turnId]} />
+            ),
+          )}
+        </ScrollView>
+        <View style={styles.composer}>
+          {sendError && (
+            <View style={styles.sendError}>
+              <Text style={styles.sendErrorText}>{sendError}</Text>
+              {unsent && !sending && (
+                <Pressable onPress={() => void send(unsent)} accessibilityRole="button" accessibilityLabel="Retry">
+                  <Text style={styles.retry}>Retry</Text>
+                </Pressable>
+              )}
+            </View>
+          )}
+          <View style={styles.composerRow}>
+            <TextInput
+              testID="composer"
+              accessibilityLabel="Message"
+              style={styles.input}
+              multiline
+              autoFocus
+              value={draft}
+              placeholder="Ask a follow-up…"
+              placeholderTextColor={colors.tertiary}
+              onChangeText={(val) => {
+                setDraft(val);
+              }}
+              onSubmitEditing={onSend}
+              {...submitOnEnter}
             />
-          ) : (
-            <Item key={item.kind === 'message' ? item.message.id : `provisional-${item.turnId}`} item={item} />
-          ),
-        )}
-      </ScrollView>
-      <View style={styles.composer}>
-        {sendError && (
-          <View style={styles.sendError}>
-            <Text style={styles.sendErrorText}>{sendError}</Text>
-            {unsent && !sending && (
-              <Pressable onPress={() => void send(unsent)} accessibilityRole="button" accessibilityLabel="Retry">
-                <Text style={styles.retry}>Retry</Text>
+            {streaming ? (
+              <Pressable style={[styles.button, styles.buttonSecondary]} onPress={onStop} accessibilityRole="button" accessibilityLabel="Stop">
+                <Text style={styles.buttonSecondaryText}>Stop</Text>
+              </Pressable>
+            ) : (
+              <Pressable
+                style={[styles.button, !canSend && styles.buttonDisabled]}
+                onPress={onSend}
+                disabled={!canSend}
+                accessibilityRole="button"
+                accessibilityLabel="Send">
+                <Text style={styles.buttonText}>{sending ? 'Sending…' : 'Send'}</Text>
               </Pressable>
             )}
           </View>
-        )}
-        <View style={styles.composerRow}>
-          <TextInput
-            testID="composer"
-            accessibilityLabel="Message"
-            style={styles.input}
-            multiline
-            autoFocus
-            value={draft}
-            placeholder="Ask a follow-up…"
-            placeholderTextColor={colors.tertiary}
-            onChangeText={(val) => {
-              setDraft(val);
-            }}
-            onSubmitEditing={onSend}
-            {...submitOnEnter}
-          />
-          {streaming ? (
-            <Pressable style={[styles.button, styles.buttonSecondary]} onPress={onStop} accessibilityRole="button" accessibilityLabel="Stop">
-              <Text style={styles.buttonSecondaryText}>Stop</Text>
-            </Pressable>
-          ) : (
-            <Pressable
-              style={[styles.button, !canSend && styles.buttonDisabled]}
-              onPress={onSend}
-              disabled={!canSend}
-              accessibilityRole="button"
-              accessibilityLabel="Send">
-              <Text style={styles.buttonText}>{sending ? 'Sending…' : 'Send'}</Text>
-            </Pressable>
-          )}
+          <Text style={styles.meta}>{composerHint(mode, connection)}</Text>
         </View>
-        <Text style={styles.meta}>{composerHint(mode, connection)}</Text>
       </View>
     </View>
   );
@@ -247,6 +270,9 @@ const styles = StyleSheet.create({
   title: { flex: 1, fontSize: 15, fontWeight: '600', color: colors.text },
   conn: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   dot: { width: 7, height: 7, borderRadius: 4 },
+  workspace: { flex: 1, minHeight: 0 },
+  hidden: { display: 'none' },
+  switchView: { color: colors.text, paddingHorizontal: 12, textDecorationLine: 'underline' },
   scroll: { flex: 1 },
   scrollContent: { padding: 20, gap: 16 },
   empty: { color: colors.tertiary, textAlign: 'center', marginTop: 40 },

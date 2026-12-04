@@ -1,7 +1,9 @@
 import type { TutorToolCall, TutorToolOutcome } from "@learnt/bridge";
 import { LABEL_MAX, type CanvasObject, type LessonEvent } from "@learnt/protocol";
 import { resolveSelection, type CanvasStore } from "./canvas.ts";
-import { InvalidPayload, parseLessonCommand, parseTutorCorrection, parseTutorEvidence, parseTutorObservation, parseTutorTarget } from "./protocol.ts";
+import { InvalidPayload, parseLessonCommand, parseTutorComposition, parseTutorCorrection, parseTutorEvidence, parseTutorObservation, parseTutorSave, parseTutorTarget } from "./protocol.ts";
+import type { BankStore } from "./bank.ts";
+import type { NotebookStore } from "./notebook.ts";
 import type { ObservationStore } from "./observations.ts";
 import type { QuestionStore } from "./questions.ts";
 import type { StudyStore } from "./study.ts";
@@ -31,6 +33,11 @@ const editKinds = {
  *    and message IDs of this lesson;
  *  - correct_observation: the learner's plain-language correction, which
  *    supersedes the interpretation and keeps the original.
+ * Question bank (S13):
+ *  - save_to_bank: keep an exchange worth revisiting as a card, with why and
+ *    (optionally) the tutor's correction. Saving a saved question returns its
+ *    card with created: false. read_learner_context also carries the card a
+ *    Practice turn is for.
  */
 export function runClassroomTool(
   canvas: CanvasStore,
@@ -39,7 +46,10 @@ export function runClassroomTool(
   call: TutorToolCall,
   questions: QuestionStore | null = null,
   observations: ObservationStore | null = null,
+  attemptId = turnId,
   study?: StudyStore,
+  bank: BankStore | null = null,
+  notebook: NotebookStore | null = null,
 ): { result: TutorToolOutcome; events: LessonEvent[] } {
   const { store } = canvas;
   const { db } = store;
@@ -54,10 +64,11 @@ export function runClassroomTool(
     // Assistance, transcription and observations must also reuse the original receipt on retry.
     const publishesEvent = editKind || call.name === "highlight" || call.name === "move_view"
       || call.name === "record_evidence" || call.name === "write_transcription"
-      || call.name === "propose_study_plan" || call.name === "ask_question" || call.name === "record_observation" || call.name === "correct_observation";
+      || call.name === "propose_study_plan" || call.name === "ask_question" || call.name === "record_observation" || call.name === "correct_observation"
+      || call.name === "save_to_bank" || call.name === "compose_notebook";
     const actionScope = publishesEvent ? String(turn.learner_message_id) : turnId;
     const digest = payloadHash(`tool:${lessonId}:${actionScope}`, { name: call.name, args });
-    const commandId = `tool_${payloadHash(turnId, { actionId: call.actionId })}`;
+    const commandId = `tool_${payloadHash(attemptId, { actionId: call.actionId })}`;
     const previous = store.existingReceipt(commandId, digest);
     if (previous) return { result: previous.result as TutorToolOutcome, events: [] };
     if (turn.status !== "streaming") throw new CommandRejected("turn_ended", "This turn has ended.", 409);
@@ -70,16 +81,16 @@ export function runClassroomTool(
          AND NOT EXISTS (
            SELECT 1 FROM command_receipts used
            WHERE used.kind GLOB 'tool.*' AND used.kind = prior.kind AND used.payload_hash = prior.payload_hash
-             AND json_extract(used.receipt_json, '$.turnId') = ?
+             AND COALESCE(json_extract(used.receipt_json, '$.attemptId'), json_extract(used.receipt_json, '$.turnId')) = ?
              AND json_extract(used.receipt_json, '$.sequence') = json_extract(prior.receipt_json, '$.sequence')
              AND json_extract(used.receipt_json, '$.result.ok') = 1
          )
        ORDER BY json_extract(prior.receipt_json, '$.sequence') LIMIT 1`,
-      kind, digest, turnId,
+      kind, digest, attemptId,
     );
     if (committedEdit) {
       const original = JSON.parse(String(committedEdit.receipt_json));
-      const receipt = { ...original, commandId, turnId };
+      const receipt = { ...original, commandId, turnId, attemptId };
       store.saveReceipt(commandId, lessonId, kind, digest, receipt);
       return { result: receipt.result as TutorToolOutcome, events: [] };
     }
@@ -169,9 +180,17 @@ export function runClassroomTool(
         const recorded = questions.recordIn(lessonId, questionId, input.evidence, { author: "tutor", turnId }, commandId);
         value = recorded.evidence;
         events.push(recorded.event);
+      } else if (notebook && call.name === "read_notebook") {
+        if (Object.keys(args).length) throw new InvalidPayload("This tool takes no arguments.");
+        value = notebook.pages(lessonId);
+      } else if (notebook && call.name === "compose_notebook") {
+        const event = notebook.compose(lessonId, parseTutorComposition(args, commandId), { author: "tutor", turnId });
+        value = event.result.page;
+        events.push(event);
       } else if (observations && call.name === "read_learner_context") {
         if (Object.keys(args).length) throw new InvalidPayload("This tool takes no arguments.");
-        value = observations.contextIn(lessonId);
+        const practice = bank?.practiceForIn(turnId) ?? null;
+        value = practice ? { ...observations.contextIn(lessonId), practice } : observations.contextIn(lessonId);
       } else if (observations && call.name === "record_observation") {
         const recorded = observations.recordIn(lessonId, parseTutorObservation(args), { author: "tutor", turnId }, commandId);
         value = recorded.observation;
@@ -180,6 +199,11 @@ export function runClassroomTool(
         const recorded = observations.correctIn(lessonId, parseTutorCorrection(args), { author: "tutor", turnId }, commandId);
         value = recorded.observation;
         events.push(recorded.event);
+      } else if (bank && call.name === "save_to_bank") {
+        const input = parseTutorSave(args);
+        const saved = bank.saveIn(lessonId, input, { author: "tutor", turnId }, commandId);
+        value = { card: saved.card, created: saved.created, ...(!saved.created && input.note && { note: input.note }) };
+        if (saved.event) events.push(saved.event);
       } else {
         throw new InvalidPayload("Unknown classroom tool.");
       }
@@ -196,7 +220,7 @@ export function runClassroomTool(
     // Remember rejected calls for redelivery on this turn. An explicit user
     // retry can try the same edit again if the earlier edit never committed.
     store.saveReceipt(commandId, lessonId, kind, digest, {
-      turnId, commandId, lessonId, sequence: Number(store.lessonRow(lessonId).last_sequence), result,
+      turnId, attemptId, commandId, lessonId, sequence: Number(store.lessonRow(lessonId).last_sequence), result,
     });
     return { result, events };
   });

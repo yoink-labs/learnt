@@ -15,6 +15,10 @@ import ringsQuestions0008 from "./migrations/0008_rings_questions.sql";
 import learnerEvidence0010 from "./migrations/0010_learner_evidence.sql";
 import observations0012 from "./migrations/0012_observations.sql";
 import studyPlans0013 from "./migrations/0013_study_plans.sql";
+import tutorRouting0014 from "./migrations/0014_tutor_routing.sql";
+import questionBank0015 from "./migrations/0015_question_bank.sql";
+
+import notebook0016 from "./migrations/0016_notebook.sql";
 
 /** Migrations in order. Add new files here; names are `NNNN_snake_case.sql`, numbered without gaps. */
 export const MIGRATIONS: ReadonlyArray<readonly [name: string, sql: string]> = [
@@ -31,6 +35,9 @@ export const MIGRATIONS: ReadonlyArray<readonly [name: string, sql: string]> = [
   ["0011_image_assets.sql", imageAssets0011],
   ["0012_observations.sql", observations0012],
   ["0013_study_plans.sql", studyPlans0013],
+  ["0014_tutor_routing.sql", tutorRouting0014],
+  ["0015_question_bank.sql", questionBank0015],
+  ["0016_notebook.sql", notebook0016],
 ];
 
 /**

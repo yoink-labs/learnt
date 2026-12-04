@@ -1,0 +1,96 @@
+import type { MessageAuthor } from "./host.ts";
+
+export const NOTEBOOK_PAGE_LIMIT = 100;
+export const NOTEBOOK_BLOCK_LIMIT = 40;
+export const NOTEBOOK_TITLE_LIMIT = 160;
+export const NOTEBOOK_PASSAGE_LIMIT = 8_000;
+
+export type NotebookBlockInput =
+  | { id: string; kind: "passage"; text: string }
+  | { id: string; kind: "diagram"; objectIds: string[] };
+
+export interface NotebookSource {
+  turnId: string;
+  messageId: string;
+  canvasSequence: number;
+}
+
+export type NotebookBlock = NotebookBlockInput & {
+  createdBy: MessageAuthor;
+  author: MessageAuthor;
+  source: NotebookSource | null;
+};
+
+export interface NotebookPage {
+  id: string;
+  title: string;
+  blocks: NotebookBlock[];
+  revision: number;
+  createdBy: MessageAuthor;
+  author: MessageAuthor;
+  source: NotebookSource | null;
+  updatedAt: string;
+}
+
+/** Omit expectedRevision for a new page. Blocks, when supplied, are the full ordered list. */
+export interface ComposeNotebookCommand {
+  commandId: string;
+  kind: "notebook.compose";
+  pageId: string;
+  expectedRevision?: number;
+  title?: string;
+  blocks?: NotebookBlockInput[];
+}
+
+export interface ReorderNotebookCommand {
+  commandId: string;
+  kind: "notebook.reorder";
+  pageId: string;
+  direction: -1 | 1;
+  expectedOrder: string[];
+}
+
+export interface UndoNotebookCommand {
+  commandId: string;
+  kind: "notebook.undo";
+  pageId: string;
+  expectedRevision: number;
+}
+
+export type NotebookCommand = ComposeNotebookCommand | ReorderNotebookCommand | UndoNotebookCommand;
+
+export interface NotebookPageResult {
+  pageId: string;
+  /** Null when undo removes a tutor-created page. */
+  page: NotebookPage | null;
+}
+
+export interface NotebookOrderResult {
+  pageIds: string[];
+}
+
+export interface NotebookPosition {
+  pageId: string;
+  scrollTop: number;
+}
+
+export function notebookBlockInput(block: NotebookBlock): NotebookBlockInput {
+  return block.kind === "passage"
+    ? { id: block.id, kind: block.kind, text: block.text }
+    : { id: block.id, kind: block.kind, objectIds: block.objectIds };
+}
+
+export function applyNotebookPage(pages: NotebookPage[], { page, pageId }: NotebookPageResult): NotebookPage[] {
+  if (!page) return pages.filter((entry) => entry.id !== pageId);
+  return pages.some((entry) => entry.id === pageId)
+    ? pages.map((entry) => entry.id === pageId ? page : entry)
+    : [...pages, page];
+}
+
+export function orderNotebookPages(pages: NotebookPage[], { pageIds }: NotebookOrderResult): NotebookPage[] {
+  const byId = new Map(pages.map((page) => [page.id, page]));
+  return pageIds.flatMap((id) => {
+    const page = byId.get(id);
+    return page ? [page] : [];
+  });
+}

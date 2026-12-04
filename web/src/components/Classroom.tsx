@@ -1,21 +1,26 @@
 import type { LessonTarget } from "../router.ts";
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { activeTurn, retryableTurn, timeline, tokenizeMath, type TimelineItem, type Turn, type SelectionAttachment, type ObjectCommandResult, type Viewport, type Attempt, type LessonObservations, type Message, type SkillStatus } from "@learnt/protocol";
-import { api, type HttpError, type TutorInfo } from "../api.ts";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { activeTurn, handoffLabel, retryableTurn, timeline, tokenizeMath, type TimelineItem, type Turn, type SelectionAttachment, type ObjectCommandResult, type Viewport, type Attempt, type LessonObservations, type Message, type SkillStatus, type SaveCardResult, visibleObjects, type NotebookSource } from "@learnt/protocol";
+import { api, newCommandId, type HttpError, type TutorInfo } from "../api.ts";
 import { composerHint, composerMode, errorText, Intents, isSendKey, turnNotice, tutorLabel } from "../chat.ts";
 import { useLesson } from "../useLesson.ts";
 import { anchorScrollTop, captureAnchor, type MessageTop } from "../resume.ts";
 import { CLIENT_ID, useResume } from "../useResume.ts";
-import { ClassroomIcon, HomeIcon, NotebookIcon } from "./icons.tsx";
+import { BankIcon, ClassroomIcon, HomeIcon, NotebookIcon } from "./icons.tsx";
 import { SplitPane } from "./SplitPane.tsx";
 import { CanvasPane } from "../canvas/CanvasPane.tsx";
 import { exchangeTop, keepReplyCommand, quotedPassage, replySelectionRange, selectionReference } from "../discussion.ts";
+import { useCanvas } from "../canvas/useCanvas.ts";
+import { canvasApi } from "../canvas/canvasApi.ts";
+import { NotebookPane, type NotebookIntent, type NotebookTarget } from "../notebook/NotebookPane.tsx";
+import { pageForObject } from "../notebook/model.ts";
 import { useViewState } from "../canvas/useViewState.ts";
 import { EquationEditor } from "../math/EquationEditor.tsx";
 import { EquationSearch } from "../math/EquationSearch.tsx";
 import { MathText } from "../math/MathText.tsx";
 import { delimit, equationAt, mathAnswer } from "../math/source.ts";
 import { EvidencePanel } from "../evidence/EvidencePanel.tsx";
+import { ModelRouting, RouteNotice } from "./ModelRouting.tsx";
 import { whyByTurn } from "../evidence/whyText.ts";
 
 const MESSAGE_LIMIT = 20_000;
@@ -29,7 +34,9 @@ interface RetryState {
   error: string | null;
 }
 
-function TurnStatus({ turn, retryable, retry, onRetry }: { turn: Turn; retryable: boolean; retry: RetryState; onRetry: () => void }) {
+function TurnStatus({ turn, retryable, retry, onRetry, onChooseModel }: {
+  turn: Turn; retryable: boolean; retry: RetryState; onRetry: () => void; onChooseModel?: () => void;
+}) {
   const notice = turnNotice(turn);
   return (
     <div className={`turn-status turn-status--${notice.tone}`} role="status" data-testid="turn-status" data-reason={turn.reason ?? turn.error?.code ?? ""}>
@@ -43,6 +50,9 @@ function TurnStatus({ turn, retryable, retry, onRetry }: { turn: Turn; retryable
           <button type="button" className="btn btn--secondary btn--small" disabled={retry.busy} onClick={onRetry} data-testid="retry">
             {retry.busy ? "Retrying…" : "Retry"}
           </button>
+          {notice.recovery === "choose_model" && onChooseModel && (
+            <button type="button" className="btn btn--secondary btn--small" onClick={onChooseModel}>Choose model</button>
+          )}
           {retry.error && <span className="turn-status__error" role="alert">{retry.error}</span>}
         </div>
       )}
@@ -96,7 +106,8 @@ function Item({ item, model, onAsk, onKeep, kept, attemptPreview, why }: {
       <div className="msg msg--tutor" data-testid="tutor-message" data-message-id={m.id} tabIndex={-1}>
         <div className="msg__head">
           <span className="badge badge--tutor">Tutor</span>
-          <span className="msg__time" title={model(m.turnId) ?? undefined}>
+          {model(m.turnId) && <span className="msg__model">{model(m.turnId)}</span>}
+          <span className="msg__time">
             {time(m.createdAt)}
           </span>
         </div>
@@ -138,6 +149,17 @@ function Item({ item, model, onAsk, onKeep, kept, attemptPreview, why }: {
 export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: boolean; target?: LessonTarget }) {
   const { state, error, connection } = useLesson(lessonId);
   const view = useViewState(lessonId);
+  const work = useCanvas(lessonId);
+  const workspaceKey = `learnt:workspace:${lessonId}`;
+  const [notebook, setNotebook] = useState(() => localStorage.getItem(workspaceKey) === "notebook");
+  const [notebookTarget, setNotebookTarget] = useState<NotebookTarget | null>(null);
+  const [notebookBusy, setNotebookBusy] = useState(false);
+  const [notebookError, setNotebookError] = useState<string | null>(null);
+  const notebookPending = useRef(false);
+  useEffect(() => { localStorage.setItem(workspaceKey, notebook ? "notebook" : "canvas"); }, [notebook, workspaceKey]);
+  const pages = state?.notebook;
+  const tutorEdit = pages?.filter((page) => page.author === "tutor").sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+  const objects = visibleObjects(work.state);
   const [draft, setDraft] = useState("");
   const [pane, setPane] = useState<"chat" | "canvas">("chat");
   const [editor, setEditor] = useState<ReturnType<typeof equationAt> | null>(null);
@@ -160,6 +182,7 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
   const [sendError, setSendError] = useState<string | null>(null);
   const [retry, setRetry] = useState<RetryState>({ busy: false, error: null });
   const [tutor, setTutor] = useState<TutorInfo | null>(null);
+  const [modelRoutingOpen, setModelRoutingOpen] = useState(false);
   const intents = useRef(new Intents());
   /** “Why does the tutor think this?” (S12): open with a focus (observation IDs) or everything (null). */
   const [why, setWhy] = useState<{ focus: string[] | null } | null>(null);
@@ -248,6 +271,31 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
   useEffect(() => {
     void loadObservations();
   }, [lessonId, sequence]);
+  // S13: which questions are saved to the bank (a save may also come from the tutor, so refresh with the lesson).
+  const [savedCards, setSavedCards] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [savingQuestion, setSavingQuestion] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const saveIds = useRef(new Map<string, string>());
+  useEffect(() => {
+    let live = true;
+    api.lessonCards(lessonId).then((b) => live && setSavedCards(new Map(b.cards.map((c) => [c.card.questionId, c.card.id]))), () => {});
+    return () => {
+      live = false;
+    };
+  }, [lessonId, sequence]);
+  const saveQuestion = (questionId: string) => {
+    const commandId = saveIds.current.get(questionId) ?? newCommandId();
+    saveIds.current.set(questionId, commandId);
+    setSavingQuestion(questionId);
+    setSaveError(null);
+    api.command<SaveCardResult>(lessonId, { commandId, kind: "card.save", questionId }).then(
+      (r) => {
+        saveIds.current.delete(questionId);
+        setSavedCards((m) => new Map(m).set(questionId, r.result.card.id));
+      },
+      (err: unknown) => setSaveError(errorText(err)),
+    ).finally(() => setSavingQuestion(null));
+  };
   const whyTurns = whyByTurn(observations);
   const whyFor = (turnId: string) => {
     const ids = whyTurns.get(turnId);
@@ -289,6 +337,49 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
 
   /** Run one learner intent at most once at a time, under a stable command ID (shared Intents). */
   const once = (key: string, run: (commandId: string) => Promise<unknown>) => intents.current.once(key, run);
+
+  const notebookCommand = async (command: NotebookIntent | { kind: "object.label"; objectId: string; expectedRevision: number; text: string }) => {
+    if (notebookPending.current) return false;
+    notebookPending.current = true;
+    setNotebookBusy(true);
+    setNotebookError(null);
+    try {
+      return await once(JSON.stringify(command), async (commandId) => {
+        if (command.kind === "object.label") {
+          await work.sync.idle();
+          const receipt = await canvasApi.command(lessonId, { commandId, ...command });
+          work.sync.adopt([receipt.result.object]);
+        } else {
+          await api.command(lessonId, { commandId, ...command });
+        }
+      });
+    } catch (err) {
+      setNotebookError(errorText(err));
+      return false;
+    } finally {
+      notebookPending.current = false;
+      setNotebookBusy(false);
+    }
+  };
+
+  const openNotebook = (pageId: string, objectId?: string) => {
+    setNotebookTarget({ pageId, objectId });
+    setNotebook(true);
+  };
+
+  const openCanvasObject = (objectId: string) => {
+    setNotebook(false);
+    setPane("canvas");
+    setCanvasTarget({ id: objectId });
+  };
+
+  const openNotebookSource = (source: NotebookSource) => {
+    setNotebook(false);
+    const message = state?.messages.find((entry) => entry.id === source.messageId);
+    if (message) showMessage(message);
+    else setPane("canvas");
+    void work.history.showVersion(source.canvasSequence);
+  };
 
   const attach = (value: SelectionAttachment | null) => {
     setAttachment(value);
@@ -410,11 +501,20 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
       .catch((err: unknown) => setRetry({ busy: false, error: errorText(err) }));
   };
 
-  const label = tutorLabel(tutor ? { demo, model: tutor.readiness.model, provider: tutor.readiness.provider } : demo ? { demo } : null);
+  const routedTurns = Object.values(state?.turns ?? {}).filter((turn) => turn.route);
+  const activeRoute = routedTurns.filter((turn) => turn.route?.configVersion === tutor?.routingVersion).at(-1)?.route;
+  const configuredModel = tutor?.models.find((model) => model.id === tutor.routing?.tutors[0]?.modelId);
+  const label = activeRoute?.active.label ?? configuredModel?.label
+    ?? tutorLabel(tutor ? { demo, model: tutor.readiness.model, provider: tutor.readiness.provider } : demo ? { demo } : null);
+  const provider = activeRoute?.active.provider ?? configuredModel?.provider ?? tutor?.readiness.provider;
+  const lastSwitch = activeRoute?.switches.at(-1);
+  const canConfigure = !!(tutor?.routing || tutor?.models.some((model) => model.classroom));
+  const noticeByMessage = new Map(routedTurns.map((turn) => [turn.learnerMessageId, turn.route!]));
   const notReady = tutor && !tutor.readiness.ready;
   const modelOf = (turnId: string) => {
     const t = state?.turns[turnId];
-    return t?.model ? `Answered by ${t.model}` : null;
+    if (!t?.model) return null;
+    return `Answered by ${t.route?.active.label ?? t.model}${t.route?.consultant ? ` · Consulted ${t.route.consultant.label}` : ""}`;
   };
 
   function openEditor() {
@@ -424,6 +524,11 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
 
   function showMatch(match: LessonTarget) {
     setSearching(false);
+    if (match.kind === "notebook") {
+      openNotebook(match.id);
+      return;
+    }
+    setNotebook(false);
     if (match.kind === "attempt") {
       void api.attempt(lessonId, match.id).then(({ attempt }) => {
         setPane("canvas");
@@ -467,7 +572,7 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
           <div className="tutor-intro" data-testid="tutor-intro">
             <div>
               Your tutor is <strong>{label}</strong>
-              {tutor?.readiness.provider && !demo ? <> via {tutor.readiness.provider} on this Mac</> : null}.
+              {provider && !demo ? <> via {provider} on this Mac</> : null}.
             </div>
             <div className="meta">
               {demo
@@ -490,10 +595,15 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
               retryable={retryable?.id === item.turn.id}
               retry={retry}
               onRetry={() => onRetry(item.turn)}
+              onChooseModel={canConfigure ? () => setModelRoutingOpen(true) : undefined}
             />
           ) : (
-            <Item key={item.kind === "message" ? item.message.id : `provisional-${item.turnId}`} item={item} model={modelOf}
-              onKeep={keepReply} onAsk={askAbout} attemptPreview={attemptPreview} kept={item.kind === "message" && kept.has(item.message.id)} why={whyFor} />
+            <div key={item.kind === "message" ? item.message.id : `provisional-${item.turnId}`}>
+              <Item item={item} model={modelOf}
+                onKeep={keepReply} onAsk={askAbout} attemptPreview={attemptPreview} kept={item.kind === "message" && kept.has(item.message.id)} why={whyFor} />
+              {item.kind === "message" && item.message.author === "learner" && noticeByMessage.has(item.message.id)
+                && <RouteNotice route={noticeByMessage.get(item.message.id)!} />}
+            </div>
           ),
         )}
       </div>
@@ -569,9 +679,22 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
     }
   }, [target, state]);
 
+  const onAttemptPreview = useCallback((active: boolean) => {
+    setAttemptPreview(active);
+    if (active) {
+      setNotebook(false);
+      setPane("canvas");
+    }
+  }, []);
+
   const canvas = (
     <CanvasPane
       lessonId={lessonId}
+      work={work}
+      notebookLinks={view.view.selectedObjectId && pageForObject(pages ?? [], view.view.selectedObjectId).map((page) => (
+        <button key={page.id} type="button" className="btn btn--secondary btn--small"
+          onClick={() => openNotebook(page.id, view.view.selectedObjectId!)}>Notebook · {page.title} ↗</button>
+      ))}
       viewport={view.view.viewport}
       selectedObjectId={view.view.selectedObjectId}
       onViewport={view.setViewport}
@@ -579,17 +702,39 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
       searchTarget={canvasTarget}
       attemptTarget={attemptTarget}
       onWhy={(id) => setWhy({ focus: [id] })}
+      savedCards={savedCards}
+      onSaveQuestion={saveQuestion}
+      savingQuestion={savingQuestion}
       questionSlot={questionSlot}
       onAsk={askAbout}
       onTranscribe={(photo) => void transcribe(photo)}
       canTranscribe={mode === "ready" && !notReady}
       onOpenReply={openReply}
       onKeptReplies={setKept}
-      onAttemptPreview={setAttemptPreview}
+      onAttemptPreview={onAttemptPreview}
       tutorFocus={state?.tutorFocus}
       tutorHighlight={state?.tutorHighlight}
       restored={view.restored}
     />
+  );
+
+  const workspace = (
+    <div className="classroom__workspace">
+      <div className="classroom__surface" hidden={notebook}>
+        {canvas}
+        {tutorEdit && !work.historyView.preview && <div className="chip notebook-canvas-notice">
+          <button type="button" className="link-btn" onClick={() => openNotebook(tutorEdit.id)}>Tutor notebook edit ↗</button>
+          <button type="button" className="link-btn" disabled={notebookBusy}
+            onClick={() => void notebookCommand({ kind: "notebook.undo", pageId: tutorEdit.id, expectedRevision: tutorEdit.revision })}>Undo</button>
+        </div>}
+        {!notebook && notebookError && <div className="notebook-canvas-notice turn-status turn-status--failed" role="alert">{notebookError}</div>}
+      </div>
+      <div className="classroom__surface" hidden={!notebook}>
+        <NotebookPane active={notebook} lessonId={lessonId} pages={pages} objects={objects} target={notebookTarget}
+          busy={notebookBusy} error={notebookError} run={notebookCommand} openCanvas={openCanvasObject} openSource={openNotebookSource}
+          label={(objectId, expectedRevision, text) => notebookCommand({ kind: "object.label", objectId, expectedRevision, text })} />
+      </div>
+    </div>
   );
 
   return (
@@ -604,8 +749,11 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
         <span className="rail__item rail__item--active" title="Classroom" aria-current="page">
           <ClassroomIcon />
         </span>
+        <a className="rail__item" href="#/bank" title="Question bank" aria-label="Question bank">
+          <BankIcon />
+        </a>
       </nav>
-      <main className={`classroom classroom--${pane}`}>
+      <main className={`classroom classroom--${pane}${notebook ? " classroom--notebook" : ""}`}>
         <header className="topbar">
           <nav className="crumbs" aria-label="Breadcrumb">
             <a className="crumb" href="#/">
@@ -614,34 +762,43 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
             <span className="crumb-sep">/</span>
             <span className="crumb crumb--current">{state?.title ?? "…"}</span>
           </nav>
-          <div className="segmented" role="tablist">
-            <span className="segmented__item segmented__item--active" role="tab" aria-selected="true">
-              Canvas
-            </span>
-            <span className="segmented__item segmented__item--disabled" role="tab" aria-selected="false" aria-disabled="true" title="Notebook arrives later">
+          <div className="segmented" role="tablist" aria-label="Lesson view">
+            <button type="button" className={`segmented__item${notebook ? "" : " segmented__item--active"}`}
+              role="tab" aria-selected={!notebook} onClick={() => setNotebook(false)}>Canvas</button>
+            <button type="button" className={`segmented__item${notebook ? " segmented__item--active" : ""}`}
+              role="tab" aria-selected={notebook} onClick={() => setNotebook(true)}>
               <NotebookIcon /> Notebook
-            </span>
+              {tutorEdit && <span className="notebook-tab__dot" title="Tutor edit available" aria-hidden="true" />}
+            </button>
           </div>
           <button type="button" className="classroom__pane-switch btn btn--secondary btn--small"
             onClick={() => setPane(pane === "chat" ? "canvas" : "chat")}>{pane === "chat" ? "Canvas" : "Chat"}</button>
           <button type="button" className="btn btn--secondary btn--small classroom__find"
             onClick={() => setSearching(true)}>Find equation</button>
+          <a className="btn btn--secondary btn--small" href="#/bank" data-testid="open-bank" title="Saved cards: Revisit and Practice">
+            Question bank{savedCards.size ? ` · ${savedCards.size}` : ""}
+          </a>
           <button type="button" className="btn btn--secondary btn--small" aria-pressed={why !== null} title="Why does the tutor think this?"
             onClick={() => setWhy(why ? null : { focus: null })} data-testid="open-evidence">
             Evidence{observations?.observations.length ? ` · ${observations.observations.length}` : ""}
           </button>
-          <div
-            className="model-chip"
-            data-testid="model-chip"
-            title={[connection === "live" ? "Connected to learnt" : "Connecting to learnt", tutor?.readiness.detail].filter(Boolean).join(" · ")}
-          >
+          <button type="button" className="model-chip" data-testid="model-chip" disabled={!canConfigure}
+            title={canConfigure ? "Configure tutor models" : tutor?.readiness.detail ?? "Tutor"}
+            onClick={() => setModelRoutingOpen(true)}>
             <span className={`status-dot${connection === "live" && !notReady ? "" : " status-dot--off"}`} />
             <strong>{label}</strong>
-            {demo ? <span className="pill pill--demo">Demo</span> : tutor?.readiness.provider ? <span className="meta">· {tutor.readiness.provider}</span> : null}
-          </div>
+            {demo ? <span className="pill pill--demo">Demo</span> : provider ? <span className="meta">· {provider}</span> : null}
+            {lastSwitch && <span className="model-chip__reason">{handoffLabel(lastSwitch.reason)}</span>}
+          </button>
         </header>
-        <SplitPane storageKey={`learnt:split:${lessonId}`} left={chat} right={canvas} value={view.view.split} onChange={view.setSplit} />
+        {saveError && <p className="form-error" role="alert">Couldn’t confirm the save. {saveError}</p>}
+        <SplitPane storageKey={`learnt:split:${lessonId}`} left={chat} right={workspace} compactChat={notebook} value={view.view.split} onChange={view.setSplit} />
       </main>
+      {modelRoutingOpen && tutor && <ModelRouting tutor={tutor} onClose={() => setModelRoutingOpen(false)}
+        onSave={async (routing) => {
+          const saved = await api.saveTutorRouting(routing);
+          setTutor((current) => current && { ...current, ...saved });
+        }} />}
       {editor && <EquationEditor latex={editor.latex} display={editor.display}
         maxLength={MESSAGE_LIMIT - draft.length + editor.end - editor.start}
         onClose={() => setEditor(null)}
@@ -666,6 +823,7 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
           onShowMessage={showMessage}
           onOpenAttempt={(attempt) => {
             setWhy(null);
+            setNotebook(false);
             setPane("canvas");
             setAttemptTarget({ attempt });
           }}

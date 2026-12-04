@@ -16,6 +16,7 @@
  */
 import type { SCHEMA_VERSION, Message } from "./host.ts";
 import type { Attempt, Evidence, QuestionSkill, SkillStatus } from "./questions.ts";
+import type { PracticeRequest } from "./bank.ts";
 
 /** One piece of evidence an observation rests on. */
 export type EvidenceRef =
@@ -212,6 +213,8 @@ export interface TutorLearnerContext {
   skills: Array<{ skill: QuestionSkill; status: SkillStatus }>;
   observations: ContextObservation[];
   corrections: ContextCorrection[];
+  /** Set on a Practice turn (S13): the saved card the learner wants a fresh question for. */
+  practice?: PracticeRequest | null;
 }
 
 const STATUS_WORDS: Record<SkillStatus, string> = {
@@ -245,6 +248,12 @@ export function renderLearnerContext(ctx: TutorLearnerContext | null | undefined
       lines.push(`  - [${where}] ${o.skill.label} — ${STATUS_WORDS[o.status]}: ${o.interpretation}${o.unresolvedStep ? ` Unresolved step: ${o.unresolvedStep}.` : ""}`);
       if (o.evidence.length) lines.push(`    evidence: ${o.evidence.join("; ")}`);
     }
+  }
+  if (ctx.practice) {
+    const p = ctx.practice;
+    lines.push(`Practice requested on saved card ${p.cardId} (${p.skill.label}): ${p.prompt}`);
+    if (p.openedQuestionId) lines.push(`  This request already opened question ${p.openedQuestionId}. Continue with that question.`);
+    else lines.push(`  original: ${p.summary}. Open a fresh ${p.kind === "numeric" ? "typed-answer" : "diagram"} question testing the same idea with ask_question, a new questionId and practiceOf: "${p.cardId}". Don't repeat the original numbers.`);
   }
   if (!lines.length) return "";
   return [
