@@ -11,9 +11,11 @@ interface Props {
   launchToken?: string;
   /** Lesson to open first (`--lesson <id>`). */
   lessonId?: string;
+  /** Why the launch file was refused (see AppDelegate.swift). */
+  launchError?: string;
 }
 
-export default function App({ hostUrl, launchToken, lessonId }: Props) {
+export default function App({ hostUrl, launchToken, lessonId, launchError }: Props) {
   const [conn, setConn] = useState<HostConnection | null>(null);
   const [fatal, setFatal] = useState<string | null>(null);
   const [lessons, setLessons] = useState<Lesson[]>([]);
@@ -21,8 +23,9 @@ export default function App({ hostUrl, launchToken, lessonId }: Props) {
   const [selected, setSelected] = useState<string | null>(lessonId ?? null);
 
   useEffect(() => {
+    if (launchError) return setFatal(launchError);
     connect(hostUrl, launchToken).then(setConn, (err: Error) => setFatal(err.message));
-  }, [hostUrl, launchToken]);
+  }, [hostUrl, launchToken, launchError]);
 
   const refresh = useCallback(() => {
     if (!conn) return;

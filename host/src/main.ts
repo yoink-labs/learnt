@@ -4,6 +4,7 @@ import { readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { createHost } from "./app.ts";
+import { macLaunchCommand } from "./launchFile.ts";
 import { defaultDataDir, makeSettings } from "./config.ts";
 
 const DEV_WEB_PORT = 5173;
@@ -20,7 +21,8 @@ Run the learnt host on 127.0.0.1.
   --dev               Also accept the Vite dev server origin (127.0.0.1:${DEV_WEB_PORT}) and point the sign-in link at it
   --web-dist <dir>    Built web UI folder (default web/dist)
   --mac-app <app>     Also open the native Mac client (a built .app) signed in with a single-use launch
-                      token; with --no-open, print the command that opens it instead
+                      token in its environment; with --no-open, write the token to a private launch
+                      file and print the command that opens the app with that file's path
   -h, --help          Show this help`;
 
 function fail(message: string): never {
@@ -128,7 +130,10 @@ async function main(argv: string[]): Promise<void> {
     const hostUrl = `http://127.0.0.1:${port}`;
     const launch = host.auth.issueBootstrap("native");
     if (values["no-open"]) {
-      console.log(`  Mac app command (single use, expires in ${Math.trunc(settings.bootstrapTtl)}s):\n\n    LEARNT_HOST_URL=${hostUrl} LEARNT_LAUNCH_TOKEN=${launch} "${macExe}"\n`);
+      // Without our own spawn there is no private environment to hand over: write the token to a
+      // private launch file and print only its path, so the token never reaches the terminal.
+      const command = macLaunchCommand(resolve(values["mac-app"]!), { hostUrl, token: launch }, { ttlSeconds: settings.bootstrapTtl });
+      console.log(`  Mac app command (single use, expires in ${Math.trunc(settings.bootstrapTtl)}s):\n\n    ${command}\n`);
     } else {
       openMacApp(macExe, hostUrl, launch);
       console.log("  Opened the Mac app.\n");

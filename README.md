@@ -35,7 +35,7 @@ Launcher options (pass through `ARGS`, for example `make run ARGS="--no-open"`):
 | `--adapter` | `demo` (`LEARNT_ADAPTER`) | `daex` uses the Mac's signed-in providers through the DAEX runtime (`daex` on `PATH`). Without one signed in, the tutor shows as unavailable. |
 | `--no-open` | off | Print the sign-in link without opening a browser. |
 | `--dev` | off | Also accept the Vite origin `127.0.0.1:5173` and point the link there. |
-| `--mac-app <app>` | none | Also open the native Mac client (a built `learnt.app`), signed in with its own single-use launch token. With `--no-open`, print the command that opens it instead. |
+| `--mac-app <app>` | none | Also open the native Mac client (a built `learnt.app`), signed in with its own single-use launch token in its environment. With `--no-open`, write the token to a private launch file and print `open -n <app> --args --launch-file <path>` instead. |
 
 `LEARNT_DEMO_DELAY_MS` sets the demo tutor's delay between chunks (default 45 ms). For `daex`: `LEARNT_DAEX_MODEL` picks the tutor model (default: the first signed-in provider's default, Claude first), `LEARNT_DAEX_RUNTIME` pins a runtime binary, `LEARNT_DAEX_HOME` moves the SDK state (default `<data dir>/daex`). `npm run probe:daex -w bridge` checks a real provider end to end.
 
@@ -49,7 +49,7 @@ make mac          # Release build, JS bundled in (about 5 min clean); output in 
 make run-mac      # host + browser + Mac window, both signed in on one library
 ```
 
-The launcher hands the app a single-use launch token in its environment; the app trades it at `POST /api/v1/auth/native` for a bearer token kept in memory only. Quitting the app ends its session; reopen it through the launcher. A host restart also signs it out.
+The launcher hands the app a single-use launch token in its environment, or (for `--no-open`) in a launch file under `~/Library/Application Support/learnt/launch` (folder 0700, file 0600, read and deleted by the app before use); the app trades it at `POST /api/v1/auth/native` for a bearer token kept in memory only. Quitting the app ends its session; reopen it through the launcher. A host restart also signs it out.
 
 ## Checks
 

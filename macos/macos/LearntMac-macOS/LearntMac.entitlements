@@ -8,5 +8,10 @@
 	<true/>
 	<key>com.apple.security.network.client</key>
 	<true/>
+	<!-- The launcher's private launch-file folder (read, then delete the one-time file). -->
+	<key>com.apple.security.temporary-exception.files.home-relative-path.read-write</key>
+	<array>
+		<string>/Library/Application Support/learnt/launch/</string>
+	</array>
 </dict>
 </plist>
