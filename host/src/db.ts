@@ -17,6 +17,7 @@ import observations0012 from "./migrations/0012_observations.sql";
 import studyPlans0013 from "./migrations/0013_study_plans.sql";
 import tutorRouting0014 from "./migrations/0014_tutor_routing.sql";
 import studyTracking0030 from "./migrations/0030_study_tracking.sql";
+import learningSettings0033 from "./migrations/0033_learning_settings.sql";
 import assessments0025 from "./migrations/0025_assessments.sql";
 import questionBank0015 from "./migrations/0015_question_bank.sql";
 import notebook0016 from "./migrations/0016_notebook.sql";
@@ -78,6 +79,7 @@ export const MIGRATIONS: ReadonlyArray<Migration> = [
   ["0029_notebook_search.sql", notebookSearch0029, rebuildSearchIndex],
   ["0030_study_tracking.sql", studyTracking0030],
   ["0032_offline_practice.sql", offlinePractice0032],
+  ["0033_learning_settings.sql", learningSettings0033],
   ["0034_code_runs.sql", codeRuns0034],
 ];
 

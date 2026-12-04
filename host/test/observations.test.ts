@@ -18,6 +18,8 @@ import {
   type Point,
   type QuestionState,
   type TutorLearnerContext,
+  type SettingsEdit,
+  type SettingsSnapshot,
 } from "@learnt/protocol";
 import {
   DemoAdapter,
@@ -33,7 +35,7 @@ import {
 import { Database, MIGRATIONS } from "../src/db.ts";
 import { commandReceipt, lessonEvent, lessonObservations, lessonQuestions, observation as observationCheck } from "../src/protocol.ts";
 import { FakeAdapter } from "./fakes.ts";
-import { cid, expectValid, startHost, tempDir, type Running } from "./harness.ts";
+import { cid, expectValid, rawRequest, startHost, tempDir, type Running } from "./harness.ts";
 
 /** The demo tutor, recording the learner context the host hands each turn. */
 class SpyDemo extends DemoAdapter {
@@ -557,6 +559,83 @@ describe("pilot acceptance in demo: solve part, hint on the next step, fresh exe
     const ctx = host.host.observations.context(lesson);
     expect(ctx.corrections.map((c) => c.id)).toEqual([c2.observation.id]);
     expect(ctx.corrections[0]!.said).toBe("Second correction");
+  });
+});
+
+describe("learning and study-time Settings", () => {
+  it("honors pace, edits, reverts, and resets in subsequent turns without replacing attempts", async () => {
+    const dir = tempDir();
+    const tutor = new SpyDemo();
+    const host = await startHost(dir, { tutor });
+    const lesson = await host.createLesson("Adding fractions");
+    const ids = fractionIds(lesson);
+    await say(host, lesson, "How do I add fractions?");
+    const first = await submitAnswer(host, lesson, await byQuestion(host, lesson, ids.step("lcd")), "12");
+    await say(host, lesson, "Can you check my work?");
+    const earlier = await host.get("/api/v1/settings");
+    const suggested = (earlier.json() as SettingsSnapshot).learning!.topics[0]!;
+    expect(suggested).toMatchObject({
+      topic: "fractions", pace: "faster", setBy: "tutor",
+      paceEvidence: { evidence: [{ attempt: { id: first.id, answer: "12" } }] },
+    });
+    const later = await submitAnswer(host, lesson, await byQuestion(host, lesson, ids.step("add")), "3/7");
+    await say(host, lesson, "Could I get a hint?");
+    const read = async () => (await host.get("/api/v1/settings")).json() as SettingsSnapshot;
+    const origin = `127.0.0.1:${host.port}`;
+    const mac = await rawRequest(host.port, "POST", "/api/v1/auth/native", {
+      host: origin, authorization: `Bearer ${host.host.auth.issueBootstrap("native")}`,
+    });
+    const phone = await rawRequest(host.port, "POST", "/api/v1/auth/pair", {
+      host: origin, "content-type": "application/json",
+    }, JSON.stringify({ code: host.host.issuePairing().code, name: "Test iPhone" }));
+    expect(mac.status).toBe(200);
+    expect(phone.status).toBe(200);
+    const change = async (edit: SettingsEdit, token?: string) => {
+      const { sequence } = await read();
+      const body = { ...edit, commandId: cid(), expectedSequence: sequence };
+      const result = token ? await rawRequest(host.port, "POST", "/api/v1/settings/commands", {
+        host: origin, authorization: `Bearer ${token}`, "content-type": "application/json",
+      }, JSON.stringify(body)) : await host.post("/api/v1/settings/commands", body);
+      expect(result.status, result.text).toBe(200);
+    };
+    const next = () => say(host, lesson, "How are you adapting to my work?");
+    const { paceEvidence } = (await read()).learning!.topics[0]!;
+    expect(paceEvidence!.current.pace).toBe("step-by-step");
+    expect((await next()).reply).toContain("teaching step by step");
+
+    await change({ kind: "learning.pace_revert", topic: "fractions", evidenceId: paceEvidence!.current.id });
+    expect((await next()).reply).toContain("teaching faster");
+    await change({ kind: "learning.pace", topic: "fractions", pace: "steady" }, mac.json().token);
+    expect((await next()).reply).toContain("teaching steady");
+    await change({ kind: "learning.observation_edit", id: paceEvidence!.current.id, interpretation: "Keep practicing equivalent fractions." });
+    expect((await next()).reply).toContain("Keep practicing equivalent fractions.");
+    await change({ kind: "learning.observation_revert", id: paceEvidence!.current.id });
+    expect((await next()).reply).not.toContain("Keep practicing equivalent fractions.");
+
+    await change({ kind: "learning.topic_reset", topic: "fractions" }, phone.json().token);
+    expect((await next()).reply).toContain("the teaching pace is unknown");
+    expect(tutor.contexts.at(-1)).toMatchObject({ pace: [], observations: [], corrections: [], resetTopics: ["fractions"] });
+    const history = (await questions(host, lesson)).questions.flatMap(({ attempts }) => attempts);
+    expect(history).toEqual([first, later]);
+    await say(host, lesson, "Continue with my work.");
+    expect((await read()).learning!.topics[0]).toMatchObject({ pace: null, observations: [] });
+
+    const update = (minutes: number, revision: number) => host.request("PUT", `/api/v1/lessons/${lesson}/study-time`, {
+      headers: { origin: host.origin }, body: { kind: "correct", minutes, expectedRevision: revision, client: "settings" },
+    });
+    expect((await update(35, 0)).status).toBe(200);
+    expect((await update(16, 0)).status).toBe(409);
+    expect((await next()).reply).toContain("35 recorded study minutes");
+    expect((await update(16, 1)).status).toBe(200);
+    expect((await read()).learning!.time).toContainEqual(expect.objectContaining({
+      lessonId: lesson, activeMs: 960_000, revision: 2, days: [{ day: expect.any(String), activeMs: 960_000 }],
+    }));
+    const cookie = host.cookie;
+    await host.stop();
+    const reopened = await startHost(dir, { tutor: new SpyDemo(), cookie });
+    expect((await say(reopened, lesson, "How are you adapting to my work?")).reply)
+      .toContain("16 recorded study minutes");
+    expect((await questions(reopened, lesson)).questions.flatMap(({ attempts }) => attempts)).toEqual(history);
   });
 });
 

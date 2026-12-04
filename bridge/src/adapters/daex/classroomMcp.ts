@@ -197,6 +197,7 @@ const tools = [
         skill: shape({ id: id, label: { type: "string", minLength: 1, maxLength: 200 } }, ["id", "label"]),
         questionId: id,
         interpretation: { type: "string", minLength: 1, maxLength: 2000 },
+        pace: { enum: ["step-by-step", "steady", "faster"], description: "Suggest a different teaching pace only when the cited fresh evidence supports it." },
         status: { enum: ["unknown", "difficulty", "with_help", "independent"] },
         unresolvedStep: { type: "string", minLength: 1, maxLength: 300 },
         evidence: {

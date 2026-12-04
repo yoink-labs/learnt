@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { STUDY_CLOCK_LABEL, StudyClock, studyDuration, type StudyClockView } from "@learnt/protocol";
+import { STUDY_CLOCK_LABEL, StudyClock, studyDuration, studyTargetLabel, type StudyClockView } from "@learnt/protocol";
 import { api } from "../api.ts";
 import "./study-timer.css";
 
@@ -42,12 +42,16 @@ export function StudyTimer({ lessonId }: { lessonId: string }) {
       <span className="meta" role="status">{STUDY_CLOCK_LABEL[view?.status ?? "loading"]}</span>
     </div>
     <div className="study-timer__actions">
-      <button type="button" className="btn btn--secondary btn--small" disabled={!time || view?.busy || view?.status === "disconnected"}
+      <button type="button" className="btn btn--secondary btn--small" disabled={!time || time.tracking === false || view?.busy || view?.status === "disconnected"}
         onClick={() => timer.current?.pauseOrResume()}>{time?.manualPaused ? "Resume timer" : "Pause timer"}</button>
       {!edit && <button type="button" className="link-btn" disabled={!time || view.busy || view.status === "disconnected"}
         onClick={() => time && setEdit({ minutes: String(Math.round(time.activeMs / 60_000)), revision: time.revision })}>Correct minutes</button>}
       {time?.goalId && <a className="study-link" href={`#/study/${encodeURIComponent(time.goalId)}`}>Study plan</a>}
     </div>
+    {time?.targetProgress && <div className="study-timer__actions">
+      {[studyTargetLabel(time.targetProgress.daily, "Daily"), studyTargetLabel(time.targetProgress.weekly, "Weekly")].map((label) =>
+        label && <small className="meta" key={label}>{label}</small>)}
+    </div>}
     {edit && <form className="study-timer__actions" onSubmit={(event) => {
       event.preventDefault();
       void timer.current?.correct(Number(edit.minutes), edit.revision).then((saved) => { if (saved) setEdit(null); });

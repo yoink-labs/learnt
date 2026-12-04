@@ -1,3 +1,4 @@
+import { PACE_LABEL } from "@learnt/protocol";
 import {
   ANSWER_TOLERANCE,
   ringBox,
@@ -246,6 +247,16 @@ export class DemoAdapter implements TutorAdapter {
   private reply(thread: DemoThread, params: TutorPrompt, sink: TurnSink, t: ReturnType<typeof demoTools>): string {
     const { text, turnId } = params;
     const learner = params.learner ?? null;
+    if (/\bhow are you adapting\b/i.test(text) && learner) {
+      const paces = learner.topics.map((topic) => {
+        const pace = learner.pace?.find((item) => item.topic === topic);
+        return pace ? `For ${topic}, I’m teaching ${PACE_LABEL[pace.value].toLowerCase()}.` :
+          `For ${topic}, the teaching pace is unknown. I’ll check the next step with you.`;
+      });
+      const notes = learner.observations.slice(0, 3).map((note) => note.interpretation);
+      const minutes = learner.studyMinutes === undefined ? "" : `This lesson has ${learner.studyMinutes} recorded study minutes.`;
+      return [...paces, ...notes, minutes].filter(Boolean).join("\n\n") || "We can start with a short practice question to set the pace.";
+    }
     // Observations, corrections and context go through the same classroom tools a real model calls.
     // S13: Practice on a saved card opens a fresh question testing the same idea.
     const practiced = learner?.practice ? demoPractice(thread.lessonId, learner.practice, t?.ok<LessonQuestions>("read_questions") ?? null, sink) : null;

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AppState, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { STUDY_CLOCK_LABEL, StudyClock, studyDuration, type HostApi, type StudyClockView } from '@learnt/protocol';
+import { STUDY_CLOCK_LABEL, StudyClock, studyDuration, studyTargetLabel, type HostApi, type StudyClockView } from '@learnt/protocol';
 type ThemeColors = typeof import('./theme').colors;
 
 export function useStudyTimer(api: HostApi, lessonId: string, ready: boolean) {
@@ -37,7 +37,7 @@ export function StudyTimer({ timer, view, colors, scale }: ReturnType<typeof use
         <Text accessibilityLabel={time ? `${studyDuration(time.activeMs)} minutes and seconds of active study` : 'Opening study timer'}
           style={styles.readout}>{time ? studyDuration(time.activeMs) : '–:––'}</Text>
         <Text style={styles.meta}>{STUDY_CLOCK_LABEL[view?.status ?? 'loading']}</Text>
-        <Pressable accessibilityRole="button" disabled={disabled} onPress={() => timer.current?.pauseOrResume()}>
+        <Pressable accessibilityRole="button" disabled={disabled || time?.tracking === false} onPress={() => timer.current?.pauseOrResume()}>
           <Text style={[styles.link, disabled && styles.disabled]}>{time?.manualPaused ? 'Resume timer' : 'Pause timer'}</Text>
         </Pressable>
         {!edit && <Pressable accessibilityRole="button" disabled={disabled} onPress={() => {
@@ -46,6 +46,10 @@ export function StudyTimer({ timer, view, colors, scale }: ReturnType<typeof use
           <Text style={[styles.link, disabled && styles.disabled]}>Correct minutes</Text>
         </Pressable>}
       </View>
+      {time?.targetProgress && <View style={styles.row}>
+        {[studyTargetLabel(time.targetProgress.daily, 'Daily'), studyTargetLabel(time.targetProgress.weekly, 'Weekly')].map((label) =>
+          label && <Text key={label} style={styles.meta}>{label}</Text>)}
+      </View>}
       {edit && <View style={styles.row}>
         <Text style={styles.meta}>Recorded minutes</Text>
         <TextInput accessibilityLabel="Recorded minutes" style={styles.input} value={edit.minutes}

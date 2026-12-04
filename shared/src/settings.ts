@@ -1,3 +1,4 @@
+import type { LearningEdit, LearningSettings } from "./learningSettings.ts";
 import type { TutorInfo } from "./client.ts";
 import type { ModelChoice, TutorRoute, TutorRouting } from "./tutor.ts";
 
@@ -32,7 +33,7 @@ export interface FocusInstructions {
   setBy: SetBy;
 }
 export interface InstructionPart {
-  source: "library prompt" | "focus override" | "exercise override" | "tutor note" | "learner profile";
+  source: "library prompt" | "focus override" | "exercise override" | "tutor note" | "learner profile" | "learning preferences";
   title: string;
   text: string;
   setBy: SetBy;
@@ -54,6 +55,7 @@ export interface RecentRoute {
   route: TutorRoute;
 }
 export type SettingsEdit =
+  | LearningEdit
   | { kind: "profile.set"; key: ProfileKey; value: string | number[] | null }
   | { kind: "routing.set"; routing: TutorRouting }
   | { kind: "prompt.save"; id: string; title: string; text: string }
@@ -82,6 +84,7 @@ export interface SettingsSnapshot {
   sequence: number;
   host: string;
   profile: Profile;
+  learning?: LearningSettings;
   profileSetBy: Record<ProfileKey, SetBy>;
   tutor: TutorInfo;
   routingSetBy: SetBy;
@@ -92,7 +95,7 @@ export interface SettingsSnapshot {
   focuses: InstructionTarget[];
   lessons: InstructionTarget[];
   focusInstructions: Record<string, FocusInstructions>;
-  account: { client: "web" | "mac"; webSessions: number; macSessions: number };
+  account: { client: "web" | "mac" | "phone"; webSessions: number; macSessions: number };
 }
 
 /** The provider's default remains in effect until the learner saves a route. */

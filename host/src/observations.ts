@@ -35,6 +35,8 @@ import {
   type ResolvedEvidence,
   type SupportingExchange,
   type TutorLearnerContext,
+  type TopicLearning,
+  type TopicPace,
 } from "@learnt/protocol";
 import type { Actor } from "./canvas.ts";
 import { utcnow, type Row } from "./db.ts";
@@ -53,7 +55,8 @@ export function toObservation(row: Row): Observation {
     topic: s(row.topic),
     skill: { id: s(row.skill_id), label: s(row.skill_label) },
     questionId: sn(row.question_id),
-    interpretation: s(row.interpretation),
+    interpretation: s(row.effective_interpretation ?? row.interpretation),
+    ...(row.pace ? { pace: s(row.pace) as TopicPace } : {}),
     status: s(row.status) as Observation["status"],
     unresolvedStep: sn(row.unresolved_step),
     evidence: JSON.parse(s(row.evidence_json)) as EvidenceRef[],
@@ -80,7 +83,18 @@ function modelText(text: string): string {
 const modelSkill = (skill: Observation["skill"]) => ({ ...skill, label: modelText(skill.label) });
 
 /** Current interpretations: observations no correction has replaced. */
-const HEAD = "NOT EXISTS (SELECT 1 FROM observations n WHERE n.supersedes_id = o.id)";
+const EFFECTIVE = `o.generation = COALESCE((SELECT generation FROM learning_topics WHERE topic = o.topic), 0)
+  AND NOT EXISTS (SELECT 1 FROM learning_observation_edits WHERE observation_id = o.id AND dismissed = 1)`;
+const HEAD = `${EFFECTIVE} AND NOT EXISTS (
+  WITH RECURSIVE successors(id) AS (
+    SELECT id FROM observations WHERE supersedes_id = o.id
+    UNION ALL SELECT n.id FROM observations n JOIN successors s ON n.supersedes_id = s.id
+  )
+  SELECT 1 FROM successors s
+  WHERE NOT EXISTS (SELECT 1 FROM learning_observation_edits WHERE observation_id = s.id AND dismissed = 1)
+)`;
+const EDITED = `EXISTS (SELECT 1 FROM learning_observation_edits WHERE observation_id = o.id AND interpretation IS NOT NULL)`;
+const EFFECTIVE_TEXT = `COALESCE((SELECT interpretation FROM learning_observation_edits WHERE observation_id = o.id), o.interpretation)`;
 
 /** What the tutor sends to record an observation (record_observation). */
 export type ObservationInput = Omit<RecordObservationCommand, "commandId" | "kind">;
@@ -154,8 +168,22 @@ export class ObservationStore {
       if (!cited) throw new CommandRejected("evidence_not_found", `evidence: ${ref.kind} ${ref.id} is not in this lesson`, 404);
       if (cited.topic && cited.topic !== input.topic) throw new InvalidPayload("evidence: cited work belongs to a different topic");
     }
+    const generation = this.generation(input.topic);
+    const blocked = this.db.all(
+      `SELECT o.evidence_json FROM observations o LEFT JOIN learning_observation_edits e ON e.observation_id = o.id
+        WHERE o.lesson_id = ? AND o.topic = ? AND o.skill_id = ?
+        AND (o.generation < ? OR e.dismissed = 1 OR e.pace_dismissed = 1 OR e.interpretation IS NOT NULL)`,
+      lessonId, input.topic, input.skill.id, generation,
+    );
+    const oldRefs = new Set(blocked.flatMap((row) =>
+      (JSON.parse(s(row.evidence_json)) as EvidenceRef[]).map((ref) => `${ref.kind}:${ref.id}`)));
+    if ([...seen].every((ref) => oldRefs.has(ref))) {
+      throw new CommandRejected("fresh_evidence_required", "Use new evidence after the learner changes or resets this interpretation.", 409);
+    }
     return this.insert(lessonId, lesson, commandId, {
       kind: "observation",
+      generation,
+      pace: input.pace ?? null,
       topic: input.topic,
       skill_id: input.skill.id,
       skill_label: input.skill.label.trim(),
@@ -177,13 +205,13 @@ export class ObservationStore {
     const lesson = this.store.lessonRow(lessonId);
     const messageId = this.turnMessage(lessonId, actor);
     const row = this.db.get("SELECT * FROM observations WHERE id = ?", input.observationId);
-    if (!row || !this.visible(lessonId, row)) {
+    if (!row || !this.visible(lessonId, row) || row.generation !== this.generation(s(row.topic))
+      || this.db.get("SELECT 1 FROM learning_observation_edits WHERE observation_id = ? AND dismissed = 1", input.observationId)) {
       throw new CommandRejected("observation_not_found", "That observation isn't one this lesson uses.", 404);
     }
-    const later = this.db.get("SELECT id FROM observations WHERE supersedes_id = ?", input.observationId);
-    if (later) {
+    if (!this.db.get(`SELECT 1 FROM observations o WHERE o.id = ? AND ${HEAD}`, input.observationId)) {
       throw new CommandRejected("observation_superseded", "That interpretation was already corrected. Correct the current one.", 409, {
-        current: toObservation(this.head(s(later.id))),
+        current: toObservation(this.head(input.observationId)),
       });
     }
     if (messageId) {
@@ -195,6 +223,7 @@ export class ObservationStore {
     if (messageId && !evidence.some((e) => e.kind === "message" && e.id === messageId)) evidence.push({ kind: "message", id: messageId });
     return this.insert(lessonId, lesson, commandId, {
       kind: "correction",
+      generation: this.generation(target.topic),
       topic: target.topic,
       skill_id: target.skill.id,
       skill_label: target.skill.label,
@@ -207,7 +236,7 @@ export class ObservationStore {
       author: actor.author,
       turn_id: actor.author === "tutor" ? actor.turnId : null,
       message_id: messageId,
-      supersedes_id: target.id,
+      supersedes_id: s(this.head(target.id).id),
     });
   }
 
@@ -280,13 +309,13 @@ export class ObservationStore {
    */
   private retrieve(lessonId: string, topics: string[], all = false): { local: Row[]; cross: Row[] } {
     const local = this.latestPerSkill(
-      this.db.all(`SELECT o.* FROM observations o WHERE o.lesson_id = ? AND ${HEAD} ORDER BY o.sequence DESC`, lessonId),
+      this.db.all(`SELECT o.*, ${EFFECTIVE_TEXT} AS effective_interpretation, ${EDITED} AS edited FROM observations o WHERE o.lesson_id = ? AND ${HEAD} ORDER BY o.sequence DESC`, lessonId),
     );
     let cross: Row[] = [];
     if (topics.length) {
       cross = this.latestPerSkill(
         this.db.all(
-          `SELECT o.* FROM observations o
+          `SELECT o.*, ${EFFECTIVE_TEXT} AS effective_interpretation, ${EDITED} AS edited FROM observations o
             WHERE o.lesson_id <> ? AND o.topic IN (${topics.map(() => "?").join(", ")}) AND ${HEAD}
             ORDER BY o.created_at DESC, o.sequence DESC`,
           lessonId,
@@ -298,6 +327,49 @@ export class ObservationStore {
         .slice(0, CONTEXT_LIMITS.crossLesson);
     }
     return { local: all ? local : local.slice(0, CONTEXT_LIMITS.local), cross };
+  }
+
+  generation(topic: string): number {
+    return Number(this.db.get("SELECT generation FROM learning_topics WHERE topic = ?", topic)?.generation ?? 0);
+  }
+
+  topicPace(topic: string) {
+    const manual = this.db.get("SELECT pace FROM learning_topics WHERE topic = ?", topic)?.pace as TopicPace | null | undefined;
+    const evidence = this.db.get(
+      `SELECT o.* FROM observations o WHERE o.topic = ? AND o.pace IS NOT NULL AND o.generation = ?
+        AND NOT EXISTS (SELECT 1 FROM learning_observation_edits WHERE observation_id = o.id AND (pace_dismissed = 1 OR dismissed = 1))
+        ORDER BY o.created_at DESC, o.rowid DESC LIMIT 1`, topic, this.generation(topic),
+    );
+    return { manual, evidence, pace: manual ?? (evidence?.pace as TopicPace | undefined) ?? null };
+  }
+
+  private libraryRows(topic: string): Row[] {
+    return this.latestPerSkill(this.db.all(
+      `SELECT o.*, ${EFFECTIVE_TEXT} AS effective_interpretation, ${EDITED} AS edited
+        FROM observations o WHERE o.topic = ? AND ${HEAD} ORDER BY o.created_at DESC, o.rowid DESC`, topic,
+    ));
+  }
+
+  settingsObservation(id: string): Row | undefined {
+    const row = this.db.get("SELECT topic FROM observations WHERE id = ?", id);
+    return row && this.libraryRows(s(row.topic)).find((item) => item.id === id);
+  }
+
+  learningTopics(): TopicLearning[] {
+    return this.db.all(
+      "SELECT topic FROM observations UNION SELECT topic FROM questions WHERE topic IS NOT NULL UNION SELECT topic FROM learning_topics ORDER BY topic",
+    ).map(({ topic: value }) => {
+      const topic = s(value);
+      const { manual, evidence, pace } = this.topicPace(topic);
+      return {
+        topic, pace, setBy: manual ? "learner" : evidence ? "tutor" : "default",
+        paceEvidence: evidence ? this.view(s(evidence.lesson_id), evidence, true) : null,
+        observations: this.libraryRows(topic).map((row) => ({
+          ...this.view(s(row.lesson_id), row, true),
+          ...(row.edited ? { settingsEdited: true } : {}),
+        })),
+      };
+    });
   }
 
   private lessonTitle(lessonId: string): string {
@@ -406,6 +478,11 @@ export class ObservationStore {
     });
   }
 
+  private contextStudyTime(lessonId: string) {
+    const row = this.db.get("SELECT active_ms FROM study_time WHERE lesson_id = ? AND (active_ms >= 60000 OR correction_revision > 0)", lessonId);
+    return row ? { studyMinutes: Math.floor(Number(row.active_ms) / 60000) } : {};
+  }
+
   /** What the tutor gets with the next turn (bounded by CONTEXT_LIMITS). */
   context(lessonId: string): TutorLearnerContext {
     return this.db.read(() => this.contextIn(lessonId));
@@ -434,13 +511,13 @@ export class ObservationStore {
           unresolvedStep: o.unresolvedStep && modelText(o.unresolvedStep),
           evidence: o.evidence.slice(0, 6).flatMap((r) => this.resolve(r)?.summary ?? []).map(modelText),
           refs: o.evidence.slice(0, 24),
-          corrected: o.kind === "correction" && replaced ? { said: modelText(o.said ?? ""), replaced: modelText(replaced.interpretation) } : null,
+          corrected: o.kind === "correction" && replaced ? { said: modelText(row.edited ? o.interpretation : o.said ?? ""), replaced: modelText(replaced.interpretation) } : null,
           createdAt: o.createdAt,
         };
       };
       const placeholders = topics.map(() => "?").join(", ");
       const correctionRows = this.db.all(
-        `SELECT o.* FROM observations o
+        `SELECT o.*, ${EFFECTIVE_TEXT} AS effective_interpretation, ${EDITED} AS edited FROM observations o
           WHERE o.kind = 'correction' AND ${HEAD} AND (o.lesson_id = ?${topics.length ? ` OR o.topic IN (${placeholders})` : ""})
           ORDER BY o.created_at DESC, o.sequence DESC LIMIT ?`,
         lessonId,
@@ -450,7 +527,7 @@ export class ObservationStore {
       const corrections: ContextCorrection[] = correctionRows.map((row) => {
         const c = toObservation(row);
         const replaced = toObservation(this.db.get("SELECT * FROM observations WHERE id = ?", c.supersedes)!);
-        return { id: c.id, lessonId: c.lessonId, skill: modelSkill(c.skill), said: modelText(c.said ?? ""), replaced: modelText(replaced.interpretation), interpretation: modelText(c.interpretation), status: c.status, createdAt: c.createdAt };
+        return { id: c.id, lessonId: c.lessonId, skill: modelSkill(c.skill), said: modelText(row.edited ? c.interpretation : c.said ?? ""), replaced: modelText(replaced.interpretation), interpretation: modelText(c.interpretation), status: c.status, createdAt: c.createdAt };
       });
       const active = activeQuestion(questions);
       const skillList = skills.map((k) => ({ skill: modelSkill(k.skill), status: k.status }));
@@ -469,12 +546,18 @@ export class ObservationStore {
               status: active.status.status,
               attempts: active.attempts.length,
               hintsSeen: active.evidence.filter((e) => e.kind === "hint").length,
-              target: active.question.target ? { observationId: active.question.target.observationId, step: modelText(active.question.target.step) } : null,
+              target: active.question.target && this.db.get(`SELECT 1 FROM observations o WHERE o.id = ? AND ${EFFECTIVE}`, active.question.target.observationId) ? { observationId: active.question.target.observationId, step: modelText(active.question.target.step) } : null,
             }
           : null,
         skills: skillList,
         observations: [...local.map((r) => toContext(r, true)), ...cross.map((r) => toContext(r, false))],
         corrections,
+        pace: topics.flatMap((topic) => {
+          const { pace } = this.topicPace(topic);
+          return pace ? [{ topic, value: pace }] : [];
+        }),
+        resetTopics: topics.filter((topic) => this.generation(topic) > 0 && !this.topicPace(topic).pace),
+        ...this.contextStudyTime(lessonId),
       };
     }
   }

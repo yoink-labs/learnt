@@ -5,6 +5,7 @@ import {
 } from "@learnt/protocol";
 import type { EventBus } from "./bus.ts";
 import { LEARNER, resolveSelection, type CanvasStore } from "./canvas.ts";
+import { learningPreferences } from "./learningPreferences.ts";
 import { utcnow } from "./db.ts";
 import type { ObservationStore } from "./observations.ts";
 import type { QuestionStore } from "./questions.ts";
@@ -248,7 +249,7 @@ export class CoachingService {
 
   private async review(lessonId: string, revision: number): Promise<void> {
     const session = this.session(lessonId);
-    if (!session || !session.state.watching || session.state.note) return;
+    if (!session || !session.state.watching || session.state.note || !learningPreferences(this.store.db).values.watchAlong) return;
     const draft = this.canvas.current(lessonId, session.state.objectId);
     if (draft.revision !== revision) return;
     const run: Review = { id: newId("watch"), abort: new AbortController(), cancelTimeout: () => {} };
@@ -340,7 +341,10 @@ export class CoachingService {
 
   private decide(lessonId: string, session: Session, draft: CanvasObject, decision: CoachingDecision, anchor: WorkAnchor, turnId: string, commandId: string): LessonEvent[] {
     const { state, memory } = session;
+    const prefs = learningPreferences(this.store.db).values;
+    if (!prefs.watchAlong) throw new CommandRejected("coaching_disabled", "Watch along is off in Learning settings.", 409);
     if (decision.kind === "edit") {
+      if (prefs.tutorEdits === "ask-first") throw new CommandRejected("coaching_edit_requires_permission", "Ask before editing the learner’s work.", 409);
       const replacement = decision.replacement;
       const insideWord = /[\p{L}\p{M}\p{N}_]$/u.test(draft.text.slice(0, anchor.start))
         || /^[\p{L}\p{M}\p{N}_]/u.test(draft.text.slice(anchor.end));
@@ -370,7 +374,7 @@ export class CoachingService {
     }
     if (decision.kind === "pause") {
       const deferred = memory.deferred;
-      if (!state.allowPause || !deferred || decision.issue !== deferred.note.issue || draft.revision <= deferred.revision) {
+      if (!prefs.hardPauses || !state.allowPause || !deferred || decision.issue !== deferred.note.issue || draft.revision <= deferred.revision) {
         throw new CommandRejected("fresh_work_required", "A hard pause requires fresh work on the same issue after Keep going.", 409);
       }
       const baseline = this.version(lessonId, draft.id, deferred.revision);

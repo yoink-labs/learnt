@@ -438,7 +438,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     }
     if (route === "/settings" && get) {
       const tutor = await tutorInfo();
-      const account = { client: bearerToken(req) === undefined ? "web" as const : "mac" as const, ...auth.sessionCounts() };
+      const account = { client: principal.kind === "device" ? "phone" as const : bearerToken(req) === undefined ? "web" as const : "mac" as const, ...auth.sessionCounts() };
       return sendJson(res, 200, librarySettings.snapshot(tutor, account), { "cache-control": "no-store" });
     }
     if (route === "/settings/commands" && method === "POST") {
@@ -447,7 +447,9 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       if (prior) return sendJson(res, 200, prior);
       const models = command.kind === "routing.set" && (command.routing.tutors.length || command.routing.backgroundModel)
         ? await withTimeout(adapter.catalog(), TUTOR_TIMEOUT_MS, "catalog") : [];
-      return sendJson(res, 200, librarySettings.apply(command, models));
+      const receipt = librarySettings.apply(command, models);
+      if (command.kind === "learning.preference" && command.key === "tracking") studyTime.trackingChanged();
+      return sendJson(res, 200, receipt);
     }
     if (route === "/settings/events" && get) {
       const after = Number(query.get("after") ?? 0);

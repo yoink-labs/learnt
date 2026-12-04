@@ -635,11 +635,13 @@ const evidenceRef = union("kind", {
 });
 const interpretationText = str({ min: 1, max: INTERPRETATION_MAX, nonBlank: "Say what the evidence shows" });
 
+const topicPace = lit("step-by-step", "steady", "faster");
 const observationArgs = {
     topic: topicCheck,
     skill: questionSkill,
     questionId: optional(questionIdCheck),
     interpretation: interpretationText,
+    pace: optional(topicPace),
     status: skillStatus,
     unresolvedStep: optional(stepText),
     evidence: ((v, p) => {
@@ -676,6 +678,7 @@ export const observation = obj({
   skill: obj({ id: str(), label: str() }),
   questionId: nullable(str()),
   interpretation: str(),
+  pace: optional(topicPace),
   status: skillStatus,
   unresolvedStep: nullable(str()),
   evidence: arr(union("kind", {
@@ -973,7 +976,37 @@ export function parseTutorRouting(value: unknown): TutorRouting {
 const settingsFields = { commandId, expectedSequence: int({ min: 0 }) };
 const promptId = pattern(/^[a-zA-Z0-9_-]{1,128}$/, "a prompt ID");
 const promptFields = { id: promptId, title: str({ max: 120, nonBlank: "Enter a prompt name" }), text: str({ max: 12000, nonBlank: "Enter instructions" }) };
+const preferenceChecks = {
+  explanation: lit("concise", "balanced", "detailed"),
+  examples: lit("early", "when-useful", "after-explanation"),
+  strategy: lit("adaptive", "guided-practice", "explain-first"),
+  watchAlong: bool,
+  hardPauses: bool,
+  tutorEdits: lit("allowed", "ask-first"),
+  tracking: bool,
+  idleSeconds: int({ min: 10, max: 3600 }),
+  focusLossSeconds: int({ min: 0, max: 60 }),
+  dailyMinutes: int({ min: 0, max: 1440 }),
+  weeklyMinutes: int({ min: 0, max: 10080 }),
+  reminders: bool,
+} satisfies Record<keyof import("@learnt/protocol").LearningPreferences, Check>;
+const learningId = { ...settingsFields, id: objectIdCheck };
+const learningGoal = { ...learningId, revision: int({ min: 1 }) };
+const learningTopic = { ...settingsFields, topic: topicCheck };
+const reviewIntervals = (v: unknown, p: string) =>
+  listOf(obj({ amount: int({ min: 1, max: 365 }), unit: lit("days", "weeks", "months") }), 1, 8)(v, p);
 const settingsCommands = {
+  "learning.preference": union("key", Object.fromEntries(Object.entries(preferenceChecks).map(
+    ([key, check]) => [key, obj({ ...settingsFields, kind: lit("learning.preference"), key: lit(key), value: nullable(check) })],
+  ))),
+  "learning.pace": obj({ ...learningTopic, kind: lit("learning.pace"), pace: topicPace }),
+  "learning.pace_revert": obj({ ...learningTopic, kind: lit("learning.pace_revert"), evidenceId: nullable(objectIdCheck) }),
+  "learning.topic_reset": obj({ ...learningTopic, kind: lit("learning.topic_reset") }),
+  "learning.observation_edit": obj({ ...learningId, kind: lit("learning.observation_edit"), interpretation: interpretationText }),
+  "learning.observation_revert": obj({ ...learningId, kind: lit("learning.observation_revert") }),
+  "learning.goal_archive": obj({ ...learningGoal, kind: lit("learning.goal_archive"), archived: bool }),
+  "learning.goal_delete": obj({ ...learningGoal, kind: lit("learning.goal_delete") }),
+  "learning.review_intervals": obj({ ...learningGoal, kind: lit("learning.review_intervals"), intervals: reviewIntervals }),
   "profile.set": obj({ ...settingsFields, kind: lit("profile.set"), key: lit("displayName", "timezone", "description", "availability"),
     value: nullable((v, p) => typeof v === "string" ? str({ max: 2000 })(v, p) :
       Array.isArray(v) && v.length === 7 && v.every((minutes) => Number.isInteger(minutes) && minutes >= 0 && minutes <= 1440)

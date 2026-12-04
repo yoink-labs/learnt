@@ -1,11 +1,12 @@
 import { hostname } from "node:os";
 import {
-  activeQuestion, DEFAULT_PROMPT_ID, DEFAULT_PROMPT_TEXT, renderLearnerContext,
+  activeQuestion, DEFAULT_REVIEW_INTERVALS, DEFAULT_PROMPT_ID, DEFAULT_PROMPT_TEXT, renderLearnerContext,
   type CatalogModel, type EffectiveInstructions, type FocusInstructions, type InstructionPart,
   type LibraryPrompt, type Profile, type ProfileKey, type PromptVersion, type SetBy,
   type Message, type SettingsCommand, type SharedStudyPlan, type SettingsEvent, type SettingsReceipt, type SettingsSnapshot,
-  type TutorInfo, type TutorLearnerContext, type TutorRoute,
+  type LearningEdit, type LearningSettings, type ReviewInterval, type TutorInfo, type TutorLearnerContext, type TutorRoute,
 } from "@learnt/protocol";
+import { learningPreferences, studyTargetProgress, teachingPreferences } from "./learningPreferences.ts";
 import { utcnow } from "./db.ts";
 import type { ObservationStore } from "./observations.ts";
 import type { TutorRouter } from "./routing.ts";
@@ -59,7 +60,7 @@ export class LibrarySettings {
   private targets() {
     const lessons = this.store.listLessonsIn().map((lesson) => ({ id: lesson.id, label: lesson.title }));
     const topics = this.store.db.all("SELECT topic FROM observations UNION SELECT topic FROM questions WHERE topic IS NOT NULL ORDER BY topic");
-    const goals = this.store.db.all("SELECT lesson_id, json_extract(target_json, '$.title') AS title FROM study_goals ORDER BY rowid DESC");
+    const goals = this.store.db.all("SELECT lesson_id, json_extract(target_json, '$.title') AS title FROM study_goals WHERE deleted_at IS NULL ORDER BY rowid DESC");
     const focuses = [
       ...goals.map(({ lesson_id, title }) => ({ id: `study:${lesson_id}`, label: String(title) })),
       ...topics.map(({ topic }) => ({ id: `topic:${topic}`, label: String(topic) })),
@@ -83,8 +84,100 @@ export class LibrarySettings {
       schemaVersion: 1, sequence: this.sequence, host: hostname(),
       profile, profileSetBy, tutor, account, routes, routingSetBy: tutor.routing ? "learner" : "default",
       prompts: this.prompts(), defaultPromptId, defaultPromptSetBy: defaultPromptId === DEFAULT_PROMPT_ID ? "default" : "learner",
-      ...this.targets(), focusInstructions: this.focusRows(),
+      ...this.targets(), learning: this.learning(), focusInstructions: this.focusRows(),
     };
+  }
+
+  private learning(): LearningSettings {
+    const db = this.store.db;
+    const { values, saved } = learningPreferences(db);
+    return {
+      preferences: values,
+      preferenceSetBy: Object.fromEntries(Object.keys(saved).map((key) => [key, "learner"])),
+      topics: this.observations.learningTopics(),
+      goals: db.all("SELECT * FROM study_goals WHERE deleted_at IS NULL ORDER BY rowid DESC").map((goal) => ({
+        id: String(goal.lesson_id), title: (JSON.parse(String(goal.target_json)) as { title: string }).title,
+        archived: goal.archived_at !== null, revision: Number(goal.revision),
+        intervals: goal.review_intervals_json ? JSON.parse(String(goal.review_intervals_json)) as ReviewInterval[] : [...DEFAULT_REVIEW_INTERVALS],
+      })),
+      targetProgress: studyTargetProgress(db, values),
+      time: db.all(
+        `SELECT l.id, l.title, t.active_ms, t.correction_revision,
+            COALESCE(g.lesson_id, s.goal_id, r.goal_id) AS goal_id
+          FROM lessons l LEFT JOIN study_time t ON t.lesson_id = l.id
+          LEFT JOIN study_goals g ON g.lesson_id = l.id
+          LEFT JOIN study_sessions s ON s.lesson_id = l.id
+          LEFT JOIN study_reviews r ON r.lesson_id = l.id ORDER BY l.updated_at DESC`,
+      ).map((row) => ({
+        lessonId: String(row.id), title: String(row.title), goalId: row.goal_id ? String(row.goal_id) : null,
+        topics: this.observations.topics(String(row.id)), activeMs: Number(row.active_ms ?? 0), revision: Number(row.correction_revision ?? 0),
+        days: db.all("SELECT day, active_ms FROM study_time_days WHERE lesson_id = ? AND active_ms > 0 ORDER BY day DESC", String(row.id))
+          .map((day) => ({ day: day.day ? String(day.day) : null, activeMs: Number(day.active_ms) })),
+      })),
+    };
+  }
+
+  private applyLearning(edit: LearningEdit, at: string) {
+    const db = this.store.db;
+    switch (edit.kind) {
+      case "learning.preference":
+        if (edit.value === null) db.run("DELETE FROM learning_preferences WHERE key = ?", edit.key);
+        else db.run("INSERT OR REPLACE INTO learning_preferences VALUES (?, ?)", edit.key, JSON.stringify(edit.value));
+        return;
+      case "learning.pace":
+      case "learning.pace_revert":
+      case "learning.topic_reset": {
+        const { topic } = edit;
+        if (!db.get(
+          "SELECT 1 FROM questions WHERE topic = ? UNION SELECT 1 FROM observations WHERE topic = ? UNION SELECT 1 FROM learning_topics WHERE topic = ?",
+          topic, topic, topic,
+        )) invalid("Choose a topic in this library.");
+        if (edit.kind === "learning.pace") {
+          db.run(`INSERT INTO learning_topics (topic, pace) VALUES (?, ?)
+            ON CONFLICT (topic) DO UPDATE SET pace = excluded.pace`, topic, edit.pace);
+        } else if (edit.kind === "learning.topic_reset") {
+          db.run(`INSERT INTO learning_topics (topic, generation) VALUES (?, 1)
+            ON CONFLICT (topic) DO UPDATE SET generation = generation + 1, pace = NULL`, topic);
+        } else {
+          const { manual, evidence } = this.observations.topicPace(topic);
+          if ((manual ? null : evidence?.id ?? null) !== edit.evidenceId || (!manual && !evidence)) {
+            throw new CommandRejected("stale_revision", "The topic pace changed. Reopen its settings.", 409);
+          }
+          if (manual) db.run("UPDATE learning_topics SET pace = NULL WHERE topic = ?", topic);
+          else db.run(`INSERT INTO learning_observation_edits (observation_id, pace_dismissed) VALUES (?, 1)
+            ON CONFLICT (observation_id) DO UPDATE SET pace_dismissed = 1`, edit.evidenceId);
+        }
+        return;
+      }
+      case "learning.observation_edit":
+      case "learning.observation_revert": {
+        const row = this.observations.settingsObservation(edit.id);
+        if (!row) throw new CommandRejected("stale_revision", "The observation changed. Reopen its settings.", 409);
+        if (edit.kind === "learning.observation_edit") {
+          db.run(`INSERT INTO learning_observation_edits (observation_id, interpretation) VALUES (?, ?)
+            ON CONFLICT (observation_id) DO UPDATE SET interpretation = excluded.interpretation`, edit.id, edit.interpretation.trim());
+        } else if (row.edited) {
+          db.run("UPDATE learning_observation_edits SET interpretation = NULL WHERE observation_id = ?", edit.id);
+        } else {
+          db.run(`INSERT INTO learning_observation_edits (observation_id, dismissed) VALUES (?, 1)
+            ON CONFLICT (observation_id) DO UPDATE SET dismissed = 1`, edit.id);
+        }
+        return;
+      }
+      case "learning.goal_archive":
+      case "learning.goal_delete":
+      case "learning.review_intervals": {
+        const goal = db.get("SELECT revision FROM study_goals WHERE lesson_id = ? AND deleted_at IS NULL", edit.id);
+        if (goal?.revision !== edit.revision) throw new CommandRejected("stale_revision", "The goal changed. Reopen its settings.", 409);
+        if (edit.kind === "learning.review_intervals") {
+          db.run("UPDATE study_goals SET review_intervals_json = ?, revision = revision + 1 WHERE lesson_id = ?", JSON.stringify(edit.intervals), edit.id);
+        } else if (edit.kind === "learning.goal_delete") {
+          db.run("UPDATE study_goals SET deleted_at = ?, archived_at = COALESCE(archived_at, ?), revision = revision + 1 WHERE lesson_id = ?", at, at, edit.id);
+        } else {
+          db.run("UPDATE study_goals SET archived_at = ?, revision = revision + 1 WHERE lesson_id = ?", edit.archived ? at : null, edit.id);
+        }
+      }
+    }
   }
 
   effective(lessonId: string | null, focusId?: string, learner?: TutorLearnerContext | null, messageId?: string): EffectiveInstructions {
@@ -106,6 +199,7 @@ export class LibrarySettings {
     const { profile, profileSetBy } = this.profile();
     if (profile.displayName) parts.push({ source: "learner profile", title: "Display name", text: profile.displayName, setBy: profileSetBy.displayName });
     if (profile.description) parts.push({ source: "learner profile", title: "About the learner", text: profile.description, setBy: profileSetBy.description });
+    parts.push(...teachingPreferences(this.store.db));
     const notes = renderLearnerContext(context);
     if (notes) parts.push({ source: "tutor note", title: "Classroom notes and learner corrections", text: notes, setBy: "tutor" });
     const exercise = lessonId === null ? null : this.exerciseGuidance(lessonId, messageId);
@@ -121,8 +215,9 @@ export class LibrarySettings {
     const topicFocus = activeTopic ? `topic:${activeTopic}` : context?.topics.length === 1 ? `topic:${context.topics[0]}` : null;
     const lessonFocus = lessonId ? `lesson:${lessonId}` : null;
     const study = lessonId && this.store.db.get(
-      `SELECT lesson_id AS goal_id FROM study_goals WHERE lesson_id = ?
-       UNION ALL SELECT goal_id FROM study_sessions WHERE lesson_id = ? LIMIT 1`, lessonId, lessonId,
+      `SELECT lesson_id AS goal_id FROM study_goals WHERE lesson_id = ? AND deleted_at IS NULL
+       UNION ALL SELECT s.goal_id FROM study_sessions s JOIN study_goals g ON g.lesson_id = s.goal_id
+       WHERE s.lesson_id = ? AND g.deleted_at IS NULL LIMIT 1`, lessonId, lessonId,
     );
     if (study) return `study:${study.goal_id}`;
     return topicFocus && rows[topicFocus] ? topicFocus : lessonFocus && rows[lessonFocus] ? lessonFocus : topicFocus ?? lessonFocus;
@@ -249,6 +344,17 @@ export class LibrarySettings {
     const at = utcnow();
     const db = this.store.db;
     switch (edit.kind) {
+      case "learning.preference":
+      case "learning.pace":
+      case "learning.pace_revert":
+      case "learning.topic_reset":
+      case "learning.observation_edit":
+      case "learning.observation_revert":
+      case "learning.goal_archive":
+      case "learning.goal_delete":
+      case "learning.review_intervals":
+        this.applyLearning(edit, at);
+        break;
       case "routing.set":
         this.router.validate(edit.routing, models);
         this.router.save(edit.routing);

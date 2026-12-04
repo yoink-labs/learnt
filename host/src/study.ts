@@ -52,14 +52,14 @@ export class StudyStore {
   private get db() { return this.store.db; }
 
   private goal(id: string): Goal {
-    const row = this.db.get("SELECT * FROM study_goals WHERE lesson_id = ?", id);
+    const row = this.db.get("SELECT * FROM study_goals WHERE lesson_id = ? AND deleted_at IS NULL", id);
     if (!row) throw new CommandRejected("not_found", "Goal not found.", 404);
     return goalFromRow(row);
   }
 
   library(): StudyLibrary {
     return this.db.read(() => {
-      const goals = this.db.all("SELECT * FROM study_goals ORDER BY rowid DESC").map(goalFromRow);
+      const goals = this.db.all("SELECT * FROM study_goals WHERE deleted_at IS NULL ORDER BY rowid DESC").map(goalFromRow);
       const active = goals.find((goal) => !goal.archivedAt);
       return {
         goals: goals.map(({ id, title, deadline, archivedAt }) => ({ id, title, deadline, archivedAt })),
@@ -182,7 +182,7 @@ export class StudyStore {
 
   /** Only the host-designated learner message (and its retries) carries these instructions. */
   turnContext(lessonId: string, messageId: string): StudyTurn | undefined {
-    const research = this.db.get("SELECT * FROM study_goals WHERE lesson_id = ? AND research_message_id = ?", lessonId, messageId);
+    const research = this.db.get("SELECT * FROM study_goals WHERE lesson_id = ? AND deleted_at IS NULL AND research_message_id = ?", lessonId, messageId);
     if (research) {
       const goal = goalFromRow(research);
       if (!goal.archivedAt && !goal.proposal) return { kind: "research", target: goal.target };

@@ -4,6 +4,7 @@ import { AppSidebar } from "../components/AppSidebar.tsx";
 import { navigate } from "../router.ts";
 import { Appearance } from "./Appearance.tsx";
 import { Models } from "./Models.tsx";
+import { Learning, StudyTimeSettings } from "./Learning.tsx";
 import { Profile } from "./Profile.tsx";
 import { Prompts } from "./Prompts.tsx";
 import { findSections, SECTIONS, type Section } from "./sections.ts";
@@ -14,7 +15,7 @@ import "./settings.css";
 export function Settings({ section, appearance, changeAppearance, signOut }: {
   section: Section; appearance: Preferences; changeAppearance: (patch: Partial<Preferences>) => void; signOut: () => void;
 }) {
-  const { snapshot, lastSeen, connection, refreshing, refresh, saving, save, clearSession } = useSettings();
+  const { correctTime, snapshot, lastSeen, connection, refreshing, refresh, saving, save, clearSession } = useSettings();
   const [query, setQuery] = useState("");
   const matched = findSections(query);
   const offline = connection === "offline";
@@ -57,6 +58,8 @@ export function Settings({ section, appearance, changeAppearance, signOut }: {
               section === "prompts" ? <Prompts snapshot={snapshot} save={save} offline={locked} saving={saving} /> :
                 <fieldset className="settings-host-fields" disabled={locked || saving}>
                   {section === "profile" && <Profile snapshot={snapshot} save={save} signOut={() => { clearSession(); signOut(); }} />}
+                  {section === "learning" && <Learning data={snapshot.learning} save={save} sequence={snapshot.sequence} />}
+                  {section === "study-time" && <StudyTimeSettings data={snapshot.learning} save={save} sequence={snapshot.sequence} correctTime={correctTime} />}
                   {section === "models" && <Models snapshot={snapshot} save={save} offline={locked || saving} retry={() => void refresh()} />}
                 </fieldset>
               : <p className="settings-empty">{offline ? "No host settings were cached." : signedOut ? "Sign in to view host settings." : "Loading settings…"}</p>}

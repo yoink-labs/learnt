@@ -60,6 +60,7 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
   /** The active sidebar destination. */
   const [panel, setPanel] = useState<'lesson' | 'bank' | 'search' | 'plan' | 'assessment' | 'practice'>('lesson');
   const [assessmentTarget, setAssessmentTarget] = useState<{ runId: string; index: number } | null>(null);
+  const [selectedGoal, setSelectedGoal] = useState<string | null>(null);
   const [plan, setPlan] = useState<StudyPlan | null>(null);
   const [planError, setPlanError] = useState<string | null>(null);
 
@@ -94,8 +95,9 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
 
   const refresh = useCallback(() => {
     if (!conn) return;
-    conn.api.studyLibrary().then((result) => {
-      setPlan(result.active);
+    const current = selectedGoal ? conn.api.studyPlan(selectedGoal) : conn.api.studyLibrary().then((result) => result.active);
+    current.then((result) => {
+      setPlan(result);
       setPlanError(null);
     }, (err: Error) => setPlanError(err.message));
     conn.api.lessons().then(
@@ -112,7 +114,7 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
       },
       (err: Error) => setPacksError(err.message),
     );
-  }, [conn]);
+  }, [conn, selectedGoal]);
 
   // The library can change from another client; a cheap loopback poll keeps the list current.
   useEffect(() => {
@@ -162,7 +164,7 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
             <Text style={styles.link}>Refresh</Text>
           </Pressable>
         </View>
-        <Pressable onPress={() => { setSettingsOpen(false); setPanel('plan'); refresh(); }} accessibilityRole="button" testID="open-study-plan"
+        <Pressable onPress={() => { setSettingsOpen(false); setSelectedGoal(null); setPanel('plan'); refresh(); }} accessibilityRole="button" testID="open-study-plan"
           style={[styles.lessonRow, panel === 'plan' && !settingsOpen && styles.lessonRowActive]}>
           <Text style={styles.lessonTitle}>Study plan</Text>
         </Pressable>
@@ -233,7 +235,17 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
         </Pressable>
       </View>
       <View style={styles.main}>
-        {settingsOpen && <Settings conn={conn} appearance={appearance} change={change} colors={colors} />}
+        {settingsOpen && <Settings conn={conn} appearance={appearance} change={change} colors={colors} open={(id, message, goal) => {
+          setSettingsOpen(false);
+          if (goal) {
+            setSelectedGoal(id);
+            setPanel('plan');
+          } else if (message) openResult({
+            key: message, kind: 'message', title: '', snippet: '', lessonId: id, lessonTitle: '',
+            location: { kind: 'message', lessonId: id, messageId: message },
+          });
+          else openLesson(id);
+        }} />}
         {conn && <View style={[styles.main, settingsOpen && styles.hidden]}>
           {panel === 'plan' ? (
           planError ? <Text style={styles.errorPad} accessibilityRole="alert">{planError}</Text>
