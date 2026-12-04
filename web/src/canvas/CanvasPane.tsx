@@ -428,7 +428,7 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, searchTarget,
   };
 
   const onKeyDown = (e: KeyboardEvent<SVGSVGElement>) => {
-    if (editing || e.metaKey || e.ctrlKey) return;
+    if (editing || e.metaKey || e.ctrlKey || (e.target as Element).closest(".equation__typeset")) return;
     const arrows: Record<string, Point> = { ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 }, ArrowUp: { x: 0, y: -1 }, ArrowDown: { x: 0, y: 1 } };
     const dir = arrows[e.key];
     if (dir) {
