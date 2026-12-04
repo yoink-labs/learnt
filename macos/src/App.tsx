@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import type { Lesson, StudyPlan } from '@learnt/protocol';
+import type { Lesson, SearchResult, StudyPlan } from '@learnt/protocol';
 import { connect, type HostConnection } from './host';
 import { LessonView } from './LessonView';
 import { StudyPlanView } from './StudyPlanView';
 import { QuestionBankView } from './QuestionBankView';
+import { SearchView } from './SearchView';
 import { colors } from './theme';
 
 interface Props {
@@ -22,15 +23,32 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
   const [lessons, setLessons] = useState<Lesson[]>([]);
   const [listError, setListError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(lessonId ?? null);
-  /** The question bank (S13) is open instead of a lesson. */
-  const [bank, setBank] = useState(false);
-  const [planOpen, setPlanOpen] = useState(false);
+  /** The active sidebar destination. */
+  const [panel, setPanel] = useState<'lesson' | 'bank' | 'search' | 'plan'>('lesson');
   const [plan, setPlan] = useState<StudyPlan | null>(null);
   const [planError, setPlanError] = useState<string | null>(null);
+
   const openLesson = (id: string) => {
     setSelected(id);
-    setPlanOpen(false);
-    setBank(false);
+    setPanel('lesson');
+    setSearchResult(undefined);
+  };
+
+  /** Where a search result landed: a message or diagram in the selected lesson, or a saved card. */
+  const [searchResult, setSearchResult] = useState<SearchResult>();
+  const target = searchResult?.location;
+  /** Bumped per jump, so opening the same lesson again re-lands on the new target. */
+  const [jump, setJump] = useState(0);
+
+  const openResult = (result: SearchResult) => {
+    setSearchResult(result);
+    setJump((n) => n + 1);
+    if (result.location.kind === 'card') {
+      setPanel('bank');
+    } else {
+      setSelected(result.lessonId);
+      setPanel('lesson');
+    }
   };
 
   useEffect(() => {
@@ -87,16 +105,27 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
             <Text style={styles.link}>Refresh</Text>
           </Pressable>
         </View>
-        <Pressable onPress={() => { setPlanOpen(true); setBank(false); refresh(); }} accessibilityRole="button" testID="open-study-plan"
-          style={[styles.lessonRow, planOpen && styles.lessonRowActive]}>
+        <Pressable onPress={() => { setPanel('plan'); refresh(); }} accessibilityRole="button" testID="open-study-plan"
+          style={[styles.lessonRow, panel === 'plan' && styles.lessonRowActive]}>
           <Text style={styles.lessonTitle}>Study plan</Text>
+        </Pressable>
+        <Pressable
+          testID="open-search"
+          accessibilityRole="button"
+          accessibilityLabel="Search library"
+          onPress={() => setPanel('search')}
+          style={[styles.lessonRow, panel === 'search' && styles.lessonRowActive]}>
+          <Text style={styles.lessonTitle}>Search library</Text>
         </Pressable>
         <Pressable
           testID="open-bank"
           accessibilityRole="button"
           accessibilityLabel="Question bank"
-          onPress={() => { setBank(true); setPlanOpen(false); }}
-          style={[styles.lessonRow, bank && styles.lessonRowActive]}>
+          onPress={() => {
+            setSearchResult(undefined);
+            setPanel('bank');
+          }}
+          style={[styles.lessonRow, panel === 'bank' && styles.lessonRowActive]}>
           <Text style={styles.lessonTitle}>Question bank</Text>
         </Pressable>
         <Text style={styles.sectionLabel}>Lessons</Text>
@@ -108,7 +137,7 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
               accessibilityRole="button"
               accessibilityLabel={l.title}
               onPress={() => openLesson(l.id)}
-              style={[styles.lessonRow, !planOpen && !bank && selected === l.id && styles.lessonRowActive]}>
+              style={[styles.lessonRow, panel === 'lesson' && selected === l.id && styles.lessonRowActive]}>
               <Text style={styles.lessonTitle} numberOfLines={2}>{l.title}</Text>
             </Pressable>
           ))}
@@ -117,13 +146,35 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
         </ScrollView>
       </View>
       <View style={styles.main}>
-        {planOpen ? (
+        {panel === 'plan' ? (
           planError ? <Text style={styles.errorPad} accessibilityRole="alert">{planError}</Text>
             : <StudyPlanView key={plan?.id} conn={conn} plan={plan} onOpen={(id) => { openLesson(id); refresh(); }} />
-        ) : bank ? (
-          <QuestionBankView conn={conn} onOpenLesson={openLesson} />
+        ) : panel === 'search' ? (
+          <SearchView
+            conn={conn}
+            onOpen={openResult}
+            onAsked={(id) => {
+              openLesson(id);
+              refresh();
+            }}
+          />
+        ) : panel === 'bank' ? (
+          <QuestionBankView
+            key={target?.kind === 'card' ? `card-${jump}` : 'bank'}
+            conn={conn}
+            cardId={target?.kind === 'card' ? target.cardId : undefined}
+            onOpenLesson={openLesson}
+          />
         ) : selected ? (
-          <LessonView key={selected} conn={conn} lessonId={selected} onOpen={openLesson} onStudy={() => { setPlanOpen(true); refresh(); }} />
+          <LessonView
+            key={target && target.kind !== 'card' && target.lessonId === selected ? `${selected}-${jump}` : selected}
+            conn={conn}
+            lessonId={selected}
+            onOpen={openLesson}
+            onStudy={() => { setPanel('plan'); refresh(); }}
+            target={target && target.kind !== 'card' && target.lessonId === selected ? target : undefined}
+            diagramPreview={target?.kind === 'object' && target.lessonId === selected ? searchResult?.preview : undefined}
+          />
         ) : (
           <View style={styles.center}>
             <Text style={styles.muted}>Choose a lesson.</Text>

@@ -6,12 +6,13 @@ import { StudyPage } from "./components/StudyPlan.tsx";
 import { Home } from "./components/Home.tsx";
 import { QuestionBank } from "./bank/QuestionBank.tsx";
 import type { PickedFile } from "./attachments/files.ts";
+import { LibraryPage } from "./search/LibraryPage.tsx";
 import { useRoute } from "./router.ts";
 
 type SessionState = { kind: "loading" } | { kind: "ok"; session: SessionInfo } | { kind: "signed-out" } | { kind: "offline"; message: string };
 
 export function App() {
-  const route = useRoute();
+  const { route, navigation } = useRoute();
   const [session, setSession] = useState<SessionState>({ kind: "loading" });
   const [stagedFiles, setStagedFiles] = useState(() => new Map<string, PickedFile[]>());
 
@@ -45,6 +46,7 @@ export function App() {
 
   const demo = session.session.demo;
   if (route.name === "bank") return <QuestionBank cardId={route.cardId} demo={demo} />;
+  if (route.name === "library") return <LibraryPage key={navigation} query={route.query} filter={route.filter} demo={demo} />;
   if (route.name === "lesson") {
     const { lessonId, target } = route;
     return <Classroom key={lessonId} lessonId={lessonId} target={target} demo={demo}

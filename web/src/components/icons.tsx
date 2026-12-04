@@ -52,3 +52,12 @@ export const BankIcon = () => (
     <line x1="12" y1="16.5" x2="12" y2="16.6" />
   </Icon>
 );
+
+export function SearchIcon() {
+  return (
+    <Icon>
+      <circle cx="11" cy="11" r="7" />
+      <line x1="20" y1="20" x2="16.65" y2="16.65" />
+    </Icon>
+  );
+}

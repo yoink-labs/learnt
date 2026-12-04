@@ -48,6 +48,7 @@ import type { HistoryStore, HistoryView } from "./historyStore.ts";
 import { EquationEditor } from "../math/EquationEditor.tsx";
 import { MathText } from "../math/MathText.tsx";
 import { delimit, equationAt } from "../math/source.ts";
+import { jumpNotice } from "../search/jump.ts";
 import "./canvas.css";
 
 const KIND_NAME: Record<ObjectKind, string> = { text: "Note", rect: "Box", ellipse: "Circle", arrow: "Arrow", pen: "Stroke", ring: "Ring", mark: "Candidate mark", image: "Photo" };
@@ -154,7 +155,8 @@ export interface CanvasPaneProps {
   notebookLinks?: ReactNode;
   viewport: Viewport;
   selectedObjectId: string | null;
-  searchTarget?: { id: string; sequence?: number } | null;
+  /** A search result to land on: the object's stable ID and, from library search, the revision it was found at. */
+  searchTarget?: { id: string; revision?: number; sequence?: number } | null;
   connection?: string;
   workDraftId?: string;
   /** Open this submitted attempt as it was graded (from the evidence view, S12). A new object each time. */
@@ -213,6 +215,7 @@ export function CanvasPane({
   const textField = useRef<HTMLTextAreaElement>(null);
   const [equation, setEquation] = useState<ReturnType<typeof equationAt> | null>(null);
   const focusedResult = useRef<typeof searchTarget>(null);
+  const [jumped, setJumped] = useState<string | null>(null);
   // Mirrors for handlers that run outside render (timers, blur after unmount).
   const offsetsRef = useRef(offsets);
   offsetsRef.current = offsets;
@@ -302,6 +305,7 @@ export function CanvasPane({
     const object = byId.get(searchTarget.id);
     if (!object || !size.width || !size.height || !svg.current?.clientWidth) return;
     focusedResult.current = searchTarget;
+    setJumped(jumpNotice(searchTarget.revision, object.revision));
     onSelect(object.id);
     const photo = object.transcription && object.anchorId ? byId.get(object.anchorId) : undefined;
     if (photo && size.width >= 540) {
@@ -1102,6 +1106,14 @@ export function CanvasPane({
             }}
           />
         ))}
+        {jumped && (
+          <div className="canvas-notice" role="status" data-testid="jump-notice">
+            <span>{jumped}</span>
+            <button type="button" className="link-btn" onClick={() => setJumped(null)}>
+              Dismiss
+            </button>
+          </div>
+        )}
         {!preview?.attempt && deleted?.deleted && historyView.history?.undo?.objectIds.includes(deleted.id) && (
           <div className="canvas-notice" role="status">
             <span>

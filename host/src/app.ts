@@ -6,7 +6,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Duplex } from "node:stream";
-import { isBankCommand, isCoachingCommand, isHistoryCommand, isObjectCommand, isObservationCommand, isQuestionCommand, type ServerFrame } from "@learnt/protocol";
+import { SEARCH_FILTERS, isBankCommand, isCoachingCommand, isHistoryCommand, isObjectCommand, isObservationCommand, isQuestionCommand, type ServerFrame } from "@learnt/protocol";
 import type { TutorAdapter } from "@learnt/bridge";
 import { WebSocketServer, type WebSocket } from "ws";
 import { AuthManager, bearerToken, HostOriginGuard, loopbackHosts, SESSION_COOKIE } from "./auth.ts";
@@ -32,6 +32,7 @@ import { ObservationStore, observationRoute } from "./observations.ts";
 import { BankStore, bankRoute } from "./bank.ts";
 import { parseClientId, parseReadingUpdate, ReadingStore } from "./reading.ts";
 import { CommandRejected, tutorMessageText, Store } from "./store.ts";
+import { LibrarySearch } from "./search.ts";
 import { loadAdapter } from "./tutor.ts";
 import { ExplorationStore } from "./explorations.ts";
 import { StudyStore } from "./study.ts";
@@ -148,6 +149,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   const reading = new ReadingStore(db);
   const study = new StudyStore(store, questions);
   const explorations = new ExplorationStore(store, canvas, study);
+  const library = new LibrarySearch(db);
   // A turn left streaming by a previous process can never finish: mark it interrupted.
   const restarted = store.interruptIncompleteTurns();
   if (restarted.length) console.info(`[learnt] marked ${restarted.length} incomplete turn(s) interrupted after restart`);
@@ -285,6 +287,13 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
           ...config,
         });
       }
+    }
+    if (route === "/search" && get) {
+      const filter = query.get("filter") ?? "all";
+      if (!(SEARCH_FILTERS as readonly string[]).includes(filter)) {
+        return sendError(res, 400, "bad_request", `filter: expected one of ${SEARCH_FILTERS.join(", ")}`);
+      }
+      return sendJson(res, 200, library.search(query.get("q") ?? "", filter as (typeof SEARCH_FILTERS)[number]));
     }
     if (route === "/equations" && get) {
       return sendJson(res, 200, { matches: store.findEquations(query.get("q") ?? "") });

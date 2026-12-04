@@ -21,3 +21,4 @@ export * from "./study.ts";
 export * from "./bank.ts";
 export * from "./coaching.ts";
 export * from "./exploration.ts";
+export * from "./search.ts";
