@@ -1,5 +1,7 @@
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { CODE_TESTS_MAX, type CanvasObject, type CodeRun, type CodeRunHistory } from "@learnt/protocol";
+import { Database, MIGRATIONS } from "../src/db.ts";
 import { cid, startHost, tempDir, type Running } from "./harness.ts";
 
 const lesson = (id: string) => `/api/v1/lessons/${id}`;
@@ -169,5 +171,50 @@ describe("code practice attempts", () => {
       updates: [{ type: "output", stream: "stdout", text: "Before stop" }],
       finishedAt: expect.any(String),
     });
+  });
+
+  it("upgrades cleanly alongside #42 0030_study_tracking and from unmerged 0030_code_runs", async () => {
+    const studyTracking0030 = `
+      CREATE TABLE study_time (
+        lesson_id TEXT PRIMARY KEY REFERENCES lessons(id) ON DELETE CASCADE,
+        active_ms INTEGER NOT NULL DEFAULT 0 CHECK (active_ms >= 0),
+        paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
+        correction_revision INTEGER NOT NULL DEFAULT 0
+      );
+    `;
+    const before0034 = MIGRATIONS.filter(([name]) => name !== "0034_code_runs.sql");
+
+    // 1) Library already has #42's 0030_study_tracking.sql applied; upgrading applies 0034_code_runs.sql and both work.
+    const dir = tempDir();
+    const preDb = new Database(join(dir, "library.sqlite3"));
+    preDb.migrate([...before0034, ["0030_study_tracking.sql", studyTracking0030]]);
+    preDb.close();
+
+    const host = await startHost(dir);
+    const { id, edit } = await startDraft(host);
+    host.host.db.run("INSERT INTO study_time (lesson_id, active_ms) VALUES (?, ?)", id, 12_000);
+    expect(host.host.db.get("SELECT active_ms FROM study_time WHERE lesson_id = ?", id)?.active_ms).toBe(12_000);
+
+    const draft = await edit('console.log("ok");');
+    const started = await host.post(codeRuns(id), { commandId: cid(), revision: ref(draft), tests: "" });
+    expect(started.status, started.text).toBe(200);
+    const passed = await settled(host, id, started.json(), "passed");
+    expect(passed.updates).toEqual([{ type: "output", stream: "stdout", text: "ok" }]);
+    expect(host.host.db.all("SELECT version, name FROM schema_migrations WHERE version IN (30, 34) ORDER BY version")).toEqual([
+      { version: 30, name: "0030_study_tracking.sql" },
+      { version: 34, name: "0034_code_runs.sql" },
+    ]);
+
+    // 2) Library from an earlier unmerged S32 build recorded 0030_code_runs.sql; upgrading rewrites it to 0034 and frees 0030.
+    const legacyDir = tempDir();
+    const legacyDb = new Database(join(legacyDir, "library.sqlite3"));
+    legacyDb.migrate(MIGRATIONS);
+    legacyDb.run("UPDATE schema_migrations SET version = 30, name = '0030_code_runs.sql' WHERE version = 34");
+    expect(legacyDb.migrate([...MIGRATIONS, ["0030_study_tracking.sql", studyTracking0030]])).toEqual(["0030_study_tracking.sql"]);
+    expect(legacyDb.all("SELECT version, name FROM schema_migrations WHERE version IN (30, 34) ORDER BY version")).toEqual([
+      { version: 30, name: "0030_study_tracking.sql" },
+      { version: 34, name: "0034_code_runs.sql" },
+    ]);
+    legacyDb.close();
   });
 });
