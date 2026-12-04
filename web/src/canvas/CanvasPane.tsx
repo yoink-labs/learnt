@@ -712,11 +712,11 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, onViewport, o
           </button>
         ))}
         <span className="tool-sep" aria-hidden="true" />
-        <button type="button" className="tool" onClick={() => addShape("rect")} title="Add a box" disabled={readOnly}>
-          <span aria-hidden="true">▭</span> Box
+        <button type="button" className="tool" onClick={() => addShape("rect")} title="Add a box" aria-label="Add a box" disabled={readOnly}>
+          <span aria-hidden="true">▭</span>
         </button>
-        <button type="button" className="tool" onClick={() => addShape("ellipse")} title="Add a circle" disabled={readOnly}>
-          <span aria-hidden="true">◯</span> Circle
+        <button type="button" className="tool" onClick={() => addShape("ellipse")} title="Add a circle" aria-label="Add a circle" disabled={readOnly}>
+          <span aria-hidden="true">◯</span>
         </button>
         <span className="tool-sep" aria-hidden="true" />
         <UndoButtons history={history} view={historyView} />

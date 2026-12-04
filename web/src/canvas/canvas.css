@@ -108,3 +108,6 @@
 }
 .canvas__preview-kicker { font-weight: 600; }
 .canvas__preview-banner .badge { margin-right: 2px; }
+
+/* Keep the toolbar centred in the space left of the history pill. */
+.canvas__toolbar { left: 14px; right: 250px; margin-inline: auto; width: max-content; max-width: calc(100% - 264px); transform: none; overflow-x: auto; }
