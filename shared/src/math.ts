@@ -136,7 +136,7 @@ export function normalizeEquation(source: string): string {
 }
 
 export interface EquationMatch {
-  kind: "message" | "canvas";
+  kind: "message" | "canvas" | "notebook";
   id: string;
   latex: string;
   display: boolean;

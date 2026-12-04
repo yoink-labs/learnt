@@ -195,6 +195,12 @@ export class Store {
           AND (json_type(o.state_json, '$.transcription') IS NULL OR EXISTS (
             SELECT 1 FROM canvas_objects p WHERE p.id = json_extract(o.state_json, '$.anchorId') AND p.deleted = 0
           ))
+        UNION ALL
+        SELECT 'notebook', p.id, json_extract(b.value, '$.text'), l.id, l.title
+        FROM notebook_pages p JOIN scoped l ON l.id = p.lesson_id
+        JOIN notebook_revisions r ON r.lesson_id = p.lesson_id AND r.page_id = p.id AND r.revision = p.revision
+        JOIN json_each(r.page_json, '$.blocks') b
+        WHERE p.deleted = 0 AND json_extract(b.value, '$.kind') = 'passage'
       `).iterate({ $lesson: lessonId ?? null });
       const matches: LibraryEquationMatch[] = [];
       for (const row of rows) {

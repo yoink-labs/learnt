@@ -13,10 +13,13 @@ describe("auth, Host/Origin and static serving", () => {
       ["GET", "/api/v1/lessons", undefined],
       ["POST", "/api/v1/lessons", { commandId: cid(), title: "x" }],
       ["GET", "/api/v1/lessons/lsn_1/snapshot", undefined],
+      ["GET", "/api/v1/lessons/lsn_1/notebook/pages/page/revisions/1", undefined],
+      ["GET", "/api/v1/lessons/lsn_1/notebook/position?client=reader", undefined],
+      ["PUT", "/api/v1/lessons/lsn_1/notebook/position?client=reader", { pageId: "page", scrollTop: 0 }],
       ["POST", "/api/v1/lessons/lsn_1/commands", { commandId: cid(), kind: "message.send", text: "hi" }],
     ];
     for (const [method, path, body] of cases) {
-      const headers = method === "POST" ? { origin: host.origin } : undefined;
+      const headers = method === "GET" ? undefined : { origin: host.origin };
       const r = await host.request(method, path, { body, headers });
       expect(r.status, `${method} ${path}`).toBe(401);
       expect(r.json().error.code).toBe("unauthorized");

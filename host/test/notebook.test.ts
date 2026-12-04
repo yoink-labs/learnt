@@ -17,7 +17,7 @@ describe("editable notebook", () => {
   it("migrates an existing library and keeps page order and per-client position after a restart", async () => {
     const dataDir = tempDir();
     const db = new Database(join(dataDir, "library.sqlite3"));
-    db.migrate(MIGRATIONS.slice(0, 12));
+    db.migrate(MIGRATIONS.slice(0, MIGRATIONS.findIndex(([name]) => name === "0016_notebook.sql")));
     db.close();
     const host = await startHost(dataDir);
     const lesson = await host.createLesson();
@@ -40,6 +40,10 @@ describe("editable notebook", () => {
     await host.stop();
     const restarted = await startHost(dataDir);
     const saved = await restarted.snapshot(lesson);
+    const equations = await restarted.get(`/api/v1/lessons/${lesson}/equations?q=r%3Dct`);
+    expect(equations.json().matches).toHaveLength(2);
+    expect(equations.json().matches).toEqual(expect.arrayContaining(["first", "second"].map((id) =>
+      ({ kind: "notebook", id, latex: "r=ct", display: false }))));
     expectValid(lessonSnapshot, saved);
     expect(saved.notebook?.map((page) => page.id)).toEqual(["second", "first"]);
     expect(saved.notebook?.[0]?.blocks[0]).toMatchObject(passage);

@@ -145,7 +145,7 @@ export function Home({ demo }: { demo: boolean }) {
       </aside>
 
       {searching && <EquationSearch onClose={() => setSearching(false)} onSelect={(match) => {
-        const query = new URLSearchParams({ [match.kind === "canvas" ? "object" : "message"]: match.id });
+        const query = new URLSearchParams({ [match.kind === "canvas" ? "object" : match.kind]: match.id });
         navigate("/lessons/" + encodeURIComponent(match.lessonId) + "?" + query);
       }} />}
       <main className="home">
