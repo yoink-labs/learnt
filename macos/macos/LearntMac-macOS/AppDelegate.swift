@@ -23,10 +23,10 @@ struct LearntMacApp: App {
 // MARK: - Launch handoff
 
 /// What the launcher (`learnt --mac-app …`) handed this process: the host's loopback URL and a
-/// single-use launch token, in the environment (LEARNT_HOST_URL, LEARNT_LAUNCH_TOKEN) or, when the
-/// launcher only prints the command (`--no-open`), as `--host-url` / `--launch-token` arguments.
-/// The environment copy is removed at once so nothing this process starts inherits it; JS trades
-/// the token for an in-memory session and never stores it.
+/// single-use launch token in the environment (LEARNT_HOST_URL, LEARNT_LAUNCH_TOKEN). The launch
+/// token is only accepted via the environment (never CLI arguments, which are visible in `ps`) and
+/// is removed at once so nothing this process starts inherits it; JS trades it for an in-memory
+/// session and never stores it.
 struct LaunchHandoff {
   let hostUrl: String?
   let launchToken: String?
@@ -42,7 +42,7 @@ struct LaunchHandoff {
     }
     let handoff = LaunchHandoff(
       hostUrl: env["LEARNT_HOST_URL"] ?? arg("--host-url"),
-      launchToken: env["LEARNT_LAUNCH_TOKEN"] ?? arg("--launch-token"),
+      launchToken: env["LEARNT_LAUNCH_TOKEN"],
       lessonId: env["LEARNT_LESSON_ID"] ?? arg("--lesson"))
     unsetenv("LEARNT_LAUNCH_TOKEN")
     return handoff

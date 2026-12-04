@@ -128,7 +128,7 @@ async function main(argv: string[]): Promise<void> {
     const hostUrl = `http://127.0.0.1:${port}`;
     const launch = host.auth.issueBootstrap("native");
     if (values["no-open"]) {
-      console.log(`  Mac app command (single use, expires in ${Math.trunc(settings.bootstrapTtl)}s):\n\n    "${macExe}" --host-url ${hostUrl} --launch-token ${launch}\n`);
+      console.log(`  Mac app command (single use, expires in ${Math.trunc(settings.bootstrapTtl)}s):\n\n    LEARNT_HOST_URL=${hostUrl} LEARNT_LAUNCH_TOKEN=${launch} "${macExe}"\n`);
     } else {
       openMacApp(macExe, hostUrl, launch);
       console.log("  Opened the Mac app.\n");

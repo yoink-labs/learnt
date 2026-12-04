@@ -37,10 +37,11 @@ export default function App({ hostUrl, launchToken, lessonId }: Props) {
 
   // The library can change from another client; a cheap loopback poll keeps the list current.
   useEffect(() => {
+    if (!conn) return;
     refresh();
     const t = setInterval(refresh, 5000);
     return () => clearInterval(t);
-  }, [refresh]);
+  }, [conn, refresh]);
 
   if (fatal) {
     return (

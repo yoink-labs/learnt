@@ -13,7 +13,10 @@ export interface HostConnection {
 /** Only a loopback host is accepted: the token must never leave this Mac. */
 export function loopbackUrl(raw: string | undefined): string | null {
   const m = /^http:\/\/(127\.0\.0\.1|localhost):(\d{1,5})\/?$/.exec(raw ?? '');
-  return m ? `http://${m[1]}:${m[2]}` : null;
+  if (!m) return null;
+  const port = Number(m[2]);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+  return `http://${m[1]}:${port}`;
 }
 
 let exchanged: Promise<HostConnection> | null = null;
@@ -36,6 +39,7 @@ async function exchange(rawUrl: string | undefined, launchToken: string | undefi
   try {
     res = await fetch(`${hostUrl}${API_PREFIX}/auth/native`, {
       method: 'POST',
+      credentials: 'omit',
       headers: { authorization: `Bearer ${launchToken}` },
     });
   } catch {
@@ -48,7 +52,7 @@ async function exchange(rawUrl: string | undefined, launchToken: string | undefi
   const authorization = `Bearer ${token}`;
   return {
     hostUrl,
-    api: createHostApi({ baseUrl: hostUrl, headers: () => ({ authorization }) }),
+    api: createHostApi({ baseUrl: hostUrl, credentials: 'omit', headers: () => ({ authorization }) }),
     // React Native's WebSocket accepts headers as a third argument (not in the DOM typings).
     openSocket: () => {
       const RNWebSocket = WebSocket as unknown as new (url: string, protocols: string[] | null, options: { headers: Record<string, string> }) => SocketLike;
