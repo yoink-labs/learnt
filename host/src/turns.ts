@@ -22,6 +22,19 @@ const errorBody = (err: unknown): BridgeErrorBody =>
     ? { code: err.code, message: err.message, recoverable: err.recoverable }
     : { code: "internal", message: err instanceof Error ? err.message : String(err), recoverable: true };
 
+/** Bound on opening a thread, as the old bridge bounded its requests. */
+export const OPEN_TIMEOUT_MS = 30_000;
+/** How long shutdown waits for turns still opening a thread. */
+const CLOSE_GRACE_MS = 2_000;
+
+function deadline<T>(promise: Promise<T>, ms: number, error: () => Error): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(error()), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 export class TurnService {
   /** lesson ID → adapter thread ID (this process only). */
   private threads = new Map<string, string>();
@@ -34,6 +47,7 @@ export class TurnService {
     private readonly store: Store,
     private readonly bus: EventBus,
     readonly adapter: TutorAdapter,
+    private readonly openTimeoutMs = OPEN_TIMEOUT_MS,
   ) {}
 
   private settle(turnId: string, events: LessonEvent[]): void {
@@ -42,17 +56,19 @@ export class TurnService {
   }
 
   private async thread(lessonId: string, turnId: string): Promise<string> {
-    let thread = this.threads.get(lessonId);
-    if (thread === undefined) {
-      const opened = await this.adapter.openThread({
-        lessonId,
-        model: null,
-        history: this.store.history(lessonId, turnId),
-      });
-      thread = String(opened.threadId);
-      this.threads.set(lessonId, thread);
-    }
-    return thread;
+    const cached = this.threads.get(lessonId);
+    if (cached !== undefined) return cached;
+    const opened = await deadline(
+      this.adapter.openThread({ lessonId, model: null, history: this.store.history(lessonId, turnId) }),
+      this.openTimeoutMs,
+      () => new AdapterError("tutor_timeout", "The tutor did not open the lesson in time.", true),
+    );
+    // A turn cancelled while opening must not replace a thread a later turn opened meanwhile.
+    if (!this.live.has(turnId)) return String(opened.threadId);
+    const current = this.threads.get(lessonId);
+    if (current !== undefined) return current;
+    this.threads.set(lessonId, String(opened.threadId));
+    return String(opened.threadId);
   }
 
   /** Register the turn synchronously before starting so an immediate cancel sees it. */
@@ -156,6 +172,6 @@ export class TurnService {
     this.closed = true;
     for (const [turnId, live] of this.live) if (live.threadId != null) this.stopAdapterTurn(live.threadId, turnId);
     this.live.clear();
-    await Promise.allSettled([...this.tasks]);
+    await deadline(Promise.allSettled([...this.tasks]), CLOSE_GRACE_MS, () => new Error("close")).catch(() => {});
   }
 }

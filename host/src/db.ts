@@ -102,14 +102,14 @@ export class Database {
 
   private transaction<T>(begin: string, fn: () => T): T {
     this.conn.exec(begin);
-    let result: T;
     try {
-      result = fn();
+      const result = fn();
+      if (this.conn.isTransaction) this.conn.exec("COMMIT");
+      return result;
     } catch (err) {
+      // Also covers a failed COMMIT (e.g. a deferred constraint), which leaves the transaction open.
       if (this.conn.isTransaction) this.conn.exec("ROLLBACK");
       throw err;
     }
-    if (this.conn.isTransaction) this.conn.exec("COMMIT");
-    return result;
   }
 }

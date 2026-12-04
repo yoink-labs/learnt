@@ -19,6 +19,15 @@ export const SCHEMA_VERSION = 1 as const;
 /** Returns an error message, or null when the value is valid. */
 export type Check = (value: unknown, path: string) => string | null;
 
+/** Python's whitespace (str.isspace), which differs from JavaScript's \s. */
+const PY_SPACE = "\\t\\n\\x0b\\x0c\\r\\x1c-\\x1f \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
+const PY_STRIP = new RegExp(`^[${PY_SPACE}]+|[${PY_SPACE}]+$`, "g");
+
+/** `str.strip()` as the Python host did it, so titles (and their receipt hashes) match libraries it wrote. */
+export function pyStrip(text: string): string {
+  return text.replace(PY_STRIP, "");
+}
+
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** Length in code points, as the protocol limits are defined. */
@@ -29,7 +38,7 @@ function str(opts: { min?: number; max?: number; nonBlank?: string } = {}): Chec
     if (typeof v !== "string") return `${p}: expected a string`;
     if (opts.min !== undefined && length(v) < opts.min) return `${p}: must have at least ${opts.min} character(s)`;
     if (opts.max !== undefined && length(v) > opts.max) return `${p}: must have at most ${opts.max} characters`;
-    if (opts.nonBlank && !v.trim()) return `${p}: ${opts.nonBlank}`;
+    if (opts.nonBlank && !pyStrip(v)) return `${p}: ${opts.nonBlank}`;
     return null;
   };
 }

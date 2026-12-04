@@ -11,7 +11,14 @@ import { AuthManager, HostOriginGuard, loopbackHosts, SESSION_COOKIE, sessionCoo
 import { EventBus, type Subscriber } from "./bus.ts";
 import { dbPath, type Settings } from "./config.ts";
 import { Database } from "./db.ts";
-import { InvalidPayload, parseClientFrame, parseCreateLesson, parseLessonCommand, SCHEMA_VERSION } from "./protocol.ts";
+import {
+  InvalidPayload,
+  parseClientFrame,
+  parseCreateLesson,
+  parseLessonCommand,
+  pyStrip,
+  SCHEMA_VERSION,
+} from "./protocol.ts";
 import { CommandRejected, Store } from "./store.ts";
 import { loadAdapter } from "./tutor.ts";
 import { TurnService } from "./turns.ts";
@@ -88,7 +95,10 @@ export interface Host {
   close(): Promise<void>;
 }
 
-export function createHost(settings: Settings, opts: { adapter?: TutorAdapter } = {}): Host {
+export function createHost(
+  settings: Settings,
+  opts: { adapter?: TutorAdapter; openTimeoutMs?: number } = {},
+): Host {
   mkdirSync(settings.dataDir, { recursive: true });
   const db = new Database(dbPath(settings));
   db.migrate();
@@ -99,7 +109,7 @@ export function createHost(settings: Settings, opts: { adapter?: TutorAdapter } 
   const auth = new AuthManager(db, settings.bootstrapTtl, settings.sessionTtl);
   const bus = new EventBus();
   const adapter = opts.adapter ?? loadAdapter(settings.adapter);
-  const turns = new TurnService(store, bus, adapter);
+  const turns = new TurnService(store, bus, adapter, opts.openTimeoutMs);
   const guard = new HostOriginGuard(loopbackHosts(settings.port, settings.extraHosts));
 
   const requireSession = (req: IncomingMessage) => {
@@ -172,7 +182,7 @@ export function createHost(settings: Settings, opts: { adapter?: TutorAdapter } 
       if (method === "POST") {
         requireSession(req);
         const body = parseCreateLesson(await readJson(req));
-        const outcome = store.createLesson(body.commandId, body.title.trim());
+        const outcome = store.createLesson(body.commandId, pyStrip(body.title));
         bus.publish(outcome.events);
         return sendJson(res, outcome.fresh ? 201 : 200, outcome.receipt);
       }
@@ -205,7 +215,7 @@ export function createHost(settings: Settings, opts: { adapter?: TutorAdapter } 
 
   // ------------------------------------------------------------ web UI (same origin)
 
-  const dist = settings.webDist && statSafe(join(settings.webDist, "index.html"))?.isFile() ? realpathSync(settings.webDist) : null;
+  const dist = builtWebRoot(settings.webDist);
 
   function web(res: ServerResponse, path: string): void {
     if (!dist) {
@@ -254,8 +264,13 @@ export function createHost(settings: Settings, opts: { adapter?: TutorAdapter } 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const reason = guard.check(req, false);
     if (reason) return sendError(res, 403, "forbidden", reason);
-    const url = new URL(req.url ?? "/", "http://127.0.0.1");
     const method = req.method ?? "GET";
+    let url: URL;
+    try {
+      url = new URL(req.url ?? "/", "http://127.0.0.1");
+    } catch {
+      return sendError(res, 400, "bad_request", "Malformed request target");
+    }
     const path = url.pathname;
     try {
       if (path === "/auth/bootstrap" && (method === "GET" || method === "HEAD")) return bootstrap(res, url);
@@ -266,6 +281,7 @@ export function createHost(settings: Settings, opts: { adapter?: TutorAdapter } 
     } catch (err) {
       if (err instanceof CommandRejected) return sendError(res, err.status, err.code, err.message);
       if (err instanceof InvalidPayload) return sendError(res, 400, "bad_request", err.message);
+      if (err instanceof URIError) return sendError(res, 400, "bad_request", "Malformed path");
       console.error(`[learnt] ${method} ${path} failed`, err);
       if (!res.headersSent) sendError(res, 500, "internal", "Internal error");
       else res.destroy();
@@ -280,7 +296,12 @@ export function createHost(settings: Settings, opts: { adapter?: TutorAdapter } 
     const reject = (status: number, text: string) => {
       socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
     };
-    const path = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
+    let path: string;
+    try {
+      path = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
+    } catch {
+      return reject(400, "Bad Request");
+    }
     if (path !== `${API}/events`) return reject(404, "Not Found");
     if (guard.check(req, true)) return reject(403, "Forbidden");
     wss.handleUpgrade(req, socket, head, (ws) => {
@@ -349,7 +370,12 @@ export function createHost(settings: Settings, opts: { adapter?: TutorAdapter } 
     ws.on("error", () => ws.terminate());
   }
 
-  const server = createServer((req, res) => void handle(req, res));
+  const server = createServer((req, res) => {
+    handle(req, res).catch((err: unknown) => {
+      console.error("[learnt] request failed", err);
+      res.destroy();
+    });
+  });
   server.on("upgrade", upgrade);
 
   return {
@@ -385,6 +411,13 @@ export function createHost(settings: Settings, opts: { adapter?: TutorAdapter } 
       db.close();
     },
   };
+}
+
+/** The real path of a built UI folder whose index.html is a file inside it, else null. */
+function builtWebRoot(dir: string | null): string | null {
+  if (!dir || !statSafe(join(dir, "index.html"))?.isFile()) return null;
+  const root = realpathSync(dir);
+  return realpathSync(join(root, "index.html")) === join(root, "index.html") ? root : null;
 }
 
 function statSafe(path: string) {
