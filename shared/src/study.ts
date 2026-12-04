@@ -51,7 +51,8 @@ export interface StudyProposal {
 export type StudyTurn =
   | { kind: "research"; target: StudyTarget }
   | { kind: "diagnostic"; target: StudyTarget; activities: StudyActivity[] }
-  | { kind: "practice"; target: StudyTarget; activity: StudyActivity };
+  | { kind: "practice"; target: StudyTarget; activity: StudyActivity }
+  | { kind: "review"; target: StudyTarget; activity: StudyActivity; step: number; exercise: number; priorPrompts: string[] };
 
 export interface StudyGoalSummary {
   id: string;
@@ -67,6 +68,25 @@ export interface StudyItem extends StudyActivity {
   evidence: { status: SkillStatus; lessonId: string | null; attemptId: string | null; assessment?: { runId: string; index: number } };
 }
 
+export type ReviewInterval = { amount: number; unit: "days" | "weeks" | "months" };
+
+export const DEFAULT_REVIEW_INTERVALS: readonly ReviewInterval[] = [
+  { amount: 1, unit: "days" },
+  { amount: 1, unit: "weeks" },
+  { amount: 1, unit: "months" },
+];
+
+export interface StudyReview {
+  activityId: string;
+  title: string;
+  step: number;
+  due: string;
+  lessonId: string | null;
+  needsFresh: boolean;
+  attemptId: string | null;
+  status: "upcoming" | "due" | "overdue" | "completed";
+}
+
 export interface StudyPlan extends StudyGoalSummary, StudyTarget {
   revision: number;
   today: string;
@@ -77,6 +97,9 @@ export interface StudyPlan extends StudyGoalSummary, StudyTarget {
   diagnosticLessonId: string | null;
   availableMinutes: number;
   sharedSchedule?: StudySchedule;
+  activeStudyMs: number;
+  reviewIntervals: ReviewInterval[];
+  reviews: StudyReview[];
 }
 
 export interface StudyLibrary {
@@ -105,7 +128,9 @@ export type StudyCommand =
   | { kind: "study.edit"; commandId: string; goalId: string; expectedRevision: number; timing: StudyTiming }
   | { kind: "study.archive"; commandId: string; goalId: string; expectedRevision: number }
   | { kind: "study.reschedule"; commandId: string; goalId: string; expectedRevision: number; activityId: string; date: string }
-  | { kind: "study.start"; commandId: string; goalId: string; activityId?: string };
+  | { kind: "study.start"; commandId: string; goalId: string; activityId?: string }
+  | { kind: "study.review"; commandId: string; goalId: string; activityId: string; step: number; fresh?: boolean }
+  | { kind: "study.review_intervals"; commandId: string; goalId: string; expectedRevision: number; intervals: ReviewInterval[] };
 
 export interface StudyCommandResult {
   goalId: string;
@@ -136,3 +161,30 @@ export function initialSharedStudyTiming(share: SharedStudyPlan, timezone: strin
     availability: [0, 30, 30, 30, 30, 30, 0],
   };
 }
+
+export function formatReviewIntervals(intervals: readonly ReviewInterval[]): string {
+  return intervals.map(({ amount, unit }) => `${amount} ${amount === 1 ? unit.slice(0, -1) : unit}`).join(", ");
+}
+
+export function parseReviewIntervals(text: string): ReviewInterval[] | null {
+  const entries = text.trim().split(/\s*,\s*/);
+  if (entries.length > 8) return null;
+  const intervals: ReviewInterval[] = [];
+  for (const entry of entries) {
+    const match = /^(\d{1,3})\s+(day|week|month)s?$/i.exec(entry);
+    if (!match || Number(match[1]) < 1 || Number(match[1]) > 365) return null;
+    intervals.push({ amount: Number(match[1]), unit: `${match[2]!.toLowerCase()}s` as ReviewInterval["unit"] });
+  }
+  return intervals;
+}
+
+export function studyReviewLabel(review: StudyReview): string {
+  switch (review.status) {
+    case "completed": return "Independently demonstrated";
+    case "overdue": return "Overdue";
+    case "due": return "Due today";
+    case "upcoming": return "Upcoming";
+  }
+}
+
+export const REVIEW_INTERVAL_HELP = "Enter 1–8 intervals, for example 1 day, 1 week, 1 month. Each interval starts after the previous successful review.";

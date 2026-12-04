@@ -265,6 +265,7 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
             colors={colors}
             scale={scale}
             reducedMotion={appearance.reducedMotion}
+            settingsOpen={settingsOpen}
             onOpen={openLesson}
             onStudy={() => { setPanel('plan'); refresh(); }}
             target={target && target.kind !== 'card' && target.lessonId === selected ? target : undefined}

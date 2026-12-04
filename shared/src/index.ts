@@ -29,3 +29,5 @@ export * from "./concepts.ts";
 export * from "./packages.ts";
 export * from "./chess.ts";
 export * from "./offlinePractice.ts";
+export * from "./studyTime.ts";
+export * from "./codeRuns.ts";

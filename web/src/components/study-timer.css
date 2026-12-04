@@ -1,0 +1,34 @@
+.study-timer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.study-timer__readout,
+.study-timer__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.study-timer__readout strong {
+  min-width: 3ch;
+  font-variant-numeric: tabular-nums;
+}
+
+.study-timer__actions label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 12px;
+}
+
+.study-timer__actions input {
+  width: 7ch;
+  padding: 4px;
+  font: inherit;
+}

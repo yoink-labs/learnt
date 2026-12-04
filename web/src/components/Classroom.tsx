@@ -1,3 +1,4 @@
+import { StudyTimer } from "./StudyTimer.tsx";
 import { Explorations, useExplorations } from "./Explorations.tsx";
 import { navigate, type LessonTarget } from "../router.ts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
@@ -1119,6 +1120,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
             {lastSwitch && <span className="model-chip__reason">{handoffLabel(lastSwitch.reason)}</span>}
           </button>
         </header>
+        {state && <StudyTimer lessonId={lessonId} />}
         {saveError && <p className="form-error" role="alert">Couldn’t confirm the save. {saveError}</p>}
         <SplitPane storageKey={`learnt:split:${lessonId}`} initial={appearance.split / 100} left={chat} right={workspace} compactChat={notebook} value={view.view.split} onChange={view.setSplit} />
       </main>

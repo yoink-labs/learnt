@@ -101,3 +101,19 @@ export function fitSharedStudy(
   }
   return dates;
 }
+
+/** Add calendar days/weeks, or clamp to the last day of the destination month. */
+export function nextReviewDate(date: string, interval: import("@learnt/protocol").ReviewInterval): string {
+  const result = new Date(date + "T00:00:00Z");
+  if (interval.unit === "months") {
+    const day = result.getUTCDate();
+    result.setUTCDate(1);
+    result.setUTCMonth(result.getUTCMonth() + interval.amount);
+    const last = new Date(result);
+    last.setUTCMonth(last.getUTCMonth() + 1, 0);
+    result.setUTCDate(Math.min(day, last.getUTCDate()));
+  } else {
+    result.setUTCDate(result.getUTCDate() + interval.amount * (interval.unit === "weeks" ? 7 : 1));
+  }
+  return result.toISOString().slice(0, 10);
+}

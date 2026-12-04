@@ -16,6 +16,7 @@ import learnerEvidence0010 from "./migrations/0010_learner_evidence.sql";
 import observations0012 from "./migrations/0012_observations.sql";
 import studyPlans0013 from "./migrations/0013_study_plans.sql";
 import tutorRouting0014 from "./migrations/0014_tutor_routing.sql";
+import studyTracking0030 from "./migrations/0030_study_tracking.sql";
 import assessments0025 from "./migrations/0025_assessments.sql";
 import questionBank0015 from "./migrations/0015_question_bank.sql";
 import notebook0016 from "./migrations/0016_notebook.sql";
@@ -23,6 +24,7 @@ import lessonAssets0017 from "./migrations/0017_lesson_assets.sql";
 import librarySearch0018 from "./migrations/0018_library_search.sql";
 import conceptConnections0028 from "./migrations/0028_concept_connections.sql";
 import notebookSearch0029 from "./migrations/0029_notebook_search.sql";
+import codeRuns0034 from "./migrations/0034_code_runs.sql";
 import { rebuildSearchIndex } from "./search.ts";
 import sharedFocus0023 from "./migrations/0023_shared_focus.sql";
 import settings0019 from "./migrations/0019_settings.sql";
@@ -74,7 +76,9 @@ export const MIGRATIONS: ReadonlyArray<Migration> = [
   ["0026_pack_lessons.sql", packLessons0026],
   ["0028_concept_connections.sql", conceptConnections0028],
   ["0029_notebook_search.sql", notebookSearch0029, rebuildSearchIndex],
+  ["0030_study_tracking.sql", studyTracking0030],
   ["0032_offline_practice.sql", offlinePractice0032],
+  ["0034_code_runs.sql", codeRuns0034],
 ];
 
 /**
@@ -187,6 +191,11 @@ export class Database {
         recorded.delete(version);
         recorded.set(24, "0024_devices.sql");
       }
+    }
+    if (ordered.some(([, name]) => name === "0034_code_runs.sql") && recorded.get(30) === "0030_code_runs.sql") {
+      this.run("UPDATE schema_migrations SET version = 34, name = '0034_code_runs.sql' WHERE version = 30 AND name = '0030_code_runs.sql'");
+      recorded.delete(30);
+      recorded.set(34, "0034_code_runs.sql");
     }
     for (const [version, name, sql, after] of ordered) {
       const previous = recorded.get(version);

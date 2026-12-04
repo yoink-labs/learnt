@@ -15,6 +15,7 @@ import {
   type ServerFrame,
   type SessionInfo,
 } from "./host.ts";
+import type { CodeRun, CodeRunHistory, StartCodeRun } from "./codeRuns.ts";
 import type { AssessmentCommand, AssessmentLibrary, AssessmentResult, AssessmentRun } from "./assessment.ts";
 import type { ExplorationCommand, ExplorationResult, LessonExplorations } from "./exploration.ts";
 import type { ImageAsset, LessonAsset } from "./assets.ts";
@@ -36,6 +37,7 @@ import type { ContinuePreview, ReadingState, ReadingUpdate } from "./reading.ts"
 import type { LessonViewState } from "./reconcile.ts";
 import type { SharedStudyPlan, StudySchedule, StudyCommand, StudyCommandResult, StudyLibrary, StudyPlan } from "./study.ts";
 import type { EffectiveInstructions, SettingsCommand, SettingsEvent, SettingsReceipt, SettingsSnapshot } from "./settings.ts";
+import type { StudyTime, StudyTimeUpdate } from "./studyTime.ts";
 import type { CatalogModel, Readiness, TutorRouting } from "./tutor.ts";
 
 // ---------------------------------------------------------------- HTTP
@@ -139,6 +141,13 @@ export function createHostApi(opts: HostApiOptions = {}) {
       method: "PUT",
       body: JSON.stringify(routing),
     }),
+    codeRuns: (id: string, before?: number) =>
+      call<CodeRunHistory>(`/lessons/${encodeURIComponent(id)}/code-runs${before === undefined ? "" : `?before=${before}`}`),
+    startCodeRun: (id: string, command: StartCodeRun) => call<CodeRun>(`/lessons/${encodeURIComponent(id)}/code-runs`, {
+      method: "POST", body: JSON.stringify(command),
+    }),
+    cancelCodeRun: (id: string, runId: string) =>
+      call<CodeRun>(`/lessons/${encodeURIComponent(id)}/code-runs/${encodeURIComponent(runId)}/cancel`, { method: "POST" }),
     explorations: (id: string) => call<LessonExplorations>(`/lessons/${encodeURIComponent(id)}/explorations`),
     explorationCommand: (id: string, command: ExplorationCommand) =>
       call<CommandReceipt<ExplorationResult>>(`/lessons/${encodeURIComponent(id)}/explorations`, {
@@ -174,6 +183,12 @@ export function createHostApi(opts: HostApiOptions = {}) {
         method: "PUT",
         body: JSON.stringify(update),
         keepalive: saveOpts.keepalive ?? false,
+      }),
+    studyTime: (lessonId: string, client: string) =>
+      call<StudyTime>(`/lessons/${encodeURIComponent(lessonId)}/study-time?client=${encodeURIComponent(client)}`),
+    updateStudyTime: (lessonId: string, update: StudyTimeUpdate) =>
+      call<StudyTime>(`/lessons/${encodeURIComponent(lessonId)}/study-time`, {
+        method: "PUT", body: JSON.stringify(update), keepalive: update.kind === "stop",
       }),
     uploadImage: (file: Blob) =>
       call<ImageAsset>("/assets", {

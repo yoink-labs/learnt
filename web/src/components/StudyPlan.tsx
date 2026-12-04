@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
-  assessmentReadiness, dueStudyItems, errorText, Intents, SKILL_STATUS_TEXT, STUDY_DAYS, STUDY_SOURCE_LABEL, studyDate,
+  assessmentReadiness, dueStudyItems, errorText, Intents, studyDuration, SKILL_STATUS_TEXT, STUDY_DAYS, STUDY_SOURCE_LABEL, studyDate,
   type StudyCommand, type StudyCommandResult, type StudyItem, type StudyLibrary, type StudyPlan, type StudyTarget, type StudyTiming,
 } from "@learnt/protocol";
 import { api } from "../api.ts";
 import { navigate } from "../router.ts";
 import { BankIcon, HomeIcon, SettingsIcon, StudyIcon } from "./icons.tsx";
 import { ExportStudy, ImportStudy } from "./StudySharing.tsx";
+import { StudyReviews } from "./StudyReviews.tsx";
 import "./study.css";
 
 type WithoutId<T> = T extends unknown ? Omit<T, "commandId"> : never;
@@ -320,6 +321,7 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                   <p className="meta">{readiness?.missing.length ? `Still untested: ${readiness.missing.join(", ")}` : "Every target skill has been sampled"}</p>
                   {dueStudyItems(plan).some((item) => item.date! < plan.today) && <p className="meta">Overdue sessions keep their date until you refit the plan.</p>}
                   </>}
+                  <dl><div><dt>Active study (min:sec)</dt><dd>{studyDuration(plan.activeStudyMs)}</dd></div></dl>
                 </div>
               </section>
               <div className="study-actions study-start">
@@ -341,6 +343,13 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                   <StartPractice item={item} busy={action.busy} archived={!active} start={() => start(plan, item.id)} />
                 </div>)}
               </section>}
+              <StudyReviews plan={plan} busy={action.busy} open={(review, fresh) => {
+                void action.run({ kind: "study.review", goalId: plan.id, activityId: review.activityId, step: review.step, fresh }).then(openSession);
+              }} save={async (intervals, expectedRevision) => {
+                const result = await action.run({ kind: "study.review_intervals", goalId: plan.id, expectedRevision, intervals });
+                reload();
+                return !!result;
+              }} />
               <div className="study-grid">
                 <section className="study-panel">
                   <h2 className="study-panel__heading">Per-skill evidence</h2>
