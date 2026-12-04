@@ -30,7 +30,7 @@ Launcher options (pass through `ARGS`, for example `make run ARGS="--no-open"`):
 
 | Flag | Default | |
 |---|---|---|
-| `--port` | `8765` (`LEARNT_PORT`) | Loopback port. The host never binds a public interface. |
+| `--port` | `8765` (`LEARNT_PORT`) | Loopback port. The host binds a public interface only with `--lan`. |
 | `--data-dir` | macOS `~/Library/Application Support/learnt`, Linux `~/.local/share/learnt` (`LEARNT_DATA_DIR`) | Library folder (`library.sqlite3`). `make dev` uses `./.learnt-data`. |
 | `--adapter` | `demo` (`LEARNT_ADAPTER`) | `daex` uses the Mac's signed-in providers through the DAEX runtime (`daex` on `PATH`). Without one signed in, the tutor shows as unavailable. |
 | `--backup <new-dir>` | off | Save a consistent copy of the library and referenced photos, then exit. |
@@ -39,6 +39,8 @@ Launcher options (pass through `ARGS`, for example `make run ARGS="--no-open"`):
 | `--terminal-access` | off | Allow the host's OS account to sign in from the terminal. |
 | `--terminal` | off | Join a running host's terminal classroom. Pass the same port and library folder as the host. |
 | `--mac-app <app>` | none | Also open the native Mac client (a built `learnt.app`), signed in with its own single-use launch token in its environment. With `--no-open`, write the token to a private launch file and print `open -n <app> --args --launch-file <path>` instead. |
+| `--lan` | off (`LEARNT_LAN=1`) | Also listen on this Mac's LAN addresses (binds `0.0.0.0`), for paired phones only. See [Pair a phone](#pair-a-phone). |
+| `--print-pairing` | off (`LEARNT_PRINT_PAIRING=1`) | Issue a phone pairing code at startup and print it with the host fingerprint and `learnt://` link (development and simulator tests). |
 
 `LEARNT_DEMO_DELAY_MS` sets the demo tutor's delay between chunks (default 45 ms). For `daex`: `LEARNT_DAEX_MODEL` picks the tutor model (default: the first signed-in provider's default, Claude first), `LEARNT_DAEX_RUNTIME` pins a runtime binary, `LEARNT_DAEX_HOME` moves the SDK state (default `<data dir>/daex`). `npm run probe:daex -w bridge` checks a real provider end to end.
 
@@ -83,6 +85,19 @@ make run-mac      # host + browser + Mac window, both signed in on one library
 
 The launcher hands the app a single-use launch token in its environment, or (for `--no-open`) in a launch file under `~/Library/Application Support/learnt/launch` (folder 0700, file 0600, read and deleted by the app before use); the app trades it at `POST /api/v1/auth/native` for a bearer token kept in memory only. The handoff trusts processes running under the learner’s OS account. A process with access to the launch file can redeem it first. Quitting discards the app’s bearer. The host expires idle bearers after 12 hours. Reopen the app through the launcher. A host restart also signs it out.
 
+## Pair a phone
+
+On Home, **Devices → Pair a phone** shows a single-use code (`XXXX-XXXX`, Crockford base32 without I, L, O, U; valid five minutes), the Mac's fingerprint, the addresses a phone can use and a `learnt://pair?host=…&code=…&fp=…` link. The phone sends `POST /api/v1/auth/pair {code, name}` (no `Origin`) and gets its own bearer token. The host keeps only its SHA-256, so the token survives host restarts until the device is revoked from the same dialog. Revoking ends the device's HTTP access (401) and closes its open event sockets with code 4401. A device bearer can use the lesson API and the event socket but can't manage devices. Five wrong codes burn the active code. More than 20 failed attempts a minute refuses all attempts for a while.
+
+A host fingerprint is the first 10 bytes of SHA-256 of the host's persistent ID, in uppercase hex, as five groups of four separated by `-`. The phone pins it at pairing.
+
+Without `--lan` the host stays on `127.0.0.1`, which the iOS simulator on the same Mac can reach. With `--lan` it also accepts connections on the Mac's LAN (and Tailscale) addresses. Those connections may only reach `/api/v1` and the event socket, must not send `Origin` or a cookie, must use the address they connected to as `Host`, and must authenticate with a device bearer. The browser and the Mac app stay on loopback. LAN traffic is plain HTTP, so use it only on a trusted network or over Tailscale until the relay adds TLS.
+
+```sh
+node host/dist/learnt.mjs --no-open --lan --print-pairing   # prints the code, fingerprint and link
+curl -s -X POST http://127.0.0.1:8765/api/v1/auth/pair -H 'content-type: application/json' \
+  -d '{"code":"ABCD-EFGH","name":"Test phone"}'              # → {token, deviceId, hostId, fingerprint, hostName}
+```
 
 ## Photos and library backups
 
@@ -141,9 +156,13 @@ spec/     PRD and design mockups
 | `GET /lessons/{id}/equations?q=…` | Up to 50 whitespace-insensitive LaTeX substring matches from committed messages and live canvas text in this lesson. Each match includes its source, display mode, record kind and ID. |
 | `GET /continue?client=…` | What Home offers to resume for this client: the latest lesson (by last change or this client's last visit), its last learner message and tutor reply, the latest turn status and this client's draft. |
 | `GET /lessons/{id}/reading?client=…`, `PUT /lessons/{id}/reading` | Per-client reading state: `draft`/`draftAt`, transcript `anchor` (`{messageId, offset, atEnd}`)/`anchorAt`, `opened`. Each part keeps the newest write (by the client's `…At` clock). Not a command: no receipt, no event. `message.send` may carry `clientId` and the submitted `draftAt` to consume that draft revision atomically when the message commits. |
+| `POST /auth/pair` | Phone pairing: `{code, name}`, no session and no `Origin`. Returns `{token, deviceId, hostId, fingerprint, hostName}`, the device's persistent bearer. A wrong, expired or used code gets `401 pairing_failed`. Too many attempts get `429 pairing_rate_limited`. |
+| `GET /devices` | Browser or Mac app only, never a device (403): `{devices: [{id, name, createdAt, lastSeenAt}], pairing: {code, expiresAt, fingerprint, hostName, urls, link} \| null, fingerprint, lan: {enabled, urls}}`. |
+| `POST /devices/pairing`, `DELETE /devices/pairing` | Issue a new pairing code, replacing the previous one: `{code, expiresAt, fingerprint, hostName, urls, link}`. Cancel the active code. |
+| `DELETE /devices/{id}` | Revoke a paired device: `{id, revokedAt}`. Its token stops working and its sockets close with 4401. |
 | `WS /events` | Send `{kind:"subscribe", lessonId, afterSequence}`. The host replays later events in order, sends `subscribed`, then streams live events and transient `delta` frames. |
 
-Every API call, and the WebSocket, needs a session (the cookie, or the native client's `Authorization: Bearer`) and a loopback `Host`. A sent `Origin` must match; cookie-authenticated writes and WebSockets must send one.
+Every API call, and the WebSocket, needs a session (the cookie, or the native client's or a paired device's `Authorization: Bearer`) and a loopback `Host`. A sent `Origin` must match; cookie-authenticated writes and WebSockets must send one. `GET /session` also returns the host `fingerprint` and `client` (`browser`, `native` or `device`). With `--lan`, connections on a LAN address follow the stricter rules in [Pair a phone](#pair-a-phone).
 
 ### Guarantees
 
@@ -158,8 +177,8 @@ The host loads one adapter in-process by name (`--adapter`) and drives it throug
 
 ### Protocol fixture
 
-`shared/fixtures/protocol.json` holds one example of every command, event and frame. The shared types (`shared/test`) and the host's runtime validators (`host/test/protocol-fixture.test.ts`) both check it, and the iOS app's Codable models will be validated against it too, so no side can drift apart silently.
+`shared/fixtures/protocol.json` holds one example of every command, event and frame. The shared types (`shared/test`) and the host's runtime validators (`host/test/protocol-fixture.test.ts`) both check it, and the React Native iOS target uses those same shared types, so no side can drift apart silently.
 
 ## Not yet
 
-React Native macOS, canvas objects and editing, goals, search, the native Swift iOS app, and canvas view state (viewport, selection, split) on the host. The split currently lives in `localStorage`.
+React Native macOS, canvas objects and editing, goals, search, the React Native iOS app, and canvas view state (viewport, selection, split) on the host. The split currently lives in `localStorage`.

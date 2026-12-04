@@ -24,6 +24,7 @@ import { rebuildSearchIndex } from "./search.ts";
 import sharedFocus0023 from "./migrations/0023_shared_focus.sql";
 import settings0019 from "./migrations/0019_settings.sql";
 import coaching0020 from "./migrations/0020_coaching.sql";
+import devices0024 from "./migrations/0024_devices.sql";
 
 /**
  * A migration: its file name and SQL, and optionally a step that runs after
@@ -59,6 +60,7 @@ export const MIGRATIONS: ReadonlyArray<Migration> = [
   ["0019_settings.sql", settings0019],
   ["0020_coaching.sql", coaching0020],
   ["0023_shared_focus.sql", sharedFocus0023],
+  ["0024_devices.sql", devices0024],
 ];
 
 /**
@@ -158,7 +160,16 @@ export class Database {
   migrate(migrations: ReadonlyArray<Migration> = MIGRATIONS): string[] {
     const applied: string[] = [];
     const recorded = new Map(this.migrationRows().map((row) => [Number(row.version), row.name]));
-    for (const [version, name, sql, after] of numbered(migrations)) {
+    const ordered = numbered(migrations);
+    if (ordered.some(([, name]) => name === "0024_devices.sql")) {
+      for (const [version, legacyName] of [[13, "0013_devices.sql"], [14, "0014_devices.sql"]] as const) {
+        if (recorded.get(version) !== legacyName) continue;
+        this.run("UPDATE schema_migrations SET version = 24, name = '0024_devices.sql' WHERE version = ? AND name = ?", version, legacyName);
+        recorded.delete(version);
+        recorded.set(24, "0024_devices.sql");
+      }
+    }
+    for (const [version, name, sql, after] of ordered) {
       const previous = recorded.get(version);
       if (previous === name) continue;
       if (previous !== undefined) throw new Error(`Migration ${version} is recorded as ${previous}, expected ${name}`);
