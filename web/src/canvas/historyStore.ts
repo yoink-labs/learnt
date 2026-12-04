@@ -34,8 +34,9 @@ export interface Preview {
   sequence: number;
   /** The step this position ends on (null at position 0). */
   step: HistoryStep | null;
-  /** null while loading. */
+  /** The version at `sequence`; while it loads, the previous preview's objects (null if none). */
   objects: CanvasObject[] | null;
+  loading: boolean;
 }
 
 export interface HistoryView {
@@ -132,13 +133,14 @@ export class HistoryStore {
     const step = p === 0 ? null : steps[p - 1]!;
     const sequence = step ? step.sequence : Math.max(0, steps[0]!.firstSequence - 1);
     const cached = this.cache.get(sequence) ?? null;
-    this.set({ preview: { position: p, sequence, step, objects: cached }, error: null });
+    // While a version loads keep showing the last one, so scrubbing doesn't flash an empty canvas.
+    this.set({ preview: { position: p, sequence, step, objects: cached ?? this.view.preview?.objects ?? null, loading: !cached }, error: null });
     if (cached) return;
     try {
       const at = await this.transport.canvasAt(this.lessonId, sequence);
       this.cache.set(sequence, at.objects);
       // Only if the learner is still looking at this position.
-      if (this.view.preview?.sequence === sequence) this.set({ preview: { ...this.view.preview, objects: at.objects } });
+      if (this.view.preview?.sequence === sequence) this.set({ preview: { ...this.view.preview, objects: at.objects, loading: false } });
     } catch {
       if (this.view.preview?.sequence === sequence) this.set({ preview: null, error: "Couldn't load that version of the canvas." });
     }

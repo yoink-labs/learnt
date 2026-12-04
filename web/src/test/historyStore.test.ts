@@ -147,11 +147,12 @@ describe("HistoryStore", () => {
     await store.refresh();
     host.hold = true;
     const first = store.scrubTo(1);
+    expect(store.state.preview).toMatchObject({ position: 1, objects: null, loading: true });
     host.hold = false;
     await store.scrubTo(2);
     host.release();
     await first;
-    expect(store.state.preview).toMatchObject({ position: 2, objects: [{ x: 3 }] });
+    expect(store.state.preview).toMatchObject({ position: 2, objects: [{ x: 3 }], loading: false });
   });
 
   it("undo waits for queued edits, names the step it reverts, adopts the result and leaves the preview", async () => {

@@ -102,7 +102,7 @@
 .canvas--preview .canvas__svg { background: repeating-linear-gradient(135deg, transparent 0 14px, rgba(127, 127, 127, 0.04) 14px 28px); }
 .canvas--preview .cobj { cursor: default; }
 .canvas__preview-banner {
-  position: absolute; top: 52px; left: 50%; transform: translateX(-50%); z-index: 4;
+  position: absolute; bottom: 64px; left: 14px; right: 250px; margin-inline: auto; width: max-content; z-index: 4;
   display: flex; align-items: center; gap: 10px; padding: 7px 8px 7px 12px; max-width: calc(100% - 28px);
   font-size: 13px; background: var(--bg-surface); border: 1px solid var(--border-default); border-radius: var(--radius-md); box-shadow: var(--shadow-sm);
 }

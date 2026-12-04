@@ -835,7 +835,7 @@ function PreviewBanner({ view, total, onReturn }: { view: HistoryView; total: nu
         ) : (
           " · before any changes"
         )}
-        {p.objects === null && " · loading…"}
+        {p.loading && " · loading…"}
       </span>
       <button type="button" className="btn btn--primary btn--small" onClick={onReturn}>
         Return to live
