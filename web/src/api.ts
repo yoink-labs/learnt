@@ -4,6 +4,7 @@ import {
   type CommandReceipt,
   type ContinuePreview,
   type CreateLessonResult,
+  type EquationMatch,
   type Lesson,
   type LessonCommand,
   type LessonSnapshot,
@@ -75,6 +76,8 @@ export const api = {
       body: JSON.stringify(update),
       keepalive: opts.keepalive ?? false,
     }),
+  equations: (lessonId: string, query: string) =>
+    call<{ matches: EquationMatch[] }>(`/lessons/${encodeURIComponent(lessonId)}/equations?q=${encodeURIComponent(query)}`),
   snapshot: (lessonId: string) => call<LessonSnapshot>(`/lessons/${encodeURIComponent(lessonId)}/snapshot`),
   command: <R>(lessonId: string, command: LessonCommand) =>
     call<CommandReceipt<R>>(`/lessons/${encodeURIComponent(lessonId)}/commands`, {

@@ -349,8 +349,8 @@ describe("migration 0006", () => {
       const oldColumns = db.all("PRAGMA table_info(object_revisions)").map((c) => c.name).join(",");
       const revisions = () => db.all(`SELECT ${oldColumns} FROM object_revisions ORDER BY revision`);
       const savedRevisions = revisions();
-      expect(db.migrate()).toEqual(["0006_annotations.sql"]);
-      expect(db.migrate()).toEqual([]);
+      expect(db.migrate(MIGRATIONS.slice(0, 6))).toEqual(["0006_annotations.sql"]);
+      expect(db.migrate(MIGRATIONS.slice(0, 6))).toEqual([]);
       expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
       expect(revisions()).toEqual(savedRevisions);
       expect(db.all("SELECT * FROM reading_state")).toEqual(savedReading);

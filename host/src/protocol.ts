@@ -8,6 +8,7 @@
  */
 import {
   LABEL_MAX,
+  tokenizeMath,
   POINTS_MAX,
   SIZE_MAX,
   WORLD_LIMIT,
@@ -168,7 +169,7 @@ const turn = obj({
   reason: optional(str()),
   error: optional(errorBody),
 });
-const message = obj({ id: str(), lessonId: str(), turnId: str(), author, text: str(), createdAt: str() });
+const message = obj({ id: str(), lessonId: str(), turnId: str(), author, text: str(), purpose: optional(lit("math_answer")), createdAt: str() });
 
 export const lessonSnapshot = obj({
   schemaVersion: lit(SCHEMA_VERSION),
@@ -194,6 +195,7 @@ export const sendMessageCommand = obj({
   commandId,
   kind: lit("message.send"),
   text: str({ min: 1, max: MAX_MESSAGE, nonBlank: "Message text must not be blank" }),
+  purpose: optional(lit("math_answer")),
   // Optional, outside the payload hash: the sending client's saved draft is cleared on commit.
   clientId: optional(clientId),
   draftAt: optional(int({ min: 0 })),
@@ -382,7 +384,16 @@ function parse<T>(check: Check, value: unknown, name: string): T {
 }
 
 export const parseCreateLesson = (v: unknown) => parse<CreateLessonRequest>(createLessonRequest, v, "body");
-export const parseLessonCommand = (v: unknown) => parse<LessonCommand>(lessonCommand, v, "body");
+export function parseLessonCommand(value: unknown): LessonCommand {
+  const command = parse<LessonCommand>(lessonCommand, value, "body");
+  if (command.kind === "message.send" && command.purpose === "math_answer") {
+    const tokens = tokenizeMath(command.text.trim());
+    if (tokens.length !== 1 || tokens[0]?.kind !== "math" || !tokens[0].latex.trim()) {
+      throw new InvalidPayload("body.text: expected one equation for a math answer");
+    }
+  }
+  return command;
+}
 export const parseSaveViewState = (v: unknown) => parse<SaveViewStateRequest>(saveViewStateRequest, v, "body");
 export const parseClientFrame = (v: unknown) => parse<ClientFrame>(clientFrame, v, "frame");
 

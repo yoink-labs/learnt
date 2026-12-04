@@ -21,7 +21,7 @@ import {
   SCHEMA_VERSION,
 } from "./protocol.ts";
 import { parseClientId, parseReadingUpdate, ReadingStore } from "./reading.ts";
-import { CommandRejected, Store } from "./store.ts";
+import { CommandRejected, tutorMessageText, Store } from "./store.ts";
 import { loadAdapter } from "./tutor.ts";
 import { TurnService } from "./turns.ts";
 
@@ -210,13 +210,16 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     }
     const canvasResult = await canvasRoute(canvas, method, route, query, () => readJson(req));
     if (canvasResult) return sendJson(res, canvasResult.status, canvasResult.body);
-    const lessonRoute = /^\/lessons\/([^/]+)\/(snapshot|commands|reading)$/.exec(route);
+    const lessonRoute = /^\/lessons\/([^/]+)\/(snapshot|commands|reading|equations)$/.exec(route);
     if (lessonRoute) {
       const lessonId = decodeURIComponent(lessonRoute[1]!);
       if (lessonRoute[2] === "reading") {
         if (get) return sendJson(res, 200, reading.get(lessonId, parseClientId(query.get("client"))));
         if (method === "PUT") return sendJson(res, 200, reading.update(lessonId, parseReadingUpdate(await readJson(req))));
         return sendError(res, 405, "bad_request", "Method not allowed");
+      }
+      if (lessonRoute[2] === "equations" && get) {
+        return sendJson(res, 200, { matches: store.searchEquations(lessonId, query.get("q") ?? "") });
       }
       if (lessonRoute[2] === "snapshot" && get) {
         return sendJson(res, 200, store.snapshot(lessonId));
@@ -232,7 +235,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
         if (cmd.kind === "message.send") {
           const outcome = store.sendMessage(lessonId, cmd);
           bus.publish(outcome.events); // after commit
-          if (outcome.fresh) turns.startTurn(lessonId, String(outcome.receipt.result.turnId), cmd.text);
+          if (outcome.fresh) turns.startTurn(lessonId, String(outcome.receipt.result.turnId), tutorMessageText(cmd.text, cmd.purpose));
           return sendJson(res, 200, outcome.receipt);
         }
         if (cmd.kind === "turn.retry") {

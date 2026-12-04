@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { activeTurn, retryableTurn, timeline, type TimelineItem, type Turn } from "@learnt/protocol";
+import { activeTurn, retryableTurn, timeline, tokenizeMath, type EquationMatch, type TimelineItem, type Turn } from "@learnt/protocol";
 import { api, HttpError, type TutorInfo } from "../api.ts";
 import { CommandIds, composerHint, composerMode, isSendKey, turnNotice, tutorLabel } from "../chat.ts";
 import { useLesson } from "../useLesson.ts";
@@ -9,6 +9,12 @@ import { ClassroomIcon, HomeIcon, NotebookIcon } from "./icons.tsx";
 import { SplitPane } from "./SplitPane.tsx";
 import { CanvasPane } from "../canvas/CanvasPane.tsx";
 import { useViewState } from "../canvas/useViewState.ts";
+import { EquationEditor } from "../math/EquationEditor.tsx";
+import { EquationSearch } from "../math/EquationSearch.tsx";
+import { MathText } from "../math/MathText.tsx";
+import { delimit, equationAt, mathAnswer } from "../math/source.ts";
+
+const MESSAGE_LIMIT = 20_000;
 
 function time(iso: string) {
   return new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -44,22 +50,22 @@ function Item({ item, model }: { item: TimelineItem; model: (turnId: string) => 
   if (item.kind === "message") {
     const m = item.message;
     return m.author === "learner" ? (
-      <div className="msg msg--learner" data-testid="learner-message" data-message-id={m.id}>
+      <div className="msg msg--learner" data-testid="learner-message" data-message-id={m.id} tabIndex={-1}>
         <div className="msg__head">
-          <span className="msg__who">You</span>
+          <span className="msg__who">{m.purpose === "math_answer" ? "You · Math answer" : "You"}</span>
           <span className="msg__time">{time(m.createdAt)}</span>
         </div>
-        <div className="msg__bubble">{m.text}</div>
+        <div className="msg__bubble"><MathText text={m.text} copy /></div>
       </div>
     ) : (
-      <div className="msg msg--tutor" data-testid="tutor-message" data-message-id={m.id}>
+      <div className="msg msg--tutor" data-testid="tutor-message" data-message-id={m.id} tabIndex={-1}>
         <div className="msg__head">
           <span className="badge badge--tutor">Tutor</span>
           <span className="msg__time" title={model(m.turnId) ?? undefined}>
             {time(m.createdAt)}
           </span>
         </div>
-        <div className="msg__text">{m.text}</div>
+        <div className="msg__text"><MathText text={m.text} copy /></div>
       </div>
     );
   }
@@ -71,7 +77,7 @@ function Item({ item, model }: { item: TimelineItem; model: (turnId: string) => 
           <span className="msg__time">Replying…</span>
         </div>
         <div className="msg__text">
-          {item.text}
+          <MathText text={item.text} provisional />
           <span className="caret" aria-hidden="true" />
         </div>
       </div>
@@ -90,9 +96,14 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
   const { state, error, connection } = useLesson(lessonId);
   const view = useViewState(lessonId);
   const [draft, setDraft] = useState("");
+  const [pane, setPane] = useState<"chat" | "canvas">("chat");
+  const [editor, setEditor] = useState<ReturnType<typeof equationAt> | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [canvasTarget, setCanvasTarget] = useState<{ id: string } | null>(null);
+  const [answer, setAnswer] = useState(false);
   const [sending, setSending] = useState(false);
   /** Text whose send failed on the network: Retry resends it with the same command ID. */
-  const [unsent, setUnsent] = useState<string | null>(null);
+  const [unsent, setUnsent] = useState<{ text: string; answer: boolean } | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
   const [retry, setRetry] = useState<RetryState>({ busy: false, error: null });
   const [tutor, setTutor] = useState<TutorInfo | null>(null);
@@ -194,27 +205,32 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
     }
   };
 
-  const send = async (text: string) => {
-    const key = `send:${text}`;
+  const sendKey = (text: string, isAnswer: boolean) => `send:${isAnswer}:${text}`;
+  const send = async (text: string, isAnswer: boolean) => {
+    const key = sendKey(text, isAnswer);
     if (inFlight.current.has(key)) return;
     setSending(true);
     setSendError(null);
     const draftAt = sendVersions.current.get(key) ?? keeper.revision;
     sendVersions.current.set(key, draftAt);
     try {
-      const ran = await once(key, (commandId) => api.command(lessonId, { commandId, kind: "message.send", text, clientId: CLIENT_ID, draftAt }));
+      const ran = await once(key, (commandId) => api.command(lessonId, { commandId, kind: "message.send", text, ...(isAnswer ? { purpose: "math_answer" } : {}), clientId: CLIENT_ID, draftAt }));
       if (!ran) return;
       setUnsent(null);
       sendVersions.current.delete(key);
       setDraft(keeper.sent(draftAt));
+      if (isAnswer) setAnswer(false);
     } catch (err) {
       if ((err as HttpError).status !== 0) sendVersions.current.delete(key);
       setSendError(errorText(err));
-      setUnsent((err as HttpError).status === 0 ? text : null);
+      setUnsent((err as HttpError).status === 0 ? { text, answer: isAnswer } : null);
     } finally {
-      if (unsent && unsent !== text) {
-        ids.current.forget(`send:${unsent}`);
-        sendVersions.current.delete(`send:${unsent}`);
+      if (unsent) {
+        const oldKey = sendKey(unsent.text, unsent.answer);
+        if (oldKey !== key) {
+          ids.current.forget(oldKey);
+          sendVersions.current.delete(oldKey);
+        }
       }
       setSending(false);
     }
@@ -222,13 +238,17 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
 
   const onSend = (e?: FormEvent) => {
     e?.preventDefault();
-    const text = draft.trim();
-    if (!text || mode !== "ready") return;
+    const text = answer && draft.trim() ? mathAnswer(draft) : draft.trim();
+    if (mode !== "ready" || !draft.trim()) return;
+    if (!text || text.length > MESSAGE_LIMIT) {
+      setSendError("Enter one equation as your answer, up to 20,000 characters including delimiters.");
+      return;
+    }
     // Asking something means following the conversation again, even from a restored earlier position.
     pinned.current = true;
     const el = scroller.current;
     if (el) el.scrollTop = el.scrollHeight;
-    void send(text);
+    void send(text, answer);
   };
 
   const onStop = () => {
@@ -256,6 +276,28 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
     return t?.model ? `Answered by ${t.model}` : null;
   };
 
+  function openEditor() {
+    const el = input.current;
+    if (el) setEditor(equationAt(draft, el.selectionStart, el.selectionEnd));
+  }
+
+  function showMatch(match: EquationMatch) {
+    setSearching(false);
+    if (match.kind === "canvas") {
+      setPane("canvas");
+      setCanvasTarget({ id: match.id });
+    } else {
+      setPane("chat");
+      requestAnimationFrame(() => {
+        const message = scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(match.id)}"]`);
+        message?.scrollIntoView({ block: "center" });
+        message?.focus({ preventScroll: true });
+      });
+    }
+  }
+
+  const previewText = answer && draft.trim() ? (mathAnswer(draft) || draft) : draft;
+  const showPreview = tokenizeMath(previewText, true).some((token) => token.kind === "math");
   const chat = (
     <section className="chat" aria-label="Conversation">
       {connection === "reconnecting" && (
@@ -314,21 +356,28 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
             className="composer__input"
             disabled={!restored}
             rows={2}
+            maxLength={MESSAGE_LIMIT}
             value={draft}
-            placeholder={items.length ? "Ask a follow-up…" : "Ask anything to begin…"}
-            aria-label="Message"
+            placeholder={answer ? "Enter LaTeX or use the equation editor…" : items.length ? "Ask a follow-up…" : "Ask anything to begin…"}
+            aria-label={answer ? "Math answer" : "Message"}
             onChange={(e) => updateDraft(e.target.value)}
             onKeyDown={(e) => {
+              if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "e") {
+                e.preventDefault();
+                openEditor();
+                return;
+              }
               if (isSendKey({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode })) onSend(e);
             }}
           />
+          {showPreview && <div className="math-preview"><span className="math-preview__label">Preview</span><MathText text={previewText} provisional /></div>}
           <div className="composer__bar">
             <span className="composer__hint" role={sendError ? "alert" : undefined}>
               {sendError ? (
                 <span className="composer__error">
                   {sendError}
                   {unsent && mode === "ready" && (
-                    <button type="button" className="link-btn" onClick={() => void send(unsent)}>
+                    <button type="button" className="link-btn" onClick={() => void send(unsent.text, unsent.answer)}>
                       Retry
                     </button>
                   )}
@@ -337,15 +386,20 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
                 composerHint(mode, connection)
               )}
             </span>
-            {streaming ? (
-              <button type="button" className="btn btn--secondary btn--small" onClick={onStop} data-testid="stop">
-                <span className="stop-square" aria-hidden="true" /> Stop
-              </button>
-            ) : (
-              <button type="submit" className="btn btn--primary btn--small" disabled={!draft.trim() || mode !== "ready"} data-testid="send">
-                {mode === "sending" ? "Sending…" : "Send"}
-              </button>
-            )}
+            <div className="math-composer__actions">
+              <button className="btn btn--secondary btn--small" type="button" disabled={!restored} title="Edit the equation at the cursor (Cmd or Ctrl+E)" onClick={openEditor}>Equation</button>
+              <button className="btn btn--secondary btn--small" type="button" disabled={!restored || sending} aria-pressed={answer}
+                onClick={() => { setAnswer(!answer); input.current?.focus(); }}>{answer ? "Use message" : "Math answer"}</button>
+              {streaming ? (
+                <button type="button" className="btn btn--secondary btn--small" onClick={onStop} data-testid="stop">
+                  <span className="stop-square" aria-hidden="true" /> Stop
+                </button>
+              ) : (
+                <button type="submit" className="btn btn--primary btn--small" disabled={!draft.trim() || mode !== "ready"} data-testid="send">
+                  {mode === "sending" ? "Sending…" : answer ? "Submit answer" : "Send"}
+                </button>
+              )}
+            </div>
           </div>
         </form>
       </div>
@@ -359,6 +413,7 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
       selectedObjectId={view.view.selectedObjectId}
       onViewport={view.setViewport}
       onSelect={view.setSelected}
+      searchTarget={canvasTarget}
     />
   );
 
@@ -375,7 +430,7 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
           <ClassroomIcon />
         </span>
       </nav>
-      <main className="classroom">
+      <main className={`classroom classroom--${pane}`}>
         <header className="topbar">
           <nav className="crumbs" aria-label="Breadcrumb">
             <a className="crumb" href="#/">
@@ -392,6 +447,10 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
               <NotebookIcon /> Notebook
             </span>
           </div>
+          <button type="button" className="classroom__pane-switch btn btn--secondary btn--small"
+            onClick={() => setPane(pane === "chat" ? "canvas" : "chat")}>{pane === "chat" ? "Canvas" : "Chat"}</button>
+          <button type="button" className="btn btn--secondary btn--small classroom__find"
+            onClick={() => setSearching(true)}>Find equation</button>
           <div
             className="model-chip"
             data-testid="model-chip"
@@ -404,6 +463,21 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
         </header>
         <SplitPane storageKey={`learnt:split:${lessonId}`} left={chat} right={canvas} value={view.view.split} onChange={view.setSplit} />
       </main>
+      {editor && <EquationEditor latex={editor.latex} display={editor.display}
+        maxLength={MESSAGE_LIMIT - draft.length + editor.end - editor.start}
+        onClose={() => setEditor(null)}
+        onSave={(latex, display) => {
+          const replacement = delimit(latex, display);
+          updateDraft(draft.slice(0, editor.start) + replacement + draft.slice(editor.end));
+          setEditor(null);
+          requestAnimationFrame(() => {
+            input.current?.focus();
+            const caret = editor.start + replacement.length;
+            input.current?.setSelectionRange(caret, caret);
+          });
+        }}
+      />}
+      {searching && <EquationSearch lessonId={lessonId} onClose={() => setSearching(false)} onSelect={showMatch} />}
     </div>
   );
 }

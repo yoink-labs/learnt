@@ -63,7 +63,8 @@ spec/     PRD and design mockups
 | `GET /session`, `GET /tutor` | Session check; adapter readiness and catalog. |
 | `GET /lessons`, `POST /lessons` | List lessons; create one (`{commandId, title}`, idempotent). |
 | `GET /lessons/{id}/snapshot` | Lesson, turns, messages and `latestSequence`. |
-| `POST /lessons/{id}/commands` | `message.send {commandId, text}` or `turn.cancel {commandId, turnId}`. Returns `{commandId, lessonId, sequence, result}`. |
+| `POST /lessons/{id}/commands` | `message.send {commandId, text, purpose?}` or `turn.cancel {commandId, turnId}`. A `purpose` of `math_answer` marks a learner message containing one equation. Returns `{commandId, lessonId, sequence, result}`. |
+| `GET /lessons/{id}/equations?q=…` | Up to 50 whitespace-insensitive LaTeX substring matches from committed messages and live canvas text in this lesson. Each match includes its source, display mode, record kind and ID. |
 | `GET /continue?client=…` | What Home offers to resume for this client: the latest lesson (by last change or this client's last visit), its last learner message and tutor reply, the latest turn status and this client's draft. |
 | `GET /lessons/{id}/reading?client=…`, `PUT /lessons/{id}/reading` | Per-client reading state: `draft`/`draftAt`, transcript `anchor` (`{messageId, offset, atEnd}`)/`anchorAt`, `opened`. Each part keeps the newest write (by the client's `…At` clock). Not a command: no receipt, no event. `message.send` may carry `clientId` and the submitted `draftAt` to consume that draft revision atomically when the message commits. |
 | `WS /events` | Send `{kind:"subscribe", lessonId, afterSequence}`. The host replays later events in order, sends `subscribed`, then streams live events and transient `delta` frames. |
