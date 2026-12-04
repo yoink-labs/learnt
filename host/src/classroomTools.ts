@@ -74,19 +74,21 @@ export function runClassroomTool(
     if (turn.status !== "streaming") throw new CommandRejected("turn_ended", "This turn has ended.", 409);
 
     const kind = `tool.${call.name}`;
+    // A notebook composition already describes the entire page edit. Replayed
+    // deliveries can use fresh action IDs even within the same provider attempt.
     const committedEdit = publishesEvent && db.get(
       `SELECT prior.receipt_json FROM command_receipts prior
        WHERE prior.kind GLOB 'tool.*' AND prior.kind = ? AND prior.payload_hash = ?
          AND json_extract(prior.receipt_json, '$.result.ok') = 1
-         AND NOT EXISTS (
+         AND (? = 'tool.compose_notebook' OR NOT EXISTS (
            SELECT 1 FROM command_receipts used
            WHERE used.kind GLOB 'tool.*' AND used.kind = prior.kind AND used.payload_hash = prior.payload_hash
              AND COALESCE(json_extract(used.receipt_json, '$.attemptId'), json_extract(used.receipt_json, '$.turnId')) = ?
              AND json_extract(used.receipt_json, '$.sequence') = json_extract(prior.receipt_json, '$.sequence')
              AND json_extract(used.receipt_json, '$.result.ok') = 1
-         )
+         ))
        ORDER BY json_extract(prior.receipt_json, '$.sequence') LIMIT 1`,
-      kind, digest, attemptId,
+      kind, digest, kind, attemptId,
     );
     if (committedEdit) {
       const original = JSON.parse(String(committedEdit.receipt_json));

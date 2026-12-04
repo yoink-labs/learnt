@@ -9,7 +9,7 @@ import { App } from "../App.tsx";
 
 const mocks = vi.hoisted(() => ({
   command: vi.fn(), label: vi.fn(), position: vi.fn(), savePosition: vi.fn(),
-  history: vi.fn(), adopt: vi.fn(), working: { state: null as unknown },
+  history: vi.fn(), adopt: vi.fn(), revision: vi.fn(), working: { state: null as unknown },
   feed: { state: null as unknown, connection: "live", error: null },
   getSelected: vi.fn((): string | null => null),
   setSelected: vi.fn(),
@@ -56,6 +56,7 @@ vi.mock("../api.ts", async (original) => {
       explorations: mocks.explorations,
       explorationCommand: mocks.explorationCommand,
       notebookPosition: mocks.position,
+      notebookRevision: mocks.revision,
       saveNotebookPosition: mocks.savePosition,
     },
   };
@@ -122,6 +123,7 @@ beforeEach(() => {
     setItem: (key: string, value: string) => { storage.set(key, value); },
   });
   mocks.position.mockResolvedValue({ position: null });
+  mocks.revision.mockResolvedValue({ page });
   mocks.savePosition.mockResolvedValue({});
   mocks.command.mockResolvedValue({ result: {} });
   mocks.explorations.mockResolvedValue({ origin: null, branches: [], suggestions: {}, pending: null });
@@ -286,23 +288,64 @@ describe("notebook in the classroom", () => {
     await render();
     await click(button("Notebook"));
     await click(button("Edit passage", notebook()));
-    await type(get<HTMLTextAreaElement>(".notebook-editor textarea"), "My explanation");
+    const editor = get<HTMLTextAreaElement>(".notebook-editor textarea");
+    await type(editor, "My explanation");
+    editor.setSelectionRange(3, 8);
     mocks.feed.state = {
       ...starter, sequence: 2, notebook: [{
-        ...page, revision: 2, blocks: page.blocks.map((block) => block.kind === "passage" ? { ...block, text: "Tutor changed this" } : block),
+        ...page, revision: 2,
+        blocks: page.blocks.flatMap((block) => block.kind === "passage" ? [{ ...block, text: "Tutor changed this" }] : []),
       }],
     };
     await render();
-    expect(get<HTMLTextAreaElement>(".notebook-editor textarea").value).toBe("My explanation");
+    expect(get(".notebook-editor textarea")).toBe(editor);
+    expect(document.activeElement).toBe(editor);
+    expect([editor.value, editor.selectionStart, editor.selectionEnd]).toEqual(["My explanation", 3, 8]);
     expect(get(".notebook-editor__conflict").textContent).toContain("Tutor changed this");
     expect(button("Save passage", notebook()).disabled).toBe(true);
+    await click(button("Review edit", notebook()));
+    expect(get(".notebook-tutor__review").textContent).toContain("Undo restores revision 1 as a new revision.");
+    expect(get(".notebook-tutor__review").textContent).toContain("Tutor changed this");
+    expect(get(".notebook-tutor__review").textContent).toContain("Removed 1 passage or placement.");
     await click(button("Keep my draft", notebook()));
     await click(button("Save passage", notebook()));
     expect(mocks.command).toHaveBeenCalledWith(id, expect.objectContaining({
       kind: "notebook.compose", expectedRevision: 2, blocks: [
         { id: "explanation", kind: "passage", text: "My explanation" },
-        { id: "placement", kind: "diagram", objectIds: [ring.id] },
       ],
     }));
+  });
+
+  it("keeps editing the same page when another client reorders the outline", async () => {
+    const second = { ...page, id: "second", title: "Second" };
+    mocks.feed.state = { ...starter, notebook: [page, second] };
+    await render();
+    await click(button("Notebook"));
+    await click(button("Edit passage", notebook()));
+    const editor = get<HTMLTextAreaElement>(".notebook-editor textarea");
+    await type(editor, "Unfinished explanation");
+    editor.setSelectionRange(2, 6);
+    mocks.feed.state = { ...starter, sequence: 2, notebook: [second, page] };
+    await render();
+    expect(get(".notebook-editor textarea")).toBe(editor);
+    expect(document.activeElement).toBe(editor);
+    expect([editor.value, editor.selectionStart, editor.selectionEnd]).toEqual(["Unfinished explanation", 2, 6]);
+  });
+
+  it("keeps the draft mounted when undo removes a tutor-created page", async () => {
+    mocks.feed.state = { ...starter, notebook: [page] };
+    await render();
+    await click(button("Notebook"));
+    await click(button("Edit passage", notebook()));
+    const editor = get<HTMLTextAreaElement>(".notebook-editor textarea");
+    await type(editor, "My draft on the tutor’s page");
+    editor.setSelectionRange(3, 8);
+    mocks.feed.state = { ...starter, sequence: 2, notebook: [] };
+    await render();
+    expect(get(".notebook-editor textarea")).toBe(editor);
+    expect(document.activeElement).toBe(editor);
+    expect([editor.value, editor.selectionStart, editor.selectionEnd]).toEqual(["My draft on the tutor’s page", 3, 8]);
+    expect(notebook().textContent).toContain("The page is unavailable. Your draft is still here.");
+    expect(button("Save passage", notebook()).disabled).toBe(true);
   });
 });
