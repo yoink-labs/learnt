@@ -40,6 +40,7 @@ export function AppSidebar({ active, lessons: suppliedLessons, classroomId, demo
         <a className={`nav-item${active === "bank" ? " nav-item--active" : ""}`} href="#/bank" data-testid="nav-bank">
           <BankIcon /> Question bank{bankCount !== undefined && <span className="nav-item__count">{bankCount}</span>}
         </a>
+        <a className="nav-item" href="#/practice"><StudyIcon /> Offline practice</a>
         <a className={`nav-item${active === "assessments" ? " nav-item--active" : ""}`} href="#/assessments">
           <StudyIcon /> Assessments
         </a>

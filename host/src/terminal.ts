@@ -9,6 +9,7 @@ import {
 } from "@learnt/protocol";
 import { MAX_MESSAGE } from "./protocol.ts";
 import type { connectTerminal } from "./terminalLaunch.ts";
+import { PRACTICE_HELP, terminalPractice } from "./terminalPractice.ts";
 import { diagramDescription, questionDescription, terminalText, textBlock, transcriptLine } from "./terminalView.ts";
 
 const CLIENT_ID = "terminal";
@@ -25,6 +26,7 @@ const HELP = `Terminal classroom
   :unmark <id>      Remove a candidate mark shown in the diagram
   :check            Submit the candidate marks you last reviewed
   :retry            Retry a command whose receipt was lost
+${PRACTICE_HELP}
   :help             Show commands
   :quit             Leave the classroom`;
 
@@ -47,10 +49,15 @@ export async function runTerminal(
   { api, headers, eventsUrl }: Awaited<ReturnType<typeof connectTerminal>>,
   source: Readable & { isTTY?: boolean } = stdin,
   output: Writable & { isTTY?: boolean } = stdout,
+  practiceOptions?: { dataDir: string; reconnect: () => Promise<Awaited<ReturnType<typeof connectTerminal>>["api"]> },
 ): Promise<void> {
-  const start = await api.continuePreview(CLIENT_ID);
+  const start = await api.continuePreview(CLIENT_ID).catch((cause) => {
+    if (!practiceOptions) throw cause;
+    return null;
+  });
   const interactive = Boolean(source.isTTY && output.isTTY);
   const write = (text: string) => output.write(text + "\n");
+  const practice = practiceOptions && terminalPractice(practiceOptions.dataDir, practiceOptions.reconnect, write);
   const input = createInterface({ input: source, output, terminal: interactive, prompt: "learnt> ", crlfDelay: Infinity });
   const lines = input[Symbol.asyncIterator]();
   const prompt = () => { if (interactive) input.prompt(true); };
@@ -170,6 +177,7 @@ export async function runTerminal(
   async function command(line: string): Promise<boolean> {
     const [verb, ...rest] = line.trim().split(/\s+/);
     const arg = rest.join(" ");
+    if (await practice?.command(verb, arg)) return true;
     switch (verb) {
       case ":quit": return false;
       case ":help": write(HELP); return true;
@@ -258,8 +266,10 @@ export async function runTerminal(
 
   try {
     write("Terminal classroom. Use :help for commands.");
-    if (start.lesson) await open(start.lesson.id);
+    if (!start) write("Mac unreachable. Use :practice to open downloads saved on this device.");
+    else if (start.lesson) await open(start.lesson.id);
     else write("No lessons yet. Start one in the graphical classroom.");
+    await practice?.sync(true).catch(() => {});
     busy = false;
     flushUpdates();
     prompt();

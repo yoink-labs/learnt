@@ -29,7 +29,7 @@ export class ConflictError extends HttpError {
   constructor(
     code: string,
     message: string,
-    readonly current: CanvasObject,
+    override readonly current: CanvasObject,
   ) {
     super(409, code, message);
   }

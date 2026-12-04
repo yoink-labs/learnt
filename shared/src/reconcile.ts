@@ -4,9 +4,9 @@
  * view state.
  */
 import type { LessonEvent, LessonSnapshot, Message, ServerFrame, Turn, TutorViewEvent } from "./host.ts";
+import { isObjectEvent, type CanvasObject } from "./canvas.ts";
 
 import { applyNotebookPage, orderNotebookPages, type NotebookPage } from "./notebook.ts";
-import type { CanvasObject } from "./canvas.ts";
 import type { CoachingState } from "./coaching.ts";
 import type { PackLessonMaterial } from "./packages.ts";
 
@@ -26,6 +26,8 @@ export interface LessonViewState {
   notebook: NotebookPage[];
   /** Streaming previews keyed by turn ID; removed when the turn settles. */
   provisional: Record<string, Provisional>;
+  /** Committed canvas objects, including tombstones, keyed by stable ID. */
+  canvasObjects: Record<string, CanvasObject>;
   /** Set when an event gap was detected; the client should reload the snapshot. */
   needsSnapshot: boolean;
   coaching?: CoachingState;
@@ -48,6 +50,7 @@ export function fromSnapshot(snapshot: LessonSnapshot): LessonViewState {
     provisional: {},
     ...(snapshot.coaching && { coaching: snapshot.coaching, coachingDraft: snapshot.objects.find((o) => o.id === snapshot.coaching?.objectId) }),
     ...(snapshot.packMaterial && { packMaterial: snapshot.packMaterial }),
+    canvasObjects: Object.fromEntries((snapshot.objects ?? []).map((object) => [object.id, object])),
     needsSnapshot: false,
   };
 }
@@ -71,6 +74,10 @@ export function applyEvent(state: LessonViewState, event: LessonEvent): LessonVi
   if (event.sequence !== state.sequence + 1) return { ...state, needsSnapshot: true };
 
   let next: LessonViewState = { ...state, sequence: event.sequence };
+  if (isObjectEvent(event)) {
+    const object = event.result.object;
+    next.canvasObjects = { ...state.canvasObjects, [object.id]: object };
+  }
   switch (event.type) {
     case "notebook.page_changed":
       next.notebook = applyNotebookPage(state.notebook, event.result);

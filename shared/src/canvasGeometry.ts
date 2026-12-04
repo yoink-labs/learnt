@@ -132,3 +132,35 @@ export function placedBounds(o: PlacedObject): ObjectGeometry {
   const y = Math.min(a.y, b.y);
   return { x, y, width: Math.max(1, Math.abs(a.x - b.x)), height: Math.max(1, Math.abs(a.y - b.y)) };
 }
+
+/** Select the foremost rendered shape. Distance is in world units. */
+export function hitCanvasObject(objects: readonly PlacedObject[], point: Point, tolerance: number): PlacedObject | undefined {
+  for (let i = objects.length - 1; i >= 0; i--) {
+    const object = objects[i]!;
+    if (object.ends) {
+      if (segmentDistance(point, ...object.ends) <= tolerance) return object;
+      continue;
+    }
+    const x = point.x - object.x;
+    const y = point.y - object.y;
+    if (object.kind === "pen") {
+      const path = object.points ?? [];
+      if (path.slice(1).some((end, j) => segmentDistance({ x, y }, path[j]!, end) <= tolerance)) return object;
+      continue;
+    }
+    if (object.kind === "ring") {
+      const radius = object.width / 2;
+      const distance = Math.hypot(x - radius, y - radius);
+      if (distance <= tolerance || Math.abs(distance - radius) <= tolerance) return object;
+      continue;
+    }
+    if (object.kind === "ellipse") {
+      const rx = object.width / 2;
+      const ry = object.height / 2;
+      if (Math.hypot((x - rx) / (rx + tolerance), (y - ry) / (ry + tolerance)) <= 1) return object;
+      continue;
+    }
+    if (x >= -tolerance && x <= object.width + tolerance && y >= -tolerance && y <= object.height + tolerance) return object;
+  }
+  return undefined;
+}

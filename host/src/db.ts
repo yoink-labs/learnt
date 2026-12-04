@@ -30,6 +30,7 @@ import coaching0020 from "./migrations/0020_coaching.sql";
 import chess0022 from "./migrations/0022_chess.sql";
 import packages0021 from "./migrations/0021_packages.sql";
 import packLessons0026 from "./migrations/0026_pack_lessons.sql";
+import offlinePractice0032 from "./migrations/0032_offline_practice.sql";
 import devices0024 from "./migrations/0024_devices.sql";
 
 /**
@@ -73,6 +74,7 @@ export const MIGRATIONS: ReadonlyArray<Migration> = [
   ["0026_pack_lessons.sql", packLessons0026],
   ["0028_concept_connections.sql", conceptConnections0028],
   ["0029_notebook_search.sql", notebookSearch0029, rebuildSearchIndex],
+  ["0032_offline_practice.sql", offlinePractice0032],
 ];
 
 /**

@@ -1,0 +1,168 @@
+import React from 'react';
+import { Image, StyleSheet, Text, View } from 'react-native';
+import {
+  API_PREFIX, worldToScreen, type PlacedObject, type Point, type Viewport,
+} from '@learnt/protocol';
+import { colors } from '../../theme';
+
+export const objectName = (object: PlacedObject) => object.text.trim() || ({
+  text: object.anchorId ? 'Attached label' : 'Note',
+  rect: 'Box', ellipse: 'Ellipse', ring: 'Ring', mark: 'Candidate mark', image: 'Photo', pen: 'Stroke', arrow: 'Arrow',
+  chess: 'Chess board',
+})[object.kind];
+
+const accent = '#155e75';
+const selectedInk = '#047f98';
+const box = (x: number, y: number, width: number, height: number) =>
+  ({ position: 'absolute' as const, left: x, top: y, width, height });
+
+export function CanvasDrawing({ objects, viewport, selected, highlight, trail, arrow, hostUrl, authorization }: {
+  objects: PlacedObject[];
+  viewport: Viewport;
+  selected: string | null;
+  highlight?: string | null;
+  trail: Point[];
+  arrow: boolean;
+  hostUrl: string;
+  authorization: string;
+}) {
+  return (
+    <View pointerEvents="none" style={StyleSheet.absoluteFill} accessibilityElementsHidden>
+      {objects.map((object) => (
+        <Shape
+          key={object.id}
+          object={object}
+          viewport={viewport}
+          selected={object.id === selected}
+          highlighted={object.id === highlight}
+          hostUrl={hostUrl}
+          authorization={authorization}
+        />
+      ))}
+      {arrow && trail.length === 2
+        ? <Arrow start={worldToScreen(viewport, trail[0]!)} end={worldToScreen(viewport, trail[1]!)} ink={accent} width={2} />
+        : <Stroke points={trail.map((p) => worldToScreen(viewport, p))} ink={accent} width={2} />}
+    </View>
+  );
+}
+
+function Shape({ object, viewport, selected, highlighted, hostUrl, authorization }: {
+  object: PlacedObject;
+  viewport: Viewport;
+  selected: boolean;
+  highlighted: boolean;
+  hostUrl: string;
+  authorization: string;
+}) {
+  const start = worldToScreen(viewport, object);
+  const width = object.width * viewport.zoom;
+  const height = object.height * viewport.zoom;
+  const frame = box(start.x, start.y, width, height);
+  const tutor = object.createdBy === 'tutor' || object.author === 'tutor';
+  const ink = selected ? selectedInk : tutor ? colors.tutorInk : colors.secondary;
+  const lineWidth = selected ? 3 : 1.8;
+  const labelSize = Math.max(8, Math.min(28, 14 * viewport.zoom));
+  let shape: React.ReactNode;
+  switch (object.kind) {
+    case 'pen':
+      shape = <Stroke points={(object.points ?? []).map((p) => worldToScreen(viewport, { x: object.x + p.x, y: object.y + p.y }))} ink={ink} width={lineWidth} />;
+      break;
+    case 'arrow':
+      if (object.ends) shape = <Arrow start={worldToScreen(viewport, object.ends[0])} end={worldToScreen(viewport, object.ends[1])} ink={ink} width={lineWidth} />;
+      break;
+    case 'ring':
+    case 'ellipse': {
+      // Transform a circle around its centre to draw an ellipse with the stored bounds.
+      const diameter = Math.max(1, Math.min(width, height));
+      shape = (
+        <>
+          <View style={[
+            box(start.x + (width - diameter) / 2, start.y + (height - diameter) / 2, diameter, diameter),
+            { borderRadius: diameter / 2, borderWidth: lineWidth, borderColor: ink, transform: [{ scaleX: width / diameter }, { scaleY: height / diameter }] },
+            object.kind === 'ellipse' && { backgroundColor: tutor ? '#eff5ff' : '#f5f5f5' },
+          ]} />
+          {object.kind === 'ring' && <View style={[box(start.x + width / 2 - 3, start.y + height / 2 - 3, 6, 6), { borderRadius: 3, backgroundColor: ink }]} />}
+        </>
+      );
+      break;
+    }
+    case 'mark':
+      shape = (
+        <>
+          <View style={[frame, { borderColor: ink, borderWidth: lineWidth, borderRadius: Math.min(width, height) / 2, backgroundColor: '#e5f7ee' }]} />
+          <Line a={{ x: start.x + width * .25, y: start.y + height * .25 }} b={{ x: start.x + width * .75, y: start.y + height * .75 }} ink={ink} width={lineWidth} />
+          <Line a={{ x: start.x + width * .25, y: start.y + height * .75 }} b={{ x: start.x + width * .75, y: start.y + height * .25 }} ink={ink} width={lineWidth} />
+        </>
+      );
+      break;
+    case 'image':
+      shape = object.assetHash && (
+        <Image
+          resizeMode="contain"
+          style={[frame, styles.image]}
+          source={{ uri: `${hostUrl}${API_PREFIX}/assets/${encodeURIComponent(object.assetHash)}`, headers: { Authorization: authorization } }}
+        />
+      );
+      break;
+    case 'text':
+    case 'rect':
+    case 'chess':
+      shape = <View style={[frame, { borderRadius: 5, borderColor: ink, borderWidth: lineWidth, backgroundColor: tutor ? '#eff5ff' : '#fffdf3' }]} />;
+      break;
+  }
+
+  // Text belongs inside its note/box, or beside the outline for a diagram primitive.
+  const label = object.kind === 'chess' ? objectName(object) : object.text;
+  const labelLeft = object.kind === 'ring' ? start.x + width / 2 + 7 : start.x + 5;
+  const labelTop = object.kind === 'ring' ? start.y + height / 2 - labelSize - 2 : start.y + 4;
+  return (
+    <>
+      {shape}
+      {(selected || highlighted) && <View style={[frame, styles.outline, { borderColor: selected ? selectedInk : '#bf7b13' }]} />}
+      {!!label && (
+        <Text style={[styles.label, {
+          left: labelLeft,
+          top: labelTop,
+          width: object.kind === 'ring' ? Math.max(72, width / 2) : Math.max(16, width - 10),
+          maxHeight: object.kind === 'ring' ? undefined : height,
+          fontSize: labelSize,
+          color: tutor ? colors.tutorInk : colors.text,
+        }]}>
+          {label}
+        </Text>
+      )}
+    </>
+  );
+}
+
+function Line({ a, b, ink, width }: { a: Point; b: Point; ink: string; width: number }) {
+  const length = Math.hypot(b.x - a.x, b.y - a.y);
+  const angle = Math.atan2(b.y - a.y, b.x - a.x);
+  return <View style={[
+    box((a.x + b.x - length) / 2, (a.y + b.y - width) / 2, length, width),
+    { backgroundColor: ink, borderRadius: width / 2, transform: [{ rotate: `${angle}rad` }] },
+  ]} />;
+}
+
+function Stroke({ points, ink, width }: { points: Point[]; ink: string; width: number }) {
+  return points.slice(1).map((point, i) => <Line key={i} a={points[i]!} b={point} ink={ink} width={width} />);
+}
+
+function Arrow({ start, end, ink, width }: { start: Point; end: Point; ink: string; width: number }) {
+  const direction = Math.atan2(end.y - start.y, end.x - start.x);
+  const size = Math.min(11, Math.hypot(end.x - start.x, end.y - start.y) * .35);
+  return (
+    <>
+      <Line a={start} b={end} ink={ink} width={width} />
+      {[-.5, .5].map((angle) => (
+        <Line key={angle} a={end} b={{ x: end.x - size * Math.cos(direction + angle), y: end.y - size * Math.sin(direction + angle) }} ink={ink} width={width} />
+      ))}
+    </>
+  );
+}
+
+const styles = StyleSheet.create({
+  image: { backgroundColor: colors.subtle, borderRadius: 4 },
+  outline: { borderWidth: 1.5, borderStyle: 'dashed', borderRadius: 5 },
+  label: { position: 'absolute', fontWeight: '600' },
+});

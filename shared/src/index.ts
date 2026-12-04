@@ -29,3 +29,4 @@ export * from "./assessment.ts";
 export * from "./concepts.ts";
 export * from "./packages.ts";
 export * from "./chess.ts";
+export * from "./offlinePractice.ts";

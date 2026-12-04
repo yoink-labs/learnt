@@ -8,6 +8,7 @@ import {
   fromSnapshot,
   retryableTurn,
   timeline,
+  type CanvasObject,
   type LessonEvent,
   type LessonSnapshot,
   type LessonViewState,
@@ -24,6 +25,7 @@ function empty(): LessonViewState {
     lesson: { ...snapshot.lesson, latestSequence: 0 },
     turns: [],
     messages: [],
+    objects: [],
   });
 }
 
@@ -41,6 +43,28 @@ describe("reconciliation", () => {
     const once = events.reduce(applyEvent, empty());
     const twice = events.reduce(applyEvent, once);
     expect(twice).toEqual(once);
+  });
+
+  it("hydrates and replays canvas revisions with the chat feed sequence", () => {
+    const at = snapshot.lesson.createdAt;
+    const object: CanvasObject = {
+      id: "obj_ring", kind: "ring", lessonId: L, text: "Satellite",
+      x: 10, y: 15, width: 100, height: 100, revision: 1, deleted: false,
+      author: "tutor", createdBy: "tutor", createdAt: at, updatedAt: at,
+    };
+    const loaded = fromSnapshot({ ...snapshot, objects: [object], coaching: {
+      objectId: object.id, mode: "writing", objective: "Describe the orbit", watching: true,
+      allowPause: false, note: null, edit: null,
+    } });
+    const moved = { ...object, x: 37, revision: 2, author: "learner" as const };
+    const changed = applyEvent(loaded, {
+      schemaVersion: 1, sequence: loaded.sequence + 1, type: "object.updated", lessonId: L, commandId: "cmd_move",
+      result: { object: moved, revision: { revision: 2, parentRevision: 1, author: "learner", turnId: null, gestureId: null } },
+    });
+    expect(loaded.canvasObjects[object.id]).toEqual(object);
+    expect(changed.canvasObjects[object.id]).toEqual(moved);
+    expect(changed.coachingDraft).toEqual(moved);
+    expect(changed.messages).toBe(loaded.messages);
   });
 
   it("flags a gap so the client reloads the snapshot", () => {
