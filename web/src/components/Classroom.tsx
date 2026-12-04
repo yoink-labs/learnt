@@ -2,7 +2,7 @@ import { StudyTimer } from "./StudyTimer.tsx";
 import { Explorations, useExplorations } from "./Explorations.tsx";
 import { navigate, type LessonTarget } from "../router.ts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { MAX_ATTACHMENT_PAGES, WORLD_LIMIT, screenToWorld, type AssetReference, activeTurn, delimit, equationAt, handoffLabel, mathAnswer, retryableTurn, timeline, tokenizeMath, type TimelineItem, type Turn, type SelectionAttachment, type ObjectCommandResult, type Viewport, type Attempt, type LessonObservations, type EffectiveInstructions, type Message, type SkillStatus, type SaveCardResult, visibleObjects } from "@learnt/protocol";
+import { MAX_ATTACHMENT_PAGES, WORLD_LIMIT, screenToWorld, type AssetReference, activeTurn, delimit, equationAt, handoffLabel, mathAnswer, retryableTurn, timeline, tokenizeMath, type TimelineItem, type Turn, type SelectionAttachment, type ObjectCommandResult, type Viewport, type Attempt, type LessonObservations, type EffectiveInstructions, type Message, type PhotoAnswerTarget, type SkillStatus, type SaveCardResult, visibleObjects } from "@learnt/protocol";
 import { api, assetUrl, newCommandId, type HttpError, type TutorInfo } from "../api.ts";
 import { composerHint, composerMode, errorText, Intents, isSendKey, turnNotice, tutorLabel } from "../chat.ts";
 import { useLesson } from "../useLesson.ts";
@@ -207,6 +207,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
   const { state, error, connection } = useLesson(lessonId);
   const view = useViewState(lessonId);
   const work = useCanvas(lessonId);
+  const [photoAnswer, setPhotoAnswer] = useState<PhotoAnswerTarget>();
   const workspaceKey = `learnt:workspace:${lessonId}`;
   const [notebook, setNotebook] = useState(() => localStorage.getItem(workspaceKey) === "notebook");
   const [notebookTarget, setNotebookTarget] = useState<NotebookTarget | null>(null);
@@ -643,6 +644,10 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
       setCanvasTarget({ id: reference.id, sequence: reference.sequence });
     } else if (reference.kind === "canvas") {
       showMatch({ kind: "canvas", id: reference.id });
+    } else if (reference.kind === "notebook") {
+      openNotebook(reference.id);
+    } else if (reference.kind === "card") {
+      navigate(`/bank/${encodeURIComponent(reference.id)}`);
     } else {
       const message = state?.messages.find((item) => item.id === reference.id);
       if (message) showMessage(message);
@@ -674,6 +679,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
       const command = {
         commandId: newCommandId(), kind: "message.send" as const, text,
         ...(answer ? { purpose: "math_answer" as const } : {}),
+        ...(!answer && photoAnswer ? { photoAnswer } : {}),
         clientId: CLIENT_ID, draftAt: keeper.revision, selection: selectionReference(attachment),
       };
       void outbox.queue({ lessonId, command, files }).then((queued) => {
@@ -681,6 +687,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
           setFiles((current) => current.filter((file) => !files.includes(file)));
           setUnsent(null);
           setSendError(null);
+          setPhotoAnswer(undefined);
         }
       }).catch(() => setSendError("Could not save the attachment draft on this device."));
     } else void send(text, answer, attachment);
@@ -870,9 +877,26 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
             {(outbox.first?.files ?? files).map((file, index) => <li key={index}>
               {attachmentTitle(file)}
               {!outbox.first && <button type="button" className="link-btn" aria-label={`Remove ${attachmentTitle(file)}`}
-                onClick={() => setFiles((current) => current.filter((_, i) => i !== index))}>×</button>}
+                onClick={() => {
+                  if (files.length === 1) setPhotoAnswer(undefined);
+                  setFiles((current) => current.filter((_, i) => i !== index));
+                }}>×</button>}
             </li>)}
           </ul>}
+          {!outbox.first && !!files.length && !answer && !!work.answerView.questions.length && (
+            <label className="composer__selection composer-photo-target">
+              <span>Send photos to</span>
+              <select value={photoAnswer?.questionId ?? ""} onChange={(event) => {
+                const question = work.answerView.questions.find(({ question }) => question.id === event.target.value)?.question;
+                setPhotoAnswer(question && { questionId: question.id, questionVersion: question.version });
+              }}>
+                <option value="">Lesson chat</option>
+                {work.answerView.questions.map(({ question }, index) => <option key={question.id} value={question.id}>
+                  Question {index + 1}{question.skill.label.includes("$") ? "" : ` · ${question.skill.label}`}
+                </option>)}
+              </select>
+            </label>
+          )}
           {outbox.first && <div className="composer__selection" role={outbox.error ? "alert" : "status"}>
             <span>{outbox.error || (outbox.working ? "Sending attachment…" : connection !== "live"
               ? "Attachment will send when learnt reconnects." : streaming ? "Attachment will send when the tutor finishes." : "Attachment queued to send.")}</span>
@@ -941,7 +965,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
                 </button>
               ) : (
                 <button type="submit" className="btn btn--primary btn--small" disabled={(!draft.trim() && !files.length) || mode !== "ready" || !!outbox.first || outbox.working} data-testid="send">
-                  {mode === "sending" ? "Sending…" : answer ? "Submit answer" : "Send"}
+                  {mode === "sending" ? "Sending…" : answer || (files.length && photoAnswer) ? "Submit answer" : "Send"}
                 </button>
               )}
             </div>

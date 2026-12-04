@@ -9,6 +9,7 @@ import type { Exploration } from "@learnt/protocol";
 import { createHash, randomUUID } from "node:crypto";
 import { normalizeEquation, tokenizeMath } from "@learnt/protocol";
 import type {
+  Attempt,
   BridgeErrorBody,
   EquationMatch,
   LibraryEquationMatch,
@@ -406,12 +407,17 @@ export class Store {
   }
 
   /** Also used inside a study plan command transaction. */
-  sendMessageIn(lessonId: string, cmd: SendMessageCommand, prepareCoachingReply?: PrepareCoachingReply): Outcome {
+  sendMessageIn(
+    lessonId: string, cmd: SendMessageCommand, prepareCoachingReply?: PrepareCoachingReply,
+    submitPhoto?: (message: Message) => { attempt: Attempt; event: LessonEvent },
+  ): Outcome {
     const digest = payloadHash(`lesson:${lessonId}`, {
       commandId: cmd.commandId, kind: cmd.kind, text: cmd.text, purpose: cmd.purpose, selection: cmd.selection, attachments: cmd.attachments, coachingNoteId: cmd.coachingNoteId,
+      photoAnswer: cmd.photoAnswer,
     });
     const existing = this.existingReceipt(cmd.commandId, digest);
     if (existing) return { receipt: existing, events: [], fresh: false };
+    if (cmd.photoAnswer && !submitPhoto) throw new Error("Photo answer processing is unavailable.");
     this.lessonRow(lessonId);
     if (this.db.get("SELECT id FROM turns WHERE lesson_id = ? AND status = 'streaming'", lessonId)) {
       throw new CommandRejected("turn_in_progress", "The tutor is still replying. Stop it or wait.", 409);
@@ -467,11 +473,13 @@ export class Store {
       this.appendEvent(lessonId, "turn.started", cmd.commandId, { turn }),
       ...(coachingReply ? [coachingReply.commit(message)] : []),
     ];
+    const photo = submitPhoto?.(message);
+    if (photo) events.push(photo.event);
     const receipt: Receipt = {
       commandId: cmd.commandId,
       lessonId,
       sequence: events.at(-1)!.sequence,
-      result: { turnId, messageId },
+      result: { turnId, messageId, ...(photo && { attempt: photo.attempt }) },
     };
     this.saveReceipt(cmd.commandId, lessonId, cmd.kind, digest, receipt);
     return { receipt, events, fresh: true };

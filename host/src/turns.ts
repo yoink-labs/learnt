@@ -453,7 +453,7 @@ export class TurnService {
       && !(o.id === resolved?.selectedObject?.id && o.revision === resolved.selectedObject.revision),
     );
     live.baseline = new Map(current.filter((o) => !o.deleted || baseline?.has(o.id)).map((o) => [o.id, o.revision]));
-    const exercise = this.questions?.tutorExercise(live.lessonId);
+    const exercise = this.questions?.tutorExercise(live.lessonId, undefined, attachments?.length ? message.id : undefined);
     if (!resolved && !changes.length && !exercise && !attachments?.length) return;
     return {
       ...(exercise ? { exercise } : {}),

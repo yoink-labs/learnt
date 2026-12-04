@@ -373,8 +373,10 @@ export class ObservationStore {
       const q = toQuestion(this.db.get("SELECT * FROM questions WHERE id = ? AND version = ?", a.questionId, a.questionVersion)!);
       const help = a.assistance.flatMap((x) => (x.kind === "hint" ? [`hint ${x.level}`] : x.kind === "reveal" ? ["seeing the answer"] : x.kind === "coaching" ? ["Watch along coaching"] : []));
       const how = help.length ? `after ${help.join(" and ")}` : a.number === 1 ? "on your own" : "no hints";
-      const what = a.answer !== null ? ` “${a.answer}”` : ` · ${a.selected.length} mark${a.selected.length === 1 ? "" : "s"}`;
-      const result = a.result.status === "correct" ? "correct" : a.result.status === "partial" ? "partly right" : "not yet right";
+      const what = "attachments" in a.result ? " · photo submission" :
+        a.answer !== null ? ` “${a.answer}”` : ` · ${a.selected.length} mark${a.selected.length === 1 ? "" : "s"}`;
+      const result = a.result.status === "ungraded" ? "ungraded" :
+        a.result.status === "correct" ? "correct" : a.result.status === "partial" ? "partly right" : "not yet right";
       return {
         ref,
         lessonId: a.lessonId,

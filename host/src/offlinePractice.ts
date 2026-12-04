@@ -118,8 +118,10 @@ export class OfflinePractice {
     const skills = new Set(plan?.items.map((item) => item.skillId));
     const cards = this.db.all(`SELECT q.*, b.id AS card_id, l.title,
         (SELECT json_extract(a.result_json, '$.correct') FROM attempts a
-         WHERE a.question_id = q.id ORDER BY a.number DESC LIMIT 1) AS last_correct,
-        (SELECT MAX(a.submitted_at) FROM attempts a WHERE a.question_id = q.id) AS last_attempt
+         WHERE a.question_id = q.id AND json_extract(a.result_json, '$.status') <> 'ungraded'
+         ORDER BY a.number DESC LIMIT 1) AS last_correct,
+        (SELECT MAX(a.submitted_at) FROM attempts a
+         WHERE a.question_id = q.id AND json_extract(a.result_json, '$.status') <> 'ungraded') AS last_attempt
       FROM bank_cards b JOIN questions q ON q.id = b.question_id AND q.version = b.question_version
       JOIN lessons l ON l.id = b.lesson_id ORDER BY b.created_at DESC`);
     const ranked = cards.map((row) => {

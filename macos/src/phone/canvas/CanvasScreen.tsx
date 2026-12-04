@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
-  centerOn, clampZoom, DEFAULT_VIEWPORT, equationAt, errorText, HttpError, insertAt, isNumericResult, LABEL_MAX, layoutObjects, markBox,
+  centerOn, clampZoom, DEFAULT_VIEWPORT, equationAt, errorText, HttpError, insertAt, LABEL_MAX, layoutObjects, markBox,
   newCommandId, objectPreview, pathToObject, placedBounds, simplifyPath, WORLD_LIMIT, zoomAt,
   type Attempt, type CanvasAtSequence, type CanvasHistory, type CanvasObject, type CreateObjectCommand,
   type DeleteObjectCommand, type HistoryCommand, type LessonViewState, type Point,
@@ -105,7 +105,7 @@ export function CanvasScreen(props: {
     : preview ? preview.data?.objects.filter((object) => !object.deleted) ?? [] : live;
   const placed = useMemo(() => layoutObjects(objects), [objects]);
   const grade = submitted?.attempt.result;
-  const graded = submitted && grade && !isNumericResult(grade)
+  const graded = submitted && grade && "marks" in grade
     ? Object.fromEntries(submitted.attempt.selected.map(({ objectId }, i) => [objectId, grade.marks[i] ?? false]))
     : undefined;
   const selected = placed.find((object) => object.id === view.selectedObjectId);

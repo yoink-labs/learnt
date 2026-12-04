@@ -25,7 +25,7 @@ export interface Attachment extends AttachmentSource {
 }
 
 export interface AssetReference {
-  kind: "message" | "canvas" | "history" | "attempt";
+  kind: "message" | "canvas" | "history" | "attempt" | "notebook" | "card";
   id: string;
   label: string;
   sequence?: number;

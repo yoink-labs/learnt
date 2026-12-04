@@ -243,12 +243,15 @@ export const CLIENT_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 export const clientId: Check = (v, p) => (typeof v === "string" && CLIENT_ID.test(v) ? null : `${p}: expected a client ID (letters, digits, _ -; up to 128)`);
 
 export const MAX_MESSAGE = 20_000;
+/** Stable object IDs: host-made `obj_…`, or a client/tutor choice like `ring-a`. */
+export const objectIdCheck = pattern(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/, "an object ID (letters, digits, _ . : -; up to 128)");
 
 const sendMessageShape = obj({
   commandId,
   kind: lit("message.send"),
   text: str({ max: MAX_MESSAGE }),
   attachments: optional(attachmentList),
+  photoAnswer: optional(obj({ questionId: objectIdCheck, questionVersion: int({ min: 1 }) })),
   purpose: optional(lit("math_answer")),
   // Optional, outside the payload hash: the sending client's saved draft is cleared on commit.
   clientId: optional(clientId),
@@ -261,6 +264,9 @@ export const sendMessageCommand: Check = (v, p) => {
   const error = sendMessageShape(v, p);
   if (error) return error;
   const message = v as SendMessageCommand;
+  if (message.photoAnswer && (!message.attachments?.length || message.purpose || message.coachingNoteId)) {
+    return `${p}.photoAnswer: a photo answer requires attachments and its own message`;
+  }
   return pyStrip(message.text) || (!message.coachingNoteId && message.attachments?.length) ? null : `${p}.text: Message text must not be blank`;
 };
 
@@ -270,8 +276,6 @@ export const retryTurnCommand = obj({ commandId, kind: lit("turn.retry"), turnId
 
 // ---------------------------------------------------------------- canvas objects
 
-/** Stable object IDs: host-made `obj_…`, or a client/tutor choice like `ring-a`. */
-export const objectIdCheck = pattern(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/, "an object ID (letters, digits, _ . : -; up to 128)");
 /** Client IDs key view state: one per browser profile or app install. */
 export const clientIdCheck = clientId;
 
@@ -545,7 +549,10 @@ export const attempt = obj({
     }),
   ),
   result: (v, p) =>
-    isObject(v) && v.kind === "numeric"
+    isObject(v) && v.kind === "photo"
+      ? obj({ kind: lit("photo"), status: lit("ungraded"), correct: lit(false),
+          feedback: str(), messageId: str(), attachments: attachmentList })(v, p)
+    : isObject(v) && v.kind === "numeric"
       ? obj({ kind: lit("numeric"), status: lit("correct", "incorrect"), correct: bool, given: str(), value: num(), feedback: str() })(v, p)
       : obj({
           status: answerStatus,

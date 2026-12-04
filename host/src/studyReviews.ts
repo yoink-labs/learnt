@@ -11,7 +11,8 @@ export function reviewTimeline(db: Database, goal: TimelineGoal, assessmentAncho
     `SELECT COALESCE(q.skill_id, q.id) AS skill_id, MIN(a.submitted_at) AS submitted_at
        FROM study_sessions s JOIN attempts a USING (lesson_id)
        JOIN questions q ON q.id = a.question_id AND q.version = a.question_version
-       WHERE s.goal_id = ? GROUP BY COALESCE(q.skill_id, q.id)`, goal.id,
+       WHERE s.goal_id = ? AND json_extract(a.result_json, '$.status') <> 'ungraded'
+       GROUP BY COALESCE(q.skill_id, q.id)`, goal.id,
   )) {
     const skillId = String(row.skill_id);
     const submitted = String(row.submitted_at);
@@ -38,7 +39,10 @@ export function reviewTimeline(db: Database, goal: TimelineGoal, assessmentAncho
            JOIN questions q ON q.id = a.question_id AND q.version = a.question_version
            JOIN turns t ON t.id = q.turn_id
            JOIN study_review_turns r ON r.message_id = t.learner_message_id AND r.lesson_id = a.lesson_id
-           WHERE a.lesson_id = ? AND q.skill_id = ? AND a.number = 1 AND json_extract(a.result_json, '$.correct') = 1
+           WHERE a.lesson_id = ? AND q.skill_id = ? AND json_extract(a.result_json, '$.correct') = 1
+             AND NOT EXISTS (SELECT 1 FROM attempts prior
+               WHERE prior.question_id = a.question_id AND prior.number < a.number
+                 AND json_extract(prior.result_json, '$.status') <> 'ungraded')
              AND NOT EXISTS (SELECT 1 FROM json_each(a.assistance_json) WHERE json_extract(value, '$.kind') <> 'clarification')
            ORDER BY a.sequence LIMIT 1`, lessonId, skillId,
       ) : undefined;
@@ -65,7 +69,8 @@ function reviewNeedsFresh(db: Database, lessonId: string): boolean {
     "SELECT id, version FROM questions WHERE turn_id = ? ORDER BY sequence DESC LIMIT 1", turn.id!,
   );
   if (!question) return true;
-  return !!db.get("SELECT 1 FROM attempts WHERE question_id = ? AND question_version = ?", question.id!, question.version!) ||
+  return !!db.get(`SELECT 1 FROM attempts WHERE question_id = ? AND question_version = ?
+    AND json_extract(result_json, '$.status') <> 'ungraded'`, question.id!, question.version!) ||
     !!db.get("SELECT 1 FROM question_evidence WHERE question_id = ? AND question_version = ? AND kind = 'skip'", question.id!, question.version!);
 }
 

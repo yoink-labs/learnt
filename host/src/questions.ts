@@ -45,6 +45,8 @@ import {
   type AnswerCriteria,
   type AssistanceSeen,
   type Attempt,
+  type Message,
+  type PhotoAnswerTarget,
   type CanvasObject,
   type LessonEvent,
   type LessonQuestions,
@@ -214,17 +216,28 @@ export class QuestionStore {
   }
 
   /** The latest exercise and its recent submissions for this lesson's tutor. */
-  tutorExercise(lessonId: string, linked?: { id: string; version: number }) {
+  tutorExercise(lessonId: string, linked?: { id: string; version: number }, attachmentMessageId?: string) {
     // The question the learner is on (S11: the first not yet answered or skipped), its recent
     // submissions with the help seen before each, what else happened on it, and every skill's status.
-    return this.db.read(() => this.tutorExerciseIn(lessonId, linked));
+    return this.db.read(() => {
+      const photo = attachmentMessageId && this.db.get(
+        "SELECT question_id, question_version FROM attempts WHERE lesson_id = ? AND json_extract(result_json, '$.messageId') = ?",
+        lessonId, attachmentMessageId,
+      );
+      return this.tutorExerciseIn(lessonId, photo ? { id: s(photo.question_id), version: Number(photo.question_version) } : linked, !!photo);
+    });
   }
 
-  private tutorExerciseIn(lessonId: string, linked?: { id: string; version: number }) {
+  private tutorExerciseIn(lessonId: string, linked?: { id: string; version: number }, historical = false) {
     const { questions } = this.listIn(lessonId);
-    const active = linked
-      ? questions.find(({ question }) => question.id === linked.id && question.version === linked.version)
+    let active = linked
+      ? questions.find(({ question }) => question.id === linked.id && (historical || question.version === linked.version))
       : activeQuestion(questions);
+    if (linked && active && active.question.version !== linked.version) {
+      const row = this.db.get("SELECT * FROM questions WHERE lesson_id = ? AND id = ? AND version = ?", lessonId, linked.id, linked.version);
+      if (!row) return;
+      active = { ...active, question: toQuestion(row), status: questionStatus(active.attempts, active.evidence, linked.version) };
+    }
     if (!active) return;
     const recentAttempts = active.attempts.slice(-3).map(({ id, number, answer, selected, result, questionVersion, assistance, revisionOf }) => ({
       id, number, answer, selected, result, questionVersion, assistance, revisionOf,
@@ -473,12 +486,7 @@ export class QuestionStore {
       if (existing) return { receipt: existing, events: [], fresh: false };
       const lesson = this.store.lessonRow(lessonId);
       if (actor.author !== "learner") throw new CommandRejected("forbidden", "Only the learner submits an answer.", 403);
-      const qrow = this.db.get("SELECT * FROM questions WHERE id = ? AND version = ? AND lesson_id = ?", cmd.questionId, cmd.questionVersion, lessonId);
-      if (!qrow) throw new CommandRejected("question_not_found", "Question not found in this lesson", 404);
-      const latest = Number(this.db.get("SELECT MAX(version) AS v FROM questions WHERE id = ?", cmd.questionId)!.v);
-      if (latest !== cmd.questionVersion) {
-        throw new CommandRejected("question_version_stale", `The question changed (now version ${latest}). Read it again before checking your answer.`, 409);
-      }
+      const qrow = this.questionForSubmission(lessonId, cmd);
       const question = toQuestion(qrow);
 
       // The canvas as submitted: every live object now (writes are serialized, so this is the version at last_sequence).
@@ -532,59 +540,91 @@ export class QuestionStore {
         result = gradeRingAnswer(rings.map(ringCircle), selected, criteria.tolerance);
       }
 
-      const prior = this.db.all("SELECT id, result_json, sequence FROM attempts WHERE question_id = ? ORDER BY number", cmd.questionId);
-      const help = this.db.all(
-        "SELECT * FROM question_evidence WHERE question_id = ? AND kind IN ('hint', 'reveal', 'clarification') ORDER BY sequence",
-        cmd.questionId,
-      );
-      const coaching = this.db.all(
-        `SELECT json_extract(result_json, '$.coaching.note.id') AS id, MIN(sequence) AS sequence
-         FROM events WHERE lesson_id = ? AND type = 'coaching.changed'
-           AND json_extract(result_json, '$.coaching.question.id') = ?
-           AND json_extract(result_json, '$.coaching.question.version') = ?
-           AND json_extract(result_json, '$.coaching.note.id') IS NOT NULL
-         GROUP BY id`,
-        lessonId, question.id, question.version,
-      );
-      // Everything seen before this submission, in the order it was seen.
-      const assistance: AssistanceSeen[] = [
-        ...prior.map((r) => ({
-          seq: Number(r.sequence),
-          seen: { kind: "feedback", attemptId: s(r.id), status: (JSON.parse(s(r.result_json)) as AnswerResult).status } as AssistanceSeen,
-        })),
-        ...coaching.map((r) => ({ seq: Number(r.sequence), seen: { kind: "coaching", noteId: s(r.id) } as const })),
-        ...help.map((r) => ({
-          seq: Number(r.sequence),
-          seen: (r.kind === "hint"
-            ? { kind: "hint", evidenceId: s(r.id), level: Number(r.hint_level) }
-            : { kind: s(r.kind), evidenceId: s(r.id) }) as AssistanceSeen,
-        })),
-      ]
-        .sort((a, b) => a.seq - b.seq)
-        .map((x) => x.seen);
-      const now = utcnow();
-      const attempt: Attempt = {
-        id: newId("att"),
-        lessonId,
-        questionId: question.id,
-        questionVersion: question.version,
-        number: prior.length + 1,
-        selected,
-        canvasSequence: Number(lesson.last_sequence),
-        objectRevisions,
-        assistance,
-        result,
-        submittedAt: now,
-        revisionOf: prior.length ? s(prior.at(-1)!.id) : null,
-        sequence: Number(lesson.last_sequence) + 1,
-        answer,
-      };
-      const event = this.insertAttemptIn(attempt, cmd.commandId);
+      const { attempt, event } = this.recordAttemptIn(question, Number(lesson.last_sequence), objectRevisions, selected, answer, result, cmd.commandId);
       const body: SubmitAnswerResult = { attempt };
       const receipt: Receipt = { commandId: cmd.commandId, lessonId, sequence: event.sequence, result: body as unknown as Record<string, unknown> };
       this.store.saveReceipt(cmd.commandId, lessonId, cmd.kind, digest, receipt);
       return { receipt, events: [event], fresh: true };
     });
+  }
+
+  private questionForSubmission(lessonId: string, target: PhotoAnswerTarget): Row {
+    const qrow = this.db.get("SELECT * FROM questions WHERE id = ? AND version = ? AND lesson_id = ?", target.questionId, target.questionVersion, lessonId);
+    if (!qrow) throw new CommandRejected("question_not_found", "Question not found in this lesson", 404);
+    const latest = Number(this.db.get("SELECT MAX(version) AS v FROM questions WHERE id = ?", target.questionId)!.v);
+    if (latest !== target.questionVersion) {
+      throw new CommandRejected("question_version_stale", `The question changed (now version ${latest}). Read it again before checking your answer.`, 409);
+    }
+    return qrow;
+  }
+
+  /** Part of message.send's transaction, before its receipt is saved. */
+  submitPhotoIn(message: Message, target: PhotoAnswerTarget, commandId: string) {
+    const { lessonId, attachments } = message;
+    if (!attachments?.length) throw new InvalidPayload("body.attachments: attach your answer first");
+    const question = toQuestion(this.questionForSubmission(lessonId, target));
+    const sequence = Number(this.store.lessonRow(lessonId).last_sequence);
+    const revisions = this.db.all("SELECT id, revision FROM canvas_objects WHERE lesson_id = ? AND deleted = 0", lessonId);
+    const objectRevisions = Object.fromEntries(revisions.map((row) => [s(row.id), Number(row.revision)]));
+    return this.recordAttemptIn(question, sequence, objectRevisions, [], null, {
+      kind: "photo", status: "ungraded", correct: false, feedback: "Your photo answer was saved.",
+      messageId: message.id, attachments,
+    }, commandId);
+  }
+
+  private recordAttemptIn(
+    question: Question, canvasSequence: number, objectRevisions: Attempt["objectRevisions"],
+    selected: SelectedPosition[], answer: string | null, result: AnswerResult, commandId: string,
+  ) {
+    const { lessonId } = question;
+    const prior = this.db.all("SELECT id, result_json, sequence FROM attempts WHERE question_id = ? ORDER BY number", question.id);
+    const help = this.db.all(
+      "SELECT * FROM question_evidence WHERE question_id = ? AND kind IN ('hint', 'reveal', 'clarification') ORDER BY sequence",
+      question.id,
+    );
+    const coaching = this.db.all(
+      `SELECT json_extract(result_json, '$.coaching.note.id') AS id, MIN(sequence) AS sequence
+       FROM events WHERE lesson_id = ? AND type = 'coaching.changed'
+         AND json_extract(result_json, '$.coaching.question.id') = ?
+         AND json_extract(result_json, '$.coaching.question.version') = ?
+         AND json_extract(result_json, '$.coaching.note.id') IS NOT NULL
+       GROUP BY id`,
+      lessonId, question.id, question.version,
+    );
+    // Everything seen before this submission, in the order it was seen.
+    const assistance: AssistanceSeen[] = [
+      ...prior.flatMap((r) => {
+        const { status } = JSON.parse(s(r.result_json)) as AnswerResult;
+        return status === "ungraded" ? [] : [{ seq: Number(r.sequence), seen: { kind: "feedback", attemptId: s(r.id), status } as const }];
+      }),
+      ...coaching.map((r) => ({ seq: Number(r.sequence), seen: { kind: "coaching", noteId: s(r.id) } as const })),
+      ...help.map((r) => ({
+        seq: Number(r.sequence),
+        seen: (r.kind === "hint"
+          ? { kind: "hint", evidenceId: s(r.id), level: Number(r.hint_level) }
+          : { kind: s(r.kind), evidenceId: s(r.id) }) as AssistanceSeen,
+      })),
+    ]
+      .sort((a, b) => a.seq - b.seq)
+      .map((x) => x.seen);
+    const now = utcnow();
+    const attempt: Attempt = {
+      id: newId("att"),
+      lessonId,
+      questionId: question.id,
+      questionVersion: question.version,
+      number: prior.length + 1,
+      selected,
+      canvasSequence,
+      objectRevisions,
+      assistance,
+      result,
+      submittedAt: now,
+      revisionOf: prior.length ? s(prior.at(-1)!.id) : null,
+      sequence: canvasSequence + 1,
+      answer,
+    };
+    return { attempt, event: this.insertAttemptIn(attempt, commandId) };
   }
 
   private insertAttemptIn(attempt: Attempt, commandId: string): LessonEvent {
