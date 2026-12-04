@@ -229,10 +229,14 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
   useLayoutEffect(() => {
     const el = scroller.current;
     if (placed.current || !el || !state || !restored || !view.restored) return;
-    el.scrollTop = anchorScrollTop(restored.anchor, el, messageTops());
-    pinned.current = !restored.anchor || restored.anchor.atEnd;
+    if (target?.kind === "message") {
+      pinned.current = false;
+    } else {
+      el.scrollTop = anchorScrollTop(restored.anchor, el, messageTops());
+      pinned.current = !restored.anchor || restored.anchor.atEnd;
+    }
     placed.current = true;
-  }, [state !== null, restored, view.restored]);
+  }, [state !== null, restored, view.restored, target?.kind]);
 
   useLayoutEffect(() => {
     const el = scroller.current;
@@ -476,6 +480,8 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
       setCanvasTarget({ id: match.id, ...(match.revision ? { revision: match.revision } : {}) });
     } else {
       setPane("chat");
+      pinned.current = false;
+      placed.current = true;
       requestAnimationFrame(() => {
         const message = scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(match.id)}"]`);
         message?.scrollIntoView({ block: "center" });

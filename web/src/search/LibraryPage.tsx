@@ -47,6 +47,7 @@ export function LibraryPage({ query, filter, demo }: { query: string; filter: Se
         <div className="search-page__body">
           {error && <p className="form-error" role="alert">{error}</p>}
           <LibrarySearch
+            key={`${query}\0${filter}`}
             layout="page"
             autoFocus
             initialQuery={query}
