@@ -6,6 +6,8 @@ import {
   type LessonPackManifest,
   type PackageManifest,
   type PackageSource,
+  type PackActivitySelection,
+  type PackExportSelection,
 } from "@learnt/protocol";
 import { arr, InvalidPayload, lit, obj, optional, parse, pattern, str, union, type Check } from "./protocol.ts";
 
@@ -135,4 +137,16 @@ export function parseInstallPackage(value: unknown): InstallPackageCommand {
   const command = parse<InstallPackageCommand>(installCommand, value, "body");
   if (command.source.type === "file") checkPack(command.source.manifest);
   return command;
+}
+
+export function parsePackActivity(value: unknown): PackActivitySelection {
+  return parse<PackActivitySelection>(obj({ id: materialId, version, activityId: materialId }), value, "body");
+}
+
+export function parsePackExport(value: unknown): PackExportSelection {
+  const selection = parse<PackExportSelection>(obj({
+    id: materialId, version, activityIds: arr(materialId, { min: 1, max: 64 }),
+  }), value, "body");
+  unique(selection.activityIds, "body.activityIds");
+  return selection;
 }

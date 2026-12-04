@@ -26,7 +26,10 @@ import type { LessonObservations } from "./observations.ts";
 import type { CardRevisit, QuestionBank } from "./bank.ts";
 import type { ConceptGraph, ConnectConcepts } from "./concepts.ts";
 import type { SearchFilter, SearchResponse } from "./search.ts";
-import type { InstallPackageCommand, PackageEvents, PackageLibrary, PackagePreview, PackageReceipt, PackageSource, PackageSummary } from "./packages.ts";
+import type {
+  InstallPackageCommand, LessonPackManifest, PackageEvents, PackageLibrary, PackagePreview, PackageReceipt, PackageSource,
+  PackageSummary, PackActivitySelection, PackExportSelection,
+} from "./packages.ts";
 import type { ContinuePreview, ReadingState, ReadingUpdate } from "./reading.ts";
 import type { LessonViewState } from "./reconcile.ts";
 import type { SharedStudyPlan, StudySchedule, StudyCommand, StudyCommandResult, StudyLibrary, StudyPlan } from "./study.ts";
@@ -139,6 +142,10 @@ export function createHostApi(opts: HostApiOptions = {}) {
     installPackage: (command: InstallPackageCommand) =>
       call<PackageReceipt>("/catalog/install", { method: "POST", body: JSON.stringify(command) }),
     installedPackages: () => call<PackageLibrary>("/library/packages"),
+    previewPackExport: (selection: PackExportSelection) =>
+      call<LessonPackManifest>("/library/packages/export", { method: "POST", body: JSON.stringify(selection) }),
+    openPackActivity: (selection: PackActivitySelection) =>
+      call<{ lessonId: string }>("/library/packages/open-activity", { method: "POST", body: JSON.stringify(selection) }),
     packageEvents: (after: number) => call<PackageEvents>(`/library/package-events?after=${after}`),
     createLesson: (title: string, commandId = newCommandId()) =>
       call<CommandReceipt<CreateLessonResult>>("/lessons", {

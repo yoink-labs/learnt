@@ -14,13 +14,16 @@ import {
   type PackageReceipt,
   type PackageSource,
   type PackageSummary,
+  type PackActivitySelection,
+  type PackExportSelection,
+  type PackLessonMaterial,
 } from "@learnt/protocol";
 import gridPack from "./catalog/grid-pack.json" with { type: "json" };
 import gridTool from "./catalog/grid-tool.json" with { type: "json" };
 import { type Database, utcnow } from "./db.ts";
 import { parsePackageManifest } from "./packageProtocol.ts";
 import { resolveRuntime } from "./packageRuntime.ts";
-import { canonicalJson, CommandRejected, payloadHash } from "./store.ts";
+import { canonicalJson, CommandRejected, newId, payloadHash, type Store } from "./store.ts";
 
 const curatedPackages = [gridPack, gridTool].map(parsePackageManifest);
 
@@ -59,6 +62,74 @@ export class PackageStore {
     const pack = this.curated.find((p): p is LessonPackManifest => p.kind === "lesson-pack" && p.id === id && p.version === version);
     if (!pack) throw new CommandRejected("not_found", "This lesson pack release is no longer in the catalog.", 404);
     return pack;
+  }
+
+  private installedPack(id: string, version: string): LessonPackManifest {
+    const row = this.db.get("SELECT manifest_json FROM installed_packages WHERE kind = 'lesson-pack' AND id = ?", id);
+    const pack = row && JSON.parse(String(row.manifest_json)) as LessonPackManifest;
+    if (!pack || pack.version !== version) {
+      throw new CommandRejected("not_found", "This pack release is no longer installed. Refresh the installed packages.", 404);
+    }
+    return pack;
+  }
+
+  exportPack({ id, version, activityIds }: PackExportSelection): LessonPackManifest {
+    const pack = this.installedPack(id, version);
+    const selected = new Set(activityIds);
+    const activities = pack.activities.filter((activity) => selected.has(activity.id));
+    if (activities.length !== selected.size) throw new CommandRejected("not_found", "A selected activity is unavailable.", 404);
+
+    const capabilities = new Set(activities.flatMap((activity) => activity.capabilities));
+    const credits = new Set(activities.flatMap((activity) => activity.sourceIds));
+    const share: LessonPackManifest = {
+      schemaVersion: pack.schemaVersion,
+      kind: "lesson-pack",
+      id: pack.id,
+      version: pack.version,
+      title: pack.title,
+      author: pack.author,
+      description: pack.description,
+      permissions: [],
+      activities,
+      requires: pack.requires.filter((requirement) => capabilities.has(requirement.id)),
+      sources: pack.sources.filter((source) => credits.has(source.id)),
+    };
+    if (canonicalJson(share) !== canonicalJson(pack)) {
+      const suffix = payloadHash("package.export", { ...share }).slice(0, 24);
+      share.id = `share-${suffix}`;
+    }
+    return share;
+  }
+
+  openActivity(store: Store, { id, version, activityId }: PackActivitySelection) {
+    return this.db.write(() => {
+      const prior = this.db.get(
+        "SELECT lesson_id FROM pack_lessons WHERE package_id = ? AND version = ? AND activity_id = ?", id, version, activityId,
+      );
+      if (prior) return { lessonId: String(prior.lesson_id), events: [] };
+
+      const pack = this.installedPack(id, version);
+      const activity = pack.activities.find((item) => item.id === activityId);
+      if (!activity) throw new CommandRejected("not_found", "This activity is unavailable.", 404);
+      for (const requirement of pack.requires) {
+        if (!activity.capabilities.includes(requirement.id)) continue;
+        try {
+          this.resolveCapability(requirement);
+        } catch (error) {
+          const reason = error instanceof Error ? error.message : "The host could not resolve this tool.";
+          throw new CommandRejected("package_dependency_unavailable", `${activity.title}: ${reason}`, 409);
+        }
+      }
+
+      const material: PackLessonMaterial = {
+        packTitle: pack.title, packAuthor: pack.author, activity,
+        sources: pack.sources.filter((source) => activity.sourceIds.includes(source.id)),
+      };
+      const { receipt, events } = store.createLessonIn(newId("cmd"), activity.title);
+      const lessonId = receipt.lessonId;
+      this.db.run("INSERT INTO pack_lessons VALUES (?, ?, ?, ?, ?)", id, version, activityId, lessonId, JSON.stringify(material));
+      return { lessonId, events };
+    });
   }
 
   private installed(): InstalledPackage[] {
