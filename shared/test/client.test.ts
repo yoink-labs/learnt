@@ -2,14 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   createHostApi,
   HttpError,
-  keepPendingAfter,
   newCommandId,
   openLessonFeed,
-  sendCommandId,
-  sendErrorMessage,
   type LessonFeedState,
   type SocketLike,
 } from "../src/client.ts";
+import { Intents, CommandIds, errorText } from "../src/chat.ts";
 import type { LessonEvent, LessonSnapshot, Message, ServerFrame, Turn } from "../src/host.ts";
 
 const LESSON = "lsn_1";
@@ -151,7 +149,27 @@ describe("lesson feed", () => {
     expect(h.timers).toEqual([]);
   });
 
-  it("reports a snapshot failure and ignores events after stop", async () => {
+  it("retries a failed snapshot load, reports not-found, and ignores events after stop", async () => {
+    let calls = 0;
+    const timers: Array<() => void> = [];
+    const seen: LessonFeedState[] = [];
+    openLessonFeed({
+      lessonId: LESSON,
+      loadSnapshot: async () => {
+        if (++calls === 1) throw new HttpError(0, "network", "down");
+        return snapshot(1);
+      },
+      openSocket: () => new FakeSocket(),
+      onChange: (s) => seen.push(s),
+      setTimer: (fn) => timers.push(fn),
+      clearTimer: () => {},
+    });
+    await tick();
+    expect(seen.at(-1)?.connection).toBe("reconnecting");
+    timers[0]!();
+    await tick();
+    expect(seen.at(-1)?.state?.sequence).toBe(1);
+
     const states: LessonFeedState[] = [];
     openLessonFeed({
       lessonId: LESSON,
@@ -174,22 +192,24 @@ describe("lesson feed", () => {
   });
 });
 
-describe("retry-safe sends", () => {
-  it("reuses the pending command ID only for the same text", () => {
+describe("retry-safe intents", () => {
+  it("reuses the command ID after a network failure and mints a new one after a rejection", async () => {
     let n = 0;
-    const mint = () => `cmd_${++n}`;
-    expect(sendCommandId(null, "hi", mint)).toBe("cmd_1");
-    expect(sendCommandId({ commandId: "cmd_1", text: "hi" }, "hi", mint)).toBe("cmd_1");
-    expect(sendCommandId({ commandId: "cmd_1", text: "hi" }, "hello", mint)).toBe("cmd_2");
-  });
-
-  it("keeps a pending send for retry unless the host definitely rejected it", () => {
-    expect(keepPendingAfter(new HttpError(0, "network", "down"))).toBe(true);
-    expect(keepPendingAfter(new HttpError(503, "internal", "x"))).toBe(true);
-    expect(keepPendingAfter(new HttpError(409, "turn_in_progress", "x"))).toBe(false);
-    expect(keepPendingAfter(new Error("odd"))).toBe(true);
-    expect(sendErrorMessage(new HttpError(409, "turn_in_progress", "x"))).toMatch(/still replying/);
-    expect(sendErrorMessage(new HttpError(400, "bad_request", "Empty"))).toBe("Empty");
+    const intents = new Intents(new CommandIds(() => `cmd_${++n}`));
+    const seen: string[] = [];
+    await expect(intents.once("send:hi", async (id) => { seen.push(id); throw new HttpError(0, "network", "down"); })).rejects.toThrow();
+    await expect(intents.once("send:hi", async (id) => { seen.push(id); throw new HttpError(409, "turn_in_progress", "busy"); })).rejects.toThrow();
+    expect(await intents.once("send:hi", async (id) => { seen.push(id); })).toBe(true);
+    expect(seen).toEqual(["cmd_1", "cmd_1", "cmd_2"]);
+    // A double click while in flight runs once.
+    let release!: () => void;
+    const first = intents.once("stop:t1", () => new Promise<void>((r) => (release = r)));
+    expect(intents.busy("stop:t1")).toBe(true);
+    expect(await intents.once("stop:t1", async () => {})).toBe(false);
+    release();
+    expect(await first).toBe(true);
+    expect(errorText(new HttpError(0, "network", "x"))).toMatch(/Couldn't reach/);
+    expect(errorText(new HttpError(400, "bad_request", "Empty"))).toBe("Empty");
   });
 
   it("mints unique IDs with or without crypto.randomUUID", () => {

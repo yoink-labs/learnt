@@ -2,13 +2,15 @@ import React, { useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
   activeTurn,
-  keepPendingAfter,
-  newCommandId,
-  sendCommandId,
-  sendErrorMessage,
+  composerHint,
+  composerMode,
+  errorText,
+  Intents,
+  retryableTurn,
   timeline,
-  type PendingSend,
+  turnNotice,
   type TimelineItem,
+  type Turn,
 } from '@learnt/protocol';
 import type { HostConnection } from './host';
 import { useLessonFeed } from './useLessonFeed';
@@ -52,11 +54,37 @@ function Item({ item }: { item: TimelineItem }) {
       </View>
     );
   }
-  const failed = item.turn.status === 'failed';
+  return null; // status items render through TurnStatus
+}
+
+interface RetryState {
+  busy: boolean;
+  error: string | null;
+}
+
+/** The same notice and Retry rule as the browser (shared turnNotice): no Retry for recovery "none". */
+function TurnStatus({ turn, retryable, retry, onRetry }: { turn: Turn; retryable: boolean; retry: RetryState; onRetry: () => void }) {
+  const notice = turnNotice(turn);
   return (
-    <Text style={[styles.status, failed && styles.statusFailed]} accessibilityRole="alert">
-      {failed ? "The tutor couldn't reply to this message." : 'Interrupted — the tutor stopped before finishing.'}
-    </Text>
+    <View style={[styles.status, notice.tone === 'failed' && styles.statusFailed]} accessibilityRole="alert" testID="turn-status">
+      <Text style={[styles.statusTitle, notice.tone === 'failed' && styles.statusTitleFailed]}>{notice.title}</Text>
+      <Text style={styles.statusDetail}>
+        {notice.detail ? `${notice.detail} ` : ''}Your message is saved.
+      </Text>
+      {retryable && notice.recovery !== 'none' && (
+        <View style={styles.statusActions}>
+          <Pressable
+            style={[styles.button, styles.buttonSecondary, styles.buttonSmall]}
+            disabled={retry.busy}
+            onPress={onRetry}
+            accessibilityRole="button"
+            accessibilityLabel="Retry">
+            <Text style={styles.buttonSecondaryText}>{retry.busy ? 'Retrying…' : 'Retry'}</Text>
+          </Pressable>
+          {retry.error && <Text style={styles.sendErrorText}>{retry.error}</Text>}
+        </View>
+      )}
+    </View>
   );
 }
 
@@ -67,45 +95,65 @@ export function LessonView({ conn, lessonId }: { conn: HostConnection; lessonId:
   const { state, error, connection } = useLessonFeed(conn, lessonId);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
-  const [pending, setPending] = useState<PendingSend | null>(null);
+  /** Text whose send failed on the network: Retry resends it with the same command ID. */
+  const [unsent, setUnsent] = useState<string | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [retry, setRetry] = useState<RetryState>({ busy: false, error: null });
+  const intents = useRef(new Intents());
   const scroller = useRef<ScrollView>(null);
 
   const items = state ? timeline(state) : [];
   const streaming = state ? activeTurn(state) : null;
+  const retryable = state ? retryableTurn(state) : null;
+  const mode = composerMode({ sending, streaming: streaming !== null });
 
-  /** Send (or retry with the same command ID, so the host applies it once). */
-  const submit = async (p: PendingSend) => {
-    if (sending) return;
+  /** One learner intent, once, under a stable command ID (shared with the browser). */
+  const once = (key: string, run: (commandId: string) => Promise<unknown>) => intents.current.once(key, run);
+
+  const send = async (text: string) => {
+    const key = `send:${text}`;
+    if (intents.current.busy(key)) return;
     setSending(true);
-    setPending(p);
     setSendError(null);
     try {
-      await conn.api.command(lessonId, { commandId: p.commandId, kind: 'message.send', text: p.text });
-      setPending(null);
-      setDraft((d) => (d.trim() === p.text ? '' : d));
+      const ran = await once(key, (commandId) => conn.api.command(lessonId, { commandId, kind: 'message.send', text }));
+      if (!ran) return;
+      setUnsent(null);
+      setDraft((d) => (d.trim() === text ? '' : d));
     } catch (err) {
-      setSendError(sendErrorMessage(err));
-      if (!keepPendingAfter(err)) setPending(null);
+      setSendError(errorText(err));
+      setUnsent((err as { status?: number }).status === 0 ? text : null);
     } finally {
+      if (unsent && unsent !== text) intents.current.ids.forget(`send:${unsent}`);
       setSending(false);
     }
   };
 
   const onSend = () => {
     const text = draft.trim();
-    if (!text || sending || streaming) return;
-    void submit({ commandId: sendCommandId(pending, text), text });
+    if (!text || mode !== 'ready') return;
+    void send(text);
   };
 
   const onStop = () => {
     if (!streaming) return;
-    conn.api
-      .command(lessonId, { commandId: newCommandId(), kind: 'turn.cancel', turnId: streaming.id })
-      .catch((err: Error) => setSendError(err.message));
+    once(`stop:${streaming.id}`, (commandId) => conn.api.command(lessonId, { commandId, kind: 'turn.cancel', turnId: streaming.id })).catch(
+      (err: unknown) => setSendError(errorText(err)),
+    );
   };
 
-  const canSend = !!draft.trim() && !sending && !streaming;
+  const onRetry = (turn: Turn) => {
+    const key = `retry:${turn.id}`;
+    if (intents.current.busy(key)) return;
+    setRetry({ busy: true, error: null });
+    once(key, (commandId) => conn.api.command(lessonId, { commandId, kind: 'turn.retry', turnId: turn.id }))
+      .then((ran) => {
+        if (ran) setRetry({ busy: false, error: null });
+      })
+      .catch((err: unknown) => setRetry({ busy: false, error: errorText(err) }));
+  };
+
+  const canSend = !!draft.trim() && mode === 'ready';
 
   return (
     <View style={styles.root}>
@@ -121,21 +169,28 @@ export function LessonView({ conn, lessonId }: { conn: HostConnection; lessonId:
         style={styles.scroll}
         contentContainerStyle={styles.scrollContent}
         onContentSizeChange={() => scroller.current?.scrollToEnd({ animated: false })}>
-        {error && <Text style={[styles.status, styles.statusFailed]}>{error}</Text>}
+        {error && <Text style={[styles.statusTitle, styles.statusTitleFailed]}>{error}</Text>}
         {state && items.length === 0 && <Text style={styles.empty}>Ask anything to begin.</Text>}
-        {items.map((item) => (
-          <Item
-            key={item.kind === 'message' ? item.message.id : `${item.kind}-${item.kind === 'status' ? item.turn.id : item.turnId}`}
-            item={item}
-          />
-        ))}
+        {items.map((item) =>
+          item.kind === 'status' ? (
+            <TurnStatus
+              key={`status-${item.turn.id}`}
+              turn={item.turn}
+              retryable={retryable?.id === item.turn.id}
+              retry={retry}
+              onRetry={() => onRetry(item.turn)}
+            />
+          ) : (
+            <Item key={item.kind === 'message' ? item.message.id : `provisional-${item.turnId}`} item={item} />
+          ),
+        )}
       </ScrollView>
       <View style={styles.composer}>
         {sendError && (
           <View style={styles.sendError}>
             <Text style={styles.sendErrorText}>{sendError}</Text>
-            {pending && !sending && (
-              <Pressable onPress={() => void submit(pending)} accessibilityRole="button" accessibilityLabel="Retry">
+            {unsent && !sending && (
+              <Pressable onPress={() => void send(unsent)} accessibilityRole="button" accessibilityLabel="Retry">
                 <Text style={styles.retry}>Retry</Text>
               </Pressable>
             )}
@@ -153,7 +208,6 @@ export function LessonView({ conn, lessonId }: { conn: HostConnection; lessonId:
             placeholderTextColor={colors.tertiary}
             onChangeText={(val) => {
               setDraft(val);
-              if (pending && val.trim() !== pending.text) setPending(null);
             }}
             onSubmitEditing={onSend}
             {...submitOnEnter}
@@ -173,6 +227,7 @@ export function LessonView({ conn, lessonId }: { conn: HostConnection; lessonId:
             </Pressable>
           )}
         </View>
+        <Text style={styles.meta}>{composerHint(mode, connection)}</Text>
       </View>
     </View>
   );
@@ -213,8 +268,13 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   tutorText: { fontSize: 14, color: colors.tutorInk, lineHeight: 21 },
-  status: { fontSize: 12, color: colors.warnText, backgroundColor: colors.warnBg, padding: 8, borderRadius: 6 },
-  statusFailed: { color: colors.errorText, backgroundColor: colors.errorBg },
+  status: { backgroundColor: colors.warnBg, padding: 10, borderRadius: 6, gap: 4 },
+  statusFailed: { backgroundColor: colors.errorBg },
+  statusTitle: { fontSize: 12, fontWeight: '600', color: colors.warnText },
+  statusTitleFailed: { color: colors.errorText },
+  statusDetail: { fontSize: 12, color: colors.secondary },
+  statusActions: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 4 },
+  buttonSmall: { height: 28, paddingHorizontal: 12 },
   composer: { borderTopWidth: 1, borderTopColor: colors.hairline, padding: 12, gap: 8 },
   composerRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
   input: {

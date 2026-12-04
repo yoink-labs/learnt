@@ -14,7 +14,11 @@ import {
   type ServerFrame,
   type SessionInfo,
 } from "./host.ts";
-import { applyFrame, fromSnapshot, type LessonViewState } from "./reconcile.ts";
+import { LessonSync } from "./lessonSync.ts";
+import type { EquationMatch } from "./math.ts";
+import type { ContinuePreview, ReadingState, ReadingUpdate } from "./reading.ts";
+import type { LessonViewState } from "./reconcile.ts";
+import type { Readiness } from "./tutor.ts";
 
 // ---------------------------------------------------------------- HTTP
 
@@ -30,8 +34,8 @@ export class HttpError extends Error {
 
 export interface TutorInfo {
   adapter: string;
-  readiness: { ready: boolean; detail: string | null };
-  models: { id: string; label: string; demo: boolean }[];
+  readiness: Readiness;
+  models: { id: string; label: string; provider: string; demo: boolean }[];
 }
 
 export interface HostApiOptions {
@@ -65,7 +69,12 @@ export function createHostApi(opts: HostApiOptions = {}) {
       const body = (await res.json().catch(() => null)) as ApiError | null;
       throw new HttpError(res.status, body?.error?.code ?? "http_error", body?.error?.message ?? res.statusText);
     }
-    return (await res.json()) as T;
+    try {
+      return (await res.json()) as T;
+    } catch {
+      // The host may already have committed, even if the receipt body was cut off.
+      throw new HttpError(0, "network", "Could not read the host response.");
+    }
   }
 
   return {
@@ -77,6 +86,18 @@ export function createHostApi(opts: HostApiOptions = {}) {
         method: "POST",
         body: JSON.stringify({ commandId, title }),
       }),
+    continuePreview: (client: string) => call<ContinuePreview>(`/continue?client=${encodeURIComponent(client)}`),
+    reading: (lessonId: string, client: string) =>
+      call<ReadingState>(`/lessons/${encodeURIComponent(lessonId)}/reading?client=${encodeURIComponent(client)}`),
+    /** keepalive lets the save finish while a browser tab closes. */
+    saveReading: (lessonId: string, update: ReadingUpdate, saveOpts: { keepalive?: boolean } = {}) =>
+      call<ReadingState>(`/lessons/${encodeURIComponent(lessonId)}/reading`, {
+        method: "PUT",
+        body: JSON.stringify(update),
+        keepalive: saveOpts.keepalive ?? false,
+      }),
+    equations: (lessonId: string, query: string) =>
+      call<{ matches: EquationMatch[] }>(`/lessons/${encodeURIComponent(lessonId)}/equations?q=${encodeURIComponent(query)}`),
     snapshot: (lessonId: string) => call<LessonSnapshot>(`/lessons/${encodeURIComponent(lessonId)}/snapshot`),
     command: <R>(lessonId: string, command: LessonCommand) =>
       call<CommandReceipt<R>>(`/lessons/${encodeURIComponent(lessonId)}/commands`, {
@@ -94,32 +115,6 @@ export function newCommandId(): string {
   if (c?.randomUUID) return `cmd_${c.randomUUID()}`;
   const rand = () => Math.floor(Math.random() * 0x100000000).toString(16).padStart(8, "0");
   return `cmd_${Date.now().toString(16)}${rand()}${rand()}${rand()}`;
-}
-
-/** A learner message the host may or may not have received yet. */
-export interface PendingSend {
-  commandId: string;
-  text: string;
-}
-
-/** The command ID for sending `text`: reuse the pending one when retrying the same text, so the host applies it once. */
-export function sendCommandId(pending: PendingSend | null, text: string, mint: () => string = newCommandId): string {
-  return pending && pending.text === text ? pending.commandId : mint();
-}
-
-/**
- * After a failed send, keep the pending command (and its ID) for a retry only if the host may not
- * have received it: a network error or a server error. A 4xx was a definite rejection.
- */
-export function keepPendingAfter(error: unknown): boolean {
-  const status = error instanceof HttpError ? error.status : 0;
-  return !(status >= 400 && status < 500);
-}
-
-/** Human message for a failed send. */
-export function sendErrorMessage(error: unknown): string {
-  if (error instanceof HttpError && error.code === "turn_in_progress") return "The tutor is still replying. Stop it or wait.";
-  return error instanceof Error ? error.message : String(error);
 }
 
 // ---------------------------------------------------------------- lesson feed
@@ -156,82 +151,90 @@ export interface LessonFeedOptions {
 export const SIGNED_OUT_CLOSE = 4401;
 
 /**
- * Snapshot + event stream for one lesson. Loads the snapshot, subscribes from its sequence, applies
- * replayed and live frames in order, reconnects with backoff, and reloads the snapshot if a gap or
- * reset is reported. Returns a function that stops the feed.
+ * Snapshot + event stream for one lesson, driving LessonSync from a socket. Loads the snapshot,
+ * subscribes from its sequence and applies replayed and live frames in order. A dropped socket
+ * reconnects with backoff and resubscribes from the last applied sequence; a gap or reset reloads
+ * the snapshot first (keeping a still-streaming preview). A failed snapshot load retries with
+ * backoff, except "not found" and "signed out", which are reported. Returns a function that stops it.
  */
 export function openLessonFeed(opts: LessonFeedOptions): () => void {
   const setTimer = opts.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
   const clearTimer = opts.clearTimer ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>));
+  const lesson = new LessonSync(opts.lessonId);
   let current: LessonFeedState = { state: null, error: null, connection: "connecting" };
-  let stopped = false;
-  /** Bumped on each (re)load; callbacks from an older generation are ignored. */
-  let generation = 0;
+  let closed = false;
   let ws: SocketLike | null = null;
-  let retry: unknown = null;
+  let timer: unknown = null;
+  let attempt = 0;
 
   const emit = (patch: Partial<LessonFeedState>) => {
     current = { ...current, ...patch };
     opts.onChange(current);
   };
 
-  const connect = (gen: number, attempt: number) => {
-    if (stopped || gen !== generation) return;
+  const later = (fn: () => void) => {
+    if (closed) return;
+    if (timer !== null) clearTimer(timer);
+    timer = setTimer(fn, Math.min(5000, 250 * 2 ** attempt++));
+  };
+
+  const load = () => {
+    opts
+      .loadSnapshot(opts.lessonId)
+      .then((snap) => {
+        if (closed) return;
+        emit({ state: lesson.load(snap), error: null });
+        connect();
+      })
+      .catch((err: Error & { status?: number }) => {
+        if (closed) return;
+        if (err.status === 404 || err.status === 401) return emit({ error: err.message });
+        emit({ connection: "reconnecting" });
+        later(load);
+      });
+  };
+
+  const connect = () => {
+    if (closed) return;
     const socket = opts.openSocket();
     ws = socket;
-    socket.onopen = () => {
-      if (stopped || gen !== generation) return;
-      attempt = 0;
-      socket.send(JSON.stringify({ kind: "subscribe", lessonId: opts.lessonId, afterSequence: current.state?.sequence ?? 0 }));
-    };
+    socket.onopen = () => socket.send(JSON.stringify(lesson.subscribeFrame()));
     socket.onmessage = (msg: { data: unknown }) => {
-      if (stopped || gen !== generation) return;
+      if (closed || ws !== socket) return;
       let frame: ServerFrame;
       try {
         frame = JSON.parse(String(msg.data)) as ServerFrame;
       } catch {
         return;
       }
-      if (frame.kind === "subscribed") emit({ connection: "live" });
-      const prev = current.state;
-      if (!prev) return;
-      const next = applyFrame(prev, frame);
-      if (next !== prev) emit({ state: next });
-      if (next.needsSnapshot) load();
+      if (frame.kind === "subscribed") {
+        attempt = 0;
+        emit({ connection: "live" });
+      }
+      const out = lesson.receive(frame);
+      if (out.changed && out.state) emit({ state: out.state });
+      if (out.reload) {
+        ws = null;
+        socket.close();
+        load();
+      }
     };
     socket.onclose = (ev: { code: number }) => {
-      if (stopped || gen !== generation) return;
+      if (closed || ws !== socket) return;
+      ws = null;
       if (ev.code === SIGNED_OUT_CLOSE) {
         emit({ error: opts.signedOutMessage ?? "Session expired — reopen learnt from its launcher." });
         return;
       }
       emit({ connection: "reconnecting" });
-      retry = setTimer(() => connect(gen, attempt + 1), Math.min(5000, 250 * 2 ** attempt));
+      later(connect);
     };
   };
 
-  function load() {
-    const gen = ++generation;
-    if (retry !== null) clearTimer(retry);
-    retry = null;
-    ws?.close();
-    ws = null;
-    opts
-      .loadSnapshot(opts.lessonId)
-      .then((snap) => {
-        if (stopped || gen !== generation) return;
-        emit({ state: fromSnapshot(snap), error: null });
-        connect(gen, 0);
-      })
-      .catch((err: Error) => {
-        if (!stopped && gen === generation) emit({ error: err.message });
-      });
-  }
-
   load();
   return () => {
-    stopped = true;
-    if (retry !== null) clearTimer(retry);
+    closed = true;
+    if (timer !== null) clearTimer(timer);
     ws?.close();
   };
 }

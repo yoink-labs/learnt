@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { activeTurn, retryableTurn, timeline, tokenizeMath, type EquationMatch, type TimelineItem, type Turn } from "@learnt/protocol";
-import { api, HttpError, type TutorInfo } from "../api.ts";
-import { CommandIds, composerHint, composerMode, isSendKey, turnNotice, tutorLabel } from "../chat.ts";
+import { api, type HttpError, type TutorInfo } from "../api.ts";
+import { composerHint, composerMode, errorText, Intents, isSendKey, turnNotice, tutorLabel } from "../chat.ts";
 import { useLesson } from "../useLesson.ts";
 import { anchorScrollTop, captureAnchor, type MessageTop } from "../resume.ts";
 import { CLIENT_ID, useResume } from "../useResume.ts";
@@ -86,12 +86,6 @@ function Item({ item, model }: { item: TimelineItem; model: (turnId: string) => 
   return null; // status items render through TurnStatus
 }
 
-function errorText(err: unknown): string {
-  const e = err as HttpError;
-  if (e.code === "network") return "Couldn't reach learnt. Nothing was lost.";
-  return e.message || "Something went wrong.";
-}
-
 export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean }) {
   const { state, error, connection } = useLesson(lessonId);
   const view = useViewState(lessonId);
@@ -109,8 +103,7 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
   const [sendError, setSendError] = useState<string | null>(null);
   const [retry, setRetry] = useState<RetryState>({ busy: false, error: null });
   const [tutor, setTutor] = useState<TutorInfo | null>(null);
-  const ids = useRef(new CommandIds());
-  const inFlight = useRef(new Set<string>());
+  const intents = useRef(new Intents());
   const scroller = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const pinned = useRef(true);
@@ -189,28 +182,13 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
     };
   }, []);
 
-  /** Run one learner intent at most once at a time, under a stable command ID. Returns false if already in flight. */
-  const once = async (key: string, run: (commandId: string) => Promise<unknown>): Promise<boolean> => {
-    if (inFlight.current.has(key)) return false;
-    inFlight.current.add(key);
-    try {
-      await run(ids.current.for(key));
-      ids.current.forget(key);
-      return true;
-    } catch (err) {
-      // A rejection is final: the next attempt is a new intent. A network failure may have
-      // reached the host, so the next attempt reuses the ID and the host applies it once.
-      if ((err as HttpError).status !== 0) ids.current.forget(key);
-      throw err;
-    } finally {
-      inFlight.current.delete(key);
-    }
-  };
+  /** Run one learner intent at most once at a time, under a stable command ID (shared Intents). */
+  const once = (key: string, run: (commandId: string) => Promise<unknown>) => intents.current.once(key, run);
 
   const sendKey = (text: string, isAnswer: boolean) => `send:${isAnswer}:${text}`;
   const send = async (text: string, isAnswer: boolean) => {
     const key = sendKey(text, isAnswer);
-    if (inFlight.current.has(key)) return;
+    if (intents.current.busy(key)) return;
     setSending(true);
     setSendError(null);
     const draftAt = sendVersions.current.get(key) ?? keeper.revision;
@@ -230,7 +208,7 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
       if (unsent) {
         const oldKey = sendKey(unsent.text, unsent.answer);
         if (oldKey !== key) {
-          ids.current.forget(oldKey);
+          intents.current.ids.forget(oldKey);
           sendVersions.current.delete(oldKey);
         }
       }
@@ -262,7 +240,7 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
 
   const onRetry = (turn: Turn) => {
     const key = `retry:${turn.id}`;
-    if (inFlight.current.has(key)) return;
+    if (intents.current.busy(key)) return;
     setRetry({ busy: true, error: null });
     once(key, (commandId) => api.command(lessonId, { commandId, kind: "turn.retry", turnId: turn.id }))
       .then((ran) => {
