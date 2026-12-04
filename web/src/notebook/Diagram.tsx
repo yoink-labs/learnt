@@ -1,3 +1,4 @@
+import { ChessDiagram } from "../chess/ChessBoard.tsx";
 import { useId, useState, type FormEvent } from "react";
 import { LABEL_MAX, layoutObjects, placedBounds, ringCenter, type CanvasObject, type PlacedObject } from "@learnt/protocol";
 import { assetUrl } from "../api.ts";
@@ -47,6 +48,8 @@ function DiagramShape({ object: o, marker }: { object: PlacedObject; marker: str
     case "rect":
     case "text":
       return <><rect x={o.x} y={o.y} width={o.width} height={o.height} rx={8} className={o.kind === "text" ? "cobj__note" : "cobj__shape"} />{label}</>;
+    case "chess":
+      return <ChessDiagram object={o} />;
     case "image":
       return <image href={assetUrl(o.assetHash ?? "")} x={o.x} y={o.y} width={o.width} height={o.height} />;
     case "pen":

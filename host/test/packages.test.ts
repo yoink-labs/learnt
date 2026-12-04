@@ -71,6 +71,7 @@ describe("S30 package API", () => {
     expect(summaries).toEqual([
       expect.objectContaining({ kind: "lesson-pack", id: pack.id, version: pack.version, author: pack.author }),
       expect.objectContaining({ kind: "capability", id: tool.id, version: tool.version, author: tool.author }),
+      expect.objectContaining({ kind: "capability", id: "chess", version: "1.0.0" }),
     ]);
     expect(summaries[0]).not.toHaveProperty("activities");
     const downloaded = await host.get(url + "/catalog/packs/coordinate-grid/1.0.0/download");
@@ -143,8 +144,8 @@ describe("S30 package API", () => {
     const resolved = host.host.packages.resolveCapability(pack.requires[0]!);
     expect(resolved.manifest).toEqual(tool);
     expect(resolved.engine).toBeNull();
-    expect(resolved.tool.run(pack.activities[0]!.position!.value)).toBe(5);
-    expect(() => resolved.tool.run("invalid")).toThrow("coordinate pairs");
+    expect(resolved.tool.run!(pack.activities[0]!.position!.value)).toBe(5);
+    expect(() => resolved.tool.run!("invalid")).toThrow("coordinate pairs");
     expect((await install(host, catalog(pack))).result.installed.map((p: { manifest: unknown }) => p.manifest)).toEqual([pack]);
   });
 
@@ -352,7 +353,8 @@ describe("package swap validation", () => {
       const source = catalog(pack);
       packages.install(command(source, packages.preview(source).token));
       const before = packages.library();
-      const extra = ["0022_reserved_order_test.sql", "CREATE TABLE package_migration_probe (id TEXT PRIMARY KEY)"] as const;
+      const nextVersion = String(db.schemaVersion() + 1).padStart(4, "0");
+      const extra = [`${nextVersion}_reserved_order_test.sql`, "CREATE TABLE package_migration_probe (id TEXT PRIMARY KEY)"] as const;
       const withBackfill = [...MIGRATIONS, extra];
       expect(db.migrate(withBackfill)).toEqual([extra[0]]);
       expect(db.migrate(withBackfill)).toEqual([]);

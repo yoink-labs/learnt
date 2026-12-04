@@ -1,3 +1,4 @@
+import type { ChessAnalysis } from "./chess.ts";
 /**
  * Client-side host access shared by web and the native Mac client: the versioned HTTP API, the
  * snapshot + event-stream loop for one lesson, and retry-safe command IDs. Framework-free: no React,
@@ -141,6 +142,10 @@ export function createHostApi(opts: HostApiOptions = {}) {
       call<PackagePreview>("/catalog/preview", { method: "POST", body: JSON.stringify(source) }),
     installPackage: (command: InstallPackageCommand) =>
       call<PackageReceipt>("/catalog/install", { method: "POST", body: JSON.stringify(command) }),
+    analyzeChess: (lessonId: string, objectId: string, revision: number) =>
+      call<ChessAnalysis>(`/lessons/${encodeURIComponent(lessonId)}/chess-analysis`, {
+        method: "POST", body: JSON.stringify({ objectId, revision }),
+      }),
     installedPackages: () => call<PackageLibrary>("/library/packages"),
     previewPackExport: (selection: PackExportSelection) =>
       call<LessonPackManifest>("/library/packages/export", { method: "POST", body: JSON.stringify(selection) }),

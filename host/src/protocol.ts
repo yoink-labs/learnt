@@ -15,6 +15,7 @@ import {
   NOTEBOOK_PASSAGE_LIMIT,
   NOTEBOOK_TITLE_LIMIT,
   OBJECT_KINDS,
+  CHESS_MAX_PLIES,
   tokenizeMath,
   POINTS_MAX,
   SIZE_MAX,
@@ -302,14 +303,31 @@ const optionalProps = { text: optional(label), points: optional(points), anchorI
 
 const assetHash = optional(pattern(/^[a-f0-9]{64}$/, "a SHA-256 hash"));
 const transcription = optional(obj({ photoRevision: revisionNo, line: int({ min: 1 }), uncertainty: optional(str({ max: 200 })) }));
+const fen = str({ min: 1, max: 120 });
+const chessMove = pattern(/^[a-h][1-8][a-h][1-8][qrbn]?$(?![\s\S])/, "a chess move in UCI notation");
+const chessCitation = str({ min: 1, max: 240, nonBlank: "Enter the book, game or study reference" });
+const chessSource = optional(union("format", {
+  standard: obj({ format: lit("standard") }),
+  fen: obj({ format: lit("fen"), value: fen, citation: chessCitation }),
+  pgn: obj({ format: lit("pgn"), value: str({ min: 1, max: 16000 }), citation: chessCitation }),
+}));
+const chessPosition = optional(obj({
+  startingFen: fen, fen, source: obj({ format: lit("standard", "fen", "pgn"), citation: chessCitation }),
+  moves: arr(chessMove, { max: CHESS_MAX_PLIES }),
+  lastMove: nullable(str({ max: 16 })), outcome: nullable(str({ max: 100 })),
+}));
+const chessAnalysisRequest = obj({ objectId: objectIdCheck, revision: revisionNo });
+export const parseChessAnalysisRequest = (body: unknown) =>
+  parse<{ objectId: string; revision: number }>(chessAnalysisRequest, body, "body");
+
 const objectBody = obj({ kind: objectKind, x: coord, y: coord, width: size, height: size, ...optionalProps, assetHash, transcription });
 const objectPatch = nonEmpty(
-  obj({ x: optional(coord), y: optional(coord), width: optional(size), height: optional(size), ...optionalProps }),
+  obj({ x: optional(coord), y: optional(coord), width: optional(size), height: optional(size), ...optionalProps, chessMove: optional(nullable(chessMove)) }),
 );
 
 export const objectCommands = {
   "object.create": obj({ commandId, kind: lit("object.create"),
-  importSource: optional(obj(attachmentSource)), objectId: optional(objectIdCheck), object: objectBody, gestureId }),
+  importSource: optional(obj(attachmentSource)), chessSource, objectId: optional(objectIdCheck), object: objectBody, gestureId }),
   "object.update": obj({ commandId, kind: lit("object.update"), objectId: objectIdCheck, expectedRevision: revisionNo, patch: objectPatch, gestureId }),
   "object.label": obj({ commandId, kind: lit("object.label"), objectId: objectIdCheck, expectedRevision: revisionNo, text: label, gestureId }),
   "object.delete": obj({ commandId, kind: lit("object.delete"), objectId: objectIdCheck, expectedRevision: revisionNo, gestureId }),
@@ -333,6 +351,7 @@ export const canvasObject = obj({
   sourceMessageId: optional(objectIdCheck),
   assetHash,
   transcription,
+  chess: chessPosition,
   points: optional(points),
   anchorId: optional(nullable(str())),
   fromId: optional(nullable(str())),

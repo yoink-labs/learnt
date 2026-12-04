@@ -17,7 +17,9 @@
   "dependencies": {
     "@learnt/bridge": "0.1.0",
     "@learnt/protocol": "0.1.0",
+    "chess.js": "1.4.0",
     "sharp": "0.34.5",
+    "stockfish.wasm": "0.10.0",
     "ws": "^8.18.0"
   },
   "devDependencies": {

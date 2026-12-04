@@ -1,11 +1,13 @@
 import { accessSync, constants, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import chessTool from "./catalog/chess-tool.json" with { type: "json" };
 import type { CapabilityManifest, EngineDependency, PackagePermission } from "@learnt/protocol";
 
 export interface CapabilityTool {
   permissions: readonly PackagePermission[];
-  run(position: string): unknown | Promise<unknown>;
+  run?(position: string): unknown | Promise<unknown>;
+  engine?: EngineDependency;
 }
 
 export interface ResolvedEngine {
@@ -16,7 +18,8 @@ export interface ResolvedEngine {
 // Node exposes WebAssembly at runtime. The host typecheck has no DOM lib.
 const { WebAssembly: wasm } = globalThis as unknown as { WebAssembly: { validate(bytes: Uint8Array): boolean } };
 
-export const hostTools: ReadonlyMap<string, CapabilityTool> = new Map([
+export const hostTools: ReadonlyMap<string, CapabilityTool> = new Map<string, CapabilityTool>([
+  ["chess", { permissions: ["read_activity", "run_engine"], engine: { ...chessTool.engine, kind: "npm-wasm" } }],
   ["grid-distance", {
     permissions: ["read_activity"],
     run(position: string) {
@@ -92,6 +95,10 @@ export function resolveRuntime(manifest: CapabilityManifest, tools = hostTools, 
   if (!tool || tool.permissions.length !== manifest.permissions.length ||
     !tool.permissions.every((permission) => manifest.permissions.includes(permission))) {
     throw new Error(`${manifest.title} needs a compatible tool registered by the host.`);
+  }
+  if (tool.engine && (manifest.engine?.kind !== tool.engine.kind || manifest.engine.package !== tool.engine.package
+    || manifest.engine.version !== tool.engine.version || manifest.engine.entry !== tool.engine.entry)) {
+    throw new Error(`${manifest.title} needs the engine version registered by the host.`);
   }
   return { manifest, tool, engine: manifest.engine ? engineResolver(manifest.engine) : null };
 }

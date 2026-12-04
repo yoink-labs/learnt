@@ -18,6 +18,7 @@ import {
   type PackExportSelection,
   type PackLessonMaterial,
 } from "@learnt/protocol";
+import chessTool from "./catalog/chess-tool.json" with { type: "json" };
 import gridPack from "./catalog/grid-pack.json" with { type: "json" };
 import gridTool from "./catalog/grid-tool.json" with { type: "json" };
 import { type Database, utcnow } from "./db.ts";
@@ -25,7 +26,7 @@ import { parsePackageManifest } from "./packageProtocol.ts";
 import { resolveRuntime } from "./packageRuntime.ts";
 import { canonicalJson, CommandRejected, newId, payloadHash, type Store } from "./store.ts";
 
-const curatedPackages = [gridPack, gridTool].map(parsePackageManifest);
+const curatedPackages = [gridPack, gridTool, chessTool].map(parsePackageManifest);
 
 function compareVersions(left: string, right: string): number {
   const a = left.split(".").map(Number);
