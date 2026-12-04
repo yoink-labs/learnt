@@ -6,7 +6,9 @@ import argparse
 import logging
 import os
 import webbrowser
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import uvicorn
 
@@ -14,6 +16,19 @@ from .app import create_app
 from .config import Settings, default_data_dir
 
 DEV_WEB_PORT = 5173
+
+
+class _Server(uvicorn.Server):
+    """Run the ready callback only after uvicorn has bound and started listening."""
+
+    def __init__(self, config: uvicorn.Config, on_listening: Callable[[], None]) -> None:
+        super().__init__(config)
+        self._on_listening = on_listening
+
+    async def startup(self, sockets: list[Any] | None = None) -> None:
+        await super().startup(sockets=sockets)
+        if self.started:
+            self._on_listening()
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -47,9 +62,9 @@ def main(argv: list[str] | None = None) -> None:
         if not args.no_open:
             webbrowser.open(link)
 
-    settings.on_ready = ready
     # Loopback only. Never bind a public interface.
-    uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
+    config = uvicorn.Config(app, host="127.0.0.1", port=args.port, log_level="warning")
+    _Server(config, on_listening=ready).run()
 
 
 if __name__ == "__main__":

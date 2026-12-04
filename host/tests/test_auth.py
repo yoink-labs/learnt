@@ -8,10 +8,78 @@ from .conftest import ORIGIN, WS, cid, sign_in
 
 def test_api_requires_session(start_host):
     with start_host(signed_in=False) as host:
-        r = host.client.get("/api/v1/lessons")
-        assert r.status_code == 401
-        assert r.json()["error"]["code"] == "unauthorized"
         assert host.client.get("/api/v1/health").status_code == 200
+        for method, path, body in [
+            ("GET", "/api/v1/session", None),
+            ("GET", "/api/v1/tutor", None),
+            ("GET", "/api/v1/lessons", None),
+            ("POST", "/api/v1/lessons", {"commandId": cid(), "title": "x"}),
+            ("GET", "/api/v1/lessons/lsn_1/snapshot", None),
+            ("POST", "/api/v1/lessons/lsn_1/commands", {"commandId": cid(), "kind": "message.send", "text": "hi"}),
+        ]:
+            headers = {"origin": ORIGIN} if method == "POST" else {}
+            r = host.client.request(method, path, json=body, headers=headers)
+            assert r.status_code == 401, (method, path, r.status_code)
+            assert r.json()["error"]["code"] == "unauthorized"
+
+
+def test_expired_session_rejected(start_host):
+    with start_host(signed_in=False, session_ttl=-1) as host:
+        sign_in(host.client)
+        assert host.client.get("/api/v1/session").status_code == 401
+        with pytest.raises(WebSocketDisconnect) as exc:
+            with host.client.websocket_connect(WS, headers={"origin": ORIGIN}):
+                pass
+        assert exc.value.code == 4401
+
+
+def test_duplicate_host_or_origin_headers_rejected():
+    import asyncio
+    from learnt_host.auth import HostOriginGuard
+
+    called = False
+
+    async def ok_app(scope, receive, send):
+        nonlocal called
+        called = True
+
+    guard = HostOriginGuard(ok_app, {"127.0.0.1:8765"})
+    responses = []
+
+    async def send(msg):
+        responses.append(msg)
+
+    async def receive():
+        return {"type": "http.request", "body": b""}
+
+    async def check(headers):
+        nonlocal called
+        called = False
+        responses.clear()
+        scope = {"type": "http", "method": "GET", "path": "/api/v1/health", "headers": headers}
+        await guard(scope, receive, send)
+        return called, responses[0]["status"] if responses else None
+
+    assert asyncio.run(check([(b"host", b"evil.example"), (b"host", b"127.0.0.1:8765")])) == (False, 403)
+    assert asyncio.run(check([(b"host", b"127.0.0.1:8765"), (b"origin", b"http://evil.example"), (b"origin", b"http://127.0.0.1:8765")])) == (False, 403)
+    assert asyncio.run(check([(b"host", b"127.0.0.1:8765"), (b"origin", b"http://127.0.0.1:8765")])) == (True, None)
+
+
+def test_static_serving_blocks_traversal_and_api_404(start_host, tmp_path):
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<html>index</html>")
+    (dist / "app.js").write_text("console.log(1)")
+    secret = tmp_path / "secret.txt"
+    secret.write_text("do-not-serve")
+    with start_host(web_dist=dist) as host:
+        assert host.client.get("/app.js").text == "console.log(1)"
+        # Traversal falls back to index.html, never serves outside dist.
+        assert "do-not-serve" not in host.client.get("/../secret.txt").text
+        # Unknown /api/* returns JSON 404, not index.html.
+        missing = host.client.get("/api/v1/does-not-exist")
+        assert missing.status_code == 404
+        assert missing.json()["error"]["code"] == "not_found"
 
 
 def test_bootstrap_sets_http_only_cookie_and_is_single_use(start_host):

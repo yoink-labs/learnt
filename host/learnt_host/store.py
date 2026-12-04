@@ -153,17 +153,23 @@ class Store:
     # ------------------------------------------------------------ write helpers
 
     def _append_event(
-        self, c: sqlite3.Connection, lesson_id: str, type_: str, command_id: str | None, result: dict[str, Any]
+        self,
+        c: sqlite3.Connection,
+        lesson_id: str,
+        type_: str,
+        command_id: str | None,
+        result: dict[str, Any],
+        now: str | None = None,
     ) -> Event:
-        now = utcnow()
+        ts = now or utcnow()
         row = c.execute(
             "UPDATE lessons SET last_sequence = last_sequence + 1, updated_at = ? WHERE id = ? RETURNING last_sequence",
-            (now, lesson_id),
+            (ts, lesson_id),
         ).fetchone()
         sequence = int(row[0])
         c.execute(
             "INSERT INTO events (lesson_id, sequence, type, command_id, result_json, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-            (lesson_id, sequence, type_, command_id, json.dumps(result, separators=(",", ":")), now),
+            (lesson_id, sequence, type_, command_id, json.dumps(result, separators=(",", ":")), ts),
         )
         return {
             "schemaVersion": SCHEMA_VERSION,
@@ -217,7 +223,7 @@ class Store:
             )
             # The created event carries the lesson as of this sequence.
             lesson = {"id": lesson_id, "title": title, "createdAt": now, "updatedAt": now, "latestSequence": 1}
-            event = self._append_event(c, lesson_id, "lesson.created", command_id, {"lesson": lesson})
+            event = self._append_event(c, lesson_id, "lesson.created", command_id, {"lesson": lesson}, now=now)
             lesson = _lesson(self._lesson_row(c, lesson_id))
             receipt = {"commandId": command_id, "lessonId": lesson_id, "sequence": event["sequence"], "result": {"lesson": lesson}}
             self._save_receipt(c, command_id, lesson_id, "lesson.create", digest, receipt)

@@ -84,7 +84,10 @@ export function Home({ demo }: { demo: boolean }) {
               rows={2}
               placeholder="Ask a question, paste a passage, or enter a topic to start a lesson…"
               value={question}
-              onChange={(e) => setQuestion(e.target.value)}
+              onChange={(e) => {
+                setQuestion(e.target.value);
+                setIds({ lesson: newCommandId(), message: newCommandId() });
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) void start(e);
               }}

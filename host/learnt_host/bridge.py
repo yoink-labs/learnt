@@ -58,6 +58,7 @@ class BridgeProcess:
         self._ready: asyncio.Future[dict[str, Any]] | None = None
         self._handler: BridgeEventHandler = lambda _msg: None
         self._start_lock = asyncio.Lock()
+        self._write_lock = asyncio.Lock()
         self.on_exit: Callable[[], None] = lambda: None
 
     def set_event_handler(self, handler: BridgeEventHandler) -> None:
@@ -144,8 +145,11 @@ class BridgeProcess:
         self._pending[req_id] = fut
         line = json.dumps({"type": "request", "id": req_id, "method": method, "params": params}) + "\n"
         try:
-            self._proc.stdin.write(line.encode())
-            await self._proc.stdin.drain()
+            async with self._write_lock:
+                if not self.running or self._proc is None or self._proc.stdin is None:
+                    raise BridgeError("bridge_exited", "The model bridge stopped.", True)
+                self._proc.stdin.write(line.encode())
+                await self._proc.stdin.drain()
             return await asyncio.wait_for(fut, timeout)
         except (BrokenPipeError, ConnectionResetError) as exc:
             raise BridgeError("bridge_exited", "The model bridge stopped.", True) from exc
@@ -156,6 +160,7 @@ class BridgeProcess:
 
     async def close(self) -> None:
         proc, self._proc = self._proc, None
+        reader, self._reader = self._reader, None
         if proc is None:
             return
         if proc.stdin is not None and not proc.stdin.is_closing():
@@ -165,5 +170,5 @@ class BridgeProcess:
         except TimeoutError:
             proc.kill()
             await proc.wait()
-        if self._reader is not None:
-            await asyncio.gather(self._reader, return_exceptions=True)
+        if reader is not None:
+            await asyncio.gather(reader, return_exceptions=True)

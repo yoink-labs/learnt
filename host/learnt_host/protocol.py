@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
 SCHEMA_VERSION = 1
 BRIDGE_PROTOCOL_VERSION = 1
@@ -70,6 +70,13 @@ class SendMessageCommand(Wire):
     kind: Literal["message.send"]
     text: Annotated[str, Field(min_length=1, max_length=20_000)]
 
+    @field_validator("text")
+    @classmethod
+    def _non_blank_text(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("Message text must not be blank")
+        return v
+
 
 class CancelTurnCommand(Wire):
     commandId: CommandId
@@ -84,6 +91,13 @@ lesson_command_adapter: TypeAdapter[SendMessageCommand | CancelTurnCommand] = Ty
 class CreateLessonRequest(Wire):
     commandId: CommandId
     title: Annotated[str, Field(min_length=1, max_length=200)]
+
+    @field_validator("title")
+    @classmethod
+    def _non_blank_title(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("Lesson title must not be blank")
+        return v
 
 
 class CommandReceipt(Wire):

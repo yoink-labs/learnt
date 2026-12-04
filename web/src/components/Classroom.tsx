@@ -60,6 +60,7 @@ interface Pending {
 export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean }) {
   const { state, error, connection } = useLesson(lessonId);
   const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
   const [pending, setPending] = useState<Pending | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -81,28 +82,36 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
 
   /** Send (or retry with the same command ID, so the host applies it once). */
   const submit = async (p: Pending) => {
+    if (sending) return;
+    setSending(true);
     setPending(p);
     setSendError(null);
     try {
       await api.command(lessonId, { commandId: p.commandId, kind: "message.send", text: p.text });
       setPending(null);
-      setDraft((d) => (d === p.text ? "" : d));
+      setDraft((d) => (d.trim() === p.text ? "" : d));
     } catch (err) {
       const e = err as HttpError;
       setSendError(e.code === "turn_in_progress" ? "The tutor is still replying. Stop it or wait." : e.message);
       if (e.status >= 400 && e.status < 500) setPending(null); // rejected: keep the draft, new ID next time
+    } finally {
+      setSending(false);
     }
   };
 
   const onSend = (e?: FormEvent) => {
     e?.preventDefault();
     const text = draft.trim();
-    if (!text || pending || streaming) return;
-    void submit({ commandId: newCommandId(), text });
+    if (!text || sending || streaming) return;
+    const cmdId = pending && pending.text === text ? pending.commandId : newCommandId();
+    void submit({ commandId: cmdId, text });
   };
 
   const onStop = () => {
-    if (streaming) void api.command(lessonId, { commandId: newCommandId(), kind: "turn.cancel", turnId: streaming.id });
+    if (!streaming) return;
+    api
+      .command(lessonId, { commandId: newCommandId(), kind: "turn.cancel", turnId: streaming.id })
+      .catch((err: Error) => setSendError(err.message));
   };
 
   const chat = (
@@ -129,7 +138,11 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
           value={draft}
           placeholder="Ask a follow-up…"
           aria-label="Message"
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => {
+            const val = e.target.value;
+            setDraft(val);
+            if (pending && val.trim() !== pending.text) setPending(null);
+          }}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) onSend(e);
           }}
@@ -139,7 +152,7 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
             {sendError ? (
               <>
                 {sendError}
-                {pending && (
+                {pending && !sending && (
                   <button type="button" className="link-btn" onClick={() => void submit(pending)}>
                     Retry
                   </button>
@@ -158,7 +171,7 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
               Stop
             </button>
           ) : (
-            <button type="submit" className="btn btn--primary btn--small" disabled={!draft.trim() || !!pending}>
+            <button type="submit" className="btn btn--primary btn--small" disabled={!draft.trim() || sending}>
               Send
             </button>
           )}

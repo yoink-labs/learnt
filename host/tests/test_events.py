@@ -100,3 +100,32 @@ def test_mid_stream_subscriber_gets_current_preview(start_host):
             frames = _subscribe(ws, lesson, 0)
             assert [f["event"]["sequence"] for f in frames[:-1]] == [1, 2, 3]
             assert ws.receive_json() == {"kind": "delta", "lessonId": lesson, "turnId": turn_id, "index": 0, "text": "Partial "}
+
+
+def test_out_of_order_delta_does_not_publish_negative_index(start_host):
+    bridge = FakeBridge(auto=False)
+    with start_host(bridge=bridge) as host:
+        lesson = host.create_lesson()
+        turn_id = host.send(lesson, "Why?").json()["result"]["turnId"]
+        with host.client.websocket_connect(WS, headers={"origin": ORIGIN}) as ws:
+            _subscribe(ws, lesson, 3)
+
+            def send_out_of_order() -> None:
+                params = bridge.held[turn_id]
+                base = {"type": "turn.delta", "threadId": params["threadId"], "turnId": turn_id}
+                # Chunk 1 arrives before chunk 0: must not emit index=-1.
+                host.app.state.turns.on_bridge_event({**base, "index": 1, "text": "world"})
+                host.app.state.turns.on_bridge_event({**base, "index": 0, "text": "hello "})
+
+            host.on_loop(send_out_of_order)
+            frame = ws.receive_json()
+            assert frame == {"kind": "delta", "lessonId": lesson, "turnId": turn_id, "index": 1, "text": "hello world"}
+
+
+def test_websocket_disconnect_cleans_up_bus_subscription(start_host):
+    with start_host() as host:
+        lesson = host.create_lesson()
+        with host.client.websocket_connect(WS, headers={"origin": ORIGIN}) as ws:
+            _subscribe(ws, lesson, 0)
+            assert lesson in host.app.state.bus._subs
+        assert lesson not in host.app.state.bus._subs

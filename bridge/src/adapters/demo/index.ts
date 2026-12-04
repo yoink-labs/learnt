@@ -9,6 +9,7 @@ interface DemoThread {
 }
 
 interface Inflight {
+  threadId: string;
   timer: ReturnType<typeof setTimeout> | null;
   sink: TurnSink;
 }
@@ -47,7 +48,7 @@ export class DemoAdapter implements TutorAdapter {
     thread.learnerTurns += 1;
     const reply = demoReply(params.text, thread.learnerTurns);
     const chunks = chunk(reply);
-    const entry: Inflight = { timer: null, sink };
+    const entry: Inflight = { threadId: params.threadId, timer: null, sink };
     this.inflight.set(params.turnId, entry);
 
     let i = 0;
@@ -67,7 +68,7 @@ export class DemoAdapter implements TutorAdapter {
 
   cancel(params: { threadId: string; turnId: string }): boolean {
     const entry = this.inflight.get(params.turnId);
-    if (!entry) return false;
+    if (!entry || entry.threadId !== params.threadId) return false;
     if (entry.timer) clearTimeout(entry.timer);
     this.inflight.delete(params.turnId);
     entry.sink.cancelled();

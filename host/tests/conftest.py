@@ -86,7 +86,8 @@ def start_host(data_dir: Path) -> Iterator[Callable[..., Any]]:
     @contextmanager
     def _start(bridge: FakeBridge | None = None, signed_in: bool = True, cookies: Any = None, **settings: Any) -> Iterator[Host]:
         bridge = bridge or FakeBridge()
-        app = create_app(Settings(data_dir=data_dir, port=PORT, web_dist=None, **settings), bridge=bridge)
+        settings.setdefault("web_dist", None)
+        app = create_app(Settings(data_dir=data_dir, port=PORT, **settings), bridge=bridge)
         with TestClient(app, base_url=BASE) as client:
             if cookies is not None:
                 client.cookies = cookies

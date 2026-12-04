@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import os
 import sys
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -28,8 +27,6 @@ class Settings:
     web_dist: Path | None = field(default_factory=lambda: REPO_ROOT / "web" / "dist")
     bootstrap_ttl: float = 120.0
     session_ttl: float = 30 * 24 * 3600.0
-    #: Called once the server is up (the launcher opens the browser here).
-    on_ready: Callable[[], None] | None = None
 
     @property
     def db_path(self) -> Path:

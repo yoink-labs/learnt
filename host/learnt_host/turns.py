@@ -63,13 +63,23 @@ class TurnService:
             self._threads[lesson_id] = thread
         return thread
 
+    def start_turn(self, lesson_id: str, turn_id: str, text: str) -> None:
+        """Register the turn synchronously before spawning so an immediate cancel sees it."""
+        self._live[turn_id] = _Live(lesson_id)
+        self.spawn(self.start(lesson_id, turn_id, text))
+
     async def start(self, lesson_id: str, turn_id: str, text: str) -> None:
-        live = self._live[turn_id] = _Live(lesson_id)
+        live = self._live.get(turn_id)
+        if live is None:
+            return
         try:
-            live.thread_id = await self._thread(lesson_id, turn_id)
+            thread_id = await self._thread(lesson_id, turn_id)
             if turn_id not in self._live:  # cancelled while opening
                 return
-            await self.bridge.request("thread.send", {"threadId": live.thread_id, "turnId": turn_id, "text": text})
+            live.thread_id = thread_id
+            await self.bridge.request("thread.send", {"threadId": thread_id, "turnId": turn_id, "text": text})
+            if turn_id not in self._live:  # cancelled while thread.send was in flight
+                await self._cancel_bridge(thread_id, turn_id)
         except BridgeError as exc:
             log.warning("turn %s failed: %s", turn_id, exc.message)
             self._settle(turn_id, self.store.fail_turn(turn_id, exc.body()))
@@ -77,13 +87,15 @@ class TurnService:
             log.exception("turn %s crashed", turn_id)
             self._settle(turn_id, self.store.fail_turn(turn_id, {"code": "internal", "message": str(exc), "recoverable": True}))
 
-    async def cancel(self, turn_id: str) -> None:
-        """The turn is already interrupted in the store; tell the bridge to stop generating."""
+    def cancel_turn(self, turn_id: str) -> None:
+        """The turn is already interrupted in the store; drop live state now and stop the bridge if started."""
         live = self._live.pop(turn_id, None)
-        if live is None or live.thread_id is None:
-            return
+        if live is not None and live.thread_id is not None:
+            self.spawn(self._cancel_bridge(live.thread_id, turn_id))
+
+    async def _cancel_bridge(self, thread_id: str, turn_id: str) -> None:
         try:
-            await self.bridge.request("thread.cancel", {"threadId": live.thread_id, "turnId": turn_id}, timeout=5)
+            await self.bridge.request("thread.cancel", {"threadId": thread_id, "turnId": turn_id}, timeout=5)
         except BridgeError as exc:
             log.info("bridge cancel for %s: %s", turn_id, exc.message)
 
@@ -101,13 +113,15 @@ class TurnService:
                 return
             live.chunks[index] = str(msg["text"])
             # Only extend the preview over a contiguous prefix of chunks.
+            prev_index = live.index
             while live.index + 1 in live.chunks:
                 live.index += 1
                 live.text += live.chunks[live.index]
-            self.bus.publish_frame(
-                live.lesson_id,
-                {"kind": "delta", "lessonId": live.lesson_id, "turnId": turn_id, "index": live.index, "text": live.text},
-            )
+            if live.index > prev_index:
+                self.bus.publish_frame(
+                    live.lesson_id,
+                    {"kind": "delta", "lessonId": live.lesson_id, "turnId": turn_id, "index": live.index, "text": live.text},
+                )
         elif kind == "turn.completed":
             self._settle(turn_id, self.store.complete_turn(turn_id, str(msg["text"]), msg.get("model")))
         elif kind == "turn.cancelled":

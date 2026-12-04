@@ -75,7 +75,8 @@ class Database:
                     )
                     self.conn.execute("COMMIT")
                 except Exception:
-                    self.conn.execute("ROLLBACK")
+                    if self.conn.in_transaction:
+                        self.conn.execute("ROLLBACK")
                     raise
                 applied.append(name)
             fk = self.conn.execute("PRAGMA foreign_key_check").fetchall()
@@ -91,10 +92,12 @@ class Database:
             try:
                 yield self.conn
             except BaseException:
-                self.conn.execute("ROLLBACK")
+                if self.conn.in_transaction:
+                    self.conn.execute("ROLLBACK")
                 raise
             else:
-                self.conn.execute("COMMIT")
+                if self.conn.in_transaction:
+                    self.conn.execute("COMMIT")
 
     @contextmanager
     def read(self) -> Iterator[sqlite3.Connection]:
@@ -103,8 +106,13 @@ class Database:
             self.conn.execute("BEGIN")
             try:
                 yield self.conn
-            finally:
-                self.conn.execute("COMMIT")
+            except BaseException:
+                if self.conn.in_transaction:
+                    self.conn.execute("ROLLBACK")
+                raise
+            else:
+                if self.conn.in_transaction:
+                    self.conn.execute("COMMIT")
 
 
 def _split_sql(sql: str) -> list[str]:

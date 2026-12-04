@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { applyFrame, fromSnapshot, type LessonViewState, type ServerFrame } from "@learnt/protocol";
 import { api, eventsUrl } from "./api.ts";
 
@@ -16,15 +16,6 @@ export function useLesson(lessonId: string) {
   const stateRef = useRef<LessonViewState | null>(null);
   const [epoch, setEpoch] = useState(0);
 
-  const update = useCallback((fn: (s: LessonViewState) => LessonViewState) => {
-    setState((prev) => {
-      if (!prev) return prev;
-      const next = fn(prev);
-      stateRef.current = next;
-      return next;
-    });
-  }, []);
-
   useEffect(() => {
     let closed = false;
     let ws: WebSocket | null = null;
@@ -39,16 +30,31 @@ export function useLesson(lessonId: string) {
         ws?.send(JSON.stringify({ kind: "subscribe", lessonId, afterSequence: stateRef.current?.sequence ?? 0 }));
       };
       ws.onmessage = (msg) => {
-        const frame = JSON.parse(String(msg.data)) as ServerFrame;
+        if (closed) return;
+        let frame: ServerFrame;
+        try {
+          frame = JSON.parse(String(msg.data)) as ServerFrame;
+        } catch {
+          return;
+        }
         if (frame.kind === "subscribed") setConnection("live");
-        update((s) => applyFrame(s, frame));
-        if (stateRef.current?.needsSnapshot) {
+        const prev = stateRef.current;
+        if (!prev) return;
+        const next = applyFrame(prev, frame);
+        stateRef.current = next;
+        setState(next);
+        if (next.needsSnapshot) {
+          closed = true;
           ws?.close();
           setEpoch((e) => e + 1);
         }
       };
-      ws.onclose = () => {
+      ws.onclose = (ev) => {
         if (closed) return;
+        if (ev.code === 4401) {
+          setError("Session expired — reopen learnt from its launcher.");
+          return;
+        }
         setConnection("reconnecting");
         retry = setTimeout(connect, Math.min(5000, 250 * 2 ** attempt++));
       };
@@ -71,7 +77,7 @@ export function useLesson(lessonId: string) {
       if (retry) clearTimeout(retry);
       ws?.close();
     };
-  }, [lessonId, epoch, update]);
+  }, [lessonId, epoch]);
 
   return { state, error, connection };
 }

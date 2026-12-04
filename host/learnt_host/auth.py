@@ -79,15 +79,20 @@ class HostOriginGuard:
         if scope["type"] not in ("http", "websocket"):
             await self.app(scope, receive, send)
             return
-        headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope["headers"]}
-        host = headers.get("host", "").lower()
-        origin = headers.get("origin")
+        hosts: list[str] = []
+        origins: list[str] = []
+        for k, v in scope["headers"]:
+            name = k.decode("latin-1").lower()
+            if name == "host":
+                hosts.append(v.decode("latin-1").lower())
+            elif name == "origin":
+                origins.append(v.decode("latin-1"))
         reason = None
-        if host not in self.allowed_hosts:
+        if len(hosts) != 1 or hosts[0] not in self.allowed_hosts:
             reason = "Host not allowed"
-        elif origin is not None and origin.lower() not in self.allowed_origins:
+        elif len(origins) > 1 or (len(origins) == 1 and origins[0].lower() not in self.allowed_origins):
             reason = "Origin not allowed"
-        elif origin is None and (scope["type"] == "websocket" or scope.get("method") in self.UNSAFE):
+        elif not origins and (scope["type"] == "websocket" or scope.get("method") in self.UNSAFE):
             reason = "Origin required"
         if reason is None:
             await self.app(scope, receive, send)

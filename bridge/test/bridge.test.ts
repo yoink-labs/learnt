@@ -56,6 +56,7 @@ describe("demo adapter over the bridge protocol", () => {
     const threadId = (open as { result: { threadId: string } }).result.threadId;
     await h.call("thread.send", { threadId, turnId: "t1", text: "hello" });
     await h.waitFor((m) => m.type === "turn.delta");
+    expect(await h.call("thread.cancel", { threadId: "wrong-thread", turnId: "t1" })).toMatchObject({ ok: true, result: { cancelled: false } });
     expect(await h.call("thread.cancel", { threadId, turnId: "t1" })).toMatchObject({ ok: true, result: { cancelled: true } });
     await h.waitFor((m) => m.type === "turn.cancelled");
     await new Promise((r) => setTimeout(r, 80));

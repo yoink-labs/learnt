@@ -74,14 +74,48 @@ def test_same_id_different_payload_rejected(start_host):
 
 def test_validation_and_unknown_lesson(start_host):
     with start_host() as host:
+        assert host.post("/api/v1/lessons", {"commandId": cid(), "title": "   "}).status_code == 400
         lesson = host.create_lesson()
         bad = host.post(f"/api/v1/lessons/{lesson}/commands", {"commandId": cid(), "kind": "message.send", "text": ""})
         assert bad.status_code == 400
+        blank = host.post(f"/api/v1/lessons/{lesson}/commands", {"commandId": cid(), "kind": "message.send", "text": "  \n\t "})
+        assert blank.status_code == 400
         unknown = host.post(f"/api/v1/lessons/{lesson}/commands", {"commandId": cid(), "kind": "nope"})
         assert unknown.status_code == 400
         missing = host.send("lsn_missing", "hi")
         assert missing.status_code == 404
         assert host.client.get("/api/v1/lessons/lsn_missing/snapshot").status_code == 404
+
+
+def test_cancel_turn_is_idempotent(start_host):
+    bridge = FakeBridge(auto=False)
+    with start_host(bridge=bridge) as host:
+        lesson = host.create_lesson()
+        turn_id = host.send(lesson, "q").json()["result"]["turnId"]
+        cancel_id = cid()
+        first = host.post(f"/api/v1/lessons/{lesson}/commands", {"commandId": cancel_id, "kind": "turn.cancel", "turnId": turn_id})
+        again = host.post(f"/api/v1/lessons/{lesson}/commands", {"commandId": cancel_id, "kind": "turn.cancel", "turnId": turn_id})
+        assert first.status_code == 200 and again.status_code == 200
+        assert first.json() == again.json()
+        reused = host.post(f"/api/v1/lessons/{lesson}/commands", {"commandId": cancel_id, "kind": "turn.cancel", "turnId": "turn_other"})
+        assert reused.status_code == 409 and reused.json()["error"]["code"] == "command_id_reused"
+
+
+def test_bridge_exit_interrupts_inflight_turn_and_clears_threads(start_host):
+    bridge = FakeBridge(auto=False)
+    with start_host(bridge=bridge) as host:
+        lesson = host.create_lesson()
+        turn_id = host.send(lesson, "q1").json()["result"]["turnId"]
+        host.on_loop(host.app.state.turns.bridge_exited)
+        snap = host.snapshot(lesson)
+        assert snap["turns"][0]["id"] == turn_id and snap["turns"][0]["status"] == "interrupted"
+        last = host.app.state.store.events_after(lesson, 0)[-1]
+        assert last["type"] == "turn.interrupted" and last["result"]["reason"] == "bridge_exited"
+        # Next turn opens a fresh thread since the previous bridge's threads are gone.
+        bridge.auto = True
+        assert host.send(lesson, "q2").status_code == 200
+        host.wait_settled(lesson)
+        assert [c for c, _ in bridge.calls].count("thread.open") == 2
 
 
 def test_one_streaming_turn_per_lesson(start_host):
@@ -136,10 +170,14 @@ def test_receipt_domain_and_event_commit_together(start_host, monkeypatch):
             return original(*args, **kwargs)
 
         monkeypatch.setattr(store, "_append_event", flaky)
+        published: list = []
+        original_publish = host.app.state.bus.publish
+        monkeypatch.setattr(host.app.state.bus, "publish", lambda evs: (published.extend(evs), original_publish(evs)))
         command_id = cid()
         with pytest.raises(sqlite3.OperationalError):
             host.send(lesson, "hello", command_id)
         monkeypatch.setattr(store, "_append_event", original)
+        assert published == []  # events are never published when the transaction rolls back
         snap = host.snapshot(lesson)
         assert snap["messages"] == [] and snap["turns"] == [] and snap["latestSequence"] == 1
         # Nothing was receipted, so the same command can be retried.

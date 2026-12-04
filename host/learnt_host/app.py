@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any
 
@@ -62,8 +62,6 @@ def create_app(settings: Settings, bridge: Bridge | None = None) -> FastAPI:
             await bridge.start()
         except BridgeError as exc:
             log.warning("model bridge unavailable at startup: %s", exc.message)
-        if settings.on_ready:
-            settings.on_ready()
         try:
             yield
         finally:
@@ -168,13 +166,13 @@ def create_app(settings: Settings, bridge: Bridge | None = None) -> FastAPI:
             outcome = store.send_message(lesson_id, cmd)
             bus.publish(outcome.events)  # after commit
             if outcome.fresh:
-                turns.spawn(turns.start(lesson_id, outcome.receipt["result"]["turnId"], cmd.text))
+                turns.start_turn(lesson_id, outcome.receipt["result"]["turnId"], cmd.text)
         else:
             assert isinstance(cmd, CancelTurnCommand)
             outcome = store.cancel_turn(lesson_id, cmd)
             bus.publish(outcome.events)
             if outcome.fresh and outcome.events:
-                turns.spawn(turns.cancel(cmd.turnId))
+                turns.cancel_turn(cmd.turnId)
         return outcome.receipt
 
     # ------------------------------------------------------------ events
@@ -186,6 +184,7 @@ def create_app(settings: Settings, bridge: Bridge | None = None) -> FastAPI:
             return
         await ws.accept()
         outbox: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
+        subscribed: set[str] = set()  # lessons registered on bus (always unsubscribed in finally)
         sent: dict[str, int] = {}  # lesson -> last sequence delivered on this connection
 
         async def receive() -> None:
@@ -205,6 +204,7 @@ def create_app(settings: Settings, bridge: Bridge | None = None) -> FastAPI:
                 await ws.send_json({"kind": "reset", "lessonId": lid, "reason": "ahead_of_host"})
                 return
             # Register before reading history: anything committed meanwhile is queued and de-duplicated below.
+            subscribed.add(lid)
             bus.subscribe(lid, outbox)
             last = frame.afterSequence
             for event in store.events_after(lid, frame.afterSequence):
@@ -230,6 +230,7 @@ def create_app(settings: Settings, bridge: Bridge | None = None) -> FastAPI:
                     if isinstance(frame, SubscribeFrame):
                         await subscribe(frame)
                     else:
+                        subscribed.discard(frame.lessonId)
                         bus.unsubscribe(frame.lessonId, outbox)
                         sent.pop(frame.lessonId, None)
                     continue
@@ -246,9 +247,11 @@ def create_app(settings: Settings, bridge: Bridge | None = None) -> FastAPI:
         except WebSocketDisconnect:
             pass
         finally:
-            for lid in list(sent):
+            for lid in list(subscribed):
                 bus.unsubscribe(lid, outbox)
             reader.cancel()
+            with suppress(asyncio.CancelledError):
+                await reader
 
     # ------------------------------------------------------------ web UI (same origin)
 
