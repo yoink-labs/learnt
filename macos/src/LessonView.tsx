@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
   activeTurn,
+  handoffLabel,
   composerHint,
   composerMode,
   errorText,
@@ -20,7 +21,7 @@ function time(iso: string) {
   return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
-function Item({ item }: { item: TimelineItem }) {
+function Item({ item, turn }: { item: TimelineItem; turn?: Turn }) {
   if (item.kind === 'message') {
     const m = item.message;
     if (m.author === 'learner') {
@@ -30,13 +31,17 @@ function Item({ item }: { item: TimelineItem }) {
           <View style={styles.bubble}>
             <Text style={styles.body} selectable>{m.text}</Text>
           </View>
+          {turn?.route?.switches.map(({ from, to, reason }, i) => (
+            <Text key={i} style={styles.meta}>{handoffLabel(reason)} · {from.label} → {to.label}</Text>
+          ))}
+          {turn?.route?.consultant && <Text style={styles.meta}>Consulted for this question · {turn.route.consultant.label}</Text>}
         </View>
       );
     }
     return (
       <View style={styles.tutor} testID="tutor-message">
         <View style={styles.tutorHead}>
-          <Text style={styles.badge}>Tutor</Text>
+          <Text style={styles.badge}>{turn?.route?.active.label ?? turn?.model ?? 'Tutor'}</Text>
           <Text style={styles.meta}>{time(m.createdAt)}</Text>
         </View>
         <Text style={styles.tutorText} selectable>{m.text}</Text>
@@ -47,7 +52,7 @@ function Item({ item }: { item: TimelineItem }) {
     return (
       <View style={[styles.tutor, styles.provisional]} testID="provisional" accessibilityLiveRegion="polite">
         <View style={styles.tutorHead}>
-          <Text style={styles.badge}>Tutor</Text>
+          <Text style={styles.badge}>{turn?.route?.active.label ?? turn?.model ?? 'Tutor'}</Text>
           <Text style={styles.meta}>Replying…</Text>
         </View>
         <Text style={styles.tutorText}>{item.text}▍</Text>
@@ -153,6 +158,7 @@ export function LessonView({ conn, lessonId }: { conn: HostConnection; lessonId:
       .catch((err: unknown) => setRetry({ busy: false, error: errorText(err) }));
   };
 
+  const turnsByMessage = new Map(Object.values(state?.turns ?? {}).map(turn => [turn.learnerMessageId, turn]));
   const canSend = !!draft.trim() && mode === 'ready';
 
   return (
@@ -181,7 +187,9 @@ export function LessonView({ conn, lessonId }: { conn: HostConnection; lessonId:
               onRetry={() => onRetry(item.turn)}
             />
           ) : (
-            <Item key={item.kind === 'message' ? item.message.id : `provisional-${item.turnId}`} item={item} />
+            <Item key={item.kind === 'message' ? item.message.id : `provisional-${item.turnId}`} item={item}
+              turn={item.kind === 'message' && item.message.author === 'learner' ? turnsByMessage.get(item.message.id)
+                : state?.turns[item.kind === 'message' ? item.message.turnId : item.turnId]} />
           ),
         )}
       </ScrollView>

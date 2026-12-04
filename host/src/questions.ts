@@ -218,8 +218,8 @@ export class QuestionStore {
     const { questions } = this.listIn(lessonId);
     const active = activeQuestion(questions);
     if (!active) return;
-    const recentAttempts = active.attempts.slice(-3).map(({ id, number, selected, result, questionVersion, assistance, revisionOf }) => ({
-      id, number, selected, result, questionVersion, assistance, revisionOf,
+    const recentAttempts = active.attempts.slice(-3).map(({ id, number, answer, selected, result, questionVersion, assistance, revisionOf }) => ({
+      id, number, answer, selected, result, questionVersion, assistance, revisionOf,
     }));
     const evidence = active.evidence.slice(-6);
     const skills = this.skillsIn(lessonId).skills.map(({ skill, status, questionIds }) => ({ skill, status, questionIds }));

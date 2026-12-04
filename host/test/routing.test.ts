@@ -67,7 +67,7 @@ describe("configured tutor routing", () => {
     expect(snap.turns.at(-1)).toMatchObject({ model: "haiku", route: { active: { id: "haiku" }, consultant: { id: "opus" }, switches: [] } });
     expect(snap.messages.filter((message) => message.author === "tutor").map((message) => message.text))
       .toEqual(["Let's work with fractions.", "Convert both fractions to sixths first."]);
-    expect(tutor.sends[1]).toMatchObject({ model: "opus", prompt: { effort: "high", context: { exercise: { question: { id: question.questionId }, recentAttempts: [expect.anything()] } } } });
+    expect(tutor.sends[1]).toMatchObject({ model: "opus", prompt: { effort: "high", context: { exercise: { question: { id: question.questionId }, recentAttempts: [{ answer: "2/5" }] } } } });
     expect(tutor.sends[2]?.prompt.advice).toContain("Use sixths");
     expect(tutor.opens[1]).toMatchObject({ role: "consultant", history: [] });
     await host.send(lesson, "How do I rewrite one half?");

@@ -132,13 +132,24 @@ describe("daex adapter in-process", () => {
       { author: "learner", text: "What is entropy?" },
       { author: "tutor", text: "A count of microstates." },
     ];
-    await h.open("L1", MODEL, history);
+    const { threadId } = await h.open("L1", MODEL, history);
     const created = h.client.openCalls[0]?.opts as { instructions: { text: string } };
-    expect(created.instructions.text).toContain("Learner: What is entropy?");
-    expect(created.instructions.text).toContain("Tutor: A count of microstates.");
-    await h.open("L1", MODEL, history);
-    const resumed = h.client.openCalls[1]?.opts as { instructions: { text: string } };
-    expect(resumed.instructions.text).not.toContain("Earlier in this lesson");
+    expect(created.instructions.text).not.toContain("What is entropy?");
+    for (const id of ["first", "resumed"]) {
+      await new Promise<void>((resolve, reject) => {
+        h.adapter.send({ threadId, turnId: id, text: "Continue" }, {
+          delta() {}, completed: () => resolve(), cancelled: () => reject(new Error("Cancelled")), error: reject,
+        });
+      });
+      const thread = h.client.threadsByKey.get(threadId)!;
+      if (id === "first") {
+        expect(thread.sent.at(-1)).toContain(JSON.stringify(history));
+        await h.open("L1", MODEL, history);
+      } else {
+        expect(thread.sent.at(-1)).toBe("Continue");
+      }
+    }
+    await h.adapter.dispose();
   });
 
   it("refuses to start a classroom turn with incomplete SDK isolation", async () => {
