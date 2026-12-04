@@ -8,6 +8,7 @@ export * from "./viewport.ts";
 export * from "./reading.ts";
 export * from "./canvasGeometry.ts";
 export * from "./math.ts";
+export * from "./equationSource.ts";
 export * from "./rings.ts";
 export * from "./questions.ts";
 export * from "./client.ts";
@@ -26,5 +27,5 @@ export * from "./settings.ts";
 export * from "./pairing.ts";
 export * from "./assessment.ts";
 export * from "./concepts.ts";
-
-export * from "./equationSource.ts";
+export * from "./packages.ts";
+export * from "./chess.ts";

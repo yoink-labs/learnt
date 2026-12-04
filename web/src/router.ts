@@ -18,7 +18,8 @@ export type Route =
   | { name: "concepts" }
   | { name: "bank"; cardId?: string }
   | { name: "assessments"; runId?: string }
-  | { name: "library"; query: string; filter: SearchFilter };
+  | { name: "library"; query: string; filter: SearchFilter }
+  | { name: "catalog"; installed: boolean };
 
 /** The Library search page, keeping its query and filter in the address. */
 export function libraryPath(query: string, filter: SearchFilter = "all"): string {
@@ -42,6 +43,9 @@ export function parseRoute(hash: string): Route {
   if (assessment) {
     const runId = assessment[1] && decodeId(assessment[1]);
     return { name: "assessments", runId: runId || undefined };
+  }
+  if (hash === "#/catalog" || hash === "#/catalog/installed") {
+    return { name: "catalog", installed: hash === "#/catalog/installed" };
   }
   const study = /^#\/study(?:\/([^/?#]+))?$/.exec(hash);
   if (study) {

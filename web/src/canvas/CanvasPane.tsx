@@ -8,6 +8,7 @@ import {
   LABEL_MAX,
   ZOOM_MIN,
   type ObjectCommandResult,
+  type ChessSource,
   objectPreview,
   layoutObjects,
   panBy,
@@ -50,9 +51,10 @@ import { EquationEditor } from "../math/EquationEditor.tsx";
 import { MathText } from "../math/MathText.tsx";
 import { delimit, equationAt } from "@learnt/protocol";
 import { jumpNotice } from "../search/jump.ts";
+import { ChessBoard, ChessSetup } from "../chess/ChessBoard.tsx";
 import "./canvas.css";
 
-const KIND_NAME: Record<ObjectKind, string> = { text: "Note", rect: "Box", ellipse: "Circle", arrow: "Arrow", pen: "Stroke", ring: "Ring", mark: "Candidate mark", image: "Photo" };
+const KIND_NAME: Record<ObjectKind, string> = { text: "Note", rect: "Box", ellipse: "Circle", arrow: "Arrow", pen: "Stroke", ring: "Ring", mark: "Candidate mark", image: "Photo", chess: "Chessboard" };
 const nameOf = (o: CanvasObject) => o.transcription ? "Transcription line " + o.transcription.line : (o.kind === "text" && o.anchorId ? "Label" : KIND_NAME[o.kind]);
 const NEW_SIZE: Record<"rect" | "ellipse", { width: number; height: number }> = {
   rect: { width: 180, height: 100 },
@@ -214,6 +216,7 @@ export function CanvasPane({
   const photoPicker = useRef<AttachPicker>(null);
   const dropPoint = useRef<Point>();
   const importing = useRef(false);
+  const [chessSetup, setChessSetup] = useState<{ busy: boolean; error: string } | null>(null);
   const [photoStatus, setPhotoStatus] = useState<{ busy: boolean; error?: string } | null>(null);
   const pendingImport = useRef<{ file: PickedFile; point: Point; commandId: string }[]>([]);
   const [size, setSize] = useState({ width: 800, height: 600 });
@@ -409,6 +412,24 @@ export function CanvasPane({
     }
   };
 
+  const addChess = async (chessSource: ChessSource) => {
+    setChessSetup({ busy: true, error: "" });
+    const { x, y } = screenToWorld(viewport, { x: 18, y: 104 });
+    const width = Math.max(284, Math.min(630, (size.width - 36) / viewport.zoom));
+    const height = width < 438 ? width + 235 : Math.max(390, width * 0.68);
+    try {
+      await api.command<ObjectCommandResult>(lessonId, {
+        commandId: newCommandId(), kind: "object.create", chessSource,
+        object: { kind: "chess", x, y, width, height },
+      });
+      setChessSetup(null);
+      setTool("select");
+      onSelect(null);
+    } catch (error) {
+      setChessSetup({ busy: false, error: error instanceof Error ? error.message : "Could not add the board." });
+    }
+  };
+
   const importPhotos = (files: PickedFile[]) => {
     const origin = dropPoint.current ?? screenToWorld(viewport, { x: 36, y: 112 });
     dropPoint.current = undefined;
@@ -595,7 +616,7 @@ export function CanvasPane({
   // ------------------------------------------------------------ pointer
 
   const onPointerDown = (e: PointerEvent<SVGSVGElement>) => {
-    if (e.button !== 0 || drag || (e.target as Element).closest("[data-reply-link]")) return;
+    if (e.button !== 0 || drag || (e.target as Element).closest("[data-reply-link], [data-chess-interactive]")) return;
     if (scrollableMath(e.target as Element)) return;
     if (editing) commitEditing();
     flushNudge();
@@ -696,7 +717,7 @@ export function CanvasPane({
 
   /** Shortcuts for the whole pane (tools, undo); typing in the label editor keeps its own. */
   const onPaneKeyDown = (e: KeyboardEvent<HTMLElement>) => {
-    if ((e.target as Element).closest(".canvas__edit-form, .equation__typeset")) return;
+    if ((e.target as Element).closest(".canvas__edit-form, .equation__typeset, [data-chess-interactive]")) return;
     const typing = (e.target as HTMLElement).closest("textarea, input");
     const mod = e.metaKey || e.ctrlKey;
     if (typing && !(e.target as HTMLElement).matches("input[type=range]")) return;
@@ -721,7 +742,7 @@ export function CanvasPane({
   };
 
   const onKeyDown = (e: KeyboardEvent<SVGSVGElement>) => {
-    if (editing || e.metaKey || e.ctrlKey || (e.target as Element).closest(".equation__typeset")) return;
+    if (editing || e.metaKey || e.ctrlKey || (e.target as Element).closest(".equation__typeset, [data-chess-interactive]")) return;
     const step = nudgeFor(e);
     if (step) {
       e.preventDefault();
@@ -812,8 +833,8 @@ export function CanvasPane({
         data-object-id={o.id}
         data-author={o.author}
         tabIndex={readOnly ? -1 : 0}
-        role={readOnly ? "img" : "button"}
-        aria-pressed={readOnly ? undefined : isSelected}
+        role={readOnly ? "img" : o.chess ? "group" : "button"}
+        aria-pressed={readOnly || o.chess ? undefined : isSelected}
         aria-label={describe(o, markNames.get(o.id)) + (graded?.has(o.id) ? (graded.get(o.id) ? ". Graded: on every ring" : ". Graded: not on every ring") : "")}
         onFocus={() => {
           if (!readOnly && selectedObjectId !== o.id) {
@@ -829,6 +850,11 @@ export function CanvasPane({
             <image href={assetUrl(o.assetHash)} x={o.x} y={o.y} width={o.width} height={o.height} />
             <text x={o.x} y={o.y - 12} className="cobj__photo-caption">{o.text || "Original photo"}</text>
           </>
+        )}
+        {o.chess && (
+          <foreignObject x={o.x} y={o.y} width={o.width} height={o.height} onDoubleClick={(event) => event.stopPropagation()}>
+            <ChessBoard key={readOnly ? o.revision : o.id} object={{ ...o, chess: o.chess }} readOnly={readOnly} />
+          </foreignObject>
         )}
         {o.kind === "rect" && <rect x={o.x} y={o.y} width={o.width} height={o.height} rx={10} className="cobj__shape" />}
         {o.kind === "ellipse" && (
@@ -1082,6 +1108,8 @@ export function CanvasPane({
 
       {!readOnly && (
         <div className="canvas__photo-tools">
+          <button type="button" className="btn btn--secondary btn--small" aria-expanded={chessSetup !== null}
+            onClick={() => setChessSetup({ busy: false, error: "" })}>Add chessboard</button>
           <AttachButton ref={photoPicker} label="Attach to canvas" disabled={!!photoStatus?.busy}
             onOpen={() => { dropPoint.current = undefined; }} onPick={importPhotos} />
         </div>
@@ -1178,6 +1206,7 @@ export function CanvasPane({
         )}
       </div>
 
+      {!readOnly && chessSetup && <ChessSetup {...chessSetup} onAdd={(source) => void addChess(source)} onClose={() => setChessSetup(null)} />}
       <div className="canvas__toolbar" role="toolbar" aria-label="Canvas tools">
         {TOOLS.map((t) => (
           <button

@@ -29,6 +29,7 @@ import { deviceName, DeviceStore, lanAddresses, PairingManager, type PairingCode
 import {
   InvalidPayload,
   parseClientFrame,
+  parseChessAnalysisRequest,
   parseCreateLesson,
   parseExplorationCommand,
   parseLessonCommand,
@@ -45,6 +46,9 @@ import { NotebookStore, notebookRoute } from "./notebook.ts";
 import { QuestionStore, questionRoute } from "./questions.ts";
 import { ObservationStore, observationRoute } from "./observations.ts";
 import { BankStore, bankRoute } from "./bank.ts";
+import { parseInstallPackage, parsePackActivity, parsePackExport, parsePackageSource } from "./packageProtocol.ts";
+import { PackageStore } from "./packages.ts";
+import { ChessAnalyzer } from "./stockfish.ts";
 import { parseClientId, parseReadingUpdate, ReadingStore } from "./reading.ts";
 import { CommandRejected, newId, tutorMessageText, Store } from "./store.ts";
 import { ConceptStore, parseConnectConcepts } from "./concepts.ts";
@@ -125,6 +129,7 @@ export interface Host {
   questions: QuestionStore;
   observations: ObservationStore;
   bank: BankStore;
+  packages: PackageStore;
   reading: ReadingStore;
   auth: AuthManager;
   devices: DeviceStore;
@@ -164,7 +169,9 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   const db = new Database(dbPath(settings));
   db.migrate();
   const store = new Store(db, settings.adapter);
-  const canvas = new CanvasStore(store);
+  const packages = new PackageStore(db);
+  const canvas = new CanvasStore(store, packages);
+  const chess = new ChessAnalyzer(packages);
   const assets = new AssetStore(db, settings.dataDir);
   const questions = new QuestionStore(store, canvas);
   const observations = new ObservationStore(store, questions);
@@ -442,6 +449,36 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     if (route === "/settings/instructions" && get) {
       return sendJson(res, 200, librarySettings.effective(query.get("lesson"), query.get("focus") ?? undefined), { "cache-control": "no-store" });
     }
+    if (route === "/catalog" && get) return sendJson(res, 200, packages.catalog());
+    const packDownload = /^\/catalog\/packs\/([^/]+)\/([^/]+)\/download$/.exec(route);
+    if (packDownload && get) {
+      const pack = packages.downloadPack(packDownload[1]!, packDownload[2]!);
+      return sendJson(res, 200, pack, {
+        "content-disposition": `attachment; filename="${pack.id}-${pack.version}.json"`,
+        "x-content-type-options": "nosniff",
+      });
+    }
+    if (route === "/catalog/preview" && method === "POST") {
+      return sendJson(res, 200, packages.preview(parsePackageSource(await readJson(req))));
+    }
+    if (route === "/catalog/install" && method === "POST") {
+      return sendJson(res, 200, packages.install(parseInstallPackage(await readJson(req))));
+    }
+    if (route === "/library/packages" && get) return sendJson(res, 200, packages.library());
+    if (route === "/library/packages/export" && method === "POST") {
+      return sendJson(res, 200, packages.exportPack(parsePackExport(await readJson(req))), { "cache-control": "no-store" });
+    }
+    if (route === "/library/packages/open-activity" && method === "POST") {
+      const { lessonId, events } = packages.openActivity(store, parsePackActivity(await readJson(req)));
+      bus.publish(events);
+      return sendJson(res, 200, { lessonId }, { "cache-control": "no-store" });
+    }
+    if (route === "/library/package-events" && get) {
+      const raw = query.get("after") ?? "0";
+      const after = Number(raw);
+      if (!/^\d+$/.test(raw) || !Number.isSafeInteger(after)) throw new InvalidPayload("after: expected a non-negative sequence");
+      return sendJson(res, 200, packages.events(after));
+    }
     if (route === "/tutor/routing" && method === "PUT") {
       const edit = parseTutorRouting(await readJson(req));
       const expectedSequence = librarySettings.sequence;
@@ -543,7 +580,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
         return sendJson(res, 200, { deleted: true });
       }
     }
-    const lessonRoute = /^\/lessons\/([^/]+)\/(snapshot|commands|reading|equations|explorations)$/.exec(route);
+    const lessonRoute = /^\/lessons\/([^/]+)\/(snapshot|commands|reading|equations|explorations|chess-analysis)$/.exec(route);
     if (lessonRoute) {
       const lessonId = decodeURIComponent(lessonRoute[1]!);
       if (lessonRoute[2] === "explorations") {
@@ -553,6 +590,13 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
           bus.publish(outcome.events);
           return sendJson(res, 200, outcome.receipt);
         }
+      }
+      if (lessonRoute[2] === "chess-analysis") {
+        if (method !== "POST") return sendError(res, 405, "bad_request", "Method not allowed");
+        const { objectId, revision } = parseChessAnalysisRequest(await readJson(req));
+        const board = canvas.atCurrentRevision(lessonId, objectId, revision);
+        if (board.deleted || !board.chess) throw new CommandRejected("not_found", "Chessboard not found in this lesson.", 404);
+        return sendJson(res, 200, await chess.analyze(board.chess));
       }
       if (lessonRoute[2] === "reading") {
         if (get) return sendJson(res, 200, reading.get(lessonId, parseClientId(query.get("client"))));
@@ -857,6 +901,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     questions,
     observations,
     bank,
+    packages,
     reading,
     auth,
     devices,
@@ -890,6 +935,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
         server.closeAllConnections();
       });
       coaching.close();
+      chess.close();
       await turns.close();
       // Stop the embedded tutor runtime (e.g. the DAEX SDK client) before the library closes.
       try {

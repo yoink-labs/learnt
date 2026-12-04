@@ -62,7 +62,7 @@ export function diagramDescription(objects: readonly CanvasObject[], question: Q
       case "text":
         return `Note${name} at ${point(object)}${object.anchorId ? `, attached to${attachment(object.anchorId)}` : ""}`;
       default: {
-        const kind = { rect: "Rectangle", ellipse: "Ellipse", image: "Image", pen: "Freehand stroke" }[object.kind];
+        const kind = { rect: "Rectangle", ellipse: "Ellipse", image: "Image", pen: "Freehand stroke", chess: "Chessboard" }[object.kind];
         return `${kind}${name} at ${point(object)}, ${object.width} × ${object.height}`;
       }
     }

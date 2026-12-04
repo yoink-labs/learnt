@@ -8,6 +8,7 @@ import type { LessonEvent, LessonSnapshot, Message, ServerFrame, Turn, TutorView
 import { applyNotebookPage, orderNotebookPages, type NotebookPage } from "./notebook.ts";
 import type { CanvasObject } from "./canvas.ts";
 import type { CoachingState } from "./coaching.ts";
+import type { PackLessonMaterial } from "./packages.ts";
 
 export interface Provisional {
   turnId: string;
@@ -28,6 +29,7 @@ export interface LessonViewState {
   /** Set when an event gap was detected; the client should reload the snapshot. */
   needsSnapshot: boolean;
   coaching?: CoachingState;
+  packMaterial?: PackLessonMaterial;
   coachingDraft?: CanvasObject;
   tutorFocus?: TutorViewEvent;
   tutorHighlight?: TutorViewEvent;
@@ -45,6 +47,7 @@ export function fromSnapshot(snapshot: LessonSnapshot): LessonViewState {
     notebook: snapshot.notebook ?? [],
     provisional: {},
     ...(snapshot.coaching && { coaching: snapshot.coaching, coachingDraft: snapshot.objects.find((o) => o.id === snapshot.coaching?.objectId) }),
+    ...(snapshot.packMaterial && { packMaterial: snapshot.packMaterial }),
     needsSnapshot: false,
   };
 }

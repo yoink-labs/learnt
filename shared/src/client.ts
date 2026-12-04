@@ -1,3 +1,4 @@
+import type { ChessAnalysis } from "./chess.ts";
 /**
  * Client-side host access shared by web and the native Mac client: the versioned HTTP API, the
  * snapshot + event-stream loop for one lesson, and retry-safe command IDs. Framework-free: no React,
@@ -26,6 +27,10 @@ import type { LessonObservations } from "./observations.ts";
 import type { CardRevisit, QuestionBank } from "./bank.ts";
 import type { ConceptGraph, ConnectConcepts } from "./concepts.ts";
 import type { SearchFilter, SearchResponse } from "./search.ts";
+import type {
+  InstallPackageCommand, LessonPackManifest, PackageEvents, PackageLibrary, PackagePreview, PackageReceipt, PackageSource,
+  PackageSummary, PackActivitySelection, PackExportSelection,
+} from "./packages.ts";
 import type { ContinuePreview, ReadingState, ReadingUpdate } from "./reading.ts";
 import type { LessonViewState } from "./reconcile.ts";
 import type { SharedStudyPlan, StudySchedule, StudyCommand, StudyCommandResult, StudyLibrary, StudyPlan } from "./study.ts";
@@ -132,6 +137,21 @@ export function createHostApi(opts: HostApiOptions = {}) {
         method: "POST", body: JSON.stringify(command),
       }),
     lessons: () => call<{ lessons: Lesson[] }>("/lessons"),
+    catalog: () => call<{ packages: PackageSummary[] }>("/catalog"),
+    previewPackage: (source: PackageSource) =>
+      call<PackagePreview>("/catalog/preview", { method: "POST", body: JSON.stringify(source) }),
+    installPackage: (command: InstallPackageCommand) =>
+      call<PackageReceipt>("/catalog/install", { method: "POST", body: JSON.stringify(command) }),
+    analyzeChess: (lessonId: string, objectId: string, revision: number) =>
+      call<ChessAnalysis>(`/lessons/${encodeURIComponent(lessonId)}/chess-analysis`, {
+        method: "POST", body: JSON.stringify({ objectId, revision }),
+      }),
+    installedPackages: () => call<PackageLibrary>("/library/packages"),
+    previewPackExport: (selection: PackExportSelection) =>
+      call<LessonPackManifest>("/library/packages/export", { method: "POST", body: JSON.stringify(selection) }),
+    openPackActivity: (selection: PackActivitySelection) =>
+      call<{ lessonId: string }>("/library/packages/open-activity", { method: "POST", body: JSON.stringify(selection) }),
+    packageEvents: (after: number) => call<PackageEvents>(`/library/package-events?after=${after}`),
     createLesson: (title: string, commandId = newCommandId()) =>
       call<CommandReceipt<CreateLessonResult>>("/lessons", {
         method: "POST",
