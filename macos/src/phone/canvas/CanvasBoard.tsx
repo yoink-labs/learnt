@@ -4,6 +4,7 @@ import {
   hitCanvasObject, layoutObjects, panBy, screenToWorld, zoomAt,
   type CanvasObject, type PlacedObject, type Point, type Viewport,
 } from '@learnt/protocol';
+import type { AssetSource } from '../connection';
 import { CanvasDrawing } from './CanvasDrawing';
 
 export type Tool = 'select' | 'text' | 'pen' | 'arrow' | 'mark';
@@ -24,8 +25,7 @@ interface Props {
   viewport: Viewport;
   tool: Tool;
   readOnly: boolean;
-  hostUrl: string;
-  authorization: string;
+  loadAsset: (assetHash: string) => Promise<AssetSource>;
   crossings?: boolean;
   graded?: Record<string, boolean>;
   onLayout: (size: CanvasSize) => void;
@@ -36,7 +36,7 @@ interface Props {
 }
 
 export function CanvasBoard(props: Props) {
-  const { objects, selected, highlighted, viewport, tool, readOnly, hostUrl, authorization } = props;
+  const { objects, selected, highlighted, viewport, tool, readOnly, loadAsset } = props;
   const gesture = useRef<Gesture | null>(null);
   const draftView = useRef<Viewport | null>(null);
   const [preview, setPreview] = useState<{ view?: Viewport; id?: string; offset?: Point; path?: Point[] }>({});
@@ -151,7 +151,7 @@ export function CanvasBoard(props: Props) {
         </View>
       )}
       <CanvasDrawing objects={shown} viewport={preview.view ?? viewport} selected={preview.id ?? selected} highlight={highlighted}
-        hostUrl={hostUrl} authorization={authorization} trail={preview.path ?? []} arrow={tool === 'arrow'}
+        loadAsset={loadAsset} trail={preview.path ?? []} arrow={tool === 'arrow'}
         crossings={props.crossings} graded={props.graded} />
     </View>
   );

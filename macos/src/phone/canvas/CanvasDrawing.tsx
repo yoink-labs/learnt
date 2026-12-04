@@ -1,8 +1,9 @@
-import React, { useMemo } from 'react';
-import { Image, StyleSheet, View } from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Image, StyleSheet, View, type ImageStyle, type StyleProp } from 'react-native';
 import {
-  API_PREFIX, pairwiseIntersections, ringCircle, worldToScreen, type PlacedObject, type Point, type Viewport,
+  pairwiseIntersections, ringCircle, worldToScreen, type PlacedObject, type Point, type Viewport,
 } from '@learnt/protocol';
+import type { AssetSource } from '../connection';
 import { colors } from '../../theme';
 import { MathText } from '../math/MathText';
 
@@ -17,15 +18,14 @@ const selectedInk = '#047f98';
 const box = (x: number, y: number, width: number, height: number) =>
   ({ position: 'absolute' as const, left: x, top: y, width, height });
 
-export function CanvasDrawing({ objects, viewport, selected, highlight, trail, arrow, hostUrl, authorization, crossings, graded }: {
+export function CanvasDrawing({ objects, viewport, selected, highlight, trail, arrow, loadAsset, crossings, graded }: {
   objects: PlacedObject[];
   viewport: Viewport;
   selected: string | null;
   highlight?: string | null;
   trail: Point[];
   arrow: boolean;
-  hostUrl: string;
-  authorization: string;
+  loadAsset: (assetHash: string) => Promise<AssetSource>;
   crossings?: boolean;
   graded?: Record<string, boolean>;
 }) {
@@ -39,8 +39,7 @@ export function CanvasDrawing({ objects, viewport, selected, highlight, trail, a
           viewport={viewport}
           selected={object.id === selected}
           highlighted={object.id === highlight}
-          hostUrl={hostUrl}
-          authorization={authorization}
+          loadAsset={loadAsset}
           correct={graded?.[object.id]}
         />
       ))}
@@ -60,13 +59,29 @@ export function canvasCrossings(objects: readonly PlacedObject[]): Point[] {
     .flatMap((entry) => entry.points);
 }
 
-function Shape({ object, viewport, selected, highlighted, hostUrl, authorization, correct }: {
+function CanvasImage({ assetHash, loadAsset, style }: {
+  assetHash: string;
+  loadAsset: (assetHash: string) => Promise<AssetSource>;
+  style: StyleProp<ImageStyle>;
+}) {
+  const [source, setSource] = useState<AssetSource | null>(null);
+  useEffect(() => {
+    let active = true;
+    setSource(null);
+    void loadAsset(assetHash).then((resolved) => {
+      if (active) setSource(resolved);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [assetHash, loadAsset]);
+  return source ? <Image resizeMode="contain" style={style} source={source} /> : null;
+}
+
+function Shape({ object, viewport, selected, highlighted, loadAsset, correct }: {
   object: PlacedObject;
   viewport: Viewport;
   selected: boolean;
   highlighted: boolean;
-  hostUrl: string;
-  authorization: string;
+  loadAsset: (assetHash: string) => Promise<AssetSource>;
   correct?: boolean;
 }) {
   const start = worldToScreen(viewport, object);
@@ -113,13 +128,7 @@ function Shape({ object, viewport, selected, highlighted, hostUrl, authorization
       );
       break;
     case 'image':
-      shape = object.assetHash && (
-        <Image
-          resizeMode="contain"
-          style={[frame, styles.image]}
-          source={{ uri: `${hostUrl}${API_PREFIX}/assets/${encodeURIComponent(object.assetHash)}`, headers: { Authorization: authorization } }}
-        />
-      );
+      shape = object.assetHash && <CanvasImage assetHash={object.assetHash} loadAsset={loadAsset} style={[frame, styles.image]} />;
       break;
     case 'text':
     case 'rect':

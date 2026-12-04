@@ -152,6 +152,14 @@ describe("pairing codes", () => {
 });
 
 describe("device management", () => {
+  it("creates a device with only a bearer credential when remote access is omitted", async () => {
+    const { host } = await startHost(tempDir());
+    const device = host.devices.create("Original phone");
+    expect(device).toStrictEqual({ deviceId: expect.any(String), token: expect.any(String) });
+    expect(host.devices.authenticate(device.token)).toBe(device.deviceId);
+    expect(host.devices.remote(device.deviceId, false)).toBeNull();
+  });
+
   it("lists devices, issues and cancels codes from the browser and the Mac app", async () => {
     const host = await startHost(tempDir());
     let list = (await host.get("/api/v1/devices")).json();

@@ -1,8 +1,9 @@
 /** Home (S05) at phone width: "What are you curious about?", Continue (with this phone's unsent draft), lessons. */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { errorText, HttpError, newCommandId, tutorLabel, type Lesson } from '@learnt/protocol';
+import { errorText, HttpError, newCommandId, tutorLabel, type Lesson, type PairedHost } from '@learnt/protocol';
 import type { Session } from '../App.ios';
+import { RelaySetup, RouteControl } from './RouteControl';
 import { store } from './store';
 import { continueCard, relativeTime, titleFromQuestion, type ContinueCard } from './text';
 import { colors } from '../theme';
@@ -14,9 +15,10 @@ interface Props {
   onOpen: (lessonId: string) => void;
   onRevoked: () => void;
   onUnpair: (message: string | null) => void;
+  onRelay: (paired: PairedHost) => Promise<void>;
 }
 
-export function HomeScreen({ session, onOpen, onRevoked, onUnpair }: Props) {
+export function HomeScreen({ session, onOpen, onRevoked, onUnpair, onRelay }: Props) {
   const { conn, clientId, demo, tutor } = session;
   const [lessons, setLessons] = useState<Lesson[] | null>(null);
   const [resume, setResume] = useState<ContinueCard | null>(null);
@@ -113,6 +115,8 @@ export function HomeScreen({ session, onOpen, onRevoked, onUnpair }: Props) {
         </Pressable>
       </View>
 
+      {conn.remote && <RouteControl remote={conn.remote} />}
+      <RelaySetup session={session} onRelay={onRelay} />
       <Text style={styles.heading} accessibilityRole="header">What are you curious about?</Text>
       <View style={styles.ask}>
         <TextInput

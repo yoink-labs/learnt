@@ -33,3 +33,5 @@ export * from "./chess.ts";
 export * from "./offlinePractice.ts";
 export * from "./studyTime.ts";
 export * from "./codeRuns.ts";
+export * from "./remote.ts";
+export * from "./remoteClient.ts";

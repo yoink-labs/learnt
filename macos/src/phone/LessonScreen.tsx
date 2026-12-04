@@ -47,6 +47,7 @@ import {
 } from '@learnt/protocol';
 import type { Session } from '../App.ios';
 import { useLessonFeed } from '../useLessonFeed';
+import { RouteControl } from './RouteControl';
 import { getJson, setJson } from './store';
 import { colors } from '../theme';
 import { CanvasScreen } from './canvas/CanvasScreen';
@@ -205,6 +206,7 @@ export function LessonScreen({ session, lessonId, onBack, onRevoked }: Props) {
             {tutorLabel({ demo, model: tutor?.readiness.model, provider: tutor?.readiness.provider })}
             {connection === 'live' ? '' : connection === 'connecting' ? ' · Connecting…' : ' · Reconnecting…'}
           </Text>
+          {conn.remote && <RouteControl remote={conn.remote} />}
         </View>
       </View>
       {connection === 'reconnecting' && (
@@ -229,7 +231,8 @@ export function LessonScreen({ session, lessonId, onBack, onRevoked }: Props) {
             onLayout={reading.onViewport}
             onScroll={reading.onScroll}
             scrollEventThrottle={100}
-            keyboardDismissMode="interactive">
+            keyboardDismissMode="interactive"
+            keyboardShouldPersistTaps="handled">
             {error && error !== SIGNED_OUT && <Text style={styles.failed}>{error}</Text>}
             {keepError && <Text style={styles.failed}>{keepError}</Text>}
             {state && items.length === 0 && <Text style={styles.empty}>Ask anything to begin.</Text>}

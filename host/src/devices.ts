@@ -73,22 +73,20 @@ export class DeviceStore {
   }
 
   /** Create a device and return its bearer token (shown once, never stored in plain text). */
-  create(name: string): { deviceId: string; token: string } {
+  create(name: string, remote = false): { deviceId: string; token: string; remoteKey?: string } {
     const deviceId = `dev_${randomBytes(16).toString("hex")}`;
     const token = randomBytes(32).toString("base64url");
+    const remoteKey = remote ? randomBytes(32).toString("base64url") : undefined;
     const at = utcnow();
-    this.db.write(() =>
+    this.db.write(() => {
       this.db.run(
         "INSERT INTO devices (id, name, token_hash, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?)",
-        deviceId,
-        name,
-        tokenHash(token),
-        at,
-        at,
-      ),
-    );
+        deviceId, name, tokenHash(token), at, at,
+      );
+      if (remoteKey) this.db.run("INSERT INTO remote_devices (device_id, remote_key) VALUES (?, ?)", deviceId, remoteKey);
+    });
     this.touched.set(deviceId, Date.now());
-    return { deviceId, token };
+    return remoteKey ? { deviceId, token, remoteKey } : { deviceId, token };
   }
 
   /** The device a bearer token belongs to, unless revoked. Updates last_seen_at at most once a minute. */
@@ -102,6 +100,30 @@ export class DeviceStore {
       this.db.write(() => this.db.run("UPDATE devices SET last_seen_at = ? WHERE id = ?", utcnow(), id));
     }
     return id;
+  }
+
+  remote(selector: string, relay: boolean): { id: string; key: string } | null {
+    const column = relay ? "relay_id" : "device_id";
+    const row = this.db.read(() => this.db.get(
+      `SELECT device_id, remote_key FROM remote_devices WHERE ${column} = ?`, selector,
+    ));
+    return typeof row?.remote_key === "string" ? { id: String(row.device_id), key: row.remote_key } : null;
+  }
+
+  matches(deviceId: string, token: string): boolean {
+    const row = this.db.read(() => this.db.get("SELECT token_hash FROM devices WHERE id = ?", deviceId));
+    return typeof row?.token_hash === "string" &&
+      timingSafeEqual(Buffer.from(row.token_hash, "hex"), sha256(token));
+  }
+
+  linkRelay(deviceId: string, relayId: string): boolean {
+    return this.db.write(() => Boolean(this.db.get(
+      `UPDATE remote_devices SET relay_id = ? WHERE device_id = ?
+       AND EXISTS (SELECT 1 FROM devices WHERE id = ? AND revoked_at IS NULL)
+       AND (relay_id IS NULL OR relay_id = ?)
+       AND NOT EXISTS (SELECT 1 FROM remote_devices WHERE relay_id = ? AND device_id <> ?)
+       RETURNING device_id`, relayId, deviceId, deviceId, relayId, relayId, deviceId,
+    )));
   }
 
   /** Paired (not revoked) devices, oldest first. */
@@ -136,7 +158,7 @@ export interface PairingCode {
 }
 
 export type RedeemResult =
-  | { ok: true; deviceId: string; token: string }
+  | { ok: true; deviceId: string; token: string; remoteKey?: string }
   | { ok: false; reason: "pairing_failed" | "pairing_rate_limited" };
 
 /** The one active pairing code. In memory only: a host restart cancels it. */
@@ -175,7 +197,7 @@ export class PairingManager {
   }
 
   /** Redeem the active code for a new device named `name` (already validated). */
-  redeem(input: unknown, name: string): RedeemResult {
+  redeem(input: unknown, name: string, remote = false): RedeemResult {
     const at = this.clock();
     this.failures = this.failures.filter((t) => t > at - 60_000);
     if (this.burned || this.failures.length >= MAX_FAILURES_PER_MINUTE) return { ok: false, reason: "pairing_rate_limited" };
@@ -184,7 +206,7 @@ export class PairingManager {
     // Compare hashes in constant time.
     if (active && code !== null && timingSafeEqual(sha256(code), active.hash)) {
       this.active = null;
-      return { ok: true, ...this.devices.create(name) };
+      return { ok: true, ...this.devices.create(name, remote) };
     }
     this.failures.push(at);
     if (active && ++active.failures >= MAX_CODE_FAILURES) {
