@@ -1,0 +1,31 @@
+.practice-page { height: 100dvh; overflow: auto; }
+.practice-header { position: sticky; top: 0; z-index: 1; background: var(--bg-canvas); display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 1rem clamp(1rem, 5vw, 3.5rem); border-bottom: 1px solid var(--border-default); }
+.practice-header a { color: inherit; font-size: 1.25rem; font-weight: 700; text-decoration: none; }
+.practice-status, .practice-kicker, .practice-list span { font-size: .875rem; opacity: .78; }
+.practice-content { width: min(100%, 52rem); margin: 0 auto; padding: 1.5rem clamp(1rem, 4vw, 2.5rem) 4rem; }
+.practice-content h1 { margin: 0 0 1.5rem; }
+.practice-content h2 { margin: 1.6rem 0 .65rem; }
+.practice-content h3 { margin: .5rem 0 1rem; }
+.practice-form, .practice-actions, .practice-sync, .practice-row { display: flex; gap: .65rem; align-items: end; flex-wrap: wrap; }
+.practice-row, .practice-sync { justify-content: space-between; align-items: center; }
+.practice-form label { flex: 1 1 12rem; }
+.practice-content label:has(> :is(input:not([type=checkbox]), select)) { display: grid; gap: .25rem; }
+.practice-content :is(input:not([type=checkbox]), select) { font: inherit; color: inherit; background: transparent; border: 1px solid #80918d; border-radius: .4rem; padding: .55rem .7rem; min-width: 0; }
+.practice-actions input { width: 6rem; }
+.practice-list { display: grid; gap: .5rem; list-style: none; padding: 0; }
+.practice-list li, .practice-card { border: 1px solid var(--border-default); border-radius: .7rem; padding: .85rem 1rem; }
+.practice-list span { display: block; margin-top: .3rem; }
+.practice-choice { display: flex; align-items: start; gap: .8rem; cursor: pointer; }
+.practice-choice input { margin-top: .25rem; }
+.practice-card { display: grid; gap: .85rem; }
+.practice-card p, .practice-card h4, .practice-card h3 { margin: 0; }
+.practice-card figure { margin: .5rem 0; }
+.practice-card img { display: block; max-width: 100%; }
+.practice-diagram { position: relative; width: min(100%, 28rem); cursor: crosshair; }
+.practice-diagram img { width: 100%; }
+.practice-mark { pointer-events: none; position: absolute; translate: -50% -50%; width: 10px; height: 10px; border: 2px solid white; border-radius: 50%; background: #bc462c; }
+.practice-explanation { border-left: 3px solid #54897b; padding: .25rem .75rem; white-space: pre-wrap; }
+.practice-explanation p { margin-top: .4rem; }
+.practice-error { color: var(--danger, #af402a); }
+.practice-card details > summary { cursor: pointer; }
+.practice-card details[open] > summary { margin-bottom: .5rem; }

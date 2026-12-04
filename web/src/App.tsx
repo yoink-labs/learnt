@@ -5,6 +5,8 @@ import { ConceptPage } from "./concepts/Concepts.tsx";
 import { Classroom } from "./components/Classroom.tsx";
 import { StudyPage } from "./components/StudyPlan.tsx";
 import { AssessmentsPage } from "./assessment/AssessmentsPage.tsx";
+import { practiceShelf, syncPracticeIfPending } from "./practice/storage.ts";
+import { PracticePage } from "./practice/PracticePage.tsx";
 import { Home } from "./components/Home.tsx";
 import { QuestionBank } from "./bank/QuestionBank.tsx";
 import type { PickedFile } from "./attachments/files.ts";
@@ -31,6 +33,7 @@ export function App() {
     return () => media.removeEventListener("change", apply);
   }, [appearance]);
   useEffect(() => {
+    if (route.name === "practice") document.title = "Offline practice · learnt";
     if (route.name === "home") document.title = "learnt";
     if (route.name === "study") document.title = "Study plan · learnt";
     if (route.name === "settings") document.title = `${SECTIONS[route.section].label} · Settings · learnt`;
@@ -51,6 +54,25 @@ export function App() {
     return () => { active = false; };
   }, [viewingSettings]);
 
+  const signedIn = session.kind === "ok";
+  const viewingPractice = route.name === "practice";
+  useEffect(() => {
+    if (!signedIn || viewingPractice) return;
+    let active = true;
+    const retry = () => {
+      void syncPracticeIfPending(practiceShelf, api.session, api.practiceUpload, () => active).catch(() => {});
+    };
+    void practiceShelf.load().then(retry).catch(() => {});
+    window.addEventListener("online", retry);
+    const timer = window.setInterval(retry, 5000);
+    return () => {
+      active = false;
+      window.removeEventListener("online", retry);
+      window.clearInterval(timer);
+    };
+  }, [signedIn, viewingPractice]);
+
+  if (route.name === "practice") return <PracticePage key={route.goalId ?? "practice"} initialGoalId={route.goalId} />;
   if (route.name === "settings") return <Settings section={route.section} appearance={appearance} changeAppearance={updateAppearance}
     signOut={() => setSession({ kind: "signed-out" })} />;
   if (session.kind === "loading") return <div className="center-note">Opening learnt…</div>;
@@ -59,6 +81,7 @@ export function App() {
       <div className="center-note">
         <h1>Open learnt from its launcher</h1>
         <p>This browser isn't signed in to the learnt host. Start learnt on your Mac; it opens a signed-in window for you.</p>
+        <a className="btn btn--secondary" href="#/practice">Offline practice</a>
       </div>
     );
   if (session.kind === "offline")
@@ -66,6 +89,7 @@ export function App() {
       <div className="center-note">
         <h1>Can't reach the learnt host</h1>
         <p>{session.message}</p>
+        <a className="btn btn--secondary" href="#/practice">Offline practice</a>
         <a className="btn btn--secondary" href="#/settings">Settings</a>
         <button className="btn btn--secondary" onClick={() => location.reload()}>
           Retry

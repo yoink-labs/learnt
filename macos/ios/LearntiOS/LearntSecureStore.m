@@ -124,6 +124,39 @@ RCT_EXPORT_METHOD(removeItem : (NSString *)key resolver : (RCTPromiseResolveBloc
   resolve([NSNull null]);
 }
 
+#pragma mark - Offline practice
+
+static NSURL *PracticeFile(NSError **error)
+{
+  NSURL *support = [NSFileManager.defaultManager URLForDirectory:NSApplicationSupportDirectory
+    inDomain:NSUserDomainMask appropriateForURL:nil create:YES error:error];
+  return [support URLByAppendingPathComponent:@"offline-practice.json"];
+}
+
+RCT_EXPORT_METHOD(readPractice : (RCTPromiseResolveBlock)resolve rejecter : (RCTPromiseRejectBlock)reject)
+{
+  NSError *error = nil;
+  NSURL *file = PracticeFile(&error);
+  NSString *json = file ? [NSString stringWithContentsOfURL:file encoding:NSUTF8StringEncoding error:&error] : nil;
+  if (json || ([error.domain isEqualToString:NSCocoaErrorDomain] && error.code == NSFileReadNoSuchFileError)) {
+    resolve(json ?: (id)[NSNull null]);
+    return;
+  }
+  reject(@"E_PRACTICE", @"Could not open the practice downloads.", error);
+}
+
+RCT_EXPORT_METHOD(writePractice : (NSString *)json resolver : (RCTPromiseResolveBlock)resolve rejecter : (RCTPromiseRejectBlock)reject)
+{
+  NSError *error = nil;
+  NSURL *file = PracticeFile(&error);
+  if (file && [[json dataUsingEncoding:NSUTF8StringEncoding] writeToURL:file
+      options:(NSDataWritingAtomic | NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication) error:&error]) {
+    resolve([NSNull null]);
+    return;
+  }
+  reject(@"E_PRACTICE", @"Could not save the practice downloads.", error);
+}
+
 #pragma mark - Device
 
 RCT_EXPORT_METHOD(deviceName : (RCTPromiseResolveBlock)resolve rejecter : (RCTPromiseRejectBlock)reject)

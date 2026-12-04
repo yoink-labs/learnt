@@ -38,6 +38,7 @@ import {
   type RecordEvidenceCommand,
   type RecordEvidenceResult,
   type SkillState,
+  markBox,
   markPoint,
   ringCircle,
   type AnswerCriteria,
@@ -49,6 +50,7 @@ import {
   type OpenQuestionCommand,
   type OpenQuestionResult,
   type Question,
+  type PracticeUpload,
   type QuestionCommand,
   type AnswerResult,
   gradeNumericAnswer,
@@ -165,6 +167,7 @@ export function toAttempt(row: Row): Attempt {
     answer: sn(row.answer),
     submittedAt: s(row.submitted_at),
     revisionOf: sn(row.revision_of),
+    ...(row.offline_json ? { offline: JSON.parse(s(row.offline_json)) as NonNullable<Attempt["offline"]> } : {}),
     sequence: Number(row.sequence),
   };
 }
@@ -320,7 +323,13 @@ export class QuestionStore {
       const q = this.db.get("SELECT * FROM questions WHERE id = ? AND version = ?", attempt.questionId, attempt.questionVersion)!;
       return { attempt, question: toQuestion(q) };
     });
-    return { attempt, question, objects: this.canvas.objectsAt(lessonId, attempt.canvasSequence) };
+    const objects = this.canvas.objectsAt(lessonId, attempt.canvasSequence);
+    if (!attempt.offline) return { attempt, question, objects };
+    const submittedMarks = attempt.selected.map((mark): CanvasObject => ({
+      ...markBox(mark), id: mark.objectId, lessonId, kind: "mark", text: "", revision: mark.revision,
+      deleted: false, author: "learner", createdBy: "learner", createdAt: attempt.submittedAt, updatedAt: attempt.submittedAt,
+    }));
+    return { attempt, question, objects: [...objects.filter((object) => object.kind !== "mark"), ...submittedMarks] };
   }
 
   // ------------------------------------------------------------ commands
@@ -569,33 +578,79 @@ export class QuestionStore {
         sequence: Number(lesson.last_sequence) + 1,
         answer,
       };
-      const event = this.store.appendEvent(lessonId, "attempt.submitted", cmd.commandId, { attempt }, now);
-      if (event.sequence !== attempt.sequence) throw new Error("attempt sequence out of order");
-      this.db.run(
-        `INSERT INTO attempts (id, lesson_id, question_id, question_version, number, canvas_sequence, object_revisions_json,
-           selected_json, assistance_json, result_json, command_id, sequence, submitted_at, revision_of, answer)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        attempt.id,
-        lessonId,
-        attempt.questionId,
-        attempt.questionVersion,
-        attempt.number,
-        attempt.canvasSequence,
-        JSON.stringify(attempt.objectRevisions),
-        JSON.stringify(selected),
-        JSON.stringify(assistance),
-        JSON.stringify(result),
-        cmd.commandId,
-        event.sequence,
-        now,
-        attempt.revisionOf,
-        answer,
-      );
+      const event = this.insertAttemptIn(attempt, cmd.commandId);
       const body: SubmitAnswerResult = { attempt };
       const receipt: Receipt = { commandId: cmd.commandId, lessonId, sequence: event.sequence, result: body as unknown as Record<string, unknown> };
       this.store.saveReceipt(cmd.commandId, lessonId, cmd.kind, digest, receipt);
       return { receipt, events: [event], fresh: true };
     });
+  }
+
+  private insertAttemptIn(attempt: Attempt, commandId: string): LessonEvent {
+    const event = this.store.appendEvent(attempt.lessonId, "attempt.submitted", commandId, { attempt });
+    if (event.sequence !== attempt.sequence) throw new Error("attempt sequence out of order");
+    this.db.run(
+      `INSERT INTO attempts (id, lesson_id, question_id, question_version, number, canvas_sequence, object_revisions_json,
+         selected_json, assistance_json, result_json, command_id, sequence, submitted_at, revision_of, answer, offline_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      attempt.id,
+      attempt.lessonId,
+      attempt.questionId,
+      attempt.questionVersion,
+      attempt.number,
+      attempt.canvasSequence,
+      JSON.stringify(attempt.objectRevisions),
+      JSON.stringify(attempt.selected),
+      JSON.stringify(attempt.assistance),
+      JSON.stringify(attempt.result),
+      commandId,
+      event.sequence,
+      attempt.submittedAt,
+      attempt.revisionOf,
+      attempt.answer,
+      attempt.offline ? JSON.stringify(attempt.offline) : null,
+    );
+    return event;
+  }
+
+  /** Record a downloaded answer against its frozen question and diagram in the upload transaction. */
+  recordOfflineIn(qrow: Row, objects: CanvasObject[], explanation: string, upload: PracticeUpload): LessonEvent[] {
+    const question = toQuestion(qrow);
+    const { lessonId } = question;
+    const events: LessonEvent[] = [];
+    const assistance: AssistanceSeen[] = [];
+    const reveal = () => {
+      const { evidence, event } = this.appendEvidenceIn(qrow, { kind: "reveal" }, { author: "learner" },
+        newId("cmd"), null, null, { text: explanation });
+      events.push(event);
+      return evidence.id;
+    };
+    if (upload.revealOrder === "before") assistance.push({ kind: "reveal", evidenceId: reveal() });
+
+    const previous = this.db.get("SELECT number FROM attempts WHERE question_id = ? ORDER BY number DESC LIMIT 1", question.id);
+    const criteria = question.criteria;
+    const selected: SelectedPosition[] = "marks" in upload.answer
+      ? upload.answer.marks.map((point) => ({ ...point, objectId: newId("mark"), revision: 1 })) : [];
+    const answer = "text" in upload.answer ? upload.answer.text.trim() : null;
+    let result: AnswerResult;
+    if (criteria.kind === "numeric" && answer !== null) {
+      result = gradeNumericAnswer(criteria, answer, parseNumberAnswer(answer)!);
+    } else if (criteria.kind === "ring_intersection" && answer === null) {
+      const rings = criteria.ringIds.map((id) => objects.find((object) => object.id === id)!);
+      result = gradeRingAnswer(rings.map(ringCircle), selected, criteria.tolerance);
+    } else {
+      throw new InvalidPayload("The answer doesn't match the downloaded question.");
+    }
+    events.push(this.insertAttemptIn({
+      id: upload.attemptId, lessonId, questionId: question.id, questionVersion: question.version,
+      number: Number(previous?.number ?? 0) + 1, revisionOf: null,
+      selected, answer, result, assistance, canvasSequence: Number(qrow.sequence),
+      objectRevisions: Object.fromEntries(objects.map((o) => [o.id, o.revision])),
+      submittedAt: upload.answeredAt, sequence: Number(this.store.lessonRow(lessonId).last_sequence) + 1,
+      offline: { downloadId: upload.downloadId, revealOrder: upload.revealOrder },
+    }, upload.attemptId));
+    if (upload.revealOrder === "after") reveal();
+    return events;
   }
 
   private record(lessonId: string, cmd: RecordEvidenceCommand, actor: Actor): Outcome {
@@ -619,7 +674,7 @@ export class QuestionStore {
    */
   recordIn(lessonId: string, questionId: string, input: EvidenceInput, actor: Actor, commandId: string, expectedVersion?: number): { evidence: Evidence; event: LessonEvent } {
     const turnId = actor.author === "tutor" ? actor.turnId : null;
-    const lesson = this.store.lessonRow(lessonId);
+    this.store.lessonRow(lessonId);
     let messageId: string | null = null;
     if (turnId !== null) {
       const turn = this.db.get("SELECT learner_message_id FROM turns WHERE id = ? AND lesson_id = ?", turnId, lessonId);
@@ -631,7 +686,12 @@ export class QuestionStore {
     if (expectedVersion !== undefined && expectedVersion !== Number(qrow.version)) {
       throw new CommandRejected("question_version_stale", "The tutor changed this question. Read it again before continuing.", 409);
     }
-    const fields = this.evidenceFields(lessonId, qrow, input);
+    return this.appendEvidenceIn(qrow, input, actor, commandId, turnId, messageId, this.evidenceFields(lessonId, qrow, input));
+  }
+
+  private appendEvidenceIn(qrow: Row, input: EvidenceInput, actor: Actor, commandId: string, turnId: string | null, messageId: string | null, fields: Row) {
+    const lessonId = s(qrow.lesson_id);
+    const questionId = s(qrow.id);
     const now = utcnow();
     const row: Row = {
       id: newId("evd"),
@@ -649,7 +709,7 @@ export class QuestionStore {
       interpretation: fields.interpretation ?? null,
       supersedes_id: fields.supersedes_id ?? null,
       command_id: commandId,
-      sequence: Number(lesson.last_sequence) + 1,
+      sequence: Number(this.store.lessonRow(lessonId).last_sequence) + 1,
       created_at: now,
     };
     const evidence = toEvidence(row);
@@ -755,9 +815,17 @@ export class QuestionStore {
     if (rings.length !== criteria.ringIds.length || rings.some((r) => r.kind !== "ring")) {
       throw new CommandRejected("ring_missing", "A ring in this question was removed, so its answer can't be shown. Restore it first.", 409);
     }
+    return this.practiceExplanation(qrow, rings);
+  }
+
+  practiceExplanation(qrow: Row, objects: CanvasObject[]): string {
     if (qrow.solution) return s(qrow.solution);
-    const names = rings.map((r) => r.text || r.id).join(", ");
-    const points = commonIntersections(rings.map(ringCircle), Math.max(1e-6, criteria.tolerance / 4));
+    const criteria = JSON.parse(s(qrow.criteria_json)) as AnswerCriteria;
+    if (criteria.kind === "numeric") return `The answer is ${fmtNumber(criteria.value)}${criteria.unit ? ` ${criteria.unit}` : ""}.`;
+    const rings = criteria.ringIds.map((id) => objects.find((o) => o.id === id && o.kind === "ring"));
+    if (rings.some((ring) => !ring)) throw new CommandRejected("ring_missing", "A ring is missing from the saved diagram.", 409);
+    const names = rings.map((r) => r!.text || r!.id).join(", ");
+    const points = commonIntersections(rings.map((r) => ringCircle(r!)), Math.max(1e-6, criteria.tolerance / 4));
     if (!points.length) return `${names} don't all meet, so no position is on every ring.`;
     const list = points.map((p) => `(${fmt(p.x)}, ${fmt(p.y)})`).join(" and ");
     return `${names} all meet at ${points.length === 1 ? "one point" : `${points.length} points`}: ${list}. Mark ${points.length === 1 ? "it" : "each of them"}.`;

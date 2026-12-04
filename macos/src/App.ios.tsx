@@ -10,6 +10,8 @@ import { check, clearPaired, connection, loadPaired, phoneClientId } from './pho
 import { PairScreen } from './phone/PairScreen';
 import { HomeScreen } from './phone/HomeScreen';
 import { LessonScreen } from './phone/LessonScreen';
+import { syncPracticeInBackground } from './practiceStorage';
+import { PracticeView } from './PracticeView';
 import { colors } from './theme';
 
 export interface Session {
@@ -29,6 +31,7 @@ type Phase =
 export default function App() {
   const [phase, setPhase] = useState<Phase>({ kind: 'starting' });
   const [link, setLink] = useState<PairingLink | null>(null);
+  const [practice, setPractice] = useState(false);
   const [lessonId, setLessonId] = useState<string | null>(null);
 
   const connect = useCallback(async (paired: PairedHost | null) => {
@@ -70,17 +73,31 @@ export default function App() {
     setPhase({ kind: 'unpaired', message });
   }, []);
 
+  const api = phase.kind === 'connected' ? phase.session.conn.api : undefined;
+  useEffect(() => {
+    if (api && !practice) return syncPracticeInBackground(api);
+  }, [api, practice]);
+
+  const practiceEntry = <Pressable accessibilityRole="button" style={styles.practiceEntry} onPress={() => setPractice(true)}>
+    <Text style={styles.link}>Offline practice</Text>
+  </Pressable>;
   let body: React.ReactNode;
-  if (phase.kind === 'starting') {
+  if (phase.kind === 'starting' && !practice) {
     body = (
       <View style={styles.center}>
+        {practiceEntry}
         <ActivityIndicator />
         <Text style={styles.muted}>Connecting to learnt…</Text>
       </View>
     );
-  } else if (phase.kind === 'unpaired' || link) {
+  } else if (practice && !link) {
+    const paired = phase.kind === 'connected' ? phase.session.paired : phase.kind === 'unreachable' ? phase.paired : null;
+    body = <PracticeView api={phase.kind === 'connected' ? phase.session.conn.api : paired ? connection(paired).api : undefined}
+      fingerprint={paired?.fingerprint} onClose={() => setPractice(false)}
+      onPair={phase.kind === 'starting' ? undefined : () => { setPractice(false); unpair('Pair with the same Mac to upload the practice answers saved on this phone.'); }} />;
+  } else if (phase.kind === 'unpaired' || phase.kind === 'starting' || link) {
     body = (
-      <PairScreen
+      <>{practiceEntry}<PairScreen
         message={phase.kind === 'unpaired' ? phase.message : null}
         link={link}
         onPaired={(paired) => {
@@ -90,14 +107,14 @@ export default function App() {
           void connect(paired);
         }}
         onCancel={phase.kind !== 'unpaired' ? () => setLink(null) : undefined}
-      />
+      /></>
     );
   } else if (phase.kind === 'unreachable') {
-    body = <Unreachable message={phase.message} onRetry={() => connect(phase.paired)} onUnpair={() => unpair(null)} />;
+    body = <>{practiceEntry}<Unreachable message={phase.message} onRetry={() => connect(phase.paired)} onUnpair={() => unpair(null)} /></>;
   } else if (lessonId) {
     body = <LessonScreen session={phase.session} lessonId={lessonId} onBack={() => setLessonId(null)} onRevoked={revoked} />;
   } else {
-    body = <HomeScreen session={phase.session} onOpen={setLessonId} onRevoked={revoked} onUnpair={unpair} />;
+    body = <>{practiceEntry}<HomeScreen session={phase.session} onOpen={setLessonId} onRevoked={revoked} onUnpair={unpair} /></>;
   }
   return <SafeAreaView style={styles.root}>{body}</SafeAreaView>;
 }
@@ -127,6 +144,7 @@ function Unreachable({ message, onRetry, onUnpair }: { message: string; onRetry:
 }
 
 const styles = StyleSheet.create({
+  practiceEntry: { alignSelf: 'flex-end', paddingHorizontal: 14 },
   root: { flex: 1, backgroundColor: colors.canvas },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 24 },
   heading: { fontSize: 22, fontWeight: '600', color: colors.text },

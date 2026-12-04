@@ -55,6 +55,7 @@ import { ConceptStore, parseConnectConcepts } from "./concepts.ts";
 import { LibrarySearch } from "./search.ts";
 import { loadAdapter } from "./tutor.ts";
 import { ExplorationStore } from "./explorations.ts";
+import { OfflinePractice } from "./offlinePractice.ts";
 import { AssessmentStore } from "./assessment.ts";
 import { StudyStore } from "./study.ts";
 import { LibrarySettings } from "./settings.ts";
@@ -202,6 +203,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   turns.librarySettings = librarySettings;
   const study = new StudyStore(store, questions, librarySettings);
   turns.study = study;
+  const practice = new OfflinePractice(store, canvas, questions, assets, study, devices.fingerprint);
   const assessments = new AssessmentStore(db, canvas, study);
   turns.assessments = assessments;
   const explorations = new ExplorationStore(store, canvas, study);
@@ -510,6 +512,17 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     }
     if (route === "/continue" && get) {
       return sendJson(res, 200, reading.continuePreview(parseClientId(query.get("client"))));
+    }
+    if (route === "/practice" && get) {
+      return sendJson(res, 200, practice.choices(query.get("goal"), query.get("goalId")), { "cache-control": "private, no-store" });
+    }
+    if (route === "/practice/downloads" && method === "POST") {
+      return sendJson(res, 200, await practice.download(await readJson(req)), { "cache-control": "private, no-store" });
+    }
+    if (route === "/practice/attempts" && method === "POST") {
+      const outcome = practice.upload(await readJson(req));
+      bus.publish(outcome.events);
+      return sendJson(res, 200, outcome.receipt, { "cache-control": "private, no-store" });
     }
     if (route === "/assessments" && get) {
       return sendJson(res, 200, assessments.library(), { "cache-control": "private, no-store" });

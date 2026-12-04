@@ -3,6 +3,8 @@ import { spawn } from "node:child_process";
 import { readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { API_PREFIX, createHostApi } from "@learnt/protocol";
+import { hasTerminalPractice } from "./terminalPractice.ts";
 import { backupLibrary } from "./backup.ts";
 import { createHost } from "./app.ts";
 import { macLaunchCommand } from "./launchFile.ts";
@@ -130,7 +132,15 @@ async function main(argv: string[]): Promise<void> {
       fail("--terminal joins a running host and only needs its port and library folder.");
     }
     try {
-      await runTerminal(await connectTerminal(settings.dataDir, port));
+      const reconnect = () => connectTerminal(settings.dataDir, port);
+      const connection = await reconnect().catch((cause) => {
+        if (!hasTerminalPractice(settings.dataDir)) throw cause;
+        const baseUrl = `http://127.0.0.1:${port}`;
+        return { api: createHostApi({ baseUrl }), headers: { authorization: "" }, eventsUrl: `ws://127.0.0.1:${port}${API_PREFIX}/events` };
+      });
+      await runTerminal(connection, undefined, undefined, {
+        dataDir: settings.dataDir, reconnect: async () => (await reconnect()).api,
+      });
     } catch (err) {
       console.error("learnt: " + (err instanceof Error ? err.message : String(err)));
       process.exitCode = 1;

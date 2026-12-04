@@ -1,0 +1,148 @@
+import { describe, expect, it } from "vitest";
+import { DemoAdapter, GPS_FIXTURE, fractionIds, gpsIds } from "@learnt/bridge";
+import { createHostApi, PracticeShelf, practicePending, type SavedPractice } from "@learnt/protocol";
+import { lessonQuestions } from "../src/protocol.ts";
+import { cid, expectValid, rawRequest, startHost, tempDir, type Running } from "./harness.ts";
+
+const command = (host: Running, lesson: string, body: Record<string, unknown>) =>
+  host.post(`/api/v1/lessons/${lesson}/commands`, { commandId: cid(), ...body });
+const pair = async (host: Running) => {
+  const response = await rawRequest(host.port, "POST", "/api/v1/auth/pair", {
+    host: `127.0.0.1:${host.port}`, "content-type": "application/json",
+  }, JSON.stringify({ code: host.host.issuePairing().code, name: "Practice test phone" }));
+  expect(response.status, response.text).toBe(200);
+  return response.json() as { token: string; deviceId: string; fingerprint: string };
+};
+
+describe("downloaded practice", () => {
+  it("keeps the frozen revision and each reveal order across loss, restart and re-pairing", async () => {
+    const dir = tempDir();
+    let host = await startHost(dir, { tutor: new DemoAdapter(0) });
+    const fractions = await host.createLesson("Adding fractions");
+    await host.send(fractions, "Help me add fractions.");
+    await host.waitSettled(fractions);
+    const gps = await host.createLesson("GPS distance rings");
+    const sourceAsset = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jbr8AAAAASUVORK5CYII=", "base64");
+    const asset = await fetch(`${host.origin}/api/v1/assets`, {
+      method: "POST", headers: { "content-type": "image/png", cookie: `learnt_session=${host.cookie}`, origin: host.origin }, body: sourceAsset,
+    });
+    expect(asset.status).toBe(200);
+    const { hash } = await asset.json() as { hash: string };
+    await command(host, gps, { kind: "object.create", object: { kind: "image", assetHash: hash, x: 10, y: 10, width: 30, height: 30, text: "Reference photo" } });
+    await host.send(gps, "How does GPS find me?");
+    await host.waitSettled(gps);
+    const questions = [
+      { lesson: fractions, questionId: fractionIds(fractions).step("lcd") },
+      { lesson: fractions, questionId: fractionIds(fractions).step("add") },
+      { lesson: gps, questionId: gpsIds(gps).question },
+    ];
+    for (const { lesson, questionId } of questions) {
+      const saved = await command(host, lesson, { kind: "card.save", questionId });
+      expect(saved.status, saved.text).toBe(200);
+    }
+
+    const gpsQuestion = questions[2]!;
+    const gpsRow = host.host.db.get("SELECT * FROM questions WHERE id = ?", gpsQuestion.questionId)!;
+    host.host.questions.apply(gps, {
+      kind: "question.open", commandId: cid(), questionId: gpsQuestion.questionId,
+      prompt: "Find the point shared by all three GPS rings.", criteria: JSON.parse(String(gpsRow.criteria_json)),
+    }, { author: "tutor", turnId: String(gpsRow.turn_id) });
+
+    const device = await pair(host);
+    const api = createHostApi({ baseUrl: host.origin, headers: () => ({ authorization: `Bearer ${device.token}` }) });
+    const selection = await api.practiceChoices("Adding fractions");
+    expect(selection.cards.filter((c) => c.suggested)).toHaveLength(2);
+    const pack = await api.practiceDownload(selection.goal, selection.cards.map(({ cardId, version }) => ({ cardId, version })));
+    expect(pack.questions).toHaveLength(3);
+    const diagram = pack.questions.find((q) => q.kind === "diagram_selection")!;
+    expect(diagram.diagram?.uri).toMatch(/^data:image\/jpeg;base64,/);
+    expect(diagram.version).toBe(1);
+    expect(pack.assets[hash]).toMatch(/^data:image\/jpeg;base64,/);
+
+    // Change a live numeric key after the download. Reconnect must grade the old revision.
+    const denom = questions[0]!;
+    host.host.questions.apply(fractions, {
+      kind: "question.open", commandId: cid(), questionId: denom.questionId,
+      prompt: "What is 3 plus 4?", criteria: { kind: "numeric", value: 7, tolerance: 0 },
+    }, { author: "tutor", turnId: String(host.host.db.get("SELECT turn_id FROM questions WHERE id = ?", denom.questionId)?.turn_id) });
+
+    let persisted = "[]";
+    const storage = {
+      load: async () => JSON.parse(persisted) as SavedPractice[],
+      update: async (transform: (current: SavedPractice[]) => SavedPractice[]) => {
+        const packs = transform(JSON.parse(persisted) as SavedPractice[]);
+        persisted = JSON.stringify(packs);
+        return packs;
+      },
+    };
+    let shelf = new PracticeShelf(storage);
+    await shelf.add(pack);
+    const chosen = pack.questions.filter((q) => q.kind === "numeric");
+    const first = chosen.find((q) => q.skill.includes("denominator") && !q.skill.includes("adding"))!;
+    const second = chosen.find((q) => q !== first)!;
+    const firstId = cid();
+    const secondId = cid();
+    const diagramId = cid();
+    await shelf.reveal(pack.id, first.cardId);
+    await shelf.answer(pack.id, first, firstId, { text: "12" });
+    await shelf.finish(pack.id, first.cardId);
+    await shelf.answer(pack.id, second, secondId, { text: "11/12" });
+
+    shelf = new PracticeShelf(storage); // Client restarts while holding the first response.
+    await shelf.load();
+    await shelf.reveal(pack.id, second.cardId);
+    await shelf.answer(pack.id, second, cid(), { text: "42" }); // First response remains immutable.
+    await shelf.finish(pack.id, second.cardId);
+    await shelf.answer(pack.id, diagram, diagramId, { marks: [GPS_FIXTURE.receiver] });
+    await shelf.finish(pack.id, diagram.cardId);
+    await expect(shelf.remove(pack.id)).rejects.toThrow("sync your answers");
+
+    await expect(shelf.sync(device.fingerprint, async (upload) => {
+      if (upload.attemptId !== firstId) throw new Error("Connection gone before commit");
+      await api.practiceUpload(upload);
+      throw new Error("Connection gone after commit, before acknowledgment");
+    })).rejects.toThrow("after commit");
+    expect(host.host.db.get("SELECT count(*) AS n FROM attempts WHERE offline_json IS NOT NULL")?.n).toBe(1);
+    expect(practicePending(shelf.snapshot()![0]!)).toBe(3);
+
+    await host.stop();
+    host = await startHost(dir, { tutor: new DemoAdapter(0) });
+    const revoked = await host.request("DELETE", `/api/v1/devices/${device.deviceId}`, { headers: { origin: host.origin } });
+    expect(revoked.status).toBe(200);
+    const oldPair = createHostApi({ baseUrl: host.origin, headers: () => ({ authorization: `Bearer ${device.token}` }) });
+    await expect(shelf.sync(device.fingerprint, oldPair.practiceUpload)).rejects.toMatchObject({ status: 401 });
+    expect(practicePending(shelf.snapshot()![0]!)).toBe(3);
+
+    const fresh = await pair(host);
+    const repaired = createHostApi({ baseUrl: host.origin, headers: () => ({ authorization: `Bearer ${fresh.token}` }) });
+    let retried: Parameters<typeof repaired.practiceUpload>[0] | undefined;
+    await expect(shelf.sync(fresh.fingerprint, async (upload) => {
+      const receipt = await repaired.practiceUpload(upload);
+      if (upload.attemptId !== secondId) return receipt;
+      retried = upload;
+      return { attemptId: firstId }; // A mismatched acknowledgment must leave just this answer pending.
+    })).rejects.toThrow("another answer");
+    expect(practicePending(shelf.snapshot()![0]!)).toBe(1);
+    await shelf.sync(fresh.fingerprint, repaired.practiceUpload);
+    await shelf.sync(fresh.fingerprint, repaired.practiceUpload);
+    expect(practicePending(shelf.snapshot()![0]!)).toBe(0);
+    await expect(repaired.practiceUpload({ ...retried!, answer: { text: "42" } })).rejects.toMatchObject({ status: 409 });
+
+    const response = await repaired.questions(fractions);
+    expectValid(lessonQuestions, response);
+    const attempts = response.questions.flatMap((q) => q.attempts);
+    expect(attempts).toHaveLength(2);
+    expect(attempts.find((a) => a.id === firstId)).toMatchObject({
+      questionVersion: 1, answer: "12", result: { correct: true }, offline: { revealOrder: "before" },
+      assistance: [{ kind: "reveal" }],
+    });
+    expect(attempts.find((a) => a.id === secondId)).toMatchObject({
+      answer: "11/12", result: { correct: true }, offline: { revealOrder: "after" }, assistance: [],
+    });
+    const diagramAttempts = (await repaired.questions(gps)).questions.flatMap((q) => q.attempts);
+    expect(diagramAttempts).toHaveLength(1);
+    expect(diagramAttempts[0]).toMatchObject({ id: diagramId, questionVersion: 1, result: { correct: true }, offline: { revealOrder: "never" } });
+    await shelf.remove(pack.id);
+    expect(shelf.snapshot()).toEqual([]);
+  });
+});
