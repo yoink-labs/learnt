@@ -108,7 +108,7 @@ export type RequestMessage =
   | { type: "request"; id: number; method: string; path: string; body?: string }
   | { type: "events"; id: number; action: "open" | "close" | "send"; data?: string };
 export type ResponseMessage =
-  | { type: "response"; id: number; status: number; body: string }
+  | { type: "response"; id: number; status: number; body: string; contentType?: string; encoding?: "base64" }
   | { type: "events"; id: number; action: "open" | "close" | "message"; code?: number; data?: string };
 export type Envelope<T> = { session: string; sequence: number; message: T };
 

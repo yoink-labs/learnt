@@ -87,21 +87,49 @@ export async function exchangeCode(baseUrl: string, code: string, linkFingerprin
   };
 }
 
-export type PhoneConnection = Pick<HostConnection, 'api' | 'openSocket'> & { remote?: RemoteClient };
+export type AssetSource = { uri: string; headers?: { Authorization: string } };
+export type PhoneConnection = Pick<HostConnection, 'api' | 'openSocket'> & {
+  remote?: RemoteClient;
+  /** Resolve a canvas asset to an `<Image>` source. In remote mode this fetches over the encrypted channel. */
+  loadAsset: (assetHash: string) => Promise<AssetSource>;
+};
 
 export function connection(paired: PairedHost): PhoneConnection {
   const authorization = `Bearer ${paired.token}`;
   if (paired.remote) {
     const remote = new RemoteClient(paired, { crypto: remoteCrypto, sign: remoteCrypto.sign, open: openRemoteSocket, relayFetch });
+    const cache = new Map<string, Promise<AssetSource>>();
+    const loadAsset = (assetHash: string): Promise<AssetSource> => {
+      const existing = cache.get(assetHash);
+      if (existing) return existing;
+      const pending = (async (): Promise<AssetSource> => {
+        const res = await remote.request(`${API_PREFIX}/assets/${encodeURIComponent(assetHash)}`, { method: 'GET' });
+        if (!res.ok) throw new HttpError(res.status, 'asset_failed', `Could not load asset (${res.status})`);
+        const mime = (res.headers.get('content-type') ?? 'image/png').split(';')[0]!.trim() || 'image/png';
+        const body = await res.text();
+        return { uri: `data:${mime};base64,${body}` };
+      })().catch((err) => {
+        cache.delete(assetHash);
+        throw err;
+      });
+      cache.set(assetHash, pending);
+      return pending;
+    };
     return {
       remote,
       api: createHostApi({ fetch: remote.request }),
       openSocket: remote.events,
+      loadAsset,
     };
   }
   return {
     api: createHostApi({ baseUrl: paired.baseUrl, credentials: 'omit', headers: () => ({ authorization }) }),
     openSocket: () => openDeviceSocket(`${paired.baseUrl.replace(/^http/, 'ws')}${API_PREFIX}/events`, authorization),
+    // Legacy non-remote S25/S26 pairing keeps direct LAN image loads.
+    loadAsset: async (assetHash) => ({
+      uri: `${paired.baseUrl}${API_PREFIX}/assets/${encodeURIComponent(assetHash)}`,
+      headers: { Authorization: authorization },
+    }),
   };
 }
 

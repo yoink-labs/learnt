@@ -396,8 +396,7 @@ export function CanvasScreen(props: {
         viewport={displayedViewport}
         tool={tool}
         readOnly={editBlocked}
-        hostUrl={paired.baseUrl}
-        authorization={`Bearer ${paired.token}`}
+        loadAsset={conn.loadAsset}
         crossings={!historical && questions.current?.question.kind === 'diagram_selection'}
         graded={graded}
         onLayout={setSize}

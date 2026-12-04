@@ -110,3 +110,110 @@ it("retries the same committed answer on another route and resumes the lesson by
     client.close();
   }
 }, 15_000);
+
+it("loads canvas image assets over the encrypted channel across route switches without direct HTTP", async () => {
+  const host = await startHost(tempDir(), { lan: true, tutor: null });
+  const lessonId = await host.createLesson("Geometry");
+  // Minimal valid 1x1 PNG
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    "base64",
+  );
+  const offer = host.host.issuePairing();
+  const pair = await fetch(`${host.origin}/api/v1/auth/pair`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: offer.code, name: "Asset phone", remoteVersion: 1 }),
+  });
+  const paired = (await pair.json()) as PairResponse;
+  const upload = await fetch(`${host.origin}/api/v1/assets`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${paired.token}`, "content-type": "image/png" },
+    body: png,
+  });
+  expect(upload.status).toBe(200);
+  const { hash } = (await upload.json()) as { hash: string };
+  const remote = paired.remote!;
+  const fallback = `http://${lanAddresses()[0] ?? "localhost"}:${host.port}`;
+  remote.direct = [{ url: host.origin, kind: "LAN" }, { url: fallback, kind: "Tailscale" }];
+
+  const opened: string[] = [];
+  const client = new RemoteClient({
+    baseUrl: host.origin, fingerprint: paired.fingerprint, token: paired.token,
+    deviceId: paired.deviceId, hostName: "Test Mac", remote,
+  }, {
+    crypto: packetCrypto, sign: relaySign,
+    open(url, protocols) {
+      opened.push(url);
+      const ws = new WebSocket(url, protocols);
+      const socket: PacketSocket = {
+        onopen: null, onclose: null, onmessage: null,
+        send: (data) => ws.send(Buffer.from(data, "base64")),
+        close: () => ws.terminate(),
+      };
+      ws.on("error", () => ws.terminate());
+      ws.on("open", () => socket.onopen?.({}));
+      ws.on("close", (code) => socket.onclose?.({ code }));
+      ws.on("message", (data) => socket.onmessage?.({ data: (data as Buffer).toString("base64") }));
+      return socket;
+    },
+  });
+
+  try {
+    const first = await client.request(`/api/v1/assets/${encodeURIComponent(hash)}`, { method: "GET" });
+    expect(first.status).toBe(200);
+    expect(first.headers.get("content-type")).toBe("image/png");
+    expect(first.headers.get("x-learnt-body-encoding")).toBe("base64");
+    expect(Buffer.from(await first.text(), "base64")).toEqual(png);
+
+    // Switch route and fetch the asset again over the new encrypted channel.
+    client.select("Tailscale");
+    await vi.waitFor(() => expect(client.route).toBe("Tailscale"));
+    const second = await client.request(`/api/v1/assets/${encodeURIComponent(hash)}`, { method: "GET" });
+    expect(second.status).toBe(200);
+    expect(Buffer.from(await second.text(), "base64")).toEqual(png);
+    expect(opened.length).toBeGreaterThanOrEqual(2);
+  } finally {
+    client.close();
+  }
+}, 15_000);
+
+it("bounds pending unauthenticated direct connections on /api/v1/remote and frees slots on close", async () => {
+  const host = await startHost(tempDir(), { lan: true, tutor: null });
+  const offer = host.host.issuePairing();
+  const pair = await fetch(`${host.origin}/api/v1/auth/pair`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: offer.code, name: "Pending phone", remoteVersion: 1 }),
+  });
+  const paired = (await pair.json()) as PairResponse;
+  const wsUrl = `${host.origin.replace(/^http/, "ws")}/api/v1/remote`;
+  const protocol = `device.${paired.deviceId}`;
+
+  const pending: WebSocket[] = [];
+  try {
+    for (let i = 0; i < 4; i++) {
+      const ws = new WebSocket(wsUrl, [protocol]);
+      pending.push(ws);
+      await new Promise<void>((resolve, reject) => {
+        ws.once("open", () => resolve());
+        ws.once("error", reject);
+      });
+    }
+    // 5th unauthenticated socket for the same device must be rejected with 1013.
+    const extra = new WebSocket(wsUrl, [protocol]);
+    const closeCode = await new Promise<number>((resolve) => {
+      extra.once("close", (code) => resolve(code));
+      extra.once("error", () => {});
+    });
+    expect(closeCode).toBe(1013);
+
+    // Closing one pending socket frees a slot.
+    pending.pop()!.close();
+    await new Promise((r) => setTimeout(r, 100));
+    const replacement = new WebSocket(wsUrl, [protocol]);
+    pending.push(replacement);
+    await new Promise<void>((resolve, reject) => {
+      replacement.once("open", () => resolve());
+      replacement.once("error", reject);
+    });
+  } finally {
+    for (const ws of pending) ws.terminate();
+  }
+}, 15_000);

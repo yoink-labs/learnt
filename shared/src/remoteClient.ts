@@ -282,7 +282,11 @@ class Channel {
       if (message.status === 502) {
         request.reject(unreachable());
         this.close();
-      } else request.resolve(new Response(message.body, { status: message.status, headers: { "content-type": "application/json" } }));
+      } else {
+        const headers: Record<string, string> = { "content-type": message.contentType ?? "application/json" };
+        if (message.encoding === "base64") headers["x-learnt-body-encoding"] = "base64";
+        request.resolve(new Response(message.body, { status: message.status, headers }));
+      }
     } else if (message.type === "events") {
       const subscription = this.subscriptions.get(message.id);
       if (!subscription) return;
