@@ -13,6 +13,7 @@
  *
  * Env: LEARNT_DATA_DIR / LEARNT_DAEX_HOME, LEARNT_DAEX_RUNTIME (pin a runtime binary).
  */
+import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -22,6 +23,7 @@ import {
   createDaexClient,
   DaexAdapter,
   PINNED_SDK_VERSION,
+  sanitizeText,
   toProtocolError,
   type TurnStream,
   type TurnTerminalEvent,
@@ -38,6 +40,7 @@ const home = process.env.LEARNT_DAEX_HOME || path.join(dataDir, "daex");
 const logFile = arg("log");
 const t0 = Date.now();
 const out = (line = "") => {
+  line = sanitizeText(line);
   process.stdout.write(line + "\n");
   if (logFile) fs.appendFileSync(logFile, line + "\n");
 };
@@ -123,26 +126,31 @@ async function main() {
     step(3, "Stream one reply");
     const a = await adapter.openThread({ lessonId: `probe-stream-${run}`, model: null, history: [] });
     out(`adapter.openThread(model=null) -> ${JSON.stringify(a)}`);
-    await sendTurn(adapter, a.threadId, "turn-stream", "In three short sentences, explain why the sky is blue.", "stream");
+    let deltas = 0;
+    const streamed = await sendTurn(adapter, a.threadId, "turn-stream", "In three short sentences, explain why the sky is blue.", "stream", () => { deltas++; });
+
+    assert(deltas > 0 && streamed.kind === "completed" && streamed.text.length > 0, "Expected a streamed tutor reply");
 
     step(4, "Start a second reply and cancel it mid-stream");
     const b = await adapter.openThread({ lessonId: `probe-cancel-${run}`, model: null, history: [] });
     let cancelAt = 0;
     const cancelled = await sendTurn(adapter, b.threadId, "turn-cancel", "Write a 1200-word essay on the history of the printing press.", "cancel", (i) => {
-      if (i === 3 && !cancelAt) {
+      if (i === 0 && !cancelAt) {
         cancelAt = Date.now();
         out(`${ms()}  [cancel] >>> adapter.cancel() -> ${adapter.cancel({ threadId: b.threadId, turnId: "turn-cancel" })}`);
       }
     });
+    assert(cancelAt && cancelled.kind === "cancelled", "Expected a mid-stream cancellation");
     out(`         cancel -> terminal in ${Date.now() - cancelAt}ms; turn ended ${cancelled.kind}`);
 
     step(5, "Invalid model id: recoverable protocol error");
     const bad = "anthropic/claude-nope-9";
     try {
       await adapter.openThread({ lessonId: `probe-error-${run}`, model: bad, history: [] });
-      out("UNEXPECTED: open succeeded");
+      assert.fail("Invalid model opened successfully");
     } catch (err) {
       if (!(err instanceof AdapterError)) throw err;
+      assert(err.code === "model_unavailable" && err.recoverable);
       out(`${ms()}  [catalog] adapter.openThread threw AdapterError -> response.error ${JSON.stringify(err.toBody())}`);
     }
 
@@ -151,11 +159,13 @@ async function main() {
     await session.openThread({ key, model: bad, provider: "claude", skipCatalogCheck: true });
     const failed = await drain(await session.send(key, "Say hello."), "error");
     out(`${ms()}  [error] terminal ${failed.type}`);
-    if (failed.type === "turn.failed") out(`         turn.error body: ${JSON.stringify(toProtocolError(failed.error))}`);
+    assert(failed.type === "turn.failed" && failed.error.retryable && failed.error.code === "model_unavailable");
+    out(`         turn.error body: ${JSON.stringify(toProtocolError(failed.error))}`);
 
     step(7, "Recover: switch that thread to a valid model and resend");
     out(`switched -> ${(await session.switchModel(key, model)).model}`);
     const recovered = await drain(await session.send(key, "Reply with exactly: recovered"), "recover");
+    assert(recovered.type === "turn.completed" && recovered.text.length > 0, "Recovery turn failed");
     out(`${ms()}  [recover] terminal ${recovered.type}${recovered.type === "turn.completed" ? ` ${quote(recovered.text)}` : ""}`);
 
     out(`\nprobe finished in ${((Date.now() - t0) / 1000).toFixed(1)}s, process still healthy.`);

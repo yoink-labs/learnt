@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { TutorError, DaexSession, type TurnEvent, type TurnStream } from "../src/adapters/daex/index.ts";
-import { classifyMessage, fromRuntimeErrorEvent, fromSdkError } from "../src/adapters/daex/errors.ts";
+import { homedir } from "node:os";
+import { sanitizeText, classifyMessage, fromRuntimeErrorEvent, fromSdkError } from "../src/adapters/daex/errors.ts";
 import { FakeClient, FakeThread } from "./fake-daex.ts";
 
 const MODEL = "anthropic/claude-haiku-5-5";
@@ -148,10 +149,34 @@ describe("cancel", () => {
     thread.interruptBehaviour = "throw";
     const stream = await adapter.send("k", "x");
     await expect(stream.cancel()).rejects.toMatchObject({ code: "provider_error", retryable: true });
+    thread.interruptBehaviour = "done";
+    await stream.cancel();
+    expect(thread.interrupts).toBe(2);
+    await expect(stream.outcome).resolves.toMatchObject({ type: "turn.cancelled" });
+  });
+});
+
+describe("overlapping operations", () => {
+  it("keeps a send from starting on the entry being replaced", async () => {
+    const { adapter } = setup();
+    await adapter.openThread({ key: "k", model: MODEL });
+    const reopening = adapter.openThread({ key: "k", model: MODEL });
+    await expect(adapter.send("k", "race")).rejects.toMatchObject({ code: "turn_in_flight" });
+    await reopening;
+    await expect((await adapter.send("k", "retry")).outcome).resolves.toMatchObject({ type: "turn.completed" });
   });
 });
 
 describe("provider errors", () => {
+  it("finishes a successful status even when done is lost and releases its listener", async () => {
+    const { adapter, client } = setup({ doneGraceMs: 5 });
+    await adapter.openThread({ key: "k", model: MODEL });
+    const thread = client.threadsByKey.get("k")!;
+    thread.script = turnId => [{ type: "text", text: "ok", turnId }, { type: "status", turnStatus: "completed", turnId }];
+    await expect((await adapter.send("k", "hi")).outcome).resolves.toMatchObject({ type: "turn.completed", text: "ok" });
+    expect(thread.listeners.event.size).toBe(0);
+  });
+
   it("maps a failed turn whose reason is only transcript text (unknown model on Claude)", async () => {
     const { adapter, client } = setup();
     await adapter.openThread({ key: "k", model: "anthropic/claude-nope-9", provider: "claude", skipCatalogCheck: true });
@@ -232,6 +257,13 @@ describe("provider errors", () => {
 });
 
 describe("error mapping", () => {
+  it("removes quoted credentials and authorization schemes without swallowing adjacent fields", () => {
+    expect(sanitizeText('{"api_key":"secret words","status":"offline"}')).toBe('{"api_key":"[REDACTED]","status":"offline"}');
+    expect(sanitizeText("Authorization: Basic Zm9vOmJhcg==")).toBe("Authorization: [REDACTED]");
+    const normal = `model=claude, credential lookup in ${homedir()}-backup; no secret found`;
+    expect(sanitizeText(normal)).toBe(normal);
+  });
+
   it.each([
     ["binary_not_found", "runtime_unavailable", false],
     ["runtime_incompatible", "runtime_unavailable", false],

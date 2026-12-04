@@ -7,13 +7,15 @@ export function sanitizeText(text: string): string {
   let out = text;
   const home = homedir();
   if (home && home.length > 1) {
-    out = out.split(home).join("~");
+    out = out.replaceAll(home, (match, offset: number) =>
+      /[\w.-]/.test(text[offset + match.length] ?? "") ? match : "~",
+    );
   }
   out = out.replace(/\b(Bearer\s+)[A-Za-z0-9._~+/-]{8,}=*/gi, "$1[REDACTED]");
   out = out.replace(/\b(?:sk-(?:ant-|proj-)?|gh[po]_|xox[baprs]-)[A-Za-z0-9_-]{12,}\b/g, "[REDACTED]");
   out = out.replace(
-    /\b((?:api[_-]?key|access[_-]?token|refresh[_-]?token|secret|authorization)\s*[:=]\s*["']?)[^\s"',;]+/gi,
-    "$1[REDACTED]",
+    /(?<![\w-])(["']?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|secret|authorization)["']?\s*[:=][ \t]*)(?:(["'])(?:\\.|(?!\2)[^\\\n])*\2|(?:Bearer|Basic)[ \t]+[^\s"',;]+|[^\s"',;]+)/gi,
+    "$1$2[REDACTED]$2",
   );
   return out;
 }

@@ -69,6 +69,9 @@ export class DaexAdapter implements TutorAdapter {
       if (ready.ready && model) {
         return { ready: true, adapter: this.name, provider: model.provider, detail: `${model.displayName} · ${runtime}` };
       }
+      if (this.opts.defaultModel && !model && models.some((m) => m.available)) {
+        return { ready: false, adapter: this.name, provider: null, detail: `Configured model ${sanitizeText(this.opts.defaultModel)} is unavailable. Choose an available model.` };
+      }
       const signIn = ready.providers.find((p) => p.installed && !p.authenticated && p.loginCommand);
       const hint = signIn ? ` Sign in with \`${signIn.loginCommand}\`.` : "";
       return { ready: false, adapter: this.name, provider: null, detail: `No signed-in provider with an available model.${hint} ${runtime}` };
@@ -80,7 +83,7 @@ export class DaexAdapter implements TutorAdapter {
   async openThread(params: { lessonId: string; model: string | null; history: HistoryEntry[] }) {
     const threadId = `learnt-lesson-${params.lessonId}`;
     const info = await this.call(async (s) => {
-      const model = params.model ?? this.pickModel(await s.catalog())?.id;
+      const model = params.model ?? this.opts.defaultModel ?? this.pickModel(await s.catalog())?.id;
       if (!model) {
         throw new AdapterError("model_unavailable", "No signed-in provider has an available model.", true, "sign_in");
       }
@@ -104,14 +107,14 @@ export class DaexAdapter implements TutorAdapter {
     }
     const run: Run = { threadId: params.threadId, stream: null, cancelRequested: false };
     this.runs.set(params.turnId, run);
-    void this.pump(params, run, sink).finally(() => this.runs.delete(params.turnId));
+    void this.pump(params, run, sink);
   }
 
   cancel(params: { threadId: string; turnId: string }): boolean {
     const run = this.runs.get(params.turnId);
     if (!run || run.threadId !== params.threadId || run.cancelRequested) return false;
     run.cancelRequested = true;
-    if (run.stream) this.stop(run.stream);
+    if (run.stream) this.stop(run, run.stream);
     return true;
   }
 
@@ -127,18 +130,20 @@ export class DaexAdapter implements TutorAdapter {
   }
 
   /** Stream one turn into the sink. Exactly one terminal sink call. */
-  private async pump(params: { threadId: string; text: string }, run: Run, sink: TurnSink): Promise<void> {
+  private async pump(params: { threadId: string; turnId: string; text: string }, run: Run, sink: TurnSink): Promise<void> {
     let stream: TurnStream;
     try {
       stream = await (await this.session).send(params.threadId, params.text);
     } catch (err) {
+      this.runs.delete(params.turnId);
       sink.error(toProtocolError(fromSdkError(err).payload));
       return;
     }
     run.stream = stream;
-    if (run.cancelRequested) this.stop(stream);
+    if (run.cancelRequested) this.stop(run, stream);
     let index = 0;
     for await (const ev of stream) {
+      if (ev.type !== "turn.started" && ev.type !== "turn.delta") this.runs.delete(params.turnId);
       switch (ev.type) {
         case "turn.delta":
           sink.delta(index++, ev.text);
@@ -158,8 +163,11 @@ export class DaexAdapter implements TutorAdapter {
     }
   }
 
-  private stop(stream: TurnStream): void {
-    stream.cancel().catch((err: unknown) => this.log(`cancel failed: ${fromSdkError(err).message}`));
+  private stop(run: Run, stream: TurnStream): void {
+    stream.cancel().catch((err: unknown) => {
+      run.cancelRequested = false;
+      this.log(`cancel failed: ${fromSdkError(err).message}`);
+    });
   }
 
   /** Default model: `LEARNT_DAEX_MODEL`, else the preferred signed-in provider's default. */

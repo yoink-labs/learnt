@@ -64,6 +64,15 @@ describe("daex adapter over the bridge protocol", () => {
     });
   });
 
+  it("offers model selection when the configured default is missing on a signed-in machine", async () => {
+    const h = harness({ defaultModel: "missing" });
+    expect(await h.call("readiness", {})).toMatchObject({ result: { ready: false, detail: expect.stringContaining("Choose an available model") } });
+    expect(await h.call("thread.open", { lessonId: "L1", model: null, history: [] })).toMatchObject({
+      ok: false, error: { code: "model_unavailable", recoverable: true, recovery: "choose_model" },
+    });
+    expect((await h.open("L1", MODEL)).model).toBe(MODEL);
+  });
+
   it("opens one DAEX thread per lesson on the default model when the host passes none", async () => {
     const h = harness();
     expect(await h.open("L1")).toEqual({ threadId: "learnt-lesson-L1", model: "anthropic/claude-opus-5-5" });
@@ -88,6 +97,19 @@ describe("daex adapter over the bridge protocol", () => {
     await h.open("L1", MODEL, history);
     const resumed = h.client.openCalls[1]?.opts as { instructions: { text: string } };
     expect(resumed.instructions.text).not.toContain("Earlier in this lesson");
+  });
+
+  it("reports a turn as finished inside its terminal sink callback", async () => {
+    const h = harness();
+    const { threadId } = await h.open();
+    const params = { threadId, turnId: "t1", text: "hi" };
+    const accepted = await new Promise<boolean>((resolve, reject) => h.adapter.send(params, {
+      delta() {},
+      completed: () => resolve(h.adapter.cancel(params)),
+      cancelled: () => reject(new Error("Unexpected cancellation")),
+      error: reject,
+    }));
+    expect(accepted).toBe(false);
   });
 
   it("streams indexed deltas and a completed message", async () => {

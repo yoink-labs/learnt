@@ -9,7 +9,7 @@ function adapterName(argv: string[]): string {
 
 let adapter;
 try {
-  adapter = makeAdapter(adapterName(process.argv.slice(2)));
+  adapter = makeAdapter(adapterName(process.argv.slice(2)), process.env, (line) => process.stderr.write(`[daex] ${line}\n`));
 } catch (err) {
   process.stderr.write(`[bridge] ${err instanceof Error ? err.message : String(err)}\n`);
   process.exit(2);

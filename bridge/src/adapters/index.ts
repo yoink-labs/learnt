@@ -18,14 +18,13 @@ export type AdapterName = (typeof ADAPTERS)[number];
  *    default <data dir>/daex), LEARNT_DAEX_MODEL (default model),
  *    LEARNT_DAEX_RUNTIME (pin a runtime binary).
  */
-export function makeAdapter(name: string, env: NodeJS.ProcessEnv = process.env): TutorAdapter {
+export function makeAdapter(name: string, env: NodeJS.ProcessEnv = process.env, logger?: (line: string) => void): TutorAdapter {
   switch (name) {
     case "demo":
       return new DemoAdapter(Number(env.LEARNT_DEMO_DELAY_MS ?? 45));
     case "daex": {
       const dataDir = env.LEARNT_DATA_DIR || join(homedir(), "Library", "Application Support", "learnt");
-      // stdout carries the protocol; every SDK and runtime log line goes to stderr.
-      const log = (line: string) => process.stderr.write(`[daex] ${sanitizeText(line)}\n`);
+      const log = (line: string) => logger?.(sanitizeText(line));
       return new DaexAdapter({
         connect: () =>
           createDaexClient({

@@ -59,7 +59,7 @@ export class TurnRecorder implements TurnStream {
   async cancel(): Promise<void> {
     if (this.finished || this.cancelRequested) return;
     this.cancelRequested = true;
-    this.later(this.opts.cancelGraceMs ?? 10_000, () =>
+    const fallback = this.later(this.opts.cancelGraceMs ?? 10_000, () =>
       this.finish({ type: "turn.cancelled", turnId: this.turnId, partialText: this.text }),
     );
     try {
@@ -68,6 +68,9 @@ export class TurnRecorder implements TurnStream {
       const error = fromSdkError(err, this.ctx());
       // The turn may have ended between our check and the interrupt.
       if (error.code === "invalid_request" || error.code === "disposed") return;
+      clearTimeout(fallback);
+      this.timers.delete(fallback);
+      this.cancelRequested = false;
       throw error;
     }
   }
@@ -92,10 +95,11 @@ export class TurnRecorder implements TurnStream {
     switch (event.type) {
       case "status":
         if (event.turnStatus === "started") this.markStarted();
-        else if (event.turnStatus === "interrupted" || event.turnStatus === "failed") {
+        else if (event.turnStatus === "completed" || event.turnStatus === "interrupted" || event.turnStatus === "failed") {
+          const status = event.turnStatus;
           // `done` normally follows immediately; do not hang if it never comes.
           this.later(this.opts.doneGraceMs ?? 3_000, () =>
-            this.terminal(event.turnStatus === "interrupted" ? "interrupted" : "failed", event),
+            this.terminal(status, event),
           );
         }
         return;
@@ -192,12 +196,13 @@ export class TurnRecorder implements TurnStream {
     for (const waiter of this.waiters.splice(0)) waiter({ value: undefined, done: true });
   }
 
-  private later(ms: number, fn: () => void): void {
+  private later(ms: number, fn: () => void): ReturnType<typeof setTimeout> {
     const t = setTimeout(() => {
       this.timers.delete(t);
       fn();
     }, ms);
     this.timers.add(t);
+    return t;
   }
 
   private ctx() {

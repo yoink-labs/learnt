@@ -33,6 +33,7 @@ type OpenThread = {
 export class DaexSession implements DaexSessionApi {
   readonly name = "daex";
   private threads = new Map<string, OpenThread>();
+  private readonly updating = new Set<string>();
   private disposed = false;
 
   constructor(
@@ -99,10 +100,15 @@ export class DaexSession implements DaexSessionApi {
 
   async openThread(options: OpenThreadOptions): Promise<ThreadInfo> {
     this.assertLive();
-    const current = this.threads.get(options.key);
-    if (current?.active) {
-      throw bridgeError("turn_in_flight", "Cancel or finish the running turn before reopening this thread.", current);
+    this.beginUpdate(options.key);
+    try {
+      return await this.open(options);
+    } finally {
+      this.updating.delete(options.key);
     }
+  }
+
+  private async open(options: OpenThreadOptions): Promise<ThreadInfo> {
     const provider = await this.resolveModel(options.model, options.provider, options.skipCatalogCheck);
     try {
       // `open` resumes an existing key with its stored settings. Instructions
@@ -122,6 +128,7 @@ export class DaexSession implements DaexSessionApi {
         model: thread.model?.modelId ?? options.model,
         active: null,
       };
+      this.assertLive();
       this.threads.set(options.key, entry);
       return this.info(entry);
     } catch (err) {
@@ -136,8 +143,8 @@ export class DaexSession implements DaexSessionApi {
 
   async send(key: string, text: string): Promise<TurnStream> {
     const entry = this.entry(key);
-    if (entry.active) {
-      throw bridgeError("turn_in_flight", "A turn is already running on this thread.", entry);
+    if (entry.active || this.updating.has(key)) {
+      throw bridgeError("turn_in_flight", "A thread operation is already in progress.", entry);
     }
     const recorder = new TurnRecorder({
       thread: entry.thread,
@@ -168,17 +175,17 @@ export class DaexSession implements DaexSessionApi {
 
   async switchModel(key: string, model: string): Promise<ThreadInfo> {
     const entry = this.entry(key);
-    if (entry.active) {
-      throw bridgeError("turn_in_flight", "Cancel or finish the running turn before switching models.", entry);
-    }
-    await this.resolveModel(model, undefined, false);
+    this.beginUpdate(key);
     try {
+      await this.resolveModel(model, undefined, false);
       const next = await entry.thread.setModel(model);
       entry.provider = next.provider;
       entry.model = next.modelId;
       return this.info(entry);
     } catch (err) {
       throw fromSdkError(err, { provider: entry.provider, model });
+    } finally {
+      this.updating.delete(key);
     }
   }
 
@@ -213,6 +220,14 @@ export class DaexSession implements DaexSessionApi {
       });
     }
     return entry.provider;
+  }
+
+  private beginUpdate(key: string): void {
+    const entry = this.threads.get(key);
+    if (entry?.active || this.updating.has(key)) {
+      throw bridgeError("turn_in_flight", "Wait for the current thread operation to finish.", entry);
+    }
+    this.updating.add(key);
   }
 
   private entry(key: string): OpenThread {
