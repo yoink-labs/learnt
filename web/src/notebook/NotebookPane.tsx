@@ -282,7 +282,7 @@ export function NotebookPane({ active, lessonId, pages, objects, target, busy, e
                 )}
               </header>
               {page.author === "tutor" && page.source && (
-                <TutorEdit key={page.revision} page={page} lessonId={lessonId} busy={busy}
+                <TutorEdit key={`${page.id}:${page.revision}`} page={page} lessonId={lessonId} busy={busy}
                   undo={() => void run({ kind: "notebook.undo", pageId: page.id, expectedRevision: page.revision })}
                   openSource={openSource} />
               )}
