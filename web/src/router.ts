@@ -1,8 +1,24 @@
 import { useEffect, useState } from "react";
+import { SEARCH_FILTERS, type SearchFilter } from "@learnt/protocol";
 
-export type LessonTarget = { kind: "canvas" | "message" | "attempt"; id: string };
+/** Where to land in a lesson. A canvas target found by search names the revision it was found at (S14). */
+export type LessonTarget = { kind: "canvas" | "message" | "attempt"; id: string; revision?: number };
 
-export type Route = { name: "home" } | { name: "study"; goalId?: string; creating?: boolean } | { name: "lesson"; lessonId: string; target?: LessonTarget } | { name: "bank"; cardId?: string };
+export type Route =
+  | { name: "home" }
+  | { name: "study"; goalId?: string; creating?: boolean }
+  | { name: "lesson"; lessonId: string; target?: LessonTarget }
+  | { name: "bank"; cardId?: string }
+  | { name: "library"; query: string; filter: SearchFilter };
+
+/** The Library search page, keeping its query and filter in the address. */
+export function libraryPath(query: string, filter: SearchFilter = "all"): string {
+  const params = new URLSearchParams();
+  if (query) params.set("q", query);
+  if (filter !== "all") params.set("filter", filter);
+  const qs = params.toString();
+  return qs ? `/library?${qs}` : "/library";
+}
 
 function decodeId(segment: string): string | undefined {
   try {
@@ -20,6 +36,11 @@ export function parseRoute(hash: string): Route {
     const goalId = decodeId(study[1]);
     return goalId ? { name: "study", goalId } : { name: "home" };
   }
+  if (/^#\/library\/?(\?|$)/.test(hash)) {
+    const query = new URLSearchParams(hash.split("?")[1]);
+    const filter = query.get("filter") ?? "all";
+    return { name: "library", query: query.get("q") ?? "", filter: (SEARCH_FILTERS as readonly string[]).includes(filter) ? (filter as SearchFilter) : "all" };
+  }
   const bank = /^#\/bank(?:\/([^/?#]+))?\/?$/.exec(hash.split("?")[0]!);
   if (bank) {
     if (!bank[1]) return { name: "bank" };
@@ -33,7 +54,10 @@ export function parseRoute(hash: string): Route {
   const object = query.get("object");
   const message = query.get("message");
   const attempt = query.get("attempt");
-  const target: LessonTarget | undefined = attempt ? { kind: "attempt", id: attempt } : object ? { kind: "canvas", id: object } : message ? { kind: "message", id: message } : undefined;
+  const rev = Number(query.get("rev"));
+  const target: LessonTarget | undefined = attempt ? { kind: "attempt", id: attempt } : object
+    ? { kind: "canvas", id: object, ...(Number.isSafeInteger(rev) && rev >= 1 ? { revision: rev } : {}) }
+    : message ? { kind: "message", id: message } : undefined;
   return { name: "lesson", lessonId, target };
 }
 

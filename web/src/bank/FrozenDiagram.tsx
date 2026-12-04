@@ -55,9 +55,19 @@ function Shape({ o, name, grade }: { o: PlacedObject; name: string; grade: boole
   }
 }
 
-export function FrozenDiagram({ objects, attempt, label }: { objects: readonly CanvasObject[]; attempt: Attempt | null; label: string }) {
+export function FrozenDiagram({ objects, attempt, label, focusId, testId = "frozen-diagram" }: {
+  objects: readonly CanvasObject[];
+  attempt: Attempt | null;
+  label: string;
+  /** S14: outline this object (a search result) among what surrounds it. */
+  focusId?: string;
+  testId?: string;
+}) {
   const placed = layoutObjects(objects.filter((o) => !o.deleted));
   const box = diagramBounds(placed);
+  const focused = focusId ? placed.filter((o) => o.id === focusId || o.anchorId === focusId) : [];
+  // diagramBounds pads by 36; keep 8 of it around the outline.
+  const focus = focused.length ? diagramBounds(focused) : null;
   const grades = gradedMarks(attempt);
   let n = 0;
   const names = new Map(placed.filter((o) => o.kind === "mark").map((o) => [o.id, `P${++n}`]));
@@ -70,11 +80,14 @@ export function FrozenDiagram({ objects, attempt, label }: { objects: readonly C
       aria-label={label}
       viewBox={`${box.x} ${box.y} ${box.width} ${box.height}`}
       preserveAspectRatio="xMidYMid meet"
-      data-testid="frozen-diagram"
+      data-testid={testId}
     >
       {[...placed].sort((a, b) => order(a) - order(b)).map((o) => (
         <Shape key={o.id} o={o} name={names.get(o.id) ?? ""} grade={grades.get(o.id)} />
       ))}
+      {focus && (
+        <rect className="frozen__focus" data-testid="frozen-focus" x={focus.x + 28} y={focus.y + 28} width={focus.width - 56} height={focus.height - 56} rx={10} />
+      )}
     </svg>
   );
 }

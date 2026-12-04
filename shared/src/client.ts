@@ -20,6 +20,7 @@ import type { EquationMatch, LibraryEquationMatch } from "./math.ts";
 import type { Attempt, LessonQuestions } from "./questions.ts";
 import type { LessonObservations } from "./observations.ts";
 import type { CardRevisit, QuestionBank } from "./bank.ts";
+import type { SearchFilter, SearchResponse } from "./search.ts";
 import type { ContinuePreview, ReadingState, ReadingUpdate } from "./reading.ts";
 import type { LessonViewState } from "./reconcile.ts";
 import type { StudyCommand, StudyCommandResult, StudyLibrary, StudyPlan } from "./study.ts";
@@ -119,6 +120,9 @@ export function createHostApi(opts: HostApiOptions = {}) {
       }),
     libraryEquations: (query: string) =>
       call<{ matches: LibraryEquationMatch[] }>("/equations?q=" + encodeURIComponent(query)),
+    /** S14: search the library by words, a remembered description or an equation. */
+    search: (query: string, filter: SearchFilter = "all") =>
+      call<SearchResponse>(`/search?q=${encodeURIComponent(query)}&filter=${encodeURIComponent(filter)}`),
     equations: (lessonId: string, query: string) =>
       call<{ matches: EquationMatch[] }>(`/lessons/${encodeURIComponent(lessonId)}/equations?q=${encodeURIComponent(query)}`),
     questions: (lessonId: string) => call<LessonQuestions>(`/lessons/${encodeURIComponent(lessonId)}/questions`),

@@ -39,24 +39,32 @@ const TONE: Record<ReturnType<typeof cardBadge>['tone'], { bg: string; fg: strin
   neutral: { bg: colors.subtle, fg: colors.secondary },
 };
 
-/** The frozen diagram with views: rings and marks scaled into `width`. */
-function Diagram({ objects, attempt, width }: { objects: CanvasObject[]; attempt: Attempt | null; width: number }) {
+/** The frozen diagram with views: rings and marks scaled into `width`. S14 search previews outline `focusId`. */
+export function Diagram({ objects, attempt, width, maxHeight = 320, focusId, testID = 'frozen-diagram' }: {
+  objects: CanvasObject[];
+  attempt: Attempt | null;
+  width: number;
+  maxHeight?: number;
+  focusId?: string;
+  testID?: string;
+}) {
   const placed = layoutObjects(objects.filter((o) => !o.deleted));
   const box = diagramBounds(placed);
   const scale = width / box.width;
-  const height = Math.min(320, box.height * scale);
-  const fit = Math.min(scale, 320 / box.height);
+  const height = Math.min(maxHeight, box.height * scale);
+  const fit = Math.min(scale, maxHeight / box.height);
   const dx = (width - box.width * fit) / 2;
   const grades = gradedMarks(attempt);
   const at = (x: number, y: number) => ({ left: dx + (x - box.x) * fit, top: (y - box.y) * fit });
   let n = 0;
   return (
-    <View style={[styles.diagram, { width, height }]} testID="frozen-diagram" accessibilityLabel="The diagram as it was when the question was asked">
+    <View style={[styles.diagram, { width, height }]} testID={testID} accessibilityLabel={focusId ? 'Preview of the diagram that matched' : 'The diagram as it was when the question was asked'}>
       {placed.map((o) => {
+        const focus = o.id === focusId ? styles.focus : null;
         const p = at(o.x, o.y);
         if (o.kind === 'ring' || o.kind === 'ellipse') {
           return (
-            <View key={o.id} style={[styles.ring, { ...p, width: o.width * fit, height: o.height * fit, borderRadius: (o.width * fit) / 2 }]}>
+            <View key={o.id} style={[styles.ring, { ...p, width: o.width * fit, height: o.height * fit, borderRadius: (o.width * fit) / 2 }, focus]}>
               <Text style={styles.ringName}>{o.text}</Text>
             </View>
           );
@@ -76,12 +84,12 @@ function Diagram({ objects, attempt, width }: { objects: CanvasObject[]; attempt
         }
         if (o.kind === 'text') {
           return (
-            <Text key={o.id} style={[styles.diagramText, { ...p, width: o.width * fit }]} numberOfLines={2}>
+            <Text key={o.id} style={[styles.diagramText, { ...p, width: o.width * fit }, focus]} numberOfLines={2}>
               {plain(o.text)}
             </Text>
           );
         }
-        return <View key={o.id} style={[styles.box, { ...p, width: o.width * fit, height: o.height * fit }]} />;
+        return <View key={o.id} style={[styles.box, { ...p, width: o.width * fit, height: o.height * fit }, focus]} />;
       })}
     </View>
   );
@@ -152,12 +160,12 @@ function Detail({ data, onOpenExchange, onOpenDiagram, onPractice, practicing, e
   );
 }
 
-export function QuestionBankView({ conn, onOpenLesson }: { conn: HostConnection; onOpenLesson(lessonId: string): void }) {
+export function QuestionBankView({ conn, onOpenLesson, cardId }: { conn: HostConnection; onOpenLesson(lessonId: string): void; cardId?: string }) {
   const [bank, setBank] = useState<QuestionBank | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [topic, setTopic] = useState<string | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(cardId ?? null);
   const [revisit, setRevisit] = useState<CardRevisit | null>(null);
   const [practicing, setPracticing] = useState<string | null>(null);
   const [practiceError, setPracticeError] = useState<string | null>(null);
@@ -301,6 +309,7 @@ const styles = StyleSheet.create({
   markName: { position: 'absolute', top: -16, width: 60, textAlign: 'center', fontSize: 11, fontWeight: '600' },
   diagramText: { position: 'absolute', fontSize: 12, color: colors.text },
   box: { position: 'absolute', borderWidth: 1, borderColor: colors.secondary, borderRadius: 4 },
+  focus: { borderWidth: 3, borderColor: '#ea580c', borderStyle: 'dashed' },
   answer: { borderWidth: 1, borderColor: colors.border, borderRadius: 8, backgroundColor: colors.sidebar, padding: 12, gap: 6 },
   correction: { borderWidth: 1, borderColor: '#9ab7e3', borderLeftWidth: 3, borderLeftColor: colors.tutorInk, borderRadius: 8, backgroundColor: colors.tutorBadgeBg, padding: 12, gap: 6 },
   badge: { alignSelf: 'flex-start', fontSize: 11, fontWeight: '600', color: colors.tutorBadgeText },

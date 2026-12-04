@@ -1,13 +1,14 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { layoutObjects, visibleObjects, type Lesson } from "@learnt/protocol";
 import { EquationSearch } from "../math/EquationSearch.tsx";
-import { api, assetUrl, newCommandId, relativeTime, titleFromQuestion, type TutorInfo } from "../api.ts";
+import { api, assetUrl, newCommandId, relativeTime, startLesson, type TutorInfo } from "../api.ts";
 import { isSendKey, tutorLabel } from "../chat.ts";
 import { navigate } from "../router.ts";
 import { continueCard, type ContinueCard } from "../resume.ts";
 import { CLIENT_ID } from "../useResume.ts";
 import { HomeStudy } from "./StudyPlan.tsx";
-import { BankIcon, ClassroomIcon, HomeIcon, StudyIcon } from "./icons.tsx";
+import { BankIcon, ClassroomIcon, HomeIcon, SearchIcon, StudyIcon } from "./icons.tsx";
+import { LibrarySearch } from "../search/LibrarySearch.tsx";
 
 import { useCanvas } from "../canvas/useCanvas.ts";
 
@@ -86,19 +87,26 @@ export function Home({ demo }: { demo: boolean }) {
     api.continuePreview(CLIENT_ID).then((p) => setResume(continueCard(p)), () => {});
   }, []);
 
-  const start = async (e?: FormEvent) => {
+  const start = async (e?: FormEvent, asked?: string) => {
     e?.preventDefault();
-    const text = question.trim();
+    const text = (asked ?? question).trim();
     if (!text || busy) return;
+    const attempt = asked !== undefined && text !== question.trim()
+      ? { lesson: newCommandId(), message: newCommandId() }
+      : ids;
     setBusy(true);
     setError(null);
     try {
-      const created = await api.createLesson(titleFromQuestion(text), ids.lesson);
-      await api.command(created.lessonId, { commandId: ids.message, kind: "message.send", text });
+      const lessonId = await startLesson(text, attempt);
       if (readHomeDraft().trim() === text) setQuestion("");
       setIds({ lesson: newCommandId(), message: newCommandId() });
-      navigate(`/lessons/${created.lessonId}`);
+      navigate(`/lessons/${lessonId}`);
     } catch (err) {
+      // A search asked as a question stays in the question box too, ready to retry.
+      if (asked !== undefined) {
+        setQuestion(text);
+        setIds(attempt);
+      }
       setError(`${(err as Error).message} Your question is still here — try again.`);
     } finally {
       setBusy(false);
@@ -123,6 +131,9 @@ export function Home({ demo }: { demo: boolean }) {
             <ClassroomIcon /> Classroom
           </a>
           <a className="nav-item" href="#/study"><StudyIcon /> Study plan</a>
+          <a className="nav-item" href="#/library" data-testid="nav-search">
+            <SearchIcon /> Search library
+          </a>
           <a className="nav-item" href="#/bank" data-testid="nav-bank">
             <BankIcon /> Question bank
           </a>
@@ -238,6 +249,16 @@ export function Home({ demo }: { demo: boolean }) {
           )}
 
           <HomeStudy />
+
+          <section className="section" data-testid="home-search">
+            <div className="section__head">
+              <h2 className="section__title">Search library</h2>
+              <a className="meta" href="#/library">Open Library search →</a>
+            </div>
+            <div className="home-search">
+              <LibrarySearch layout="panel" asking={busy} onAsk={(q) => void start(undefined, q)} />
+            </div>
+          </section>
 
           {lessons && lessons.length > 0 && (
             <section className="section">

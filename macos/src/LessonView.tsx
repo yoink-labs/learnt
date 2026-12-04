@@ -8,12 +8,16 @@ import {
   errorText,
   Intents,
   retryableTurn,
+  searchLink,
   timeline,
   turnNotice,
+  type DiagramPreview,
+  type SearchLocation,
   type TimelineItem,
   type Turn,
 } from '@learnt/protocol';
 import type { HostConnection } from './host';
+import { Diagram } from './QuestionBankView';
 import { useLessonFeed } from './useLessonFeed';
 import { colors } from './theme';
 
@@ -96,7 +100,23 @@ function TurnStatus({ turn, retryable, retry, onRetry }: { turn: Turn; retryable
 /** macOS-only TextInput props (react-native-macos), absent from the react-native typings. */
 const submitOnEnter = { submitKeyEvents: [{ key: 'Enter' }] } as object;
 
-export function LessonView({ conn, lessonId }: { conn: HostConnection; lessonId: string }) {
+/** The message a search result names, if it names one. */
+function targetMessage(target: SearchLocation | undefined): string | null {
+  if (target?.kind === 'message') return target.messageId;
+  if (target?.kind === 'question') return target.messageId;
+  return null;
+}
+
+/**
+ * `target` (S14): a search result in this lesson. Its message is highlighted and scrolled to; a
+ * diagram is shown at the revision found and links to its canvas location.
+ */
+export function LessonView({ conn, lessonId, target, diagramPreview }: {
+  conn: HostConnection;
+  lessonId: string;
+  target?: SearchLocation;
+  diagramPreview?: DiagramPreview;
+}) {
   const { state, error, connection } = useLessonFeed(conn, lessonId);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
@@ -106,6 +126,9 @@ export function LessonView({ conn, lessonId }: { conn: HostConnection; lessonId:
   const [retry, setRetry] = useState<RetryState>({ busy: false, error: null });
   const intents = useRef(new Intents());
   const scroller = useRef<ScrollView>(null);
+  const focusMessage = targetMessage(target);
+  /** Scrolled to the target once; after that, new replies scroll to the end as usual. */
+  const landed = useRef(focusMessage === null);
 
   const items = state ? timeline(state) : [];
   const streaming = state ? activeTurn(state) : null;
@@ -179,24 +202,52 @@ export function LessonView({ conn, lessonId }: { conn: HostConnection; lessonId:
         ref={scroller}
         style={styles.scroll}
         contentContainerStyle={styles.scrollContent}
-        onContentSizeChange={() => scroller.current?.scrollToEnd({ animated: false })}>
+        onContentSizeChange={() => {
+          if (landed.current && target?.kind !== 'object') scroller.current?.scrollToEnd({ animated: false });
+        }}>
+        {target?.kind === 'object' && (
+          <View style={styles.found} testID="search-target" accessibilityRole="summary">
+            <Text style={styles.foundText}>Diagram from search · Revision {target.revision}</Text>
+            {diagramPreview && <Diagram objects={diagramPreview.objects} attempt={null} width={340} maxHeight={180} focusId={diagramPreview.focusId} testID="search-target-diagram" />}
+            <Pressable accessibilityRole="link" testID="open-target" onPress={() => {
+              Linking.openURL(`${conn.hostUrl}/#${searchLink(target)}`).catch((err) => setSendError(errorText(err)));
+            }}>
+              <Text style={styles.buttonSecondaryText}>Show it on the canvas in the browser</Text>
+            </Pressable>
+          </View>
+        )}
         {error && <Text style={[styles.statusTitle, styles.statusTitleFailed]}>{error}</Text>}
         {state && items.length === 0 && <Text style={styles.empty}>Ask anything to begin.</Text>}
-        {items.map((item) =>
-          item.kind === 'status' ? (
-            <TurnStatus
-              key={`status-${item.turn.id}`}
-              turn={item.turn}
-              retryable={retryable?.id === item.turn.id}
-              retry={retry}
-              onRetry={() => onRetry(item.turn)}
-            />
+        {items.map((item) => {
+          if (item.kind === 'status') {
+            return (
+              <TurnStatus
+                key={`status-${item.turn.id}`}
+                turn={item.turn}
+                retryable={retryable?.id === item.turn.id}
+                retry={retry}
+                onRetry={() => onRetry(item.turn)}
+              />
+            );
+          }
+          const turn = item.kind === 'message' && item.message.author === 'learner' ? turnsByMessage.get(item.message.id)
+            : state?.turns[item.kind === 'message' ? item.message.turnId : item.turnId];
+          return item.kind === 'message' && item.message.id === focusMessage ? (
+            <View
+              key={item.message.id}
+              style={styles.targetMessage}
+              testID="search-target-message"
+              onLayout={(e) => {
+                if (landed.current) return;
+                landed.current = true;
+                scroller.current?.scrollTo({ y: Math.max(0, e.nativeEvent.layout.y - 40), animated: false });
+              }}>
+              <Item item={item} turn={turn} />
+            </View>
           ) : (
-            <Item key={item.kind === 'message' ? item.message.id : `provisional-${item.turnId}`} item={item}
-              turn={item.kind === 'message' && item.message.author === 'learner' ? turnsByMessage.get(item.message.id)
-                : state?.turns[item.kind === 'message' ? item.message.turnId : item.turnId]} />
-          ),
-        )}
+            <Item key={item.kind === 'message' ? item.message.id : `provisional-${item.turnId}`} item={item} turn={turn} />
+          );
+        })}
       </ScrollView>
       <View style={styles.composer}>
         {sendError && (
@@ -248,6 +299,9 @@ export function LessonView({ conn, lessonId }: { conn: HostConnection; lessonId:
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.canvas },
+  found: { borderWidth: 1, borderColor: '#ea580c', borderRadius: 10, padding: 12, gap: 6, backgroundColor: colors.warnBg },
+  foundText: { fontSize: 13, color: colors.text },
+  targetMessage: { borderLeftWidth: 3, borderLeftColor: '#ea580c', paddingLeft: 10 },
   header: {
     flexDirection: 'row',
     alignItems: 'center',

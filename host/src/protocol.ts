@@ -704,6 +704,32 @@ const bankEntryShape = {
 export const questionBank = obj({ cards: arr(obj(bankEntryShape)) });
 export const cardRevisit = obj({ ...bankEntryShape, canvasSequence: int({ min: 0 }), objects: arr(canvasObject), messages: arr(message) });
 
+// ---------------------------------------------------------------- library search (S14)
+
+const searchLocation = union("kind", {
+  lesson: obj({ kind: lit("lesson"), lessonId: str() }),
+  message: obj({ kind: lit("message"), lessonId: str(), messageId: str() }),
+  question: obj({ kind: lit("question"), lessonId: str(), questionId: str(), version: int({ min: 1 }), messageId: nullable(str()) }),
+  object: obj({ kind: lit("object"), lessonId: str(), objectId: str(), revision: revisionNo }),
+  card: obj({ kind: lit("card"), lessonId: str(), cardId: str(), questionVersion: int({ min: 1 }) }),
+});
+
+export const searchResponse = obj({
+  query: str({ min: 1 }),
+  filter: lit("all", "lessons", "diagrams", "cards"),
+  results: arr(obj({
+    key: str(),
+    kind: lit("lesson", "message", "question", "diagram", "card"),
+    title: str(),
+    snippet: str(),
+    lessonId: str(),
+    lessonTitle: str(),
+    location: searchLocation,
+    equation: optional(obj({ latex: str(), display: bool })),
+    preview: optional(obj({ focusId: str(), objects: arr(canvasObject) })),
+  })),
+});
+
 export const QUESTION_DRAFT_MAX = EVIDENCE_TEXT_MAX;
 export const saveDraftRequest = obj({ text: str({ max: QUESTION_DRAFT_MAX }) });
 

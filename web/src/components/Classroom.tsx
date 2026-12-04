@@ -149,7 +149,7 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
   const [pane, setPane] = useState<"chat" | "canvas">("chat");
   const [editor, setEditor] = useState<ReturnType<typeof equationAt> | null>(null);
   const [searching, setSearching] = useState(false);
-  const [canvasTarget, setCanvasTarget] = useState<{ id: string } | null>(null);
+  const [canvasTarget, setCanvasTarget] = useState<{ id: string; revision?: number } | null>(null);
   const [answer, setAnswer] = useState(false);
   // The canvas renders its pending question card here, above the composer (as in the classroom mockup).
   const [attemptPreview, setAttemptPreview] = useState(false);
@@ -473,7 +473,7 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
       }).catch((err: unknown) => setSendError(errorText(err)));
     } else if (match.kind === "canvas") {
       setPane("canvas");
-      setCanvasTarget({ id: match.id });
+      setCanvasTarget({ id: match.id, ...(match.revision ? { revision: match.revision } : {}) });
     } else {
       setPane("chat");
       requestAnimationFrame(() => {
