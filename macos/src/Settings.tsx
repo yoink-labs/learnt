@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import React, { useCallback, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import {
   ANNOTATION_INKS, chooseDefaultTutor, consultantChoices, DEFAULT_APPEARANCE, editableRouting, handoffLabel, HttpError, moveFallback,
@@ -6,6 +6,7 @@ import {
 } from '@learnt/protocol';
 import { LearningSettingsView } from './LearningSettings';
 import { PromptSettings } from './PromptSettings';
+import { LibraryBackup } from './LibraryBackup';
 import type { HostConnection } from './host';
 import type { colors } from './theme';
 
@@ -15,12 +16,22 @@ interface Props {
   change: (patch: Partial<DeviceAppearance>) => void;
   colors: typeof colors;
   open: (lesson: string, message?: string, goal?: boolean) => void;
+  backup?: Pick<ComponentProps<typeof LibraryBackup>, 'available' | 'restoredTitle' | 'onOpen' | 'onReturn' | 'onReturnToLesson'>;
 }
 
 const lastSeenByHost = new Map<string, { snapshot: SettingsSnapshot; at: string }>();
 
-export function Settings({ conn, appearance, change, colors: palette, open }: Props) {
-  const [section, setSection] = useState<'models' | 'appearance' | 'prompts' | 'learning' | 'study-time'>('models');
+const headings = {
+  models: 'Models & routing',
+  prompts: 'Prompts',
+  appearance: 'Appearance & accessibility',
+  learning: 'Learning & tutoring',
+  'study-time': 'Study time',
+  library: 'Library and data',
+};
+
+export function Settings({ conn, appearance, change, colors: palette, open, backup }: Props) {
+  const [section, setSection] = useState<keyof typeof headings>(backup?.restoredTitle ? 'library' : 'models');
   const [search, setSearch] = useState('');
   const [cache, setCache] = useState(() => conn ? lastSeenByHost.get(conn.hostUrl) : undefined);
   const [offline, setOffline] = useState(!conn);
@@ -111,6 +122,7 @@ export function Settings({ conn, appearance, change, colors: palette, open }: Pr
   const showLearning = query.split(/\s+/).every((word) => 'learning tutoring topic pace observation evidence coaching preferences goals'.includes(word));
   const showTime = query.split(/\s+/).every((word) => 'study time tracking idle focus targets reminders minutes correction review intervals'.includes(word));
   const showAppearance = 'appearance accessibility text size theme dark light annotation reduced motion keyboard'.includes(query);
+  const showLibrary = !!backup && 'library and data personal backups save open restore'.includes(query);
 
   return <View style={styles.root}>
     {offline && <View style={styles.banner} accessibilityRole="alert">
@@ -130,11 +142,15 @@ export function Settings({ conn, appearance, change, colors: palette, open }: Pr
         act={() => { setSection('learning'); setSearch(''); }} />}
       {showTime && <Button label={offline ? 'Study time · Locked' : 'Study time'} active={section === 'study-time'}
         act={() => { setSection('study-time'); setSearch(''); }} />}
-      {!showModels && !showAppearance && !showPrompts && !showLearning && !showTime && <Text style={styles.meta}>No settings match.</Text>}
+      {showLibrary && <Button label="Library and data" active={section === 'library'} act={() => { setSection('library'); setSearch(''); }} />}
+      {!showModels && !showAppearance && !showPrompts && !showLearning && !showTime && !showLibrary
+        && <Text style={styles.meta}>No settings match.</Text>}
     </View>
     <ScrollView contentContainerStyle={styles.content}>
-      <Text style={styles.heading}>{section === 'models' ? 'Models & routing' : section === 'prompts' ? 'Prompts' : section === 'learning' ? 'Learning & tutoring' : section === 'study-time' ? 'Study time' : 'Appearance & accessibility'}</Text>
-      {section === 'learning' || section === 'study-time' ? <>
+      <Text style={styles.heading}>{headings[section]}</Text>
+      {section === 'library' && backup ? <LibraryBackup {...backup}
+        conn={conn} locked={locked} palette={palette} scale={TEXT_SIZES[appearance.textSize]} />
+      : section === 'learning' || section === 'study-time' ? <>
         {error !== '' && <Text style={styles.error} accessibilityRole="alert">{error}</Text>}
         {snapshot ? <LearningSettingsView key={section} snapshot={snapshot} section={section} save={save} correct={correct}
           locked={locked} open={open} palette={palette} scale={TEXT_SIZES[appearance.textSize]} /> :

@@ -5,6 +5,13 @@ import type { HostConnection } from './host';
 export const MAC_CLIENT = 'macos';
 const drafts = new Map<string, LessonDraft>();
 
+/** Wait for the Mac's debounced composer drafts to commit before a snapshot or switch. */
+export async function saveLocalLessonDrafts(conn: HostConnection) {
+  const prefix = `${conn.hostUrl}/`;
+  await Promise.all([...drafts].filter(([key]) => key.startsWith(prefix)).map(([key, draft]) =>
+    conn.api.saveReading(key.slice(prefix.length), { clientId: MAC_CLIENT, draft: draft.text, draftAt: draft.at })));
+}
+
 export function useLessonDraft(conn: HostConnection, lessonId: string) {
   const key = `${conn.hostUrl}/${lessonId}`;
   const current = useRef(drafts.get(key) ?? { text: '', at: 0 });

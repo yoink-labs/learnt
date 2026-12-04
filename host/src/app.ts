@@ -65,6 +65,7 @@ import { StudyTimeStore } from "./studyTime.ts";
 import { TurnService } from "./turns.ts";
 import { CoachingService } from "./coaching.ts";
 import type { WorkClock } from "./workPause.ts";
+import { openPersonalBackup, PersonalBackupError, restoredLibraries, savePersonalBackup } from "./personalBackup.ts";
 
 export const API = "/api/v1";
 const MAX_BODY = 1024 * 1024;
@@ -393,6 +394,40 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     return true;
   }
 
+  // ------------------------------------------------------------ Personal backups
+
+  let backupOperation: Promise<unknown> | undefined;
+
+  async function personalBackup(req: IncomingMessage, res: ServerResponse, principal: Principal, method: string, operation: string) {
+    if (principal.kind !== "native") return sendError(res, 403, "forbidden", "Open personal backups in Mac Settings.");
+    if (operation === "restored" && method === "GET") {
+      return sendJson(res, 200, { libraries: await restoredLibraries(settings) }, { "cache-control": "no-store" });
+    }
+    if (operation === "restored") return sendError(res, 405, "bad_request", "Method not allowed");
+    if (method !== "POST") return sendError(res, 405, "bad_request", "Method not allowed");
+    const body = await readJson(req) as { path?: unknown; fingerprint?: unknown } | null;
+    const path = body?.path;
+    if (typeof path !== "string" || !isAbsolute(path) || resolve(path) !== path ||
+        extname(path) !== ".learntbackup" || path.includes("\0") || path.length > 4096) {
+      return sendError(res, 400, "bad_request", "Choose a .learntbackup package.");
+    }
+    const confirmed = body?.fingerprint;
+    if (operation === "restore" && (typeof confirmed !== "string" || !/^[a-f0-9]{64}$/.test(confirmed))) {
+      return sendError(res, 400, "bad_request", "Preview the backup before opening it.");
+    }
+    if (backupOperation) return sendError(res, 409, "backup_busy", "Wait for the current backup operation to finish.");
+    try {
+      backupOperation = operation === "save" ? savePersonalBackup(settings, path)
+        : openPersonalBackup(settings, path, operation === "restore" ? confirmed as string : undefined);
+      sendJson(res, 200, await backupOperation, { "cache-control": "no-store" });
+    } catch (err) {
+      const message = err instanceof PersonalBackupError ? err.message : "Could not read or restore the backup. Check available storage and access.";
+      sendError(res, 400, "backup_failed", message);
+    } finally {
+      backupOperation = undefined;
+    }
+  }
+
   // ------------------------------------------------------------ API
 
   async function api(
@@ -407,6 +442,8 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     const route = path.slice(API.length);
     const get = method === "GET" || method === "HEAD";
     if (devicesRoute(principal, res, method, route)) return;
+    const backupRoute = /^\/library\/personal-backup\/(save|preview|restore|restored)$/.exec(route);
+    if (backupRoute) return personalBackup(req, res, principal, method, backupRoute[1]!);
 
     if (route === "/assets" && method === "POST") {
       const bytes = await readImage(req);
@@ -999,6 +1036,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       coaching.close();
       chess.close();
       await codeRuns.close();
+      await backupOperation?.catch(() => {});
       await turns.close();
       // Stop the embedded tutor runtime (e.g. the DAEX SDK client) before the library closes.
       try {

@@ -38,6 +38,7 @@ import type { LessonViewState } from "./reconcile.ts";
 import type { SharedStudyPlan, StudySchedule, StudyCommand, StudyCommandResult, StudyLibrary, StudyPlan } from "./study.ts";
 import type { EffectiveInstructions, SettingsCommand, SettingsEvent, SettingsReceipt, SettingsSnapshot } from "./settings.ts";
 import type { StudyTime, StudyTimeUpdate } from "./studyTime.ts";
+import type { PersonalBackupPreview, RestoredLibrary, SavedPersonalBackup } from "./personalBackup.ts";
 import type { CatalogModel, Readiness, TutorRouting } from "./tutor.ts";
 
 // ---------------------------------------------------------------- HTTP
@@ -101,6 +102,17 @@ export function createHostApi(opts: HostApiOptions = {}) {
   }
 
   return {
+    savePersonalBackup: (path: string) => call<SavedPersonalBackup>("/library/personal-backup/save", {
+      method: "POST", body: JSON.stringify({ path }),
+    }),
+    previewPersonalBackup: (path: string) => call<{ preview: PersonalBackupPreview }>("/library/personal-backup/preview", {
+      method: "POST", body: JSON.stringify({ path }),
+    }),
+    restorePersonalBackup: (path: string, fingerprint: string) =>
+      call<{ preview: PersonalBackupPreview; dataDir: string }>("/library/personal-backup/restore", {
+        method: "POST", body: JSON.stringify({ path, fingerprint }),
+      }),
+    restoredLibraries: () => call<{ libraries: RestoredLibrary[] }>("/library/personal-backup/restored"),
     session: () => call<SessionInfo>("/session"),
     tutor: () => call<TutorInfo>("/tutor"),
     practiceChoices: (goal: string, goalId?: string) =>

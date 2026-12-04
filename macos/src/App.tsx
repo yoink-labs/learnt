@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, Appearance, NativeEventEmitter, NativeModules, useColorScheme, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { ANNOTATION_INKS, DEFAULT_APPEARANCE, parseDeviceAppearance, TEXT_SIZES, type DeviceAppearance, type Lesson, type LessonPackManifest, type SearchResult, type StudyPlan } from '@learnt/protocol';
-import { connect, type HostConnection } from './host';
+import { connect, connectRestoredLibrary, type MacHostConnection, type RestoredLibraryLaunch } from './host';
 import { LessonView } from './LessonView';
 import { StudyPlanView } from './StudyPlanView';
 import { AssessmentView } from './AssessmentView';
@@ -11,6 +11,7 @@ import { QuestionBankView } from './QuestionBankView';
 import { SearchView } from './SearchView';
 import { palette } from './theme';
 import { Settings } from './Settings';
+import { saveLocalLessonDrafts } from './useLessonDraft';
 
 interface Props {
   /** From the launcher, via the app's initial properties (see AppDelegate.swift). */
@@ -19,9 +20,10 @@ interface Props {
   lessonId?: string;
   /** Why the launch file was refused (see AppDelegate.swift). */
   launchError?: string;
+  personalBackupAvailable?: boolean;
 }
 
-export default function App({ hostUrl, lessonId, launchError }: Props) {
+export default function App({ hostUrl, lessonId, launchError, personalBackupAvailable = false }: Props) {
   const [appearance, setAppearance] = useState(DEFAULT_APPEARANCE);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const scheme = useColorScheme();
@@ -49,7 +51,10 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
     NativeModules.LearntLaunch.writeAppearance(JSON.stringify(next));
   };
 
-  const [conn, setConn] = useState<HostConnection | null>(null);
+  const [conn, setConn] = useState<MacHostConnection | null>(null);
+  const activeConnection = useRef<MacHostConnection | null>(null);
+  const originalConnection = useRef<MacHostConnection | null>(null);
+  const [restoredTitle, setRestoredTitle] = useState<string | null>(null);
   const [fatal, setFatal] = useState<string | null>(null);
   const [lessons, setLessons] = useState<Lesson[]>([]);
   const [conceptError, setConceptError] = useState<string | null>(null);
@@ -90,29 +95,78 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
 
   useEffect(() => {
     if (launchError) return setFatal(launchError);
-    connect(hostUrl).then(setConn, (err: Error) => setFatal(err.message));
+    connect(hostUrl).then((connection) => {
+      originalConnection.current = connection;
+      activeConnection.current = connection;
+      setConn(connection);
+    }, (err: Error) => setFatal(err.message));
   }, [hostUrl, launchError]);
+
+  const switchLibrary = (connection: MacHostConnection, title: string | null) => {
+    activeConnection.current = connection;
+    setLessons([]);
+    setSelected(null);
+    setSelectedGoal(null);
+    setPlan(null);
+    setPacks(null);
+    setListError(null);
+    setPlanError(null);
+    setPacksError(null);
+    setConceptError(null);
+    setAssessmentTarget(null);
+    setSearchResult(undefined);
+    setPanel('lesson');
+    setRestoredTitle(title);
+    setSettingsOpen(false);
+    setConn(connection);
+  };
+
+  const openRestored = async (directory: string, title: string) => {
+    const native = NativeModules.LearntLaunch;
+    const launch: RestoredLibraryLaunch = await native.startRestoredLibrary(directory);
+    try {
+      const connection = await connectRestoredLibrary(launch);
+      await connection.api.session();
+      await connection.activateClassroom();
+      switchLibrary(connection, title);
+    } catch (err) {
+      await native.closeRestoredLibrary();
+      throw err;
+    }
+  };
+
+  const returnToOriginal = async () => {
+    const original = originalConnection.current;
+    if (!conn || !original) return;
+    await saveLocalLessonDrafts(conn);
+    await original.activateClassroom();
+    switchLibrary(original, null);
+    await NativeModules.LearntLaunch.closeRestoredLibrary();
+  };
 
   const refresh = useCallback(() => {
     if (!conn) return;
     const current = selectedGoal ? conn.api.studyPlan(selectedGoal) : conn.api.studyLibrary().then((result) => result.active);
     current.then((result) => {
+      if (activeConnection.current !== conn) return;
       setPlan(result);
       setPlanError(null);
-    }, (err: Error) => setPlanError(err.message));
+    }, (err: Error) => { if (activeConnection.current === conn) setPlanError(err.message); });
     conn.api.lessons().then(
       (r) => {
+        if (activeConnection.current !== conn) return;
         setLessons(r.lessons);
         setListError(null);
       },
-      (err: Error) => setListError(err.message),
+      (err: Error) => { if (activeConnection.current === conn) setListError(err.message); },
     );
     conn.api.installedPackages().then(
       ({ packages }) => {
+        if (activeConnection.current !== conn) return;
         setPacks(packages.map(({ manifest }) => manifest).filter((manifest) => manifest.kind === 'lesson-pack'));
         setPacksError(null);
       },
-      (err: Error) => setPacksError(err.message),
+      (err: Error) => { if (activeConnection.current === conn) setPacksError(err.message); },
     );
   }, [conn, selectedGoal]);
 
@@ -235,18 +289,27 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
         </Pressable>
       </View>
       <View style={styles.main}>
-        {settingsOpen && <Settings conn={conn} appearance={appearance} change={change} colors={colors} open={(id, message, goal) => {
-          setSettingsOpen(false);
-          if (goal) {
-            setSelectedGoal(id);
-            setPanel('plan');
-          } else if (message) openResult({
-            key: message, kind: 'message', title: '', snippet: '', lessonId: id, lessonTitle: '',
-            location: { kind: 'message', lessonId: id, messageId: message },
-          });
-          else openLesson(id);
-        }} />}
-        {conn && <View style={[styles.main, settingsOpen && styles.hidden]}>
+        {restoredTitle && <View style={styles.libraryBanner}>
+          <Text style={styles.libraryLabel}>Restored library · {restoredTitle}</Text>
+          {!settingsOpen && <Pressable accessibilityRole="button" onPress={() => setSettingsOpen(true)}>
+            <Text style={styles.link}>Library settings</Text>
+          </Pressable>}
+        </View>}
+        {settingsOpen && <Settings key={conn?.hostUrl} conn={conn} appearance={appearance} change={change} colors={colors}
+          backup={{ available: personalBackupAvailable, restoredTitle, onOpen: openRestored, onReturn: returnToOriginal,
+            onReturnToLesson: panel === 'lesson' && selected ? () => setSettingsOpen(false) : undefined }}
+          open={(id, message, goal) => {
+            setSettingsOpen(false);
+            if (goal) {
+              setSelectedGoal(id);
+              setPanel('plan');
+            } else if (message) openResult({
+              key: message, kind: 'message', title: '', snippet: '', lessonId: id, lessonTitle: '',
+              location: { kind: 'message', lessonId: id, messageId: message },
+            });
+            else openLesson(id);
+          }} />}
+        {conn && <View key={conn.hostUrl} style={[styles.main, settingsOpen && styles.hidden]}>
           {panel === 'plan' ? (
           planError ? <Text style={styles.errorPad} accessibilityRole="alert">{planError}</Text>
             : <StudyPlanView key={plan?.id} conn={conn} plan={plan} refresh={refresh} colors={colors} scale={scale} onOpen={(id) => { openLesson(id); refresh(); }}
@@ -312,6 +375,9 @@ function makeStyles(colors: typeof import('./theme').colors, scale: number) { re
   sectionLabel: { fontSize: 11, color: colors.tertiary, paddingHorizontal: 18, paddingTop: 10, paddingBottom: 4 },
   packList: { marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderTopColor: colors.hairline },
   libraryHeading: { marginHorizontal: 14, color: colors.secondary, fontSize: 12, fontWeight: '600' },
+  libraryBanner: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12,
+    paddingHorizontal: 14, paddingVertical: 10, backgroundColor: colors.sidebar, borderBottomWidth: 1, borderBottomColor: colors.hairline },
+  libraryLabel: { color: colors.text, fontWeight: '600', fontSize: 13 * scale, flexShrink: 1 },
   packVersion: { marginTop: 3, color: colors.secondary, fontSize: 11 },
   main: { flex: 1 },
   hidden: { display: 'none' },

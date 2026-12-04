@@ -1,0 +1,158 @@
+import { createHash } from "node:crypto";
+import { cpSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import sharp from "sharp";
+import { expect, it } from "vitest";
+import { DemoAdapter, gpsIds } from "@learnt/bridge";
+import { commonIntersections, createHostApi, markBox, ringCircle, type LessonQuestions } from "@learnt/protocol";
+import { cid, startHost, tempDir, type Running } from "./harness.ts";
+
+function native(host: Running) {
+  const token = host.host.auth.redeemNativeLaunch(host.host.auth.issueBootstrap("native"))!.token;
+  return createHostApi({ baseUrl: host.origin, headers: () => ({ authorization: `Bearer ${token}` }) });
+}
+
+function command(host: Running, lessonId: string, body: Record<string, unknown>) {
+  return host.post(`/api/v1/lessons/${lessonId}/commands`, { commandId: cid(), ...body });
+}
+
+async function commit(host: Running, lessonId: string, body: Record<string, unknown>) {
+  const result = await command(host, lessonId, body);
+  expect(result.status, result.text).toBe(200);
+  return result.json().result;
+}
+
+it("restores the original card diagram, saved notebook and historical image in an independent, credential-free host", async () => {
+  const source = tempDir();
+  const live = await startHost(source, { tutor: new DemoAdapter(0) });
+  const api = native(live);
+  const lesson = await live.createLesson("How GPS finds you");
+  const trustedDevice = live.host.devices.create("Original phone");
+  const browserHash = createHash("sha256").update(live.cookie!).digest("hex");
+  const deviceHash = createHash("sha256").update(trustedDevice.token).digest("hex");
+  writeFileSync(join(source, "provider-credentials.json"), "test credential");
+  writeFileSync(join(source, "offline-practice.json"), "test cache");
+
+  const bytes = await sharp({ create: { width: 50, height: 35, channels: 3, background: "#336688" } }).png().toBuffer();
+  const upload = await fetch(live.origin + "/api/v1/assets", {
+    method: "POST", headers: { "content-type": "image/png", origin: live.origin, cookie: "learnt_session=" + live.cookie },
+    body: new Uint8Array(bytes),
+  });
+  expect(upload.status).toBe(200);
+  const { hash } = await upload.json() as { hash: string };
+  await commit(live, lesson, { kind: "object.create", objectId: "reference", object: {
+    kind: "image", assetHash: hash, x: 560, y: 90, width: 50, height: 35,
+  } });
+
+  expect((await live.send(lesson, "How does GPS find my position?")).status).toBe(200);
+  const initial = await live.waitSettled(lesson);
+  const ids = gpsIds(lesson);
+  const ring = initial.objects.find(({ id }) => id === ids.ring("a"))!;
+  const otherRing = initial.objects.find(({ id }) => id === ids.ring("b"))!;
+  const marks = [];
+  for (const p of commonIntersections([ring, otherRing].map(ringCircle))) {
+    marks.push((await commit(live, lesson, { kind: "object.create", object: { kind: "mark", ...markBox(p), text: "" } })).object.id);
+  }
+  const { questions } = (await live.get(`/api/v1/lessons/${lesson}/questions`)).json() as LessonQuestions;
+  const step = questions.find(({ question }) => question.id === ids.step("ab"))!.question;
+  const { attempt } = await commit(live, lesson, {
+    kind: "question.submit", questionId: step.id, questionVersion: step.version, markIds: marks,
+  });
+  expect(attempt.result.correct).toBe(true);
+  const { card } = await commit(live, lesson, { kind: "card.save", questionId: step.id });
+  const frozen = await api.revisitCard(lesson, card.id);
+  expect(frozen.firstAttempt).toEqual(attempt);
+  expect(frozen.objects).toEqual(expect.arrayContaining([expect.objectContaining({ id: "reference", assetHash: hash })]));
+
+  await commit(live, lesson, { kind: "object.update", objectId: ring.id, expectedRevision: ring.revision, patch: { x: ring.x + 90 } });
+  await commit(live, lesson, { kind: "object.delete", objectId: "reference", expectedRevision: 1 });
+  const { page } = await commit(live, lesson, { kind: "notebook.compose", pageId: "gps-notes", title: "GPS field notes",
+    blocks: [{ kind: "passage", id: "updated-ring", text: "The latest ring is farther east." }] });
+  await api.saveReading(lesson, { clientId: "macos", draft: "My next question", draftAt: Date.now() });
+  const snapshot = await api.snapshot(lesson);
+  const notebook = await api.notebookRevision(lesson, page.id, page.revision);
+  const backup = join(tempDir(), "GPS library.learntbackup");
+
+  expect((await live.post("/api/v1/library/personal-backup/save", { path: backup })).status).toBe(403);
+  expect((await live.request("POST", "/api/v1/library/personal-backup/save", {
+    body: { path: backup }, headers: { authorization: `Bearer ${trustedDevice.token}` },
+  })).status).toBe(403);
+  const saved = await api.savePersonalBackup(backup);
+  expect(saved).toMatchObject({ title: "GPS library", path: backup, lessonCount: 1 });
+  expect(readdirSync(backup).sort()).toEqual(["assets", "library.sqlite3", "manifest.json"]);
+  const database = readFileSync(join(backup, "library.sqlite3"));
+  expect(database.includes(browserHash)).toBe(false);
+  expect(database.includes(deviceHash)).toBe(false);
+  expect(database.includes(live.host.devices.hostId)).toBe(false);
+  await expect(api.savePersonalBackup(backup)).rejects.toThrow("already exists");
+
+  await live.createLesson("Created after backup");
+  const { preview } = await api.previewPersonalBackup(backup);
+  expect(preview).toEqual({
+    title: saved.title, lessonCount: 1, createdAt: saved.createdAt, fingerprint: saved.fingerprint,
+  });
+  expect(readdirSync(join(source, "restored-libraries"))).toEqual([]);
+  const { dataDir } = await api.restorePersonalBackup(backup, preview.fingerprint);
+  expect((await api.restoredLibraries()).libraries).toMatchObject([{ title: saved.title, dataDir }]);
+  const restored = await startHost(dataDir, { signedIn: false });
+  const restoredApi = native(restored);
+  expect(restored.host.devices.hostId).not.toBe(live.host.devices.hostId);
+  expect(restored.host.auth.validSession(live.cookie)).toBe(false);
+  expect(restored.host.devices.authenticate(trustedDevice.token)).toBeNull();
+  expect(live.host.auth.validSession(live.cookie)).toBe(true);
+  expect(live.host.devices.authenticate(trustedDevice.token)).toBe(trustedDevice.deviceId);
+  expect((await restoredApi.lessons()).lessons.map(({ title }) => title)).toEqual(["How GPS finds you"]);
+  expect((await restoredApi.snapshot(lesson)).objects).toEqual(snapshot.objects);
+  expect(await restoredApi.revisitCard(lesson, card.id)).toEqual(frozen);
+  expect(await restoredApi.notebookRevision(lesson, page.id, page.revision)).toEqual(notebook);
+  expect((await restoredApi.reading(lesson, "macos")).draft).toBe("My next question");
+  const restoredBytes = await restored.request("GET", `/api/v1/assets/${hash}`, {
+    headers: { authorization: `Bearer ${restored.host.auth.redeemNativeLaunch(restored.host.auth.issueBootstrap("native"))!.token}` },
+  });
+  expect(restoredBytes.status).toBe(200);
+  expect(readFileSync(join(dataDir, "assets", hash))).toEqual(readFileSync(join(source, "assets", hash)));
+});
+
+it("diagnoses missing assets, changed previews and corrupt databases while the active library stays writable", async () => {
+  const source = tempDir();
+  const live = await startHost(source);
+  const api = native(live);
+  const lesson = await live.createLesson("Active work");
+  const bytes = await sharp({ create: { width: 8, height: 8, channels: 3, background: "#334455" } }).png().toBuffer();
+  const upload = await fetch(live.origin + "/api/v1/assets", {
+    method: "POST", headers: { "content-type": "image/png", origin: live.origin, cookie: "learnt_session=" + live.cookie },
+    body: new Uint8Array(bytes),
+  });
+  expect(upload.status).toBe(200);
+  const { hash } = await upload.json() as { hash: string };
+  await commit(live, lesson, { kind: "object.create", objectId: "image", object: {
+    kind: "image", assetHash: hash, x: 0, y: 0, width: 8, height: 8,
+  } });
+  const backup = join(tempDir(), "Good.learntbackup");
+  const saved = await api.savePersonalBackup(backup);
+  const broken = join(tempDir(), "Broken.learntbackup");
+  cpSync(backup, broken, { recursive: true });
+  const asset = join(broken, "assets", hash);
+  rmSync(asset);
+  await expect(api.previewPersonalBackup(broken)).rejects.toThrow(hash);
+  symlinkSync(join(backup, "assets", hash), asset);
+  await expect(api.restorePersonalBackup(broken, saved.fingerprint)).rejects.toThrow(hash);
+  rmSync(asset);
+  writeFileSync(asset, "corrupt");
+  await expect(api.previewPersonalBackup(broken)).rejects.toThrow("Checksum mismatch");
+  writeFileSync(join(broken, "library.sqlite3"), "not sqlite");
+  await expect(api.previewPersonalBackup(broken)).rejects.toThrow("database");
+  const manifestPath = join(broken, "manifest.json");
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  manifest.databaseHash = createHash("sha256").update("not sqlite").digest("hex");
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+  await expect(api.previewPersonalBackup(broken)).rejects.toThrow("database is damaged");
+  await expect(api.restorePersonalBackup(broken, saved.fingerprint)).rejects.toThrow("changed since you previewed");
+  writeFileSync(manifestPath, JSON.stringify({ ...manifest, version: 99 }));
+  await expect(api.previewPersonalBackup(broken)).rejects.toThrow("different version");
+  rmSync(manifestPath);
+  await expect(api.previewPersonalBackup(broken)).rejects.toThrow("manifest");
+  expect(readdirSync(join(source, "restored-libraries"))).toEqual([]);
+  await live.createLesson("Still writable");
+  expect((await api.lessons()).lessons).toHaveLength(2);
+});

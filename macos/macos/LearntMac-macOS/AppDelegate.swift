@@ -166,8 +166,9 @@ final class LearntLaunch: RCTEventEmitter {
   }
 
   fileprivate static var browserSession: String?
-  fileprivate static var hostUrl: String? { handoff?.hostUrl }
+  fileprivate static var hostUrl: String?
   private static var handoff: LaunchHandoff?
+  private static var restoredHost: PackagedHost?
 
   static func configure(_ launch: LaunchHandoff) {
     handoff = launch
@@ -179,10 +180,78 @@ final class LearntLaunch: RCTEventEmitter {
     Self.handoff?.launchToken = nil
     resolve(token)
   }
-  @objc(setBrowserSession:resolver:rejecter:)
-  func setBrowserSession(_ token: String, resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
-    Self.browserSession = token
-    resolve(nil)
+  @objc(setBrowserSession:hostUrl:resolver:rejecter:)
+  func setBrowserSession(_ token: String, hostUrl: String, resolve: @escaping RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      Self.hostUrl = hostUrl
+      Self.browserSession = token
+      resolve(nil)
+    }
+  }
+
+  @objc(choosePersonalBackup:resolver:rejecter:)
+  func choosePersonalBackup(_ save: Bool, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      guard let window = NSApp.keyWindow else {
+        reject("E_BACKUP", "Open Settings in the learnt window and try again.", nil)
+        return
+      }
+      let panel: NSSavePanel
+      if save {
+        let savePanel = NSSavePanel()
+        savePanel.title = "Save personal backup"
+        savePanel.message = "This personal backup contains private learning history and saved library settings."
+        let date = Date.now.formatted(.iso8601.year().month().day().dateSeparator(.dash))
+        savePanel.nameFieldStringValue = "Learnt Library \(date).learntbackup"
+        savePanel.canCreateDirectories = true
+        panel = savePanel
+      } else {
+        let openPanel = NSOpenPanel()
+        openPanel.title = "Choose a personal backup"
+        openPanel.canChooseDirectories = false
+        openPanel.treatsFilePackagesAsDirectories = false
+        openPanel.allowsMultipleSelection = false
+        openPanel.resolvesAliases = false
+        panel = openPanel
+      }
+      panel.allowedContentTypes = [UTType(exportedAs: "dev.learnt.personal-backup", conformingTo: .package)]
+      panel.isExtensionHidden = false
+      panel.beginSheetModal(for: window) { result in resolve(result == .OK ? panel.url?.path : nil) }
+    }
+  }
+
+  @objc(startRestoredLibrary:resolver:rejecter:)
+  func startRestoredLibrary(_ dataDir: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      guard Self.restoredHost == nil, let resources = Bundle.main.resourceURL,
+            let release = Bundle.main.object(forInfoDictionaryKey: "LearntPackageRelease") as? String else {
+        reject("E_BACKUP", "The packaged Mac app is required to open a separate library.", nil)
+        return
+      }
+      let host = PackagedHost()
+      Self.restoredHost = host
+      host.start(resources: resources, release: release, dataDir: dataDir) { reply in
+        guard let reply, reply.release == release, let url = reply.hostUrl, let token = reply.token else {
+          _ = Self.stopRestoredHost {}
+          reject("E_BACKUP", reply?.error ?? "Could not start the restored library.", nil)
+          return
+        }
+        resolve(["hostUrl": url, "token": token])
+      }
+    }
+  }
+
+  @objc(closeRestoredLibrary:rejecter:)
+  func closeRestoredLibrary(resolve: @escaping RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      if !Self.stopRestoredHost(completion: { resolve(nil) }) { resolve(nil) }
+    }
+  }
+
+  fileprivate static func stopRestoredHost(completion: @escaping () -> Void) -> Bool {
+    let host = restoredHost
+    restoredHost = nil
+    return host?.stop(completion: completion) ?? false
   }
 }
 
@@ -339,7 +408,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
   private func configure(_ launch: LaunchHandoff) {
     LearntLaunch.configure(launch)
-    properties = launch.initialProperties
+    var initial = launch.initialProperties
+    initial["personalBackupAvailable"] = Bundle.main.object(forInfoDictionaryKey: "LearntPackageRelease") != nil
+    properties = initial
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -349,7 +420,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
       waiting = false
       sender.reply(toApplicationShouldTerminate: true)
     }
-    guard packagedHost?.stop(completion: finish) == true else { return .terminateNow }
+    let hosts = DispatchGroup()
+    hosts.enter()
+    if packagedHost?.stop(completion: { hosts.leave() }) != true { hosts.leave() }
+    hosts.enter()
+    if !LearntLaunch.stopRestoredHost(completion: { hosts.leave() }) { hosts.leave() }
+    if hosts.wait(timeout: .now()) == .success { return .terminateNow }
+    hosts.notify(queue: .main, execute: finish)
     DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: finish)
     return .terminateLater
   }
