@@ -24,9 +24,15 @@ export interface QuestionCardProps {
   onCheck(): void;
   /** Open “Why does the tutor think this?” on an observation (S12). */
   onWhy?(observationId: string): void;
+  /** Saved cards by question ID (S13): a saved question shows Open in bank instead of Save. */
+  savedCards?: ReadonlyMap<string, string>;
+  /** Save the question to the question bank (S13). */
+  onSave?(questionId: string): void;
+  /** The question being saved, while its request is in flight. */
+  saving?: string | null;
 }
 
-export function QuestionCard({ view, answers, markCount, marking, viewing, submittedQuestion, onMarkTool, onCheck, onWhy }: QuestionCardProps) {
+export function QuestionCard({ view, answers, markCount, marking, viewing, submittedQuestion, onMarkTool, onCheck, onWhy, savedCards, onSave, saving }: QuestionCardProps) {
   const [confirmReveal, setConfirmReveal] = useState<string | null>(null);
   /** Typed answers being written, per question (S12). */
   const [typed, setTyped] = useState<Record<string, string>>({});
@@ -100,6 +106,12 @@ export function QuestionCard({ view, answers, markCount, marking, viewing, submi
               </button>
             </>
           )}
+        </p>
+      )}
+      {question.practiceOf && (
+        <p className="question-card__target" data-testid="practice-question">
+          <span className="pill pill--practice">Practice</span> A fresh question for a{" "}
+          <a href={`#/bank/${encodeURIComponent(question.practiceOf)}`}>card in your question bank</a> — its attempts are kept separately.
         </p>
       )}
       <p className="question-card__skill" data-testid="question-status">
@@ -230,6 +242,22 @@ export function QuestionCard({ view, answers, markCount, marking, viewing, submi
           <button type="button" className="link-btn" disabled={busy || !draft.trim()} onClick={() => record({ kind: "thought", text: draft })}>
             Share my thinking
           </button>
+        </div>
+      )}
+      {onSave && !viewing && !question.practiceOf && (
+        <div className="question-card__bank" data-testid="question-bank-save">
+          {savedCards?.has(question.id) ? (
+            <>
+              <span>Saved to your question bank.</span>
+              <a className="link-btn" href={`#/bank/${encodeURIComponent(savedCards.get(question.id)!)}`} data-testid="open-saved-card">
+                Open card
+              </a>
+            </>
+          ) : (
+            <button type="button" className="link-btn" disabled={saving === question.id} onClick={() => onSave(question.id)} data-testid="save-to-bank">
+              {saving === question.id ? "Saving…" : "Save to question bank"}
+            </button>
+          )}
         </div>
       )}
       {lines.length > 0 && (

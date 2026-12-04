@@ -44,3 +44,11 @@ export const StudyIcon = () => (
     <path d="M8 3v4m8-4v4M4 10h16m-12 4h3m2 0h3m-8 3h3" />
   </Icon>
 );
+
+export const BankIcon = () => (
+  <Icon>
+    <rect x="4" y="4" width="16" height="16" rx="2" />
+    <path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5v.4" />
+    <line x1="12" y1="16.5" x2="12" y2="16.6" />
+  </Icon>
+);

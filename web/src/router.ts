@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 export type LessonTarget = { kind: "canvas" | "message" | "attempt"; id: string };
 
-export type Route = { name: "home" } | { name: "study"; goalId?: string; creating?: boolean } | { name: "lesson"; lessonId: string; target?: LessonTarget };
+export type Route = { name: "home" } | { name: "study"; goalId?: string; creating?: boolean } | { name: "lesson"; lessonId: string; target?: LessonTarget } | { name: "bank"; cardId?: string };
 
 function decodeId(segment: string): string | undefined {
   try {
@@ -19,6 +19,12 @@ export function parseRoute(hash: string): Route {
     if (study[1] === "new") return { name: "study", creating: true };
     const goalId = decodeId(study[1]);
     return goalId ? { name: "study", goalId } : { name: "home" };
+  }
+  const bank = /^#\/bank(?:\/([^/?#]+))?\/?$/.exec(hash.split("?")[0]!);
+  if (bank) {
+    if (!bank[1]) return { name: "bank" };
+    const cardId = decodeId(bank[1]);
+    return cardId ? { name: "bank", cardId } : { name: "home" };
   }
   const m = /^#\/lessons\/([^/?#]+)/.exec(hash);
   const lessonId = m?.[1] && decodeId(m[1]);

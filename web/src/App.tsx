@@ -4,6 +4,7 @@ import { api, HttpError } from "./api.ts";
 import { Classroom } from "./components/Classroom.tsx";
 import { StudyPage } from "./components/StudyPlan.tsx";
 import { Home } from "./components/Home.tsx";
+import { QuestionBank } from "./bank/QuestionBank.tsx";
 import { useRoute } from "./router.ts";
 
 type SessionState = { kind: "loading" } | { kind: "ok"; session: SessionInfo } | { kind: "signed-out" } | { kind: "offline"; message: string };
@@ -41,6 +42,7 @@ export function App() {
     );
 
   const demo = session.session.demo;
+  if (route.name === "bank") return <QuestionBank cardId={route.cardId} demo={demo} />;
   if (route.name === "lesson") return <Classroom key={route.lessonId} lessonId={route.lessonId} target={route.target} demo={demo} />;
   if (route.name === "study") return <StudyPage key={route.goalId ?? (route.creating ? "new" : "active")} {...route} demo={demo} />;
   return <Home demo={demo} />;
