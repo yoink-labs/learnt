@@ -84,6 +84,9 @@ function toLesson(row: Row): Lesson {
 }
 
 function toTurn(row: Row): Turn {
+  const outcome: Pick<Turn, "reason" | "error"> = {};
+  if (row.stop_reason != null) outcome.reason = s(row.stop_reason);
+  if (row.error_json != null) outcome.error = JSON.parse(s(row.error_json)) as BridgeErrorBody;
   return {
     id: s(row.id),
     lessonId: s(row.lesson_id),
@@ -93,6 +96,7 @@ function toTurn(row: Row): Turn {
     model: sn(row.model),
     createdAt: s(row.created_at),
     completedAt: sn(row.completed_at),
+    ...outcome,
   };
 }
 
@@ -392,7 +396,7 @@ export class Store {
   // ------------------------------------------------------------ turn lifecycle (driven by the adapter)
 
   private interrupt(row: Row, reason: string, commandId: string | null): LessonEvent {
-    this.db.run("UPDATE turns SET status = 'interrupted', completed_at = ? WHERE id = ?", utcnow(), s(row.id));
+    this.db.run("UPDATE turns SET status = 'interrupted', stop_reason = ?, completed_at = ? WHERE id = ?", reason, utcnow(), s(row.id));
     const turn = this.turnRow(s(row.id));
     return this.appendEvent(s(row.lesson_id), "turn.interrupted", commandId, { turn, reason });
   }
@@ -438,14 +442,19 @@ export class Store {
     return this.db.write(() => {
       const row = this.streamingTurn(turnId);
       if (!row) return [];
-      this.db.run("UPDATE turns SET status = 'failed', completed_at = ? WHERE id = ?", utcnow(), turnId);
-      const turn = this.turnRow(turnId);
       const body: BridgeErrorBody = {
         code: String(error.code ?? "unknown"),
         message: String(error.message ?? ""),
         recoverable: Boolean(error.recoverable ?? false),
       };
       if (error.recovery && (RECOVERY_ACTIONS as readonly string[]).includes(error.recovery)) body.recovery = error.recovery;
+      this.db.run(
+        "UPDATE turns SET status = 'failed', error_json = ?, completed_at = ? WHERE id = ?",
+        JSON.stringify(body),
+        utcnow(),
+        turnId,
+      );
+      const turn = this.turnRow(turnId);
       const lessonId = s(row.lesson_id);
       return [this.appendEvent(lessonId, "turn.failed", this.originCommand(lessonId, turnId), { turn, error: body })];
     });

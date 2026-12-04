@@ -118,6 +118,15 @@ const turnStatus = lit("streaming", "completed", "interrupted", "failed");
 const author = lit("learner", "tutor");
 
 const lesson = obj({ id: str(), title: str(), createdAt: str(), updatedAt: str(), latestSequence: int() });
+export const RECOVERY_ACTIONS = ["retry", "choose_model", "sign_in", "install", "wait_for_turn", "none"] as const;
+
+const errorBody = obj({
+  code: str(),
+  message: str(),
+  recoverable: bool,
+  recovery: optional(lit(...RECOVERY_ACTIONS)),
+});
+
 const turn = obj({
   id: str(),
   lessonId: str(),
@@ -127,6 +136,8 @@ const turn = obj({
   model: nullable(str()),
   createdAt: str(),
   completedAt: nullable(str()),
+  reason: optional(str()),
+  error: optional(errorBody),
 });
 const message = obj({ id: str(), lessonId: str(), turnId: str(), author, text: str(), createdAt: str() });
 
@@ -166,15 +177,6 @@ export const createLessonRequest = obj({
 export const commandReceipt = obj({ commandId: str(), lessonId: str(), sequence: int(), result: record() });
 
 // ---------------------------------------------------------------- events
-
-export const RECOVERY_ACTIONS = ["retry", "choose_model", "sign_in", "install", "wait_for_turn", "none"] as const;
-
-const errorBody = obj({
-  code: str(),
-  message: str(),
-  recoverable: bool,
-  recovery: optional(lit(...RECOVERY_ACTIONS)),
-});
 
 function event(type: string, result: Check): Check {
   return obj({

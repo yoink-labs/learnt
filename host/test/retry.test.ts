@@ -209,3 +209,51 @@ describe("stop, interrupt and retry", () => {
     await again.close();
   });
 });
+
+describe("turn outcome on the snapshot", () => {
+  it("snapshots carry the stop reason and the failure with its recovery hint", async () => {
+    const host = await startHost(tempDir(), { tutor: new FakeAdapter({ auto: false }) });
+    const lesson = await host.createLesson();
+    const stopped = await startedTurn(host, lesson, "One");
+    await stop(host, lesson, stopped);
+    const retried = (await retry(host, lesson, stopped)).json().result.turnId;
+    host.fake.sinks.get(retried)!.error({ code: "auth_required", message: "Sign in to Claude.", recoverable: true, recovery: "sign_in" });
+    await flush();
+    const snap = await host.snapshot(lesson);
+    expect(snap.turns.map((t) => [t.status, t.reason, t.error?.recovery])).toEqual([
+      ["interrupted", "cancelled", undefined],
+      ["failed", undefined, "sign_in"],
+    ]);
+  });
+
+  it("migration 0002 backfills outcomes of turns settled before it", async () => {
+    const { Database, MIGRATIONS } = await import("../src/db.ts");
+    const { join } = await import("node:path");
+    const db = new Database(join(tempDir(), "old.sqlite3"));
+    try {
+      db.migrate([MIGRATIONS[0]!]);
+      db.write(() => {
+        db.run("INSERT INTO lessons (id, title, created_at, updated_at, last_sequence) VALUES ('l', 't', 'x', 'x', 2)");
+        for (const [id, status] of [["a", "interrupted"], ["b", "failed"]]) {
+          db.run("INSERT INTO turns (id, lesson_id, status, learner_message_id, adapter, created_at) VALUES (?, 'l', ?, 'm', 'demo', 'x')", id, status);
+        }
+        db.run(
+          "INSERT INTO events (lesson_id, sequence, type, command_id, result_json, created_at) VALUES ('l', 1, 'turn.interrupted', NULL, ?, 'x')",
+          JSON.stringify({ turn: { id: "a" }, reason: "host_restart" }),
+        );
+        db.run(
+          "INSERT INTO events (lesson_id, sequence, type, command_id, result_json, created_at) VALUES ('l', 2, 'turn.failed', NULL, ?, 'x')",
+          JSON.stringify({ turn: { id: "b" }, error: { code: "x", message: "y", recoverable: true, recovery: "retry" } }),
+        );
+      });
+      db.migrate();
+      const rows = db.all("SELECT id, stop_reason, error_json FROM turns ORDER BY id");
+      expect(rows.map((r) => [r.id, r.stop_reason, r.error_json && JSON.parse(String(r.error_json)).recovery])).toEqual([
+        ["a", "host_restart", null],
+        ["b", null, "retry"],
+      ]);
+    } finally {
+      db.close();
+    }
+  });
+});

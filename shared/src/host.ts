@@ -35,6 +35,10 @@ export interface Turn {
   model: string | null;
   createdAt: string;
   completedAt: string | null;
+  /** Interrupted turns: why ("cancelled" by Stop, "host_restart", …). Omitted otherwise. */
+  reason?: string;
+  /** Failed turns: the tutor error with its recovery hint. Omitted otherwise. */
+  error?: BridgeErrorBody;
 }
 
 export interface Message {
