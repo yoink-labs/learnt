@@ -77,6 +77,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error(`The tutor did not answer ${what}`)), ms);
+    timer.unref?.();
   });
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
@@ -273,7 +274,7 @@ export function createHost(
     }
     const path = url.pathname;
     try {
-      if (path === "/auth/bootstrap" && (method === "GET" || method === "HEAD")) return bootstrap(res, url);
+      if (path === "/auth/bootstrap" && method === "GET") return bootstrap(res, url);
       if (path === API || path.startsWith(`${API}/`)) return await api(req, res, method, path);
       if (path.startsWith("/api/")) return sendError(res, 404, "not_found", "No such endpoint");
       if (method === "GET" || method === "HEAD") return web(res, path);
@@ -314,7 +315,9 @@ export function createHost(
   function events(ws: WebSocket): void {
     /** lesson → last sequence delivered on this connection. */
     const sent = new Map<string, number>();
-    const send = (frame: ServerFrame) => ws.send(JSON.stringify(frame));
+    const send = (frame: ServerFrame) => {
+      if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(frame));
+    };
 
     const deliver: Subscriber = (frame) => {
       const lessonId = frame.kind === "event" ? frame.event.lessonId : "lessonId" in frame ? frame.lessonId : null;
@@ -333,13 +336,13 @@ export function createHost(
       if (latest === null) return send({ kind: "error", code: "not_found", message: `Unknown lesson ${lessonId}` });
       if (afterSequence > latest) return send({ kind: "reset", lessonId, reason: "ahead_of_host" });
       // Synchronous from here to the last replayed event, so nothing committed meanwhile can be missed or duplicated.
-      bus.subscribe(lessonId, deliver);
       let last = afterSequence;
       for (const event of store.eventsAfter(lessonId, afterSequence)) {
         send({ kind: "event", event });
         last = event.sequence;
       }
       sent.set(lessonId, last);
+      bus.subscribe(lessonId, deliver);
       send({ kind: "subscribed", lessonId, latestSequence: last });
       for (const delta of turns.provisionalFrames(lessonId)) send(delta);
     }

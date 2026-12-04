@@ -102,4 +102,52 @@ describe("hardening", () => {
     const r = await host.get("/");
     expect(r.text).not.toContain("do-not-serve");
   });
+
+  it("does not serve a symlinked asset pointing outside the build folder", async () => {
+    const root = tempDir();
+    const dist = join(root, "dist");
+    mkdirSync(dist);
+    writeFileSync(join(dist, "index.html"), "<html>index</html>");
+    writeFileSync(join(root, "secret.txt"), "do-not-serve");
+    symlinkSync(join(root, "secret.txt"), join(dist, "leak.txt"));
+    const host = await startHost(join(root, "library"), { webDist: dist });
+    const r = await host.get("/leak.txt");
+    expect(r.text).toBe("<html>index</html>");
+    expect(r.text).not.toContain("do-not-serve");
+  });
+
+  it("HEAD on /auth/bootstrap does not consume the one-time bootstrap token", async () => {
+    const host = await startHost(tempDir(), { signedIn: false });
+    const token = host.host.auth.issueBootstrap();
+    await host.request("HEAD", `/auth/bootstrap?token=${token}`);
+    const r = await host.get(`/auth/bootstrap?token=${token}`);
+    expect(r.status).toBe(303);
+    expect(String(r.headers["set-cookie"])).toContain("learnt_session=");
+  });
+
+  it("an async adapter whose send() rejects fails the turn cleanly instead of crashing", async () => {
+    const fake = new FakeAdapter();
+    fake.send = (async () => {
+      await Promise.resolve();
+      throw new Error("async boom");
+    }) as unknown as typeof fake.send;
+    const host = await startHost(tempDir(), { tutor: fake });
+    const lesson = await host.createLesson();
+    await host.send(lesson, "hello");
+    const snap = await host.waitSettled(lesson);
+    expect(snap.turns[0]!.status).toBe("failed");
+    const last = host.host.store.eventsAfter(lesson, 0).at(-1)!;
+    expect(last.type === "turn.failed" && last.result.error.message).toBe("async boom");
+  });
+
+  it("closing the host aborts a hung openThread immediately instead of waiting for the grace period", async () => {
+    const fake = new FakeAdapter();
+    fake.openThread = () => new Promise(() => {}); // never settles
+    const host = await startHost(tempDir(), { tutor: fake, openTimeoutMs: 30_000 });
+    const lesson = await host.createLesson();
+    await host.send(lesson, "hello");
+    const started = Date.now();
+    await host.stop();
+    expect(Date.now() - started).toBeLessThan(500);
+  });
 });

@@ -12,6 +12,7 @@ import type { Store } from "./store.ts";
 interface Live {
   lessonId: string;
   threadId: string | null;
+  abort: AbortController;
   index: number;
   text: string;
   chunks: Map<number, string>;
@@ -27,12 +28,24 @@ export const OPEN_TIMEOUT_MS = 30_000;
 /** How long shutdown waits for turns still opening a thread. */
 const CLOSE_GRACE_MS = 2_000;
 
-function deadline<T>(promise: Promise<T>, ms: number, error: () => Error): Promise<T> {
+class Aborted extends Error {}
+
+function deadline<T>(promise: Promise<T>, ms: number, error: () => Error, signal?: AbortSignal): Promise<T> {
+  if (signal?.aborted) return Promise.reject(new Aborted());
   let timer: NodeJS.Timeout | undefined;
+  let onAbort: (() => void) | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(error()), ms);
+    timer.unref?.();
+    if (signal) {
+      onAbort = () => reject(new Aborted());
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
   });
-  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+  return Promise.race([promise, timeout]).finally(() => {
+    clearTimeout(timer);
+    if (signal && onAbort) signal.removeEventListener("abort", onAbort);
+  });
 }
 
 export class TurnService {
@@ -55,13 +68,14 @@ export class TurnService {
     this.bus.publish(events);
   }
 
-  private async thread(lessonId: string, turnId: string): Promise<string> {
+  private async thread(lessonId: string, turnId: string, signal: AbortSignal): Promise<string> {
     const cached = this.threads.get(lessonId);
     if (cached !== undefined) return cached;
     const opened = await deadline(
       this.adapter.openThread({ lessonId, model: null, history: this.store.history(lessonId, turnId) }),
       this.openTimeoutMs,
       () => new AdapterError("tutor_timeout", "The tutor did not open the lesson in time.", true),
+      signal,
     );
     // A turn cancelled while opening must not replace a thread a later turn opened meanwhile.
     if (!this.live.has(turnId)) return String(opened.threadId);
@@ -73,7 +87,7 @@ export class TurnService {
 
   /** Register the turn synchronously before starting so an immediate cancel sees it. */
   startTurn(lessonId: string, turnId: string, text: string): void {
-    this.live.set(turnId, { lessonId, threadId: null, index: -1, text: "", chunks: new Map() });
+    this.live.set(turnId, { lessonId, threadId: null, abort: new AbortController(), index: -1, text: "", chunks: new Map() });
     const task = this.run(lessonId, turnId, text);
     this.tasks.add(task);
     void task.finally(() => this.tasks.delete(task));
@@ -83,12 +97,12 @@ export class TurnService {
     const live = this.live.get(turnId);
     if (!live) return;
     try {
-      const threadId = await this.thread(lessonId, turnId);
+      const threadId = await this.thread(lessonId, turnId, live.abort.signal);
       if (this.closed || !this.live.has(turnId)) return; // cancelled while opening
       live.threadId = threadId;
-      this.adapter.send({ threadId, turnId, text }, this.sinkFor(turnId));
+      await Promise.resolve(this.adapter.send({ threadId, turnId, text }, this.sinkFor(turnId)));
     } catch (err) {
-      if (this.closed) return;
+      if (this.closed || err instanceof Aborted) return;
       if (!(err instanceof AdapterError)) console.error(`[learnt] turn ${turnId} crashed`, err);
       else console.warn(`[learnt] turn ${turnId} failed: ${err.message}`);
       // Never leave a turn streaming because of an adapter or host bug.
@@ -100,6 +114,7 @@ export class TurnService {
   cancelTurn(turnId: string): void {
     const live = this.live.get(turnId);
     this.live.delete(turnId);
+    live?.abort.abort();
     if (live?.threadId != null) this.stopAdapterTurn(live.threadId, turnId);
   }
 
@@ -170,7 +185,10 @@ export class TurnService {
    */
   async close(): Promise<void> {
     this.closed = true;
-    for (const [turnId, live] of this.live) if (live.threadId != null) this.stopAdapterTurn(live.threadId, turnId);
+    for (const [turnId, live] of this.live) {
+      live.abort.abort();
+      if (live.threadId != null) this.stopAdapterTurn(live.threadId, turnId);
+    }
     this.live.clear();
     await deadline(Promise.allSettled([...this.tasks]), CLOSE_GRACE_MS, () => new Error("close")).catch(() => {});
   }
