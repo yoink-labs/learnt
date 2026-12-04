@@ -269,7 +269,7 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
 
   const correctObservation = async (observationId: string, said: string, status: SkillStatus): Promise<string | null> => {
     try {
-      await once(`correct:${observationId}:${said}`, (commandId) => api.command(lessonId, { commandId, kind: "observation.correct", observationId, said, status }));
+      await once(`correct:${observationId}:${said}:${status}`, (commandId) => api.command(lessonId, { commandId, kind: "observation.correct", observationId, said, status }));
       await loadObservations();
       return null;
     } catch (err) {

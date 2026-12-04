@@ -415,7 +415,7 @@ export class ObservationStore {
       const placeholders = topics.map(() => "?").join(", ");
       const correctionRows = this.db.all(
         `SELECT o.* FROM observations o
-          WHERE o.kind = 'correction' AND (o.lesson_id = ?${topics.length ? ` OR o.topic IN (${placeholders})` : ""})
+          WHERE o.kind = 'correction' AND ${HEAD} AND (o.lesson_id = ?${topics.length ? ` OR o.topic IN (${placeholders})` : ""})
           ORDER BY o.created_at DESC, o.sequence DESC LIMIT ?`,
         lessonId,
         ...topics,

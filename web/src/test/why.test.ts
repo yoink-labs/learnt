@@ -43,7 +43,10 @@ describe("Why does the tutor think this?", () => {
     observations: [
       view(correction, [original], { exercises: [{ questionId: "q-fresh", turnId: "t-fresh", prompt: "Fresh" }] }),
       view(obs("o2", { skill: { id: "gps.two-rings", label: "Two rings" }, turnId: "t-o1" })),
-      view(obs("x1", { lessonId: "other", turnId: "t-other" }), [], { local: false }),
+      view(obs("x1", { lessonId: "other", turnId: "t-other" }), [], {
+        local: false,
+        exercises: [{ questionId: "q-cross-fresh", turnId: "t-cross-fresh", prompt: "Fresh from earlier" }],
+      }),
     ],
   };
 
@@ -52,6 +55,7 @@ describe("Why does the tutor think this?", () => {
     expect(map.get("t-o1")).toEqual(["c1", "o2"]);
     expect(map.get("t-c1")).toEqual(["c1"]);
     expect(map.get("t-fresh")).toEqual(["c1"]);
+    expect(map.get("t-cross-fresh")).toEqual(["x1"]);
     expect(map.has("t-other")).toBe(false);
     expect(whyByTurn(null).size).toBe(0);
   });

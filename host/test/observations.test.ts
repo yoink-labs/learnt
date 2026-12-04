@@ -498,7 +498,31 @@ describe("pilot acceptance in demo: solve part, hint on the next step, fresh exe
       ok: true,
       question: { target: { observationId: o.id, step: "x", freshFor: null }, kind: "numeric" },
     });
+    expect(u.sink.question!({ ...q, topic: "algebra", questionId: "q-fresh-bad", target: { observationId: o.id, step: "x", freshFor: "q-missing" } })).toMatchObject({
+      ok: false,
+      code: "question_not_found",
+    });
+    expect(u.sink.question!({ ...q, topic: "algebra", questionId: "q-fresh-4", target: { observationId: o.id, step: "x", freshFor: "q-plain" } })).toMatchObject({
+      ok: true,
+      question: { target: { observationId: o.id, step: "x", freshFor: "q-plain" }, kind: "numeric" },
+    });
     u.finish();
+  });
+
+  it("next-turn context includes only the latest correction in a chain, not superseded ones", async () => {
+    const host = await startHost(tempDir(), { tutor: new FakeAdapter() });
+    const lesson = await host.createLesson("Correction chain");
+    const t = await heldTurn(host, lesson, "first");
+    const o = (observe(t.sink, { topic: "gps", skill: { id: "gps.third-ring", label: "Third ring" }, interpretation: "Initial", status: "difficulty", unresolvedStep: "Third ring", evidence: [{ kind: "message", id: t.messageId }] }) as { observation: Observation }).observation;
+    t.finish();
+    await host.waitSettled(lesson);
+
+    const c1 = host.host.observations.apply(lesson, { commandId: "cor-1", kind: "observation.correct", observationId: o.id, said: "First correction", status: "with_help" }, { author: "learner" }).receipt.result as { observation: Observation };
+    const c2 = host.host.observations.apply(lesson, { commandId: "cor-2", kind: "observation.correct", observationId: c1.observation.id, said: "Second correction", status: "independent" }, { author: "learner" }).receipt.result as { observation: Observation };
+
+    const ctx = host.host.observations.context(lesson);
+    expect(ctx.corrections.map((c) => c.id)).toEqual([c2.observation.id]);
+    expect(ctx.corrections[0]!.said).toBe("Second correction");
   });
 });
 

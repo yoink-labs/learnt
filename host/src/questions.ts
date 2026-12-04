@@ -648,16 +648,23 @@ export class QuestionStore {
    * A fresh exercise must target an observation this lesson can see: one of
    * its own, or one on the same topic from another lesson (the retrieval scope).
    */
-  private checkTarget(lessonId: string, target: { observationId: string; step: string }): void {
+  private checkTarget(lessonId: string, target: { observationId: string; step: string; freshFor?: string }): void {
     const obs = this.db.get("SELECT lesson_id, topic FROM observations WHERE id = ?", target.observationId);
     if (!obs) throw new CommandRejected("observation_not_found", "target.observationId: no such observation", 404);
-    if (obs.lesson_id === lessonId) return;
-    const sameTopic = this.db.get(
-      `SELECT 1 FROM observations WHERE lesson_id = ? AND topic = ?
-       UNION SELECT 1 FROM questions WHERE lesson_id = ? AND topic = ?`,
-      lessonId, s(obs.topic), lessonId, s(obs.topic),
-    );
-    if (!sameTopic) throw new CommandRejected("observation_not_found", "target.observationId: not an observation this lesson can use", 404);
+    if (obs.lesson_id !== lessonId) {
+      const sameTopic = this.db.get(
+        `SELECT 1 FROM observations WHERE lesson_id = ? AND topic = ?
+         UNION SELECT 1 FROM questions WHERE lesson_id = ? AND topic = ?`,
+        lessonId, s(obs.topic), lessonId, s(obs.topic),
+      );
+      if (!sameTopic) throw new CommandRejected("observation_not_found", "target.observationId: not an observation this lesson can use", 404);
+    }
+    if (target.freshFor) {
+      const orig = this.db.get("SELECT lesson_id, topic FROM questions WHERE id = ? LIMIT 1", target.freshFor);
+      if (!orig || (orig.lesson_id !== lessonId && orig.topic !== obs.topic)) {
+        throw new CommandRejected("question_not_found", "target.freshFor: question not found in this lesson or topic", 404);
+      }
+    }
   }
 
   /** The reveal for a ring question without an authored solution: where its rings meet on the canvas now. */

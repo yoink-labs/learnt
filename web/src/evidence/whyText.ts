@@ -19,8 +19,9 @@ export function whyByTurn(data: LessonObservations | null): Map<string, string[]
     out.set(turnId, list);
   };
   for (const v of data?.observations ?? []) {
-    if (!v.local) continue;
-    for (const o of [...v.history, v.current]) add(o.turnId, v.current.id);
+    if (v.local) {
+      for (const o of [...v.history, v.current]) add(o.turnId, v.current.id);
+    }
     for (const x of v.exercises) add(x.turnId, v.current.id);
   }
   return out;
