@@ -5,13 +5,13 @@ import type {
   Readiness,
   ThreadInfo,
   TurnStream,
-  TutorAdapter,
-} from "./contract.js";
-import { bridgeError, fromSdkError } from "./errors.js";
-import { TESTED_RUNTIME_VERSION, type SdkClientLike, type SdkThreadLike } from "./sdk.js";
-import { TurnRecorder } from "./turn.js";
+  DaexSessionApi,
+} from "./contract.ts";
+import { bridgeError, fromSdkError } from "./errors.ts";
+import { TESTED_RUNTIME_VERSION, type SdkClientLike, type SdkThreadLike } from "./sdk.ts";
+import { TurnRecorder } from "./turn.ts";
 
-export type DaexAdapterOptions = {
+export type DaexSessionOptions = {
   /** Working directory for provider sessions. Must be outside the SDK home. */
   cwd: string;
   cancelGraceMs?: number;
@@ -26,18 +26,18 @@ type OpenThread = {
 };
 
 /**
- * Tutor adapter backed by the DAEX SDK. Threads are deny-by-default: the
+ * DAEX SDK session layer (used by DaexAdapter and the probe). Threads are deny-by-default: the
  * classroom tools arrive later as lesson-scoped MCP servers (S04+), and the
  * provider's own file, shell and web tools are never offered to a tutor.
  */
-export class DaexTutorAdapter implements TutorAdapter {
+export class DaexSession implements DaexSessionApi {
   readonly name = "daex";
   private threads = new Map<string, OpenThread>();
   private disposed = false;
 
   constructor(
     private readonly client: SdkClientLike,
-    private readonly opts: DaexAdapterOptions,
+    private readonly opts: DaexSessionOptions,
   ) {}
 
   async catalog(): Promise<CatalogModel[]> {
@@ -101,19 +101,33 @@ export class DaexTutorAdapter implements TutorAdapter {
     this.assertLive();
     const provider = await this.resolveModel(options.model, options.provider, options.skipCatalogCheck);
     try {
+      // `open` resumes an existing key with its stored settings. Instructions
+      // (and any prior conversation) only take effect when the key is new.
+      const existing = options.priorConversation ? await this.client.threads.get(options.key) : null;
+      const text = [options.instructions, existing ? null : options.priorConversation].filter(Boolean).join("\n\n");
       const thread = await this.client.threads.open(options.key, {
         provider,
         model: options.model,
         cwd: this.opts.cwd,
         permissions: { fallback: "deny" },
-        ...(options.instructions ? { instructions: { mode: "append", text: options.instructions } } : {}),
+        ...(text ? { instructions: { mode: "append", text } } : {}),
       });
-      const entry: OpenThread = { thread, provider, model: options.model, active: null };
+      const entry: OpenThread = {
+        thread,
+        provider: thread.model?.provider ?? provider,
+        model: thread.model?.modelId ?? options.model,
+        active: null,
+      };
       this.threads.set(options.key, entry);
       return this.info(entry);
     } catch (err) {
       throw fromSdkError(err, { provider, model: options.model });
     }
+  }
+
+  /** The running turn on `key`, if any. */
+  activeTurn(key: string): TurnStream | null {
+    return this.threads.get(key)?.active ?? null;
   }
 
   async send(key: string, text: string): Promise<TurnStream> {

@@ -30,6 +30,7 @@ export type SdkClientLike = {
   models: Pick<DaexChatClient["models"], "list">;
   threads: {
     open(key: string, opts?: Parameters<DaexChatClient["threads"]["open"]>[1]): Promise<SdkThreadLike>;
+    get(key: string): Promise<{ sessionId: string } | null>;
   };
   doctor(): Promise<{
     sdkVersion: string;

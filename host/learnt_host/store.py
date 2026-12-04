@@ -12,10 +12,12 @@ import json
 import sqlite3
 import uuid
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, get_args
 
 from .db import Database, utcnow
-from .protocol import SCHEMA_VERSION, CancelTurnCommand, SendMessageCommand
+from .protocol import SCHEMA_VERSION, CancelTurnCommand, RecoveryAction, SendMessageCommand
+
+RECOVERY_ACTIONS = frozenset(get_args(RecoveryAction))
 
 Event = dict[str, Any]
 Receipt = dict[str, Any]
@@ -346,6 +348,8 @@ class Store:
                 "message": str(error.get("message", "")),
                 "recoverable": bool(error.get("recoverable", False)),
             }
+            if error.get("recovery") in RECOVERY_ACTIONS:
+                body["recovery"] = error["recovery"]
             command_id = self._origin_command(c, row["lesson_id"], turn_id)
             return [self._append_event(c, row["lesson_id"], "turn.failed", command_id, {"turn": turn, "error": body})]
 

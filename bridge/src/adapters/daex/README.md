@@ -43,7 +43,7 @@ existing Claude/Codex/… logins. SDK state lives in
 ## Contract
 
 `contract.ts` holds the adapter interface and the JSON-safe `TurnEvent` /
-`BridgeErrorPayload` types the stdio protocol will carry. Every error has
+`TutorErrorPayload` types the stdio protocol will carry. Every error has
 `code`, `retryable` and a `recovery` hint (`retry`, `choose_model`, `sign_in`,
 `install`, `wait_for_turn`). A turn that started never throws: it ends with
 `turn.failed` carrying the error.

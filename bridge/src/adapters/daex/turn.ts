@@ -1,6 +1,6 @@
-import type { BridgeErrorPayload, TurnEvent, TurnStream, TurnTerminalEvent } from "./contract.js";
-import { bridgeError, classifyMessage, fromRuntimeErrorEvent, fromSdkError } from "./errors.js";
-import type { SdkEnvelope, SdkThreadLike } from "./sdk.js";
+import type { TutorErrorPayload, TurnEvent, TurnStream, TurnTerminalEvent } from "./contract.ts";
+import { bridgeError, classifyMessage, fromRuntimeErrorEvent, fromSdkError } from "./errors.ts";
+import type { SdkEnvelope, SdkThreadLike } from "./sdk.ts";
 
 export type TurnRecorderOptions = {
   thread: Pick<SdkThreadLike, "on" | "interrupt">;
@@ -26,7 +26,7 @@ export class TurnRecorder implements TurnStream {
   private turnId: string | null = null;
   private started = false;
   private text = "";
-  private lastError: BridgeErrorPayload | null = null;
+  private lastError: TutorErrorPayload | null = null;
   private cancelRequested = false;
   private finished = false;
   private queue: TurnEvent[] = [];
@@ -157,7 +157,7 @@ export class TurnRecorder implements TurnStream {
   }
 
   /** A failed turn with no `error` event: the reason is the turn's own text. */
-  private inferFailure(): BridgeErrorPayload {
+  private inferFailure(): TutorErrorPayload {
     const message = this.text.trim() || "The provider ended the turn without a reply.";
     return bridgeError(classifyMessage(message) ?? "provider_error", message, {
       ...this.ctx(),
@@ -165,7 +165,7 @@ export class TurnRecorder implements TurnStream {
     }).payload;
   }
 
-  private fail(error: BridgeErrorPayload): void {
+  private fail(error: TutorErrorPayload): void {
     this.finish({ type: "turn.failed", turnId: this.turnId, partialText: this.text, error });
   }
 

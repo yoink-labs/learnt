@@ -1,4 +1,4 @@
-import type { BridgeErrorBody, CatalogModel, HistoryEntry, Readiness } from "@learnt/protocol";
+import type { BridgeErrorBody, CatalogModel, HistoryEntry, Readiness, RecoveryAction } from "@learnt/protocol";
 
 /** Receives the streamed outcome of one turn. Exactly one terminal call. */
 export interface TurnSink {
@@ -33,7 +33,14 @@ export class AdapterError extends Error {
     readonly code: string,
     message: string,
     readonly recoverable = false,
+    readonly recovery?: RecoveryAction,
   ) {
     super(message);
+  }
+
+  toBody(): BridgeErrorBody {
+    const body: BridgeErrorBody = { code: this.code, message: this.message, recoverable: this.recoverable };
+    if (this.recovery) body.recovery = this.recovery;
+    return body;
   }
 }

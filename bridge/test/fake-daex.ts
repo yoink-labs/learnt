@@ -3,7 +3,7 @@
  * real runtime emitted in the S01 probe: each event on both the `event` and
  * `status` channels, `text` deltas, then `status` + `done`.
  */
-import type { SdkClientLike, SdkEnvelope, SdkThreadLike } from "../src/adapters/daex/sdk.js";
+import type { SdkClientLike, SdkEnvelope, SdkThreadLike } from "../src/adapters/daex/sdk.ts";
 
 type Listener = (e: SdkEnvelope) => void;
 export type ScriptStep = Record<string, unknown> & { type: string };
@@ -11,7 +11,7 @@ export type ScriptStep = Record<string, unknown> & { type: string };
 export class FakeThread implements SdkThreadLike {
   readonly id: string;
   model: SdkThreadLike["model"];
-  listeners: Record<string, Set<Listener>> = { event: new Set(), status: new Set(), usage: new Set() };
+  listeners: Record<"event" | "status" | "usage", Set<Listener>> = { event: new Set(), status: new Set(), usage: new Set() };
   sent: string[] = [];
   interrupts = 0;
   turnCount = 0;
@@ -38,7 +38,7 @@ export class FakeThread implements SdkThreadLike {
 
   emit(event: ScriptStep): void {
     const env = { sessionId: this.id, timestamp: new Date().toISOString(), event } as SdkEnvelope;
-    for (const ch of ["event", "status"]) for (const l of [...this.listeners[ch]]) l(env);
+    for (const ch of ["event", "status"] as const) for (const l of [...this.listeners[ch]]) l(env);
   }
 
   async send(text: string): Promise<void> {
@@ -105,6 +105,7 @@ export class FakeClient implements SdkClientLike {
       this.threadsByKey.set(key, t);
       return t;
     },
+    get: async (key: string) => (this.threadsByKey.has(key) ? { sessionId: `sess-${key}` } : null),
   };
 
   async doctor() {

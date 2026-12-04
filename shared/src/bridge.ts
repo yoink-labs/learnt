@@ -48,10 +48,23 @@ export type BridgeRequest = {
   [M in BridgeMethod]: { type: "request"; id: number; method: M; params: BridgeMethods[M]["params"] };
 }[BridgeMethod];
 
+/**
+ * What the learner can do about an error. Optional: older senders omit it.
+ *  - retry: send the same message again (possibly after a short wait)
+ *  - choose_model: pick another model, then resend
+ *  - sign_in: the provider's credentials need attention
+ *  - install: the provider CLI or DAEX runtime is missing
+ *  - wait_for_turn: a turn is still running on this thread
+ *  - none: nothing the learner can do
+ */
+export type RecoveryAction = "retry" | "choose_model" | "sign_in" | "install" | "wait_for_turn" | "none";
+
 export interface BridgeErrorBody {
   code: string;
   message: string;
+  /** Resending, after `recovery`, can succeed; the bridge stays usable. */
   recoverable: boolean;
+  recovery?: RecoveryAction;
 }
 
 export type BridgeResponse =

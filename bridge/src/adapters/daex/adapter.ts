@@ -1,0 +1,189 @@
+import type { BridgeErrorBody, CatalogModel, HistoryEntry, Readiness } from "@learnt/protocol";
+import { AdapterError, type TurnSink, type TutorAdapter } from "../types.ts";
+import type { CatalogModel as DaexModel, TurnStream } from "./contract.ts";
+import { fromSdkError, toProtocolError } from "./errors.ts";
+import type { SdkClientLike } from "./sdk.ts";
+import { DaexSession } from "./session.ts";
+
+export type DaexAdapterOptions = {
+  /** Starts the SDK client. Called once, eagerly, so the runtime boots while the host starts. */
+  connect: () => Promise<SdkClientLike>;
+  /** Working directory for provider sessions; must be outside the SDK home. */
+  cwd: string;
+  /** Model for new lessons when the host asks for none (`LEARNT_DAEX_MODEL`). */
+  defaultModel?: string | null;
+  log?: (line: string) => void;
+  cancelGraceMs?: number;
+  doneGraceMs?: number;
+};
+
+/** Providers to prefer for a default tutor, in order. Others follow. */
+const PROVIDER_PREFERENCE = ["claude", "codex"];
+/** Prior exchanges to hand a brand-new provider thread. */
+const MAX_SEEDED_HISTORY = 20;
+
+const TUTOR_INSTRUCTIONS =
+  "You are learnt's tutor. Teach the learner step by step, check their understanding with short questions, and keep replies focused and concise.";
+
+type Run = { threadId: string; stream: TurnStream | null; cancelRequested: boolean };
+
+/**
+ * The real tutor: the bridge's `TutorAdapter` over the DAEX SDK.
+ *
+ * One DAEX thread per lesson, keyed `learnt-lesson-<lessonId>`, so a host or
+ * bridge restart resumes the provider conversation. Errors leave as protocol
+ * `BridgeErrorBody` values with `recoverable` and a `recovery` hint.
+ */
+export class DaexAdapter implements TutorAdapter {
+  readonly name = "daex";
+  /** The SDK session underneath; the probe uses it for diagnostics. */
+  readonly session: Promise<DaexSession>;
+  private readonly openThreads = new Set<string>();
+  private readonly runs = new Map<string, Run>();
+
+  constructor(private readonly opts: DaexAdapterOptions) {
+    this.session = opts.connect().then(
+      (client) => new DaexSession(client, { cwd: opts.cwd, cancelGraceMs: opts.cancelGraceMs, doneGraceMs: opts.doneGraceMs }),
+    );
+    this.session.catch((err: unknown) => this.log(`DAEX runtime failed to start: ${fromSdkError(err).message}`));
+  }
+
+  async catalog(): Promise<CatalogModel[]> {
+    const models = await this.call((s) => s.catalog());
+    return models
+      .filter((m) => m.available)
+      .map((m) => ({ id: m.id, provider: m.provider, label: m.displayName, efforts: m.reasoningEfforts, demo: false }));
+  }
+
+  async readiness(): Promise<Readiness> {
+    let session: DaexSession;
+    try {
+      session = await this.session;
+    } catch (err) {
+      return { ready: false, adapter: this.name, provider: null, detail: fromSdkError(err).message };
+    }
+    try {
+      const [ready, models] = await Promise.all([session.readiness(), session.catalog()]);
+      const model = this.pickModel(models);
+      const runtime = `DAEX runtime ${ready.runtime.version ?? "unknown"}${ready.runtime.tested ? "" : " (untested build)"}`;
+      if (ready.ready && model) {
+        return { ready: true, adapter: this.name, provider: model.provider, detail: `${model.displayName} · ${runtime}` };
+      }
+      const signIn = ready.providers.find((p) => p.installed && !p.authenticated && p.loginCommand);
+      const hint = signIn ? ` Sign in with \`${signIn.loginCommand}\`.` : "";
+      return { ready: false, adapter: this.name, provider: null, detail: `No signed-in provider with an available model.${hint} ${runtime}` };
+    } catch (err) {
+      return { ready: false, adapter: this.name, provider: null, detail: fromSdkError(err).message };
+    }
+  }
+
+  async openThread(params: { lessonId: string; model: string | null; history: HistoryEntry[] }) {
+    const threadId = `learnt-lesson-${params.lessonId}`;
+    const info = await this.call(async (s) => {
+      const model = params.model ?? this.pickModel(await s.catalog())?.id;
+      if (!model) {
+        throw new AdapterError("model_unavailable", "No signed-in provider has an available model.", true, "sign_in");
+      }
+      return s.openThread({
+        key: threadId,
+        model,
+        instructions: TUTOR_INSTRUCTIONS,
+        priorConversation: priorConversation(params.history),
+      });
+    });
+    this.openThreads.add(threadId);
+    return { threadId, model: info.model };
+  }
+
+  send(params: { threadId: string; turnId: string; text: string }, sink: TurnSink): void {
+    if (!this.openThreads.has(params.threadId)) {
+      throw new AdapterError("unknown_thread", `No thread ${params.threadId}`);
+    }
+    if (this.runs.has(params.turnId)) {
+      throw new AdapterError("duplicate_turn", `Turn ${params.turnId} already running`);
+    }
+    const run: Run = { threadId: params.threadId, stream: null, cancelRequested: false };
+    this.runs.set(params.turnId, run);
+    void this.pump(params, run, sink).finally(() => this.runs.delete(params.turnId));
+  }
+
+  cancel(params: { threadId: string; turnId: string }): boolean {
+    const run = this.runs.get(params.turnId);
+    if (!run || run.threadId !== params.threadId || run.cancelRequested) return false;
+    run.cancelRequested = true;
+    if (run.stream) this.stop(run.stream);
+    return true;
+  }
+
+  /** Stream one turn into the sink. Exactly one terminal sink call. */
+  private async pump(params: { threadId: string; text: string }, run: Run, sink: TurnSink): Promise<void> {
+    let stream: TurnStream;
+    try {
+      stream = await (await this.session).send(params.threadId, params.text);
+    } catch (err) {
+      sink.error(toProtocolError(fromSdkError(err).payload));
+      return;
+    }
+    run.stream = stream;
+    if (run.cancelRequested) this.stop(stream);
+    let index = 0;
+    for await (const ev of stream) {
+      switch (ev.type) {
+        case "turn.delta":
+          sink.delta(index++, ev.text);
+          break;
+        case "turn.completed":
+          sink.completed(ev.text, ev.model ?? "unknown");
+          break;
+        case "turn.cancelled":
+          sink.cancelled();
+          break;
+        case "turn.failed":
+          sink.error(toProtocolError(ev.error));
+          break;
+        default:
+          break;
+      }
+    }
+  }
+
+  private stop(stream: TurnStream): void {
+    stream.cancel().catch((err: unknown) => this.log(`cancel failed: ${fromSdkError(err).message}`));
+  }
+
+  /** Default model: `LEARNT_DAEX_MODEL`, else the preferred signed-in provider's default. */
+  private pickModel(models: DaexModel[]): DaexModel | null {
+    const available = models.filter((m) => m.available);
+    if (this.opts.defaultModel) return available.find((m) => m.id === this.opts.defaultModel) ?? null;
+    const rank = (p: string) => {
+      const i = PROVIDER_PREFERENCE.indexOf(p);
+      return i < 0 ? PROVIDER_PREFERENCE.length : i;
+    };
+    const sorted = [...available].sort((a, b) => rank(a.provider) - rank(b.provider));
+    const provider = sorted[0]?.provider;
+    return sorted.find((m) => m.provider === provider && m.isDefault) ?? sorted[0] ?? null;
+  }
+
+  /** Run against the session; any failure leaves as an `AdapterError` with a recovery hint. */
+  private async call<T>(fn: (s: DaexSession) => Promise<T>): Promise<T> {
+    try {
+      return await fn(await this.session);
+    } catch (err) {
+      if (err instanceof AdapterError) throw err;
+      const body: BridgeErrorBody = toProtocolError(fromSdkError(err).payload);
+      throw new AdapterError(body.code, body.message, body.recoverable, body.recovery);
+    }
+  }
+
+  private log(line: string): void {
+    this.opts.log?.(line);
+  }
+}
+
+function priorConversation(history: HistoryEntry[]): string | undefined {
+  if (history.length === 0) return undefined;
+  const lines = history
+    .slice(-MAX_SEEDED_HISTORY)
+    .map((h) => `${h.author === "learner" ? "Learner" : "Tutor"}: ${h.text}`);
+  return `Earlier in this lesson (continue from here):\n${lines.join("\n\n")}`;
+}

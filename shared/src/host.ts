@@ -5,6 +5,8 @@
  * shared/fixtures/protocol.json is checked by tests on both sides.
  */
 
+import type { BridgeErrorBody } from "./bridge.ts";
+
 export const SCHEMA_VERSION = 1 as const;
 export const API_PREFIX = "/api/v1" as const;
 
@@ -127,7 +129,7 @@ export type TurnCompletedEvent = EventBase<"turn.completed", { turn: Turn; messa
 export type TurnInterruptedEvent = EventBase<"turn.interrupted", { turn: Turn; reason: string }>;
 export type TurnFailedEvent = EventBase<
   "turn.failed",
-  { turn: Turn; error: { code: string; message: string; recoverable: boolean } }
+  { turn: Turn; error: BridgeErrorBody }
 >;
 
 export type LessonEvent =

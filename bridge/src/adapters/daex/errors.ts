@@ -1,16 +1,17 @@
-import type { BridgeErrorCode, BridgeErrorPayload, RecoveryAction } from "./contract.js";
+import type { BridgeErrorBody } from "@learnt/protocol";
+import type { RecoveryAction, TutorErrorCode, TutorErrorPayload } from "./contract.ts";
 
 /** A typed, JSON-serializable bridge error. Never thrown for a turn that started. */
-export class BridgeError extends Error {
-  readonly payload: BridgeErrorPayload;
+export class TutorError extends Error {
+  readonly payload: TutorErrorPayload;
 
-  constructor(payload: BridgeErrorPayload) {
+  constructor(payload: TutorErrorPayload) {
     super(payload.message);
-    this.name = "BridgeError";
+    this.name = "TutorError";
     this.payload = payload;
   }
 
-  get code(): BridgeErrorCode {
+  get code(): TutorErrorCode {
     return this.payload.code;
   }
 
@@ -18,14 +19,14 @@ export class BridgeError extends Error {
     return this.payload.retryable;
   }
 
-  toJSON(): BridgeErrorPayload {
+  toJSON(): TutorErrorPayload {
     return this.payload;
   }
 }
 
 type Context = { provider?: string | null; model?: string | null };
 
-const POLICY: Record<BridgeErrorCode, { retryable: boolean; recovery: RecoveryAction }> = {
+const POLICY: Record<TutorErrorCode, { retryable: boolean; recovery: RecoveryAction }> = {
   model_unavailable: { retryable: true, recovery: "choose_model" },
   provider_auth: { retryable: true, recovery: "sign_in" },
   provider_missing: { retryable: false, recovery: "install" },
@@ -42,11 +43,11 @@ const POLICY: Record<BridgeErrorCode, { retryable: boolean; recovery: RecoveryAc
 };
 
 export function bridgeError(
-  code: BridgeErrorCode,
+  code: TutorErrorCode,
   message: string,
   ctx: Context & { upstream?: string | null } = {},
-): BridgeError {
-  return new BridgeError({
+): TutorError {
+  return new TutorError({
     code,
     message,
     ...POLICY[code],
@@ -57,7 +58,7 @@ export function bridgeError(
 }
 
 /** DAEX SDK `DaexError.code` → bridge code. */
-const SDK_CODES: Record<string, BridgeErrorCode> = {
+const SDK_CODES: Record<string, TutorErrorCode> = {
   binary_not_found: "runtime_unavailable",
   runtime_unavailable: "runtime_unavailable",
   download_failed: "runtime_unavailable",
@@ -81,9 +82,9 @@ const SDK_CODES: Record<string, BridgeErrorCode> = {
   invalid_output: "provider_error",
 };
 
-/** Map anything thrown by the SDK to a `BridgeError`. Idempotent. */
-export function fromSdkError(err: unknown, ctx: Context = {}): BridgeError {
-  if (err instanceof BridgeError) return err;
+/** Map anything thrown by the SDK to a `TutorError`. Idempotent. */
+export function fromSdkError(err: unknown, ctx: Context = {}): TutorError {
+  if (err instanceof TutorError) return err;
   const code = typeof (err as { code?: unknown })?.code === "string" ? (err as { code: string }).code : null;
   const message = err instanceof Error ? err.message : String(err);
   const mapped = (code && SDK_CODES[code]) || classifyMessage(message) || "provider_error";
@@ -91,7 +92,7 @@ export function fromSdkError(err: unknown, ctx: Context = {}): BridgeError {
 }
 
 /** Runtime `error` event `errorInfo.category` → bridge code. */
-const CATEGORY_CODES: Record<string, BridgeErrorCode> = {
+const CATEGORY_CODES: Record<string, TutorErrorCode> = {
   auth: "provider_auth",
   agent_cli_auth: "provider_auth",
   agent_cli_missing: "provider_missing",
@@ -102,7 +103,7 @@ const CATEGORY_CODES: Record<string, BridgeErrorCode> = {
 };
 
 /** Map a runtime `{ type: "error" }` chat event. */
-export function fromRuntimeErrorEvent(event: Record<string, unknown>, ctx: Context = {}): BridgeError {
+export function fromRuntimeErrorEvent(event: Record<string, unknown>, ctx: Context = {}): TutorError {
   const message = typeof event.message === "string" ? event.message : "The provider reported an error.";
   const info = event.errorInfo;
   const category =
@@ -117,7 +118,7 @@ export function fromRuntimeErrorEvent(event: Record<string, unknown>, ctx: Conte
  * Some provider failures arrive only as transcript text plus a failed turn
  * (an unknown model on Claude does this). Recognise the common shapes.
  */
-export function classifyMessage(message: string): BridgeErrorCode | null {
+export function classifyMessage(message: string): TutorErrorCode | null {
   if (/\bmodel\b[\s\S]{0,80}?\b(not exist|not found|not available|unavailable|no access|not have access|unknown|invalid)/i.test(message)) {
     return "model_unavailable";
   }
@@ -126,4 +127,9 @@ export function classifyMessage(message: string): BridgeErrorCode | null {
   if (/overloaded|\b529\b|\b503\b/i.test(message)) return "provider_busy";
   if (/ECONNRESET|ENOTFOUND|ETIMEDOUT|network/i.test(message)) return "network";
   return null;
+}
+
+/** The protocol's wire shape (`@learnt/protocol` BridgeErrorBody). */
+export function toProtocolError(payload: TutorErrorPayload): BridgeErrorBody {
+  return { code: payload.code, message: payload.message, recoverable: payload.retryable, recovery: payload.recovery };
 }

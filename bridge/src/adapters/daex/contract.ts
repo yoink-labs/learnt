@@ -63,6 +63,12 @@ export type OpenThreadOptions = {
   /** System instructions appended to the provider's chat prompt. */
   instructions?: string;
   /**
+   * Earlier exchanges to give a NEW provider thread (e.g. after the SDK home
+   * was reset). Ignored when the key resumes an existing DAEX thread, which
+   * already holds its own transcript.
+   */
+  priorConversation?: string;
+  /**
    * Skip the catalog check. Only for diagnostics: the runtime then accepts an
    * unknown model and fails the first turn instead.
    */
@@ -95,7 +101,7 @@ export type TurnEvent =
       usage: TurnUsage | null;
     }
   | { type: "turn.cancelled"; turnId: string | null; partialText: string }
-  | { type: "turn.failed"; turnId: string | null; partialText: string; error: BridgeErrorPayload };
+  | { type: "turn.failed"; turnId: string | null; partialText: string; error: TutorErrorPayload };
 
 export type TurnTerminalEvent = Extract<
   TurnEvent,
@@ -109,16 +115,11 @@ export interface TurnStream extends AsyncIterable<TurnEvent> {
   cancel(): Promise<void>;
 }
 
-/** What the host should offer the learner after an error. */
-export type RecoveryAction =
-  | "retry" // same request again, possibly after a short wait
-  | "choose_model" // pick another model and resend
-  | "sign_in" // provider credentials need attention
-  | "install" // provider CLI or runtime missing
-  | "wait_for_turn" // a turn is still running
-  | "none";
+/** What the host should offer the learner after an error (shared with the protocol). */
+export type { RecoveryAction } from "@learnt/protocol";
+import type { RecoveryAction } from "@learnt/protocol";
 
-export type BridgeErrorCode =
+export type TutorErrorCode =
   | "model_unavailable"
   | "provider_auth"
   | "provider_missing"
@@ -133,8 +134,8 @@ export type BridgeErrorCode =
   | "invalid_request"
   | "disposed";
 
-export type BridgeErrorPayload = {
-  code: BridgeErrorCode;
+export type TutorErrorPayload = {
+  code: TutorErrorCode;
   message: string;
   /** Resending (after the recovery action) can succeed; the bridge stays usable. */
   retryable: boolean;
@@ -145,12 +146,12 @@ export type BridgeErrorPayload = {
   upstream: string | null;
 };
 
-export interface TutorAdapter {
+export interface DaexSessionApi {
   readonly name: string;
   catalog(): Promise<CatalogModel[]>;
   readiness(): Promise<Readiness>;
   openThread(opts: OpenThreadOptions): Promise<ThreadInfo>;
-  /** Start a turn. Throws `BridgeError` only when the turn could not start. */
+  /** Start a turn. Throws `TutorError` only when the turn could not start. */
   send(key: string, text: string): Promise<TurnStream>;
   /** Cancel the running turn on `key`, if any. */
   cancel(key: string): Promise<void>;

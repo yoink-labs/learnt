@@ -1,26 +1,31 @@
 /**
- * S01 live probe: connect a real tutor through the DAEX SDK on this Mac.
+ * S01 live probe: drive the bridge's real `daex` adapter on this Mac.
  *
- *   npm run probe:daex -- [--model <catalog id>] [--log <file>]
+ *   npm run probe:daex -w bridge -- [--model <catalog id>] [--log <file>]
  *
- * 1. readiness + capabilities   2. model catalog
- * 3. stream one reply           4. start a second reply and cancel it mid-stream
- * 5. invalid model -> typed, retryable error (catalog check, then runtime path)
- * 6. recover on the same thread by switching to a valid model
+ * Steps 1-5 go through the same `TutorAdapter` + `TurnSink` path the bridge
+ * server uses, so the printed sink calls are what the host receives.
+ * 1. readiness + provider capabilities   2. model catalog
+ * 3. stream one reply                    4. start a second reply, cancel it mid-stream
+ * 5. invalid model id -> typed, recoverable protocol error (catalog check)
+ * 6. the same id past the catalog check: the provider fails the turn -> typed turn error
+ * 7. recover on that thread by switching to a valid model
  *
- * Env: LEARNT_DAEX_HOME (SDK home), LEARNT_DAEX_RUNTIME (pin a runtime binary).
+ * Env: LEARNT_DATA_DIR / LEARNT_DAEX_HOME, LEARNT_DAEX_RUNTIME (pin a runtime binary).
  */
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import type { BridgeErrorBody } from "@learnt/protocol";
+import { AdapterError } from "../src/adapters/types.ts";
 import {
-  BridgeError,
   createDaexClient,
-  DaexTutorAdapter,
+  DaexAdapter,
   PINNED_SDK_VERSION,
+  toProtocolError,
   type TurnStream,
   type TurnTerminalEvent,
-} from "../src/adapters/daex/index.js";
+} from "../src/adapters/daex/index.ts";
 
 const args = process.argv.slice(2);
 const arg = (name: string) => {
@@ -28,11 +33,8 @@ const arg = (name: string) => {
   return i >= 0 ? args[i + 1] : undefined;
 };
 
-const appDir = path.join(os.homedir(), "Library", "Application Support", "learnt");
-const home = process.env.LEARNT_DAEX_HOME ?? path.join(appDir, "daex");
-const cwd = path.join(appDir, "tutor-work");
-fs.mkdirSync(cwd, { recursive: true });
-
+const dataDir = process.env.LEARNT_DATA_DIR || path.join(os.homedir(), "Library", "Application Support", "learnt");
+const home = process.env.LEARNT_DAEX_HOME || path.join(dataDir, "daex");
 const logFile = arg("log");
 const t0 = Date.now();
 const out = (line = "") => {
@@ -42,46 +44,71 @@ const out = (line = "") => {
 const ms = () => `${String(Date.now() - t0).padStart(6)}ms`;
 const step = (n: number, title: string) => out(`\n━━ ${n}. ${title} ${"━".repeat(Math.max(0, 60 - title.length))}`);
 const quote = (s: string) => JSON.stringify(s.length > 70 ? s.slice(0, 67) + "…" : s);
+const tilde = (p: string) => p.replace(os.homedir(), "~");
 
-async function drain(stream: TurnStream, label: string, onDelta?: (n: number) => void): Promise<TurnTerminalEvent> {
-  let n = 0;
-  for await (const ev of stream) {
-    if (ev.type === "turn.started") out(`${ms()}  [${label}] started turn ${ev.turnId}`);
-    else if (ev.type === "turn.delta") {
-      n += 1;
-      out(`${ms()}  [${label}] delta #${n} ${quote(ev.text)}`);
-      onDelta?.(n);
-    }
-  }
-  return stream.outcome;
+type Outcome =
+  | { kind: "completed"; text: string; model: string }
+  | { kind: "cancelled" }
+  | { kind: "error"; error: BridgeErrorBody };
+
+/** Send through the adapter with a printing sink; resolve on the terminal sink call. */
+function sendTurn(
+  adapter: DaexAdapter,
+  threadId: string,
+  turnId: string,
+  text: string,
+  label: string,
+  onDelta?: (index: number) => void,
+): Promise<Outcome> {
+  return new Promise((resolve) => {
+    adapter.send({ threadId, turnId, text }, {
+      delta: (index, chunk) => {
+        out(`${ms()}  [${label}] sink.delta(${index}, ${quote(chunk)})`);
+        onDelta?.(index);
+      },
+      completed: (full, model) => {
+        out(`${ms()}  [${label}] sink.completed(model=${model}, ${full.length} chars)`);
+        out(`         final message: ${quote(full.replace(/\s+/g, " "))}`);
+        resolve({ kind: "completed", text: full, model });
+      },
+      cancelled: () => {
+        out(`${ms()}  [${label}] sink.cancelled()`);
+        resolve({ kind: "cancelled" });
+      },
+      error: (error) => {
+        out(`${ms()}  [${label}] sink.error(${JSON.stringify(error)})`);
+        resolve({ kind: "error", error });
+      },
+    });
+  });
 }
 
-function terminal(label: string, ev: TurnTerminalEvent) {
-  if (ev.type === "turn.completed") {
-    out(`${ms()}  [${label}] COMPLETED model=${ev.model} usage=${JSON.stringify(ev.usage)}`);
-    out(`         final message: ${quote(ev.text.replace(/\s+/g, " "))}`);
-  } else if (ev.type === "turn.cancelled") {
-    out(`${ms()}  [${label}] CANCELLED turn=${ev.turnId} partial=${ev.partialText.length} chars`);
-  } else {
-    out(`${ms()}  [${label}] FAILED turn=${ev.turnId}`);
-    out(`         error: ${JSON.stringify(ev.error)}`);
-  }
+async function drain(stream: TurnStream, label: string): Promise<TurnTerminalEvent> {
+  let n = 0;
+  for await (const ev of stream) if (ev.type === "turn.delta") out(`${ms()}  [${label}] delta #${n++} ${quote(ev.text)}`);
+  return stream.outcome;
 }
 
 async function main() {
   if (logFile) fs.writeFileSync(logFile, "");
   out(`learnt S01 DAEX probe · ${new Date().toISOString()} · node ${process.version}`);
-  out(`pinned @daex-dev/sdk ${PINNED_SDK_VERSION} · home ${home.replace(os.homedir(), "~")}`);
+  out(`pinned @daex-dev/sdk ${PINNED_SDK_VERSION} · SDK home ${tilde(home)}`);
 
-  const client = await createDaexClient({ home, binaryPath: process.env.LEARNT_DAEX_RUNTIME });
-  const adapter = new DaexTutorAdapter(client, { cwd });
+  const model = arg("model") ?? "anthropic/claude-haiku-5-5";
+  const adapter = new DaexAdapter({
+    connect: () => createDaexClient({ home, binaryPath: process.env.LEARNT_DAEX_RUNTIME || undefined }),
+    cwd: path.join(dataDir, "tutor-work"),
+    defaultModel: model,
+  });
+  const session = await adapter.session;
   const run = Date.now().toString(36);
   try {
     step(1, "Readiness and capabilities");
-    const ready = await adapter.readiness();
-    out(`ready=${ready.ready} sdk=${ready.sdkVersion} runtime=${ready.runtime.version} (source=${ready.runtime.source}, supported=${ready.runtime.supported}, tested=${ready.runtime.tested})`);
+    out(`adapter.readiness() -> ${JSON.stringify(await adapter.readiness())}`);
+    const detail = await session.readiness();
+    out(`sdk=${detail.sdkVersion} runtime=${detail.runtime.version} (source=${detail.runtime.source}, supported=${detail.runtime.supported}, tested=${detail.runtime.tested})`);
     out(`provider      installed auth  avail models source  efforts                       mcp`);
-    for (const p of ready.providers) {
+    for (const p of detail.providers) {
       out(
         `${p.provider.padEnd(13)} ${String(p.installed).padEnd(9)} ${String(p.authenticated).padEnd(5)} ${String(p.available).padEnd(5)} ${String(p.modelCount).padEnd(6)} ${p.source.padEnd(7)} ${(p.capabilities?.reasoningEfforts.join(",") ?? "-").padEnd(29)} ${p.capabilities?.mcp ?? "-"}`,
       );
@@ -89,63 +116,55 @@ async function main() {
 
     step(2, "Model catalog");
     const catalog = await adapter.catalog();
-    const available = catalog.filter((m) => m.available);
-    out(`${catalog.length} models, ${available.length} available now`);
-    for (const m of available) out(`  ${m.isDefault ? "*" : " "} ${m.id.padEnd(36)} ${m.provider.padEnd(12)} ${m.displayName}`);
-    const model =
-      arg("model") ??
-      available.find((m) => m.id === "anthropic/claude-haiku-5-5")?.id ??
-      available.find((m) => m.isDefault)?.id ??
-      available[0]?.id;
-    if (!model) throw new Error("No available model on this Mac. Sign in to a provider first.");
-    out(`probe model: ${model}`);
+    out(`adapter.catalog() -> ${catalog.length} available models`);
+    for (const m of catalog.slice(0, 9)) out(`    ${m.id.padEnd(36)} ${m.provider.padEnd(12)} ${m.label}`);
+    if (catalog.length > 9) out(`    … ${catalog.length - 9} more (${[...new Set(catalog.slice(9).map((m) => m.provider))].join(", ")})`);
 
     step(3, "Stream one reply");
-    const a = await adapter.openThread({ key: `probe-stream-${run}`, model, instructions: "You are a concise tutor." });
-    out(`opened ${a.key} -> thread ${a.threadId} (${a.displayName ?? a.model})`);
-    terminal("stream", await drain(await adapter.send(a.key, "In three short sentences, explain why the sky is blue."), "stream"));
+    const a = await adapter.openThread({ lessonId: `probe-stream-${run}`, model: null, history: [] });
+    out(`adapter.openThread(model=null) -> ${JSON.stringify(a)}`);
+    await sendTurn(adapter, a.threadId, "turn-stream", "In three short sentences, explain why the sky is blue.", "stream");
 
     step(4, "Start a second reply and cancel it mid-stream");
-    const b = await adapter.openThread({ key: `probe-cancel-${run}`, model });
-    out(`opened ${b.key} -> thread ${b.threadId}`);
-    const essay = await adapter.send(b.key, "Write a 1200-word essay on the history of the printing press.");
-    let cancelAt: number | null = null;
-    const cancelled = await drain(essay, "cancel", (n) => {
-      if (n === 4 && cancelAt === null) {
+    const b = await adapter.openThread({ lessonId: `probe-cancel-${run}`, model: null, history: [] });
+    let cancelAt = 0;
+    const cancelled = await sendTurn(adapter, b.threadId, "turn-cancel", "Write a 1200-word essay on the history of the printing press.", "cancel", (i) => {
+      if (i === 3 && !cancelAt) {
         cancelAt = Date.now();
-        out(`${ms()}  [cancel] >>> cancel() after ${n} deltas`);
-        void adapter.cancel(b.key);
+        out(`${ms()}  [cancel] >>> adapter.cancel() -> ${adapter.cancel({ threadId: b.threadId, turnId: "turn-cancel" })}`);
       }
     });
-    terminal("cancel", cancelled);
-    if (cancelAt) out(`         cancel -> terminal in ${Date.now() - cancelAt}ms; turn marked ${cancelled.type}`);
+    out(`         cancel -> terminal in ${Date.now() - cancelAt}ms; turn ended ${cancelled.kind}`);
 
-    step(5, "Recoverable provider error: invalid model id");
+    step(5, "Invalid model id: recoverable protocol error");
     const bad = "anthropic/claude-nope-9";
     try {
-      await adapter.openThread({ key: `probe-error-${run}`, model: bad });
+      await adapter.openThread({ lessonId: `probe-error-${run}`, model: bad, history: [] });
       out("UNEXPECTED: open succeeded");
     } catch (err) {
-      if (!(err instanceof BridgeError)) throw err;
-      out(`${ms()}  [catalog] BridgeError ${JSON.stringify(err.toJSON())}`);
+      if (!(err instanceof AdapterError)) throw err;
+      out(`${ms()}  [catalog] adapter.openThread threw AdapterError -> response.error ${JSON.stringify(err.toBody())}`);
     }
-    out(`         same id past the catalog check, so the runtime/provider rejects it:`);
-    const x = await adapter.openThread({ key: `probe-error-${run}`, model: bad, provider: "claude", skipCatalogCheck: true });
-    const failed = await drain(await adapter.send(x.key, "Say hello."), "error");
-    terminal("error", failed);
 
-    step(6, "Recover: switch the failed thread to a valid model and resend");
-    const switched = await adapter.switchModel(x.key, model);
-    out(`switched ${x.key} -> ${switched.model}`);
-    terminal("recover", await drain(await adapter.send(x.key, "Reply with exactly: recovered"), "recover"));
+    step(6, "Same id past the catalog check: provider fails the turn");
+    const key = `probe-provider-error-${run}`;
+    await session.openThread({ key, model: bad, provider: "claude", skipCatalogCheck: true });
+    const failed = await drain(await session.send(key, "Say hello."), "error");
+    out(`${ms()}  [error] terminal ${failed.type}`);
+    if (failed.type === "turn.failed") out(`         turn.error body: ${JSON.stringify(toProtocolError(failed.error))}`);
+
+    step(7, "Recover: switch that thread to a valid model and resend");
+    out(`switched -> ${(await session.switchModel(key, model)).model}`);
+    const recovered = await drain(await session.send(key, "Reply with exactly: recovered"), "recover");
+    out(`${ms()}  [recover] terminal ${recovered.type}${recovered.type === "turn.completed" ? ` ${quote(recovered.text)}` : ""}`);
 
     out(`\nprobe finished in ${((Date.now() - t0) / 1000).toFixed(1)}s, process still healthy.`);
   } finally {
-    await adapter.dispose();
+    await session.dispose();
   }
 }
 
 main().catch((err) => {
-  out(`PROBE FAILED: ${err instanceof BridgeError ? JSON.stringify(err.toJSON()) : (err as Error).stack}`);
+  out(`PROBE FAILED: ${err instanceof AdapterError ? JSON.stringify(err.toBody()) : (err as Error).stack}`);
   process.exitCode = 1;
 });

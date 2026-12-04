@@ -1,7 +1,8 @@
-export * from "./contract.js";
-export { BridgeError, bridgeError, fromSdkError, fromRuntimeErrorEvent, classifyMessage } from "./errors.js";
-export { DaexTutorAdapter, type DaexAdapterOptions } from "./daex-adapter.js";
-export { TurnRecorder } from "./turn.js";
+export * from "./contract.ts";
+export { TutorError, bridgeError, fromSdkError, fromRuntimeErrorEvent, classifyMessage, toProtocolError } from "./errors.ts";
+export { DaexAdapter, type DaexAdapterOptions } from "./adapter.ts";
+export { DaexSession, type DaexSessionOptions } from "./session.ts";
+export { TurnRecorder } from "./turn.ts";
 export {
   createDaexClient,
   PINNED_SDK_VERSION,
@@ -9,4 +10,4 @@ export {
   type DaexClientConfig,
   type SdkClientLike,
   type SdkThreadLike,
-} from "./sdk.js";
+} from "./sdk.ts";
