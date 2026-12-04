@@ -21,6 +21,7 @@ import {
   parseExplorationCommand,
   parseLessonCommand,
   parseStudyCommand,
+  parseSharedStudy,
   parseSettingsCommand,
   parseTutorRouting,
   parseRenameAsset,
@@ -149,8 +150,6 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   const bank = new BankStore(store, canvas);
   const notebook = new NotebookStore(store);
   const reading = new ReadingStore(db);
-  const study = new StudyStore(store, questions);
-  const explorations = new ExplorationStore(store, canvas, study);
   const library = new LibrarySearch(db);
   // A turn left streaming by a previous process can never finish: mark it interrupted.
   const restarted = store.interruptIncompleteTurns();
@@ -165,11 +164,13 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   turns.questions = questions;
   turns.coaching = coaching;
   turns.observations = observations;
-  turns.study = study;
   turns.bank = bank;
   turns.notebook = notebook;
   const librarySettings = new LibrarySettings(store, turns.router, observations);
   turns.librarySettings = librarySettings;
+  const study = new StudyStore(store, questions, librarySettings);
+  turns.study = study;
+  const explorations = new ExplorationStore(store, canvas, study);
   const guard = new HostOriginGuard(loopbackHosts(settings.port, settings.extraHosts));
 
   const requireSession = (req: IncomingMessage) => {
@@ -352,6 +353,16 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       }
       return sendJson(res, 200, outcome.receipt);
     }
+    if (route === "/study/preview" && method === "POST") {
+      return sendJson(res, 200, parseSharedStudy(await readJson(req)), { "cache-control": "no-store" });
+    }
+    const exportRoute = /^\/study\/([^/]+)\/export$/.exec(route);
+    if (exportRoute && get) {
+      const schedule = query.get("schedule") ?? "flexible";
+      if (schedule !== "fixed" && schedule !== "flexible") throw new InvalidPayload("Choose a flexible or fixed schedule.");
+      const share = study.export(decodeURIComponent(exportRoute[1]!), schedule, query.get("prompt") === "true", query.get("guidance") === "true");
+      return sendJson(res, 200, share, { "cache-control": "no-store" });
+    }
     const goalRoute = /^\/study\/([^/]+)$/.exec(route);
     if (goalRoute && get) return sendJson(res, 200, study.plan(decodeURIComponent(goalRoute[1]!)));
     if (route === "/lessons") {
@@ -452,9 +463,15 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
         }
         if (cmd.kind === "message.send") {
           const noteId = cmd.coachingNoteId;
-          const outcome = store.sendMessage(lessonId, cmd, noteId
-            ? () => coaching.prepareReply(lessonId, noteId, cmd.commandId)
-            : undefined);
+          const outcome = db.write(() => {
+            const sent = store.sendMessageIn(lessonId, cmd, noteId
+              ? () => coaching.prepareReply(lessonId, noteId, cmd.commandId)
+              : undefined);
+            if (sent.fresh && !noteId && !cmd.purpose && !cmd.selection) {
+              librarySettings.changeGuidanceIn(lessonId, String(sent.receipt.result.messageId), cmd.text);
+            }
+            return sent;
+          });
           bus.publish(outcome.events); // after commit
           if (outcome.fresh) turns.startTurn(lessonId, String(outcome.receipt.result.turnId), tutorMessageText(cmd.text, cmd.purpose));
           return sendJson(res, 200, outcome.receipt);

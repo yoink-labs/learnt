@@ -25,7 +25,7 @@ import type { CardRevisit, QuestionBank } from "./bank.ts";
 import type { SearchFilter, SearchResponse } from "./search.ts";
 import type { ContinuePreview, ReadingState, ReadingUpdate } from "./reading.ts";
 import type { LessonViewState } from "./reconcile.ts";
-import type { StudyCommand, StudyCommandResult, StudyLibrary, StudyPlan } from "./study.ts";
+import type { SharedStudyPlan, StudySchedule, StudyCommand, StudyCommandResult, StudyLibrary, StudyPlan } from "./study.ts";
 import type { EffectiveInstructions, SettingsCommand, SettingsEvent, SettingsReceipt, SettingsSnapshot } from "./settings.ts";
 import type { CatalogModel, Readiness, TutorRouting } from "./tutor.ts";
 
@@ -93,6 +93,13 @@ export function createHostApi(opts: HostApiOptions = {}) {
     tutor: () => call<TutorInfo>("/tutor"),
     studyLibrary: () => call<StudyLibrary>("/study"),
     studyPlan: (goalId: string) => call<StudyPlan>(`/study/${encodeURIComponent(goalId)}`),
+    exportStudy: (goalId: string, schedule: StudySchedule, prompt: boolean, guidance: boolean) =>
+      call<SharedStudyPlan>(`/study/${encodeURIComponent(goalId)}/export?${new URLSearchParams({
+        schedule, prompt: String(prompt), guidance: String(guidance),
+      })}`),
+    previewStudy: (share: unknown) => call<SharedStudyPlan>("/study/preview", {
+      method: "POST", body: JSON.stringify(share),
+    }),
     studyCommand: (command: StudyCommand) => call<CommandReceipt<StudyCommandResult>>("/study/commands", {
       method: "POST",
       body: JSON.stringify(command),

@@ -184,7 +184,7 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
         {conn && <View style={[styles.main, settingsOpen && styles.hidden]}>
           {panel === 'plan' ? (
           planError ? <Text style={styles.errorPad} accessibilityRole="alert">{planError}</Text>
-            : <StudyPlanView key={plan?.id} conn={conn} plan={plan} colors={colors} scale={scale} onOpen={(id) => { openLesson(id); refresh(); }} />
+            : <StudyPlanView key={plan?.id} conn={conn} plan={plan} refresh={refresh} colors={colors} scale={scale} onOpen={(id) => { openLesson(id); refresh(); }} />
         ) : panel === 'search' ? (
           <SearchView
             conn={conn}

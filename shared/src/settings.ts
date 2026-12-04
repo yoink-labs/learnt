@@ -32,7 +32,7 @@ export interface FocusInstructions {
   setBy: SetBy;
 }
 export interface InstructionPart {
-  source: "library prompt" | "focus override" | "tutor note" | "learner profile";
+  source: "library prompt" | "focus override" | "exercise override" | "tutor note" | "learner profile";
   title: string;
   text: string;
   setBy: SetBy;
@@ -154,4 +154,18 @@ export function parseDeviceAppearance(value: unknown): DeviceAppearance {
     split: typeof input.split === "number" && Number.isInteger(input.split) && input.split >= 25 && input.split <= 65 ? input.split : DEFAULT_APPEARANCE.split,
     mathKeyboard: input.mathKeyboard !== false,
   };
+}
+
+export function readPromptShare(content: string): Pick<PromptVersion, "title" | "text">[] {
+  const data = JSON.parse(content) as { prompts?: unknown[] } | null;
+  if (!Array.isArray(data?.prompts) || !data.prompts.length || data.prompts.length > 100) {
+    throw new Error("Choose a learnt prompt export with 1–100 prompts.");
+  }
+  return data.prompts.map((prompt) => {
+    if (!prompt || typeof prompt !== "object" || !("title" in prompt) || !("text" in prompt)
+      || typeof prompt.title !== "string" || typeof prompt.text !== "string") {
+      throw new Error("Each prompt needs a name and instructions.");
+    }
+    return { title: prompt.title, text: prompt.text };
+  });
 }

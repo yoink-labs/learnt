@@ -155,7 +155,7 @@ export class TurnService {
   private async run(live: Live, turnId: string, text: string): Promise<void> {
     try {
       const learner = this.learnerContext(live.lessonId, turnId);
-      const effective = this.librarySettings?.effective(live.lessonId, undefined, learner);
+      const effective = this.librarySettings?.effective(live.lessonId, undefined, learner, this.store.learnerMessage(turnId).id);
       live.teaching = { learner, instructions: effective?.parts.filter((part) => part.source !== "tutor note") };
       const config = this.router.config();
       const result = config ? await this.route(live, turnId, text, config) : await this.defaultTurn(live, turnId, text);
@@ -432,7 +432,12 @@ export class TurnService {
     const live = this.live.get(turnId);
     if (this.closed || !live || !this.canvas) return { ok: false, code: "turn_ended", message: "This turn has ended." };
     try {
-      const { result, events } = runClassroomTool(this.canvas, live.lessonId, turnId, call, this.questions, this.observations, attemptId, this.study, this.bank, this.notebook);
+      const { result, events } = runClassroomTool(this.canvas, live.lessonId, turnId, call, this.questions, this.observations, attemptId, this.study, this.bank, this.notebook, this.librarySettings);
+      if (result.ok && call.name === "set_teaching_guidance" && this.librarySettings) {
+        const message = this.store.learnerMessage(turnId);
+        const effective = this.librarySettings.effective(live.lessonId, undefined, live.teaching.learner, message.id);
+        live.teaching.instructions = effective.parts.filter((part) => part.source !== "tutor note");
+      }
       if (events.length && result.ok) live.checkpoint.push({ tool: call.name, result: result.value });
       this.bus.publish(events);
       live.idleTimer?.refresh();

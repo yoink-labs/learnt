@@ -69,3 +69,15 @@
   .study-shell .sidebar { width: 106px; }
   .study-shell .sidebar__footer { display: none; }
 }
+
+.study-share { display: grid; gap: 14px; padding: 20px; }
+.study-share h2, .study-share h3, .study-share p { margin: 0; }
+.study-share__options { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
+.study-share__options label { display: inline-flex; align-items: center; gap: 6px; }
+.study-share__options select { font: inherit; color: inherit; background: var(--bg-surface); padding: 5px; }
+.study-share__contents { display: grid; gap: 8px; }
+.study-share__contents details { overflow-wrap: anywhere; }
+.study-share__contents details p { margin: 6px 0; white-space: pre-wrap; }
+.study-share__items { display: grid; gap: 6px; margin: 0; padding-left: 24px; }
+.study-share__items .meta { margin-left: 8px; }
+.study-share fieldset > label { max-width: 260px; }

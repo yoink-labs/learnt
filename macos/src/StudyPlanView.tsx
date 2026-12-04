@@ -1,12 +1,14 @@
 import React, { useRef, useState } from 'react';
 import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { errorText, Intents, SKILL_STATUS_TEXT, STUDY_SOURCE_LABEL, type StudyPlan } from '@learnt/protocol';
+import { StudySharing } from './StudySharing';
 import type { HostConnection } from './host';
 
-export function StudyPlanView({ conn, plan, onOpen, colors, scale }: {
+export function StudyPlanView({ conn, plan, onOpen, refresh, colors, scale }: {
   conn: HostConnection;
   plan: StudyPlan | null;
   onOpen: (lessonId: string) => void;
+  refresh(): void;
   colors: typeof import('./theme').colors;
   scale: number;
 }) {
@@ -15,7 +17,10 @@ export function StudyPlanView({ conn, plan, onOpen, colors, scale }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  if (!plan) return <Text style={styles.placeholder}>Create a study goal in the browser to see it here.</Text>;
+  const sharing = <StudySharing key={plan?.id ?? 'empty'} conn={conn} plan={plan} colors={colors} scale={scale} onImport={refresh} />;
+  if (!plan) return <ScrollView contentContainerStyle={styles.page}>
+    {sharing}<Text style={styles.meta}>Create a study goal in the browser to see it here.</Text>
+  </ScrollView>;
 
   const start = (lessonId: string | null, activityId?: string) => {
     if (lessonId) return onOpen(lessonId);
@@ -32,7 +37,8 @@ export function StudyPlanView({ conn, plan, onOpen, colors, scale }: {
   return (
     <ScrollView contentContainerStyle={styles.page}>
       <Text accessibilityRole="header" style={styles.title}>{plan.title}</Text>
-      <Text style={styles.meta}>Target {plan.deadline} · {plan.timezone}</Text>
+      <Text style={styles.meta}>Target {plan.deadline} · {plan.timezone}{plan.sharedSchedule === 'fixed' && ' · Fixed calendar'}</Text>
+      {sharing}
       {plan.proposal ? <>
         <View style={styles.card}>
           <Text accessibilityRole="header" style={styles.heading}>Research and sources</Text>
@@ -47,8 +53,8 @@ export function StudyPlanView({ conn, plan, onOpen, colors, scale }: {
           ))}
         </View>
         <View style={styles.card}>
-          <Text accessibilityRole="header" style={styles.heading}>Study capacity</Text>
-          <Text style={styles.meta}>{plan.availableMinutes} min available before the deadline</Text>
+          <Text accessibilityRole="header" style={styles.heading}>{plan.sharedSchedule === 'fixed' ? 'Shared calendar' : 'Study capacity'}</Text>
+          {plan.sharedSchedule !== 'fixed' && <Text style={styles.meta}>{plan.availableMinutes} min available before the deadline</Text>}
           {plan.items.map((item) => (
             <View key={item.id} style={styles.item}>
               <Text style={styles.body}>{item.title}</Text>
@@ -75,7 +81,6 @@ export function StudyPlanView({ conn, plan, onOpen, colors, scale }: {
 
 function makeStyles(colors: typeof import('./theme').colors, scale: number) { return StyleSheet.create({
   page: { padding: 24, gap: 10 },
-  placeholder: { margin: 24, color: colors.secondary },
   title: { color: colors.text, fontSize: 24 * scale, fontWeight: '600' },
   heading: { color: colors.text, fontSize: 15 * scale, fontWeight: '600' },
   body: { color: colors.text, fontSize: 13 * scale },

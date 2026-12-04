@@ -76,7 +76,7 @@ describe("Settings navigation and controls", () => {
     expect(markup).toContain('readonly=""');
     expect(markup).toContain('aria-label="Default library prompt" disabled=""');
     expect(markup).toContain('aria-label="Prompt version history"><option');
-    expect(markup).toContain('>Export</button>');
+    expect(markup).toContain('>Export selected prompt</button>');
   });
 });
 

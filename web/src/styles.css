@@ -369,3 +369,18 @@ h1, h2, h3 { margin: 0; }
   transition-duration: 0.01ms !important;
   scroll-behavior: auto !important;
 }
+
+.composer-guidance {
+  display: grid;
+  gap: 8px;
+  max-height: 32vh;
+  overflow: auto;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border-hairline);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+}
+.composer-guidance strong { color: var(--text-primary); }
+.composer-guidance__actions { display: flex; flex-wrap: wrap; gap: 6px 14px; }

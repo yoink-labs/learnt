@@ -1,4 +1,4 @@
-import { STUDY_SOURCE_KINDS, type StudyCommand, type StudyProposal } from "@learnt/protocol";
+import { STUDY_SOURCE_KINDS, type SharedStudyPlan, type StudyCommand, type StudyProposal } from "@learnt/protocol";
 import { MAX_ATTACHMENT_PAGES } from "@learnt/protocol";
 /**
  * Runtime validation for the wire types in shared/src/host.ts.
@@ -1060,15 +1060,6 @@ export const parseExplorationCommand = (value: unknown) => parse<import("@learnt
 export const parseExplorationSuggestion = (value: unknown) =>
   parse<{ topic: string }>(obj({ topic: studyText(100) }), value, "args");
 
-export const parseStudyCommand = (value: unknown) => parse<StudyCommand>(union("kind", {
-  "study.create": studyCommand("study.create", { target: obj({ ...studyTiming, title: studyText(120), description: studyText(2400) }) }),
-  "study.research": studyCommand("study.research", { goalId }),
-  "study.edit": studyCommand("study.edit", { goalId, expectedRevision: studyRevision, timing: obj(studyTiming) }),
-  "study.archive": studyCommand("study.archive", { goalId, expectedRevision: studyRevision }),
-  "study.reschedule": studyCommand("study.reschedule", { goalId, expectedRevision: studyRevision, activityId, date: calendarDate }),
-  "study.start": studyCommand("study.start", { goalId, activityId: optional(activityId) }),
-}), value, "body");
-
 const publicLink: Check = (value, path) => {
   if (typeof value === "string" && value.length <= 2048 && /^https?:\/\//i.test(value)) {
     try {
@@ -1103,4 +1094,58 @@ export function parseStudyProposal(value: unknown): StudyProposal {
     }
   }
   return proposal;
+}
+
+const sharedTimeline = union("kind", {
+  flexible: obj({ kind: lit("flexible") }),
+  fixed: obj({ kind: lit("fixed"), dates: (value, path) => {
+    if (!isObject(value)) return `${path}: enter dates by activity`;
+    for (const [id, date] of Object.entries(value)) {
+      const err = activityId(id, path) ?? nullable(calendarDate)(date, `${path}.${id}`);
+      if (err) return err;
+    }
+    return null;
+  } }),
+});
+const sharedStudy = obj({
+  format: lit("learnt.study-plan"), version: lit(1),
+  target: obj({ title: studyText(120), description: studyText(2400), deadline: calendarDate, timezone }),
+  proposal: studyProposal, timeline: sharedTimeline,
+  prompt: optional(obj({ title: promptFields.title, text: promptFields.text })),
+  guidance: optional(str({ max: 12000, nonBlank: "enter guidance" })),
+});
+
+export function parseSharedStudy(value: unknown): SharedStudyPlan {
+  const share = parse<SharedStudyPlan>(sharedStudy, value, "share");
+  parseStudyProposal(share.proposal);
+  if (share.timeline.kind === "fixed") {
+    const { dates } = share.timeline;
+    const ids = share.proposal.activities.map(({ id }) => id);
+    if (Object.keys(dates).length !== ids.length || ids.some((id) => !Object.hasOwn(dates, id))) {
+      throw new InvalidPayload("A fixed timeline needs a date or an unscheduled entry for each activity.");
+    }
+
+  }
+  return share;
+}
+
+const studyCommands = union("kind", {
+  "study.import": studyCommand("study.import", { share: sharedStudy, timing: optional(obj(studyTiming)) }),
+  "study.create": studyCommand("study.create", { target: obj({ ...studyTiming, title: studyText(120), description: studyText(2400) }) }),
+  "study.research": studyCommand("study.research", { goalId }),
+  "study.edit": studyCommand("study.edit", { goalId, expectedRevision: studyRevision, timing: obj(studyTiming) }),
+  "study.archive": studyCommand("study.archive", { goalId, expectedRevision: studyRevision }),
+  "study.reschedule": studyCommand("study.reschedule", { goalId, expectedRevision: studyRevision, activityId, date: calendarDate }),
+  "study.start": studyCommand("study.start", { goalId, activityId: optional(activityId) }),
+});
+
+export function parseStudyCommand(value: unknown): StudyCommand {
+  const command = parse<StudyCommand>(studyCommands, value, "body");
+  if (command.kind === "study.import") {
+    parseSharedStudy(command.share);
+    if ((command.share.timeline.kind === "flexible") !== (command.timing !== undefined)) {
+      throw new InvalidPayload("Provide your study timing for a flexible plan. A fixed plan uses its shared dates.");
+    }
+  }
+  return command;
 }

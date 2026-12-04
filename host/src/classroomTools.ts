@@ -6,6 +6,7 @@ import type { BankStore } from "./bank.ts";
 import type { NotebookStore } from "./notebook.ts";
 import type { ObservationStore } from "./observations.ts";
 import type { QuestionStore } from "./questions.ts";
+import type { LibrarySettings } from "./settings.ts";
 import type { StudyStore } from "./study.ts";
 import { CommandRejected, payloadHash } from "./store.ts";
 
@@ -50,6 +51,7 @@ export function runClassroomTool(
   study?: StudyStore,
   bank: BankStore | null = null,
   notebook: NotebookStore | null = null,
+  settings: LibrarySettings | null = null,
 ): { result: TutorToolOutcome; events: LessonEvent[] } {
   const { store } = canvas;
   const { db } = store;
@@ -172,6 +174,10 @@ export function runClassroomTool(
         const suggestion = { messageId: String(turn.learner_message_id), topic: topic.trim() };
         value = suggestion;
         events.push(store.appendEvent(lessonId, "exploration.suggested", commandId, suggestion));
+      } else if (settings && call.name === "set_teaching_guidance") {
+        const learner = store.learnerMessage(turnId);
+        if (study?.turnContext(lessonId, learner.id)) throw new InvalidPayload("Wait for a teaching preference from the learner.");
+        value = settings.captureGuidanceIn(lessonId, learner, args);
       } else if (study && call.name === "propose_study_plan") {
         const proposed = study.proposeIn(lessonId, String(turn.learner_message_id), args, commandId);
         value = proposed.proposal;

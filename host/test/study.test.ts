@@ -288,3 +288,194 @@ describe("study plans", () => {
     }
   });
 });
+
+describe("shared focuses", () => {
+  const settings = "/api/v1/settings";
+
+  it("exports selected teaching material and installs both schedules with fresh history", async () => {
+    const author = await startHost(tempDir(), { tutor: new DemoAdapter(0) });
+    const original = await ready(author, target({ availability: Array(7).fill(150) }));
+    const practice = await start(author, original.id, "retries");
+    await author.waitSettled(practice);
+    const questions = `/api/v1/lessons/${practice}/questions`;
+    const { question } = (await author.get(questions)).json().questions[0];
+    const attempt = await author.post(`/api/v1/lessons/${practice}/commands`, {
+      kind: "question.submit", commandId: cid(), questionId: question.id, questionVersion: question.version, answer: "2",
+    });
+    expect(attempt.json().result.attempt.result.correct).toBe(true);
+    await author.send(practice, "Explain my attempt marked private-history.");
+    await author.waitSettled(practice);
+    expect((await author.get(`/api/v1/lessons/${practice}/observations`)).json().observations).not.toHaveLength(0);
+    const prompt = { id: "coach", title: "Interview coach", text: "Let me reason first." };
+    expect((await author.post(settings + "/commands", {
+      kind: "prompt.save", commandId: cid(), expectedSequence: 0, ...prompt, text: "Old prompt version.",
+    })).status).toBe(200);
+    expect((await author.post(settings + "/commands", {
+      kind: "prompt.save", commandId: cid(), expectedSequence: 1, ...prompt,
+    })).status).toBe(200);
+    expect((await author.post(settings + "/commands", {
+      kind: "focus.set", commandId: cid(), expectedSequence: 2, id: `study:${original.id}`,
+      promptId: prompt.id, override: "Ask for a worked example.",
+    })).status).toBe(200);
+
+    const path = `${study}/${original.id}/export`;
+    const flexible = (await author.get(path)).json();
+    expect(flexible).toEqual({
+      format: "learnt.study-plan", version: 1,
+      target: { title: original.title, description: original.description, timezone: original.timezone, deadline: original.deadline },
+      proposal: original.proposal, timeline: { kind: "flexible" },
+    });
+    const fixed = (await author.get(path + "?schedule=fixed&prompt=true&guidance=true")).json();
+    expect(fixed).toEqual({
+      ...flexible,
+      timeline: { kind: "fixed", dates: Object.fromEntries(original.items.map(({ id, date }) => [id, date])) },
+      prompt: { title: prompt.title, text: prompt.text }, guidance: "Ask for a worked example.",
+    });
+    expect(JSON.stringify(fixed)).not.toMatch(/private-history|Old prompt version/);
+
+    const dir = tempDir();
+    const recipient = await startHost(dir, { tutor: new DemoAdapter(0) });
+    const unsafe = { ...fixed, history: [attempt.json().result] };
+    expect((await recipient.post(study + "/preview", unsafe)).status).toBe(400);
+    expect((await recipient.post(commands, { kind: "study.import", commandId: cid(), share: unsafe })).status).toBe(400);
+    expect((await recipient.post(study + "/preview", { ...fixed, timeline: { kind: "fixed", dates: {} } })).status).toBe(400);
+    expect((await recipient.post(study + "/preview", fixed)).json()).toEqual(fixed);
+    expect((await recipient.get(study)).json().goals).toEqual([]);
+
+    const install = { kind: "study.import", commandId: cid(), share: fixed };
+    const receipt = await recipient.post(commands, install);
+    expect(receipt.status, receipt.text).toBe(200);
+    const fixedId = receipt.json().result.goalId;
+    expect((await recipient.post(commands, install)).json()).toEqual(receipt.json());
+    expect((await recipient.get(study)).json().goals).toHaveLength(1);
+    expect((await recipient.snapshot(fixedId)).messages).toEqual([]);
+    expect((await recipient.snapshot(fixedId)).turns).toEqual([]);
+    const fixedPlan = await plan(recipient, fixedId);
+    expect(fixedPlan).toMatchObject({ sharedSchedule: "fixed", diagnosticLessonId: null, research: "ready" });
+    expect(fixedPlan.items.map(({ date }) => date)).toEqual(original.items.map(({ date }) => date));
+    for (const item of fixedPlan.items) {
+      expect(item).toMatchObject({ completed: false, lessonId: null, evidence: { status: "unknown", attemptId: null } });
+    }
+    expect(recipient.host.db.all("SELECT * FROM observations")).toEqual([]);
+    const importedPrompt = (await recipient.get(settings)).json().prompts.find(({ current }: { current: { title: string } }) =>
+      current.title === prompt.title);
+    expect(importedPrompt.id).not.toBe(prompt.id);
+    expect(importedPrompt.history).toEqual([expect.objectContaining({ version: 1, text: prompt.text })]);
+
+    const deadlineInstant = new Date(studyDate("UTC") + "T00:00:00Z");
+    deadlineInstant.setUTCDate(deadlineInstant.getUTCDate() + 28);
+    const deadline = deadlineInstant.toISOString().slice(0, 10);
+    const availability = Array(7).fill(0);
+    availability[deadlineInstant.getUTCDay()] = 45;
+    const timing = { deadline, timezone: "UTC", availability };
+    expect((await recipient.post(commands, {
+      kind: "study.edit", commandId: cid(), goalId: fixedId, expectedRevision: fixedPlan.revision, timing,
+    })).json().error.code).toBe("fixed_schedule");
+    const newPlan = await recipient.post(commands, { kind: "study.import", commandId: cid(), share: flexible, timing });
+    expect(newPlan.status, newPlan.text).toBe(200);
+    const flexId = newPlan.json().result.goalId;
+    const fitted = await plan(recipient, flexId);
+    expect(fitted).toMatchObject({ sharedSchedule: "flexible", deadline, availability, diagnosticLessonId: null });
+    const dates = fitted.items.flatMap(({ date }) => date ? [date] : []);
+    expect(dates).toHaveLength(4);
+    expect(dates).toEqual([...dates].sort());
+    expect(dates.at(-1)).toBe(deadline);
+    expect(dates.every((date) => new Date(date + "T00:00:00Z").getUTCDay() === deadlineInstant.getUTCDay())).toBe(true);
+    for (const date of new Set(dates)) {
+      expect(fitted.items.filter((item) => item.date === date).reduce((sum, item) => sum + item.minutes, 0)).toBeLessThanOrEqual(45);
+    }
+    await recipient.stop();
+    const restarted = await startHost(dir, { tutor: new DemoAdapter(0) });
+    expect(await plan(restarted, fixedId)).toEqual(fixedPlan);
+    expect(await plan(restarted, flexId)).toEqual(fitted);
+    const firstPractice = await start(restarted, fixedId, "retries");
+    await restarted.waitSettled(firstPractice);
+    expect((await restarted.get(`/api/v1/lessons/${firstPractice}/questions`)).json().questions[0].attempts).toEqual([]);
+  });
+
+  it("delivers focus chat guidance across study lessons and expires an exercise override when it closes", async () => {
+    const tutor = new DemoAdapter(0);
+    const turns = vi.spyOn(tutor, "send");
+    const h = await startHost(tempDir(), { tutor });
+    const goal = await ready(h);
+    const practice = await start(h, goal.id, "retries");
+    await h.waitSettled(practice);
+    const guidance = "Give me time to think before you explain.";
+    const replyOnly = "Start with a diagram.";
+    const commandId = cid();
+    const saved = await h.send(practice, `For this focus, ${guidance}`, commandId);
+    expect(saved.status).toBe(200);
+    await h.waitSettled(practice);
+    expect((await h.send(practice, `For this focus, ${guidance}`, commandId)).json()).toEqual(saved.json());
+    expect((await h.get(settings)).json().sequence).toBe(1);
+    expect(turns.mock.lastCall?.[0].instructions).toContainEqual(expect.objectContaining({ source: "focus override", text: guidance }));
+
+    await h.send(practice, `Just for this exercise, ${replyOnly}`);
+    await h.waitSettled(practice);
+    await h.send(practice, "Let me try the next step.");
+    await h.waitSettled(practice);
+    expect(turns.mock.lastCall?.[0].instructions?.at(-1)).toMatchObject({ source: "exercise override", text: replyOnly });
+    const second = await start(h, goal.id, "paging");
+    await h.waitSettled(second);
+    expect(turns.mock.lastCall?.[0].instructions?.at(-1)).toMatchObject({ source: "focus override", text: guidance });
+
+    const { question } = (await h.get(`/api/v1/lessons/${practice}/questions`)).json().questions[0];
+    expect((await h.post(`/api/v1/lessons/${practice}/commands`, {
+      kind: "question.submit", commandId: cid(), questionId: question.id, questionVersion: question.version, answer: "2",
+    })).json().result.attempt.result.correct).toBe(true);
+    await h.send(practice, "What's next?");
+    await h.waitSettled(practice);
+    expect(turns.mock.lastCall?.[0].instructions?.at(-1)).toMatchObject({ source: "focus override", text: guidance });
+
+    const separate = await ready(h, target({ title: "Another backend focus" }));
+    const sameTopic = await start(h, separate.id, "retries");
+    await h.waitSettled(sameTopic);
+    expect(turns.mock.lastCall?.[0].instructions?.map(({ source }) => source)).toEqual(["library prompt"]);
+    expect((await h.get(settings + "/instructions?focus=" + encodeURIComponent(`study:${goal.id}`))).json().parts)
+      .toContainEqual(expect.objectContaining({ source: "focus override", text: guidance }));
+  });
+
+  it("records plain-language preference through the tutor using only the current learner's words", async () => {
+    const tutor = new FakeAdapter({ auto: false });
+    const h = await startHost(tempDir(), { tutor });
+    const lesson = await h.createLesson();
+    const response = await h.send(lesson, "Please always leave time for me to think.");
+    const turnId = response.json().result.turnId as string;
+    await vi.waitFor(() => expect(tutor.sinks.has(turnId)).toBe(true));
+    const sink = tutor.sinks.get(turnId)!;
+    expect(sink.tool!({
+      name: "set_teaching_guidance", actionId: "invented", args: { scope: "focus", instruction: "Invented preference" },
+    })).toMatchObject({ ok: false, code: "bad_request" });
+    const call = {
+      name: "set_teaching_guidance", actionId: "quoted", args: { scope: "focus", instruction: "always leave time for me to think" },
+    };
+    expect(sink.tool!(call)).toEqual({ ok: true, value: { scope: "focus", text: call.args.instruction } });
+    expect(sink.tool!({ ...call, actionId: "duplicate" })).toMatchObject({ ok: true });
+    expect((await h.get(settings)).json().sequence).toBe(1);
+    expect((await h.get(`${settings}/instructions?lesson=${lesson}`)).json().parts)
+      .toContainEqual(expect.objectContaining({ source: "focus override", text: call.args.instruction }));
+    tutor.release(turnId);
+  });
+
+  it("migrates a Settings library with an existing goal and practice lesson", () => {
+    const db = new Database(join(tempDir(), "existing-plan.sqlite3"));
+    try {
+      db.migrate(MIGRATIONS.slice(0, -1));
+      for (const id of ["old-goal", "old-practice"]) {
+        db.run("INSERT INTO lessons (id, title, created_at, updated_at) VALUES (?, ?, 'a', 'a')", id, id);
+        db.run("INSERT INTO turns (id, lesson_id, status, learner_message_id, adapter, created_at) VALUES (?, ?, 'completed', ?, 'demo', 'a')",
+          id + "-turn", id, id + "-message");
+        db.run("INSERT INTO messages (id, lesson_id, turn_id, author, text, created_at, position) VALUES (?, ?, ?, 'learner', 'Earlier chat', 'a', 1)",
+          id + "-message", id, id + "-turn");
+      }
+      db.run("INSERT INTO study_goals (lesson_id, target_json, research_message_id, revision) VALUES ('old-goal', '{}', 'old-goal-message', 3)");
+      db.run("INSERT INTO study_sessions VALUES ('old-goal', 'activity', 'old-practice', 'old-practice-message')");
+      expect(db.migrate()).toEqual(["0023_shared_focus.sql"]);
+      expect(db.get("SELECT * FROM study_goals")).toMatchObject({ revision: 3, research_message_id: "old-goal-message", shared_schedule: null });
+      expect(db.get("SELECT * FROM study_sessions")).toMatchObject({ goal_id: "old-goal", lesson_id: "old-practice" });
+      expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+});
