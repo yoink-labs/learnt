@@ -1,0 +1,28 @@
+import { describe, expect, it } from "vitest";
+import { relativeTime, titleFromQuestion } from "../api.ts";
+import { parseRoute } from "../router.ts";
+
+describe("web helpers", () => {
+  it("derives a lesson title from a question", () => {
+    expect(titleFromQuestion("  Why does flipping a spinning wheel turn the chair?\nmore")).toBe(
+      "Why does flipping a spinning wheel turn the chair?",
+    );
+    const long = "word ".repeat(40);
+    const title = titleFromQuestion(long, 30);
+    expect(title.length).toBeLessThanOrEqual(30);
+    expect(title.endsWith("…")).toBe(true);
+    expect(titleFromQuestion("   ")).toBe("Untitled lesson");
+  });
+
+  it("formats relative times", () => {
+    const now = Date.parse("2026-12-04T12:00:00Z");
+    expect(relativeTime("2026-12-04T11:59:50Z", now)).toBe("just now");
+    expect(relativeTime("2026-12-04T11:42:00Z", now)).toBe("18 min ago");
+    expect(relativeTime("2026-12-03T12:00:00Z", now)).toBe("yesterday");
+  });
+
+  it("parses hash routes", () => {
+    expect(parseRoute("#/lessons/lsn_1")).toEqual({ name: "lesson", lessonId: "lsn_1" });
+    expect(parseRoute("")).toEqual({ name: "home" });
+  });
+});
