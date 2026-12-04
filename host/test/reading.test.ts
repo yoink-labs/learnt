@@ -1,9 +1,8 @@
 /** S05 leave and resume: drafts, transcript anchors, Continue, and a follow-up after restart. */
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { makeAdapter } from "@learnt/bridge";
-import type { ContinuePreview, ReadingState, TranscriptAnchor } from "@learnt/protocol";
+import { clearSentLessonDraft, type ContinuePreview, type ReadingState, type TranscriptAnchor } from "@learnt/protocol";
 import { describe, expect, it } from "vitest";
-import { clearSentLessonDraft } from "../../macos/src/lessonDraft.ts";
 import { dbPath, makeSettings } from "../src/config.ts";
 import { cid, type Running, startHost, tempDir } from "./harness.ts";
 

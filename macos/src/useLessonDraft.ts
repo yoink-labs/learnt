@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import type { TranscriptAnchor } from '@learnt/protocol';
+import { clearSentLessonDraft, type LessonDraft, type TranscriptAnchor } from '@learnt/protocol';
 import type { HostConnection } from './host';
-import { clearSentLessonDraft, type LessonDraft } from './lessonDraft';
 
 export const MAC_CLIENT = 'macos';
 const drafts = new Map<string, LessonDraft>();
