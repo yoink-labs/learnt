@@ -13,3 +13,5 @@ export * from "./client.ts";
 export * from "./lessonSync.ts";
 export * from "./chat.ts";
 export * from "./discussion.ts";
+
+export * from "./assets.ts";

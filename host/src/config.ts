@@ -38,6 +38,6 @@ export function makeSettings(overrides: Partial<Settings> = {}): Settings {
   };
 }
 
-export function dbPath(settings: Settings): string {
+export function dbPath(settings: Pick<Settings, "dataDir">): string {
   return join(settings.dataDir, "library.sqlite3");
 }
