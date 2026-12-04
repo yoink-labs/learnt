@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Duplex } from "node:stream";
-import { isHistoryCommand, isObjectCommand, type ServerFrame } from "@learnt/protocol";
+import { isHistoryCommand, isObjectCommand, isQuestionCommand, type ServerFrame } from "@learnt/protocol";
 import type { TutorAdapter } from "@learnt/bridge";
 import { WebSocketServer, type WebSocket } from "ws";
 import { AuthManager, HostOriginGuard, loopbackHosts, SESSION_COOKIE, sessionCookie } from "./auth.ts";
@@ -20,6 +20,7 @@ import {
   pyStrip,
   SCHEMA_VERSION,
 } from "./protocol.ts";
+import { QuestionStore, questionRoute } from "./questions.ts";
 import { parseClientId, parseReadingUpdate, ReadingStore } from "./reading.ts";
 import { CommandRejected, tutorMessageText, Store } from "./store.ts";
 import { loadAdapter } from "./tutor.ts";
@@ -89,6 +90,7 @@ export interface Host {
   db: Database;
   store: Store;
   canvas: CanvasStore;
+  questions: QuestionStore;
   reading: ReadingStore;
   auth: AuthManager;
   bus: EventBus;
@@ -122,6 +124,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   db.migrate();
   const store = new Store(db, settings.adapter);
   const canvas = new CanvasStore(store);
+  const questions = new QuestionStore(store, canvas);
   const reading = new ReadingStore(db);
   // A turn left streaming by a previous process can never finish: mark it interrupted.
   const restarted = store.interruptIncompleteTurns();
@@ -131,6 +134,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   const adapter = opts.adapter ?? loadAdapter(settings.adapter, settings.dataDir);
   const turns = new TurnService(store, bus, adapter, opts.openTimeoutMs, opts.idleTimeoutMs);
   turns.canvas = canvas;
+  turns.questions = questions;
   const guard = new HostOriginGuard(loopbackHosts(settings.port, settings.extraHosts));
 
   const requireSession = (req: IncomingMessage) => {
@@ -210,6 +214,8 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     }
     const canvasResult = await canvasRoute(canvas, method, route, query, () => readJson(req));
     if (canvasResult) return sendJson(res, canvasResult.status, canvasResult.body);
+    const questionResult = questionRoute(questions, method, route);
+    if (questionResult) return sendJson(res, questionResult.status, questionResult.body);
     const lessonRoute = /^\/lessons\/([^/]+)\/(snapshot|commands|reading|equations)$/.exec(route);
     if (lessonRoute) {
       const lessonId = decodeURIComponent(lessonRoute[1]!);
@@ -229,6 +235,12 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
         if (isObjectCommand(cmd) || isHistoryCommand(cmd)) {
           // The author is the caller: an HTTP session is the learner.
           const outcome = isObjectCommand(cmd) ? canvas.apply(lessonId, cmd, LEARNER) : canvas.applyHistory(lessonId, cmd, LEARNER);
+          bus.publish(outcome.events); // after commit
+          return sendJson(res, 200, outcome.receipt);
+        }
+        if (isQuestionCommand(cmd)) {
+          // An HTTP session is the learner: it can submit, and question.open is refused (tutor only).
+          const outcome = questions.apply(lessonId, cmd, LEARNER);
           bus.publish(outcome.events); // after commit
           return sendJson(res, 200, outcome.receipt);
         }
@@ -437,6 +449,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     db,
     store,
     canvas,
+    questions,
     reading,
     auth,
     bus,

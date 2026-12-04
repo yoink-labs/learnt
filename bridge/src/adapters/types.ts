@@ -1,4 +1,14 @@
-import type { BridgeErrorBody, CanvasObject, CatalogModel, HistoryEntry, ObjectCommand, Readiness, RecoveryAction } from "@learnt/protocol";
+import type {
+  BridgeErrorBody,
+  CanvasObject,
+  CatalogModel,
+  HistoryEntry,
+  ObjectCommand,
+  OpenQuestionCommand,
+  Question,
+  Readiness,
+  RecoveryAction,
+} from "@learnt/protocol";
 
 type WithoutCommandId<T> = T extends unknown ? Omit<T, "commandId"> & { commandId?: string } : never;
 
@@ -6,6 +16,11 @@ type WithoutCommandId<T> = T extends unknown ? Omit<T, "commandId"> & { commandI
 export type TutorCanvasCommand = WithoutCommandId<ObjectCommand>;
 
 export type TutorCanvasOutcome = { ok: true; object: CanvasObject } | { ok: false; code: string; message: string };
+
+/** A structured question the tutor asks during a turn (the host fills in `kind` and, when missing, the command ID). */
+export type TutorQuestionCommand = Omit<OpenQuestionCommand, "commandId" | "kind"> & { commandId?: string };
+
+export type TutorQuestionOutcome = { ok: true; question: Question } | { ok: false; code: string; message: string };
 
 /** Receives the streamed outcome of one turn. Exactly one terminal call. */
 export interface TurnSink {
@@ -17,6 +32,12 @@ export interface TurnSink {
    * Optional so adapters and test sinks without canvas access still type-check.
    */
   canvas?(command: TutorCanvasCommand): TutorCanvasOutcome;
+  /**
+   * Ask a structured question (a versioned prompt with answer criteria) that
+   * the learner answers with Check my answer. Re-asking the same question ID
+   * with the same content is a no-op. Optional, like `canvas`.
+   */
+  question?(command: TutorQuestionCommand): TutorQuestionOutcome;
   completed(text: string, model: string): void;
   cancelled(): void;
   error(error: BridgeErrorBody): void;

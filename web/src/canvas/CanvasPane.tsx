@@ -29,7 +29,7 @@ import { MathText } from "../math/MathText.tsx";
 import { delimit, equationAt } from "../math/source.ts";
 import "./canvas.css";
 
-const KIND_NAME: Record<ObjectKind, string> = { text: "Note", rect: "Box", ellipse: "Circle", arrow: "Arrow", pen: "Stroke" };
+const KIND_NAME: Record<ObjectKind, string> = { text: "Note", rect: "Box", ellipse: "Circle", arrow: "Arrow", pen: "Stroke", ring: "Ring", mark: "Candidate mark" };
 const nameOf = (o: CanvasObject) => (o.kind === "text" && o.anchorId ? "Label" : KIND_NAME[o.kind]);
 const NEW_SIZE: Record<"rect" | "ellipse", { width: number; height: number }> = {
   rect: { width: 180, height: 100 },

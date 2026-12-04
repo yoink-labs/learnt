@@ -294,8 +294,9 @@ describe("tutor edits", () => {
   it("the demo tutor draws one labelled object on the first answer", async () => {
     process.env.LEARNT_DEMO_DELAY_MS = "0";
     const host = await startHost(tempDir(), { tutor: null, adapter: "demo" });
-    const lesson = await host.createLesson("GPS");
-    await host.send(lesson, "How does GPS find my position?");
+    const lesson = await host.createLesson("Compass");
+    // (A GPS question starts the GPS rings lesson instead: see questions.test.ts.)
+    await host.send(lesson, "How does a compass find north?");
     const snap = await host.waitSettled(lesson);
     expect(snap.objects.map((o) => [o.kind, o.createdBy, o.anchorId ?? null, o.text]).sort()).toEqual([
       ["ellipse", "tutor", null, "Satellite A"],

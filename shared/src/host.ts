@@ -8,6 +8,7 @@
 
 import type { BridgeErrorBody } from "./tutor.ts";
 import type { CanvasObject, HistoryCommand, ObjectCommand, ObjectEvent } from "./canvas.ts";
+import type { QuestionCommand, QuestionEvent } from "./questions.ts";
 
 export const SCHEMA_VERSION = 1 as const;
 export const API_PREFIX = "/api/v1" as const;
@@ -93,7 +94,7 @@ export interface RetryTurnCommand {
   turnId: string;
 }
 
-export type LessonCommand = SendMessageCommand | CancelTurnCommand | RetryTurnCommand | ObjectCommand | HistoryCommand;
+export type LessonCommand = SendMessageCommand | CancelTurnCommand | RetryTurnCommand | ObjectCommand | HistoryCommand | QuestionCommand;
 export type LessonCommandKind = LessonCommand["kind"];
 
 export interface CreateLessonRequest {
@@ -143,7 +144,10 @@ export type ApiErrorCode =
   | "stale_revision"
   | "object_exists"
   | "object_deleted"
-  | "object_not_deleted";
+  | "object_not_deleted"
+  | "question_not_found"
+  | "question_version_stale"
+  | "not_a_mark";
 
 export interface ApiError {
   /** `current` is set for stale_revision / object_deleted / object_not_deleted conflicts. */
@@ -178,7 +182,8 @@ export type LessonEvent =
   | TurnCompletedEvent
   | TurnInterruptedEvent
   | TurnFailedEvent
-  | ObjectEvent;
+  | ObjectEvent
+  | QuestionEvent;
 
 export type LessonEventType = LessonEvent["type"];
 

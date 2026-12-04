@@ -4,9 +4,18 @@
  * Deltas are transient: they go to subscribers only. The committed tutor message
  * (turn.completed) replaces the streaming preview on clients.
  */
-import type { BridgeErrorBody, LessonEvent, ObjectCommand, ObjectCommandResult, ServerFrame } from "@learnt/protocol";
-import { AdapterError, type TurnSink, type TutorAdapter, type TutorCanvasCommand, type TutorCanvasOutcome } from "@learnt/bridge";
+import type { BridgeErrorBody, LessonEvent, ObjectCommand, ObjectCommandResult, OpenQuestionCommand, OpenQuestionResult, ServerFrame } from "@learnt/protocol";
+import {
+  AdapterError,
+  type TurnSink,
+  type TutorAdapter,
+  type TutorCanvasCommand,
+  type TutorCanvasOutcome,
+  type TutorQuestionCommand,
+  type TutorQuestionOutcome,
+} from "@learnt/bridge";
 import type { CanvasStore } from "./canvas.ts";
+import type { QuestionStore } from "./questions.ts";
 import { InvalidPayload } from "./protocol.ts";
 import { CommandRejected, newId } from "./store.ts";
 import type { EventBus } from "./bus.ts";
@@ -61,6 +70,8 @@ export class TurnService {
   private closed = false;
   /** Set by the host so tutor turns can edit the canvas. */
   canvas: CanvasStore | null = null;
+  /** Set by the host so tutor turns can ask structured questions. */
+  questions: QuestionStore | null = null;
 
   constructor(
     private readonly store: Store,
@@ -155,6 +166,7 @@ export class TurnService {
       cancelled: () => this.guard(() => this.settle(turnId, this.store.interruptTurn(turnId, "cancelled"))),
       error: (error) => this.guard(() => this.settle(turnId, this.store.failTurn(turnId, error))),
       canvas: (command) => this.tutorEdit(turnId, command),
+      question: (command) => this.tutorQuestion(turnId, command),
     };
   }
 
@@ -168,6 +180,23 @@ export class TurnService {
       this.bus.publish(outcome.events); // after commit
       live.idleTimer?.refresh();
       return { ok: true, object: (outcome.receipt.result as unknown as ObjectCommandResult).object };
+    } catch (err) {
+      if (err instanceof CommandRejected) return { ok: false, code: err.code, message: err.message };
+      if (err instanceof InvalidPayload) return { ok: false, code: "bad_request", message: err.message };
+      throw err;
+    }
+  }
+
+  /** A tutor question: the same handler and checks as any lesson command, authored by this turn. */
+  private tutorQuestion(turnId: string, command: TutorQuestionCommand): TutorQuestionOutcome {
+    const live = this.live.get(turnId);
+    if (this.closed || !live || !this.questions) return { ok: false, code: "turn_ended", message: "This turn can no longer ask a question." };
+    try {
+      const cmd: OpenQuestionCommand = { ...command, kind: "question.open", commandId: command.commandId ?? newId("tcmd") };
+      const outcome = this.questions.apply(live.lessonId, cmd, { author: "tutor", turnId });
+      this.bus.publish(outcome.events); // after commit
+      live.idleTimer?.refresh();
+      return { ok: true, question: (outcome.receipt.result as unknown as OpenQuestionResult).question };
     } catch (err) {
       if (err instanceof CommandRejected) return { ok: false, code: err.code, message: err.message };
       if (err instanceof InvalidPayload) return { ok: false, code: "bad_request", message: err.message };

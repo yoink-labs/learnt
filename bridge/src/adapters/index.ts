@@ -4,8 +4,9 @@ import { join } from "node:path";
 import { DemoAdapter } from "./demo/index.ts";
 import { DaexAdapter, createDaexClient, sanitizeText } from "./daex/index.ts";
 
-export type { TutorAdapter, TurnSink, TutorCanvasCommand, TutorCanvasOutcome } from "./types.ts";
+export type { TutorAdapter, TurnSink, TutorCanvasCommand, TutorCanvasOutcome, TutorQuestionCommand, TutorQuestionOutcome } from "./types.ts";
 export { AdapterError } from "./types.ts";
+export { GPS_FIXTURE, gpsIds, isGpsTopic } from "./demo/index.ts";
 
 export const ADAPTERS = ["demo", "daex"] as const;
 export type AdapterName = (typeof ADAPTERS)[number];
