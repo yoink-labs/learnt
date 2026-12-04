@@ -13,6 +13,7 @@ import {
   type ServerFrame,
 } from "@learnt/protocol";
 import { GPS_FIXTURE, gpsIds } from "@learnt/bridge";
+import { backupLibrary } from "../src/backup.ts";
 import { Database, MIGRATIONS } from "../src/db.ts";
 import { attempt as attemptCheck, commandReceipt, lessonEvent, lessonQuestions } from "../src/protocol.ts";
 import { cid, expectValid, startHost, tempDir, type Running } from "./harness.ts";
@@ -213,6 +214,52 @@ describe("the GPS lesson fixture (demo tutor)", () => {
     expect((await restarted.get(`/api/v1/lessons/${lesson}/attempts/${a2.id}`)).json().objects).toEqual(body.objects);
     // A retried pre-restart submit still returns its first receipt.
     expect((await restarted.post(`/api/v1/lessons/${lesson}/commands`, submit1)).json()).toEqual(r1.json());
+  });
+
+  it("replays an unacknowledged submission once and restores its historical diagram from a separate backup", async () => {
+    const { host, lesson, ids } = await gpsLesson();
+    const candidate = await mark(host, lesson, GPS_FIXTURE.receiver);
+    const commands = `/api/v1/lessons/${lesson}/commands`;
+    const before = await host.snapshot(lesson);
+    const submission = {
+      commandId: cid(), kind: "question.submit", questionId: ids.question, questionVersion: 1,
+      markIds: [candidate.id], expectedRevisions: Object.fromEntries(before.objects.map((o) => [o.id, o.revision])),
+    };
+
+    const initialFeed = await host.connect();
+    await initialFeed.subscribe(lesson, before.latestSequence);
+    await initialFeed.close();
+    // The write reaches the host while the feed is disconnected. The retrying client never uses its HTTP receipt.
+    expect((await host.post(commands, submission)).status).toBe(200);
+
+    const recoveredFeed = await host.connect();
+    const replay = await recoveredFeed.subscribe(lesson, before.latestSequence);
+    const receipt = (await host.post(commands, submission)).json();
+    const attempt: Attempt = receipt.result.attempt;
+    expect(replay).toEqual([
+      expect.objectContaining({ kind: "event", event: expect.objectContaining({
+        type: "attempt.submitted", commandId: submission.commandId, sequence: receipt.sequence,
+        result: { attempt },
+      }) }),
+      expect.objectContaining({ kind: "subscribed" }),
+    ]);
+    expect((await host.snapshot(lesson)).latestSequence).toBe(receipt.sequence);
+    expect((await questions(host, lesson)).questions.find((q) => q.question.id === ids.question)?.attempts).toEqual([attempt]);
+    await recoveredFeed.close();
+
+    await ok(host, lesson, {
+      kind: "object.update", objectId: candidate.id, expectedRevision: candidate.revision,
+      patch: { x: candidate.x + 40 }, gestureId: "g_after_backup_attempt",
+    });
+    const destination = join(tempDir(), "restored");
+    await backupLibrary(host.host.settings, destination);
+    const restored = await startHost(destination, { tutor: null, adapter: "demo" });
+    const historical = await restored.get(`/api/v1/lessons/${lesson}/attempts/${attempt.id}`);
+    expect(historical.status, historical.text).toBe(200);
+    expect(historical.json()).toMatchObject({ attempt, objects: before.objects, question: { id: ids.question, version: 1 } });
+    expect((await restored.snapshot(lesson)).objects.find((o) => o.id === candidate.id)).toMatchObject({
+      x: candidate.x + 40, revision: candidate.revision + 1,
+    });
   });
 });
 

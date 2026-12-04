@@ -1,0 +1,20 @@
+# S16 pilot recovery verification
+
+Run on macOS with Node 26.13.1 on December 4, 2026. The reviewed dependency is [#24 at `25af32a8b0da327c8934bb7ab5f11b7eb5903a4a`](https://github.com/yoink-labs/learnt/pull/24). Its history contains the reviewed heads of #17 (`8e02c43`) and #16 (`825714f`).
+
+**Pilot exit remains open.** The live tutor could not complete the first teaching turn, so the required two-session walkthrough in GPS and an unrelated subject remains unverified.
+
+| Requirement | Result | Evidence |
+| --- | --- | --- |
+| Reconnect during submission | Passed in the demo browser | A loopback test proxy let the host commit the GPS answer, dropped the HTTP response, and disconnected the event stream. The browser recovered, retried with the original command ID, and advanced to step 2. The database contained one attempt and one submission event. The host regression also checks event replay and an idempotent retry. |
+| Abrupt closure with an unsent draft | Passed in the demo browser | Closed the lesson tab with an unsent fresh-example request, killed the test host, and reopened Home after restarting it. Continue showed the draft and restored it in the composer, with the selected Satellite C at revision 2 and the recorded hint still present. |
+| Accessible keyboard completion | Passed for the web GPS answer | Used Enter to mark the first A–B crossing, Tab to move visible focus to the second, Enter to mark it, and Enter on Check my answer. The card recorded two correct marks with no assistance. Screen-reader speech and native keyboard behavior were outside this run. |
+| Restore from backup | Passed with the CLI backup and a separate demo browser profile | Ran `--backup` while the original test host was running, then opened the copy with its own host and sign-in. The copy passed SQLite `quick_check`. Opening the saved attempt showed both checked marks and the original Satellite C geometry. The working canvas had the later ring revision. |
+| Two-session teaching in two subjects | Demo passed in automated GPS and fractions coverage. The GPS browser run also passed across a host and tab restart. Live teaching is blocked. | In demo GPS, the learner solved the two-ring step, asked for a hint on the third-ring step, then resumed after restart. Sending the restored draft produced a new diagram targeting the third-ring step and cited the recorded hint and earlier unassisted work. The next reply incorporated the learner's correction about misreading the radius. Deterministic tests cover the corresponding fractions exercise and correction in both subjects. |
+| Build and checks | Passed | `npm run check` passed all 484 tests, workspace typechecks, the host build and launcher smoke check, and the production web build. `make mac-typecheck` passed. |
+
+The demo library search for “Satellite C” previewed the original diagram. “Go to diagram (rev 2)” opened the matching object and revision in the same lesson.
+
+The real DAEX adapter reported readiness and an authenticated Claude account. Haiku 5.5 and Sonnet 5.5 returned the provider usage-limit error. The browser retained the original question and showed Retry. GPT-6.2 Sol was available in the catalog, and the classroom rejected it because it could not enforce tool isolation. The deterministic demo exercise and the simulated fallback regression establish local behavior. Live evidence-linked adaptation, the repeat walkthrough in a second subject, and provider handoff remain open.
+
+To finish live acceptance, open a disposable library with a signed-in provider that enforces classroom tool isolation and has quota. In each of GPS and an unrelated subject, solve an initial step independently, request a hint for a later step, leave an unsent follow-up, close the browser and stop the Mac host. Restart both, use Continue, and verify the draft, active work and selected canvas object. Send the restored follow-up, check that the new exercise targets the unresolved step, then inspect the cited attempt and hint and verify a plain-language correction on the next turn. Record both sessions before marking the pilot gate complete.
