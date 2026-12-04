@@ -1,6 +1,6 @@
 import { Readable, Writable } from "node:stream";
 import { DemoAdapter, FRACTIONS_FIXTURE, GPS_FIXTURE } from "@learnt/bridge";
-import { commonIntersections, type LessonQuestions } from "@learnt/protocol";
+import { commonIntersections, HttpError, type LessonQuestions } from "@learnt/protocol";
 import { expect, it } from "vitest";
 import { runTerminal } from "../src/terminal.ts";
 import { connectTerminal, listenForTerminal } from "../src/terminalLaunch.ts";
@@ -66,6 +66,44 @@ it("checks a typed answer against the browser-created question and keeps LaTeX i
     expect(after.questions[0]?.attempts[0]).toMatchObject({
       questionId: question.id, questionVersion: question.version, answer: "\\frac{12}{1}", result: { correct: true },
     });
+  } finally {
+    await close();
+  }
+});
+
+it("refuses terminal sign-in unless --terminal-access is enabled", async () => {
+  const dir = tempDir();
+  const browser = await startHost(dir, { adapter: "demo", tutor: new DemoAdapter(0) });
+  await expect(connectTerminal(dir, browser.port)).rejects.toThrow("Start the host with --terminal-access");
+});
+
+it("retries a command with the same commandId after a lost receipt", async () => {
+  const { browser, close } = await classroom();
+  try {
+    const lesson = await browser.createLesson("Retry test");
+    const conn = await connectTerminal(browser.host.settings.dataDir, browser.port);
+    const originalCommand = conn.api.command;
+    const seenIds: string[] = [];
+    let droppedOnce = false;
+    conn.api.command = async (lessonId, cmd) => {
+      seenIds.push(cmd.commandId);
+      if (!droppedOnce) {
+        droppedOnce = true;
+        // Deliver to the host, then simulate a lost receipt (network error, status 0).
+        await originalCommand(lessonId, cmd);
+        throw new HttpError(0, "network", "Connection lost.");
+      }
+      return originalCommand(lessonId, cmd);
+    };
+    let transcript = "";
+    const output = new Writable({ write(chunk, _encoding, done) { transcript += chunk.toString(); done(); } });
+    await runTerminal(conn, Readable.from([":draft Hello retry\n:send\n:retry\n:quit\n"]), output);
+    expect(transcript).toContain("Use :retry to resend the same command.");
+    expect(transcript).toContain("Message sent.");
+    expect(seenIds).toHaveLength(2);
+    expect(seenIds[0]).toBe(seenIds[1]);
+    const state = await browser.waitSettled(lesson);
+    expect(state.messages.filter((m) => m.author === "learner").map((m) => m.text)).toEqual(["Hello retry"]);
   } finally {
     await close();
   }
