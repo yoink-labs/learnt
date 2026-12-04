@@ -11,6 +11,7 @@ This is the pilot foundation:
 - **S02 · Start the local classroom**: done. The launcher binds `127.0.0.1`, exchanges a short-lived bootstrap link for an HTTP-only session cookie, checks Host and Origin, and serves the UI and API from one origin.
 - **S03 · Persist a lesson**: done. SQLite library with migrations, command receipts, sequenced events, snapshot, commands and the replaying event stream.
 - **S01 · Connect a real tutor**: done. `--adapter daex` runs the tutor on this Mac's own provider sign-ins (Claude, Codex, …) through the DAEX SDK (`@daex-dev/sdk` 0.8.2, pinned), inside the host process: catalog, readiness, streamed replies, cancel, and typed recoverable errors. See [`bridge/src/adapters/daex/README.md`](bridge/src/adapters/daex/README.md). The deterministic **demo** adapter stays the default.
+- **S05 · Leave and resume**: done. A fresh launch shows Home with "What are you curious about?", a Continue preview of the most recent lesson (title, last exchange, when, unsent draft) and the lesson list; an already-open tab keeps its view. Each browser's composer draft and transcript reading position are saved per lesson on the host (and the draft also in `localStorage`), restored on Continue after a closed tab or a host crash, and the tutor thread is reopened from the saved conversation.
 - **S04 · Chat in the browser**: thin. Send, streamed preview replaced by the committed reply, Stop, and Retry with the same command ID all work against the demo adapter. Retrying an interrupted turn and real-provider turns come later.
 
 ## Quick start
@@ -63,6 +64,8 @@ spec/     PRD and design mockups
 | `GET /lessons`, `POST /lessons` | List lessons; create one (`{commandId, title}`, idempotent). |
 | `GET /lessons/{id}/snapshot` | Lesson, turns, messages and `latestSequence`. |
 | `POST /lessons/{id}/commands` | `message.send {commandId, text}` or `turn.cancel {commandId, turnId}`. Returns `{commandId, lessonId, sequence, result}`. |
+| `GET /continue?client=…` | What Home offers to resume for this client: the latest lesson (by last change or this client's last visit), its last learner message and tutor reply, the latest turn status and this client's draft. |
+| `GET /lessons/{id}/reading?client=…`, `PUT /lessons/{id}/reading` | Per-client reading state: `draft`/`draftAt`, transcript `anchor` (`{messageId, offset, atEnd}`)/`anchorAt`, `opened`. Each part keeps the newest write (by the client's `…At` clock). Not a command: no receipt, no event. `message.send` may carry `clientId` to clear that client's draft when the message commits. |
 | `WS /events` | Send `{kind:"subscribe", lessonId, afterSequence}`. The host replays later events in order, sends `subscribed`, then streams live events and transient `delta` frames. |
 
 Every API call, and the WebSocket, needs the session cookie, a loopback `Host` and, for writes and WebSocket, a matching `Origin`.
@@ -84,4 +87,4 @@ The host loads one adapter in-process by name (`--adapter`) and drives it throug
 
 ## Not yet
 
-React Native macOS, canvas objects and editing, goals, search, the native Swift iOS app, and persisting view state (split, draft, scroll) on the host. The split currently lives in `localStorage`.
+React Native macOS, canvas objects and editing, goals, search, the native Swift iOS app, and canvas view state (viewport, selection, split) on the host. The split currently lives in `localStorage`.
