@@ -216,15 +216,16 @@ export interface StartOptions extends Partial<Settings> {
   adapter?: string;
   tutor?: TutorAdapter | null;
   openTimeoutMs?: number;
+  idleTimeoutMs?: number;
   signedIn?: boolean;
   cookie?: string | null;
 }
 
 /** Start a host on the given library folder. Stopped automatically after each test; call stop() to restart early. */
 export async function startHost(dataDir: string, opts: StartOptions = {}): Promise<Running> {
-  const { tutor, signedIn = true, cookie = null, openTimeoutMs, ...overrides } = opts;
+  const { tutor, signedIn = true, cookie = null, openTimeoutMs, idleTimeoutMs, ...overrides } = opts;
   const adapter = tutor === null ? undefined : (tutor ?? new FakeAdapter());
-  const host = createHost(makeSettings({ dataDir, port: 0, webDist: null, ...overrides }), { adapter, openTimeoutMs });
+  const host = createHost(makeSettings({ dataDir, port: 0, webDist: null, ...overrides }), { adapter, openTimeoutMs, idleTimeoutMs });
   const port = await host.listen();
   let stopped = false;
   const running = new Running(host, port, host.adapter, cookie);

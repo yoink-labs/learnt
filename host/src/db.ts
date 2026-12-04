@@ -1,4 +1,5 @@
 /** SQLite access: one connection, foreign keys on, versioned migrations, serialized writes. */
+import { join } from "node:path";
 import { createRequire } from "node:module";
 import type { DatabaseSync as DatabaseSyncType, SQLInputValue } from "node:sqlite";
 import init0001 from "./migrations/0001_init.sql";
@@ -8,6 +9,19 @@ export const MIGRATIONS: ReadonlyArray<readonly [name: string, sql: string]> = [
 
 // Loaded with require: Vite 5 (vitest) predates node:sqlite and can't resolve a static import of it.
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+
+/** A separate SQLite writer lock identifies the live host, even across ports.
+ * The OS releases it after a crash, allowing the next host to recover turns. */
+export function lockLibrary(dir: string): DatabaseSyncType {
+  const lock = new DatabaseSync(join(dir, "host-lock.sqlite3"));
+  try {
+    lock.exec("BEGIN IMMEDIATE");
+    return lock;
+  } catch (cause) {
+    lock.close();
+    throw new Error("Could not lock library for this host", { cause });
+  }
+}
 
 const MIGRATION_NAME = /^(\d{4})_[a-z0-9_]+\.sql$/;
 

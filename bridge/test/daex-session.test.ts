@@ -157,6 +157,32 @@ describe("cancel", () => {
 });
 
 describe("overlapping operations", () => {
+  it("releases a stalled open on abort and ignores its late result", async () => {
+    const { adapter, client } = setup();
+    const open = client.threads.open;
+    let release!: () => void;
+    let markEntered!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const entered = new Promise<void>((resolve) => { markEntered = resolve; });
+    client.threads.open = async (...args) => {
+      const thread = await open(...args);
+      markEntered();
+      await gate;
+      return thread;
+    };
+    const controller = new AbortController();
+    const stalled = adapter.openThread({ key: "k", model: MODEL, signal: controller.signal });
+    await entered;
+    controller.abort();
+    client.threads.open = open;
+    await adapter.openThread({ key: "k", model: MODEL });
+    const retry = client.threadsByKey.get("k")!;
+    release();
+    await expect(stalled).rejects.toThrow();
+    await (await adapter.send("k", "again")).outcome;
+    expect(retry.sent).toEqual(["again"]);
+  });
+
   it("keeps a send from starting on the entry being replaced", async () => {
     const { adapter } = setup();
     await adapter.openThread({ key: "k", model: MODEL });

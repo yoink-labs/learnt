@@ -6,8 +6,8 @@ import { cid, rawRequest, startHost, tempDir, WsRejected } from "./harness.ts";
 describe("auth, Host/Origin and static serving", () => {
   it("API requires a session", async () => {
     const host = await startHost(tempDir(), { signedIn: false });
-    expect((await host.get("/api/v1/health")).status).toBe(200);
     const cases: Array<[string, string, unknown]> = [
+      ["GET", "/api/v1/health", undefined],
       ["GET", "/api/v1/session", undefined],
       ["GET", "/api/v1/tutor", undefined],
       ["GET", "/api/v1/lessons", undefined],

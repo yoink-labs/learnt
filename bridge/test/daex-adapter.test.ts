@@ -106,6 +106,35 @@ describe("daex adapter in-process", () => {
     expect(accepted).toBe(false);
   });
 
+  it("can stop and reuse a thread whose SDK send acknowledgement never arrives", async () => {
+    const h = harness();
+    const { threadId } = await h.open();
+    const thread = h.client.threadsByKey.get(threadId)!;
+    const send = thread.send.bind(thread);
+    thread.send = () => new Promise(() => {});
+    await h.call("thread.send", { threadId, turnId: "stalled", text: "hello" });
+    await h.call("thread.cancel", { threadId, turnId: "stalled" });
+    expect(await h.terminal("stalled")).toMatchObject({ type: "turn.cancelled" });
+    expect(thread.interrupts).toBe(1);
+    thread.send = send;
+    await h.call("thread.send", { threadId, turnId: "retry", text: "again" });
+    expect(await h.terminal("retry")).toMatchObject({ type: "turn.completed" });
+  });
+
+  it("releases the thread when the provider refuses the host's stop", async () => {
+    const h = harness();
+    const { threadId } = await h.open();
+    const thread = h.client.threadsByKey.get(threadId)!;
+    thread.script = () => "hold";
+    thread.interruptBehaviour = "throw";
+    await h.call("thread.send", { threadId, turnId: "stopped", text: "hello" });
+    await h.call("thread.cancel", { threadId, turnId: "stopped" });
+    expect(await h.terminal("stopped")).toMatchObject({ type: "turn.error" });
+    thread.script = (turnId) => [{ type: "done", status: "completed", turnId }];
+    await h.call("thread.send", { threadId, turnId: "retry", text: "again" });
+    expect(await h.terminal("retry")).toMatchObject({ type: "turn.completed" });
+  });
+
   it("streams indexed deltas and a completed message", async () => {
     const h = harness();
     const { threadId } = await h.open();

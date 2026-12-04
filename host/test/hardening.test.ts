@@ -1,5 +1,5 @@
 /** Regressions for review findings on the TypeScript port. */
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, unlinkSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { Database } from "../src/db.ts";
@@ -9,6 +9,31 @@ import { FakeAdapter } from "./fakes.ts";
 import { cid, rawRequest, startHost, tempDir } from "./harness.ts";
 
 describe("hardening", () => {
+  it("protects a streaming lesson from a second host opening the same library", async () => {
+    const dir = tempDir();
+    const first = await startHost(dir, { tutor: new FakeAdapter({ auto: false }) });
+    const lesson = await first.createLesson();
+    await first.send(lesson, "hello");
+    await expect(startHost(dir)).rejects.toThrow(/lock library/);
+    expect((await first.snapshot(lesson)).turns[0]?.status).toBe("streaming");
+  });
+
+  it("times out a silent send and releases the lesson for a retry", async () => {
+    const fake = new FakeAdapter();
+    const send = fake.send.bind(fake);
+    fake.send = () => new Promise<void>(() => {});
+    const host = await startHost(tempDir(), { tutor: fake, idleTimeoutMs: 150 });
+    const lesson = await host.createLesson();
+    await host.send(lesson, "hello");
+    await host.waitSettled(lesson);
+    expect(host.host.store.eventsAfter(lesson, 0).at(-1)).toMatchObject({
+      type: "turn.failed", result: { error: { code: "tutor_timeout", recovery: "retry" } },
+    });
+    fake.send = send;
+    await host.send(lesson, "retry");
+    expect((await host.waitSettled(lesson)).turns.at(-1)?.status).toBe("completed");
+  });
+
   it("malformed request targets and session cookies are rejected without taking the host down", async () => {
     const host = await startHost(tempDir());
     const h = `127.0.0.1:${host.port}`;
@@ -114,6 +139,9 @@ describe("hardening", () => {
     const r = await host.get("/leak.txt");
     expect(r.text).toBe("<html>index</html>");
     expect(r.text).not.toContain("do-not-serve");
+    unlinkSync(join(dist, "index.html"));
+    symlinkSync(join(root, "secret.txt"), join(dist, "index.html"));
+    expect((await host.get("/")).status).toBe(404);
   });
 
   it("HEAD on /auth/bootstrap does not consume the one-time bootstrap token", async () => {

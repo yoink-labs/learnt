@@ -1,8 +1,9 @@
 import type { BridgeErrorBody, CatalogModel, HistoryEntry, Readiness } from "@learnt/protocol";
 import { AdapterError, type TurnSink, type TutorAdapter } from "../types.ts";
-import type { CatalogModel as DaexModel, TurnStream } from "./contract.ts";
+import type { CatalogModel as DaexModel } from "./contract.ts";
 import { fromSdkError, sanitizeText, toProtocolError } from "./errors.ts";
 import type { SdkClientLike } from "./sdk.ts";
+import type { TurnRecorder } from "./turn.ts";
 import { DaexSession } from "./session.ts";
 
 export type DaexAdapterOptions = {
@@ -25,7 +26,7 @@ const MAX_SEEDED_HISTORY = 20;
 const TUTOR_INSTRUCTIONS =
   "You are learnt's tutor. Teach the learner step by step, check their understanding with short questions, and keep replies focused and concise.";
 
-type Run = { threadId: string; stream: TurnStream | null; cancelRequested: boolean };
+type Run = { threadId: string; stream: TurnRecorder | null; cancelRequested: boolean };
 
 /**
  * The real tutor: the host's in-process `TutorAdapter` over the DAEX SDK.
@@ -80,7 +81,7 @@ export class DaexAdapter implements TutorAdapter {
     }
   }
 
-  async openThread(params: { lessonId: string; model: string | null; history: HistoryEntry[] }) {
+  async openThread(params: { lessonId: string; model: string | null; history: HistoryEntry[]; signal?: AbortSignal }) {
     const threadId = `learnt-lesson-${params.lessonId}`;
     const info = await this.call(async (s) => {
       const model = params.model ?? this.opts.defaultModel ?? this.pickModel(await s.catalog())?.id;
@@ -89,6 +90,7 @@ export class DaexAdapter implements TutorAdapter {
       }
       return s.openThread({
         key: threadId,
+        signal: params.signal,
         model,
         instructions: TUTOR_INSTRUCTIONS,
         priorConversation: priorConversation(params.history),
@@ -114,7 +116,7 @@ export class DaexAdapter implements TutorAdapter {
     const run = this.runs.get(params.turnId);
     if (!run || run.threadId !== params.threadId || run.cancelRequested) return false;
     run.cancelRequested = true;
-    if (run.stream) this.stop(run, run.stream);
+    if (run.stream) this.stop(run.stream);
     return true;
   }
 
@@ -131,16 +133,19 @@ export class DaexAdapter implements TutorAdapter {
 
   /** Stream one turn into the sink. Exactly one terminal sink call. */
   private async pump(params: { threadId: string; turnId: string; text: string }, run: Run, sink: TurnSink): Promise<void> {
-    let stream: TurnStream;
+    let stream: TurnRecorder;
     try {
-      stream = await (await this.session).send(params.threadId, params.text);
+      const { recorder, accepted } = (await this.session).startTurn(params.threadId, params.text);
+      stream = recorder;
+      // A rejected acknowledgement already ends the recorder with the typed SDK error.
+      void accepted.catch(() => {});
     } catch (err) {
       this.runs.delete(params.turnId);
       sink.error(toProtocolError(fromSdkError(err).payload));
       return;
     }
     run.stream = stream;
-    if (run.cancelRequested) this.stop(run, stream);
+    if (run.cancelRequested) this.stop(stream);
     let index = 0;
     for await (const ev of stream) {
       if (ev.type !== "turn.started" && ev.type !== "turn.delta") this.runs.delete(params.turnId);
@@ -163,9 +168,11 @@ export class DaexAdapter implements TutorAdapter {
     }
   }
 
-  private stop(run: Run, stream: TurnStream): void {
+  private stop(stream: TurnRecorder): void {
     stream.cancel().catch((err: unknown) => {
-      run.cancelRequested = false;
+      // The host has already committed Stop. Release the local thread slot
+      // even when the provider refuses the interrupt.
+      stream.abort(err);
       this.log(`cancel failed: ${fromSdkError(err).message}`);
     });
   }

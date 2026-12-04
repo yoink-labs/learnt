@@ -18,7 +18,7 @@ export interface TutorAdapter {
   readonly name: string;
   catalog(): Promise<CatalogModel[]>;
   readiness(): Promise<Readiness>;
-  openThread(params: { lessonId: string; model: string | null; history: HistoryEntry[] }): Promise<{
+  openThread(params: { lessonId: string; model: string | null; history: HistoryEntry[]; signal?: AbortSignal }): Promise<{
     threadId: string;
     model: string;
   }>;

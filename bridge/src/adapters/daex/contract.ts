@@ -53,6 +53,7 @@ export type Readiness = {
 };
 
 export type OpenThreadOptions = {
+  signal?: AbortSignal;
   /** Stable caller key; reopening the same key resumes the conversation. */
   key: string;
   /** Catalog model id. */

@@ -61,7 +61,7 @@ describe("real adapters in-process", () => {
       expect(host.host.adapter.name).toBe("daex");
       const tutor = (await host.get("/api/v1/tutor")).json();
       expect(tutor).toMatchObject({ adapter: "daex", readiness: { ready: false, adapter: "daex", provider: null } });
-      expect(tutor.readiness.detail).toBeTruthy();
+      expect(tutor.readiness.detail).toContain("no-such-daex");
       const lesson = await host.createLesson();
       expect((await host.send(lesson, "hello")).status).toBe(200);
       const snap = await host.waitSettled(lesson);

@@ -1,5 +1,5 @@
 /** The host: versioned API, event WebSocket, bootstrap exchange and the built web UI, all on one origin. */
-import { mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { closeSync, constants, mkdirSync, openSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -10,7 +10,7 @@ import { WebSocketServer, type WebSocket } from "ws";
 import { AuthManager, HostOriginGuard, loopbackHosts, SESSION_COOKIE, sessionCookie } from "./auth.ts";
 import { EventBus, type Subscriber } from "./bus.ts";
 import { dbPath, type Settings } from "./config.ts";
-import { Database } from "./db.ts";
+import { Database, lockLibrary } from "./db.ts";
 import {
   InvalidPayload,
   parseClientFrame,
@@ -96,11 +96,24 @@ export interface Host {
   close(): Promise<void>;
 }
 
-export function createHost(
-  settings: Settings,
-  opts: { adapter?: TutorAdapter; openTimeoutMs?: number } = {},
-): Host {
+interface HostOptions {
+  adapter?: TutorAdapter;
+  openTimeoutMs?: number;
+  idleTimeoutMs?: number;
+}
+
+export function createHost(settings: Settings, opts: HostOptions = {}): Host {
   mkdirSync(settings.dataDir, { recursive: true });
+  const lock = lockLibrary(settings.dataDir);
+  try {
+    return createLockedHost(settings, opts, lock);
+  } catch (err) {
+    lock.close();
+    throw err;
+  }
+}
+
+function createLockedHost(settings: Settings, opts: HostOptions, lock: { close(): void }): Host {
   const db = new Database(dbPath(settings));
   db.migrate();
   const store = new Store(db, settings.adapter);
@@ -110,7 +123,7 @@ export function createHost(
   const auth = new AuthManager(db, settings.bootstrapTtl, settings.sessionTtl);
   const bus = new EventBus();
   const adapter = opts.adapter ?? loadAdapter(settings.adapter, settings.dataDir);
-  const turns = new TurnService(store, bus, adapter, opts.openTimeoutMs);
+  const turns = new TurnService(store, bus, adapter, opts.openTimeoutMs, opts.idleTimeoutMs);
   const guard = new HostOriginGuard(loopbackHosts(settings.port, settings.extraHosts));
 
   const requireSession = (req: IncomingMessage) => {
@@ -144,6 +157,7 @@ export function createHost(
   // ------------------------------------------------------------ API
 
   async function api(req: IncomingMessage, res: ServerResponse, method: string, path: string): Promise<void> {
+    requireSession(req);
     const route = path.slice(API.length);
     const get = method === "GET" || method === "HEAD";
 
@@ -152,7 +166,6 @@ export function createHost(
       return sendJson(res, 200, { ok: true, schemaVersion: SCHEMA_VERSION });
     }
     if (route === "/session" && get) {
-      requireSession(req);
       return sendJson(res, 200, {
         authenticated: true,
         schemaVersion: SCHEMA_VERSION,
@@ -161,7 +174,6 @@ export function createHost(
       });
     }
     if (route === "/tutor" && get) {
-      requireSession(req);
       try {
         const readiness = await withTimeout(adapter.readiness(), TUTOR_TIMEOUT_MS, "readiness");
         const models = await withTimeout(adapter.catalog(), TUTOR_TIMEOUT_MS, "catalog");
@@ -177,11 +189,9 @@ export function createHost(
     }
     if (route === "/lessons") {
       if (get) {
-        requireSession(req);
         return sendJson(res, 200, { lessons: store.listLessons() });
       }
       if (method === "POST") {
-        requireSession(req);
         const body = parseCreateLesson(await readJson(req));
         const outcome = store.createLesson(body.commandId, pyStrip(body.title));
         bus.publish(outcome.events);
@@ -192,11 +202,9 @@ export function createHost(
     if (lessonRoute) {
       const lessonId = decodeURIComponent(lessonRoute[1]!);
       if (lessonRoute[2] === "snapshot" && get) {
-        requireSession(req);
         return sendJson(res, 200, store.snapshot(lessonId));
       }
       if (lessonRoute[2] === "commands" && method === "POST") {
-        requireSession(req);
         const cmd = parseLessonCommand(await readJson(req));
         if (cmd.kind === "message.send") {
           const outcome = store.sendMessage(lessonId, cmd);
@@ -251,7 +259,16 @@ export function createHost(
   }
 
   function sendFile(res: ServerResponse, file: string, headers: Record<string, string>): void {
-    const data = readFileSync(file);
+    // The build can be replaced while the host is running, including its index.
+    const real = realpathSync(file);
+    if (!dist || !real.startsWith(dist + sep)) return sendError(res, 404, "not_found", "Not found");
+    const fd = openSync(real, constants.O_RDONLY | constants.O_NOFOLLOW);
+    let data: Buffer;
+    try {
+      data = readFileSync(fd);
+    } finally {
+      closeSync(fd);
+    }
     res.writeHead(200, {
       "content-type": MIME[extname(file).toLowerCase()] ?? "application/octet-stream",
       "content-length": data.length,
@@ -306,6 +323,7 @@ export function createHost(
     if (path !== `${API}/events`) return reject(404, "Not Found");
     if (guard.check(req, true)) return reject(403, "Forbidden");
     wss.handleUpgrade(req, socket, head, (ws) => {
+      ws.on("error", () => ws.terminate());
       // Accept, then close with 4401 so the client can tell "signed out" from "host down".
       if (!auth.validSession(sessionCookie(req))) return ws.close(4401, "unauthorized");
       events(ws);
@@ -370,7 +388,6 @@ export function createHost(
       for (const lessonId of sent.keys()) bus.unsubscribe(lessonId, deliver);
       sent.clear();
     });
-    ws.on("error", () => ws.terminate());
   }
 
   const server = createServer((req, res) => {
@@ -412,11 +429,14 @@ export function createHost(
       });
       await turns.close();
       // Stop the embedded tutor runtime (e.g. the DAEX SDK client) before the library closes.
-      await Promise.race([
-        Promise.resolve(adapter.dispose?.()).catch((err: unknown) => console.warn("[learnt] adapter dispose failed", err)),
-        new Promise((r) => setTimeout(r, 3000).unref()),
-      ]);
-      db.close();
+      try {
+        await withTimeout(Promise.resolve(adapter.dispose?.()), 3000, "shutdown");
+      } catch (err) {
+        console.warn("[learnt] adapter dispose failed", err);
+      } finally {
+        db.close();
+        lock.close();
+      }
     },
   };
 }

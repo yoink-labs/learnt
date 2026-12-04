@@ -13,6 +13,7 @@ interface Live {
   lessonId: string;
   threadId: string | null;
   abort: AbortController;
+  idleTimer?: NodeJS.Timeout;
   index: number;
   text: string;
   chunks: Map<number, string>;
@@ -61,9 +62,13 @@ export class TurnService {
     private readonly bus: EventBus,
     readonly adapter: TutorAdapter,
     private readonly openTimeoutMs = OPEN_TIMEOUT_MS,
+    private readonly idleTimeoutMs = 5 * 60_000,
   ) {}
 
   private settle(turnId: string, events: LessonEvent[]): void {
+    const live = this.live.get(turnId);
+    clearTimeout(live?.idleTimer);
+    live?.abort.abort();
     this.live.delete(turnId);
     this.bus.publish(events);
   }
@@ -72,7 +77,7 @@ export class TurnService {
     const cached = this.threads.get(lessonId);
     if (cached !== undefined) return cached;
     const opened = await deadline(
-      this.adapter.openThread({ lessonId, model: null, history: this.store.history(lessonId, turnId) }),
+      this.adapter.openThread({ lessonId, model: null, history: this.store.history(lessonId, turnId), signal }),
       this.openTimeoutMs,
       () => new AdapterError("tutor_timeout", "The tutor did not open the lesson in time.", true),
       signal,
@@ -100,7 +105,17 @@ export class TurnService {
       const threadId = await this.thread(lessonId, turnId, live.abort.signal);
       if (this.closed || !this.live.has(turnId)) return; // cancelled while opening
       live.threadId = threadId;
-      await Promise.resolve(this.adapter.send({ threadId, turnId, text }, this.sinkFor(turnId)));
+      live.idleTimer = setTimeout(() => this.guard(() => {
+        const error = new AdapterError("tutor_timeout", "The tutor stopped responding.", true, "retry");
+        this.settle(turnId, this.store.failTurn(turnId, error.toBody()));
+        this.stopAdapterTurn(threadId, turnId);
+      }), this.idleTimeoutMs).unref();
+      // The sink owns streaming completion. A pending send acknowledgement must
+      // not retain a shutdown task or hide a later rejection.
+      void Promise.resolve(this.adapter.send({ threadId, turnId, text }, this.sinkFor(turnId)))
+        .catch((err: unknown) => this.guard(() => {
+          if (this.live.has(turnId)) this.settle(turnId, this.store.failTurn(turnId, errorBody(err)));
+        }));
     } catch (err) {
       if (this.closed || err instanceof Aborted) return;
       if (!(err instanceof AdapterError)) console.error(`[learnt] turn ${turnId} crashed`, err);
@@ -114,6 +129,7 @@ export class TurnService {
   cancelTurn(turnId: string): void {
     const live = this.live.get(turnId);
     this.live.delete(turnId);
+    clearTimeout(live?.idleTimer);
     live?.abort.abort();
     if (live?.threadId != null) this.stopAdapterTurn(live.threadId, turnId);
   }
@@ -150,6 +166,7 @@ export class TurnService {
     const live = this.live.get(turnId);
     if (!live) return; // cancelled or settled: block later output from that turn
     if (live.chunks.has(index)) return;
+    live.idleTimer?.refresh();
     live.chunks.set(index, String(text));
     // Only extend the preview over a contiguous prefix of chunks.
     const prev = live.index;
@@ -186,6 +203,7 @@ export class TurnService {
   async close(): Promise<void> {
     this.closed = true;
     for (const [turnId, live] of this.live) {
+      clearTimeout(live.idleTimer);
       live.abort.abort();
       if (live.threadId != null) this.stopAdapterTurn(live.threadId, turnId);
     }
