@@ -165,6 +165,17 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     res.end();
   }
 
+  // ------------------------------------------------------------ native client sign-in
+
+  /** The native Mac client trades its single-use launch token for an in-memory bearer session. */
+  function nativeExchange(req: IncomingMessage, res: ServerResponse, method: string): void {
+    if (method !== "POST") return sendError(res, 405, "bad_request", "Method not allowed");
+    if (req.headers.origin !== undefined) return sendError(res, 403, "forbidden", "Not available to web pages");
+    const session = auth.redeemNativeLaunch(bearerToken(req));
+    if (!session) return sendError(res, 401, "unauthorized", "This launch token has expired or was already used.");
+    return sendJson(res, 200, session, { "cache-control": "no-store" });
+  }
+
   // ------------------------------------------------------------ API
 
   async function api(req: IncomingMessage, res: ServerResponse, method: string, path: string, query: URLSearchParams): Promise<void> {
@@ -175,14 +186,6 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     if (route === "/health") {
       if (!get) return sendError(res, 405, "bad_request", "Method not allowed");
       return sendJson(res, 200, { ok: true, schemaVersion: SCHEMA_VERSION });
-    }
-    if (route === "/auth/native") {
-      // The native Mac client trades its single-use launch token for an in-memory bearer session.
-      if (method !== "POST") return sendError(res, 405, "bad_request", "Method not allowed");
-      if (req.headers.origin !== undefined) return sendError(res, 403, "forbidden", "Not available to web pages");
-      const session = auth.redeemNativeLaunch(bearerToken(req));
-      if (!session) throw new CommandRejected("unauthorized", "This launch token has expired or was already used.", 401);
-      return sendJson(res, 200, session, { "cache-control": "no-store" });
     }
     if (route === "/session" && get) {
       return sendJson(res, 200, {
@@ -344,6 +347,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     const path = url.pathname;
     try {
       if (path === "/auth/bootstrap" && method === "GET") return bootstrap(res, url);
+      if (path === `${API}/auth/native`) return nativeExchange(req, res, method);
       if (path === API || path.startsWith(`${API}/`)) return await api(req, res, method, path, url.searchParams);
       if (path.startsWith("/api/")) return sendError(res, 404, "not_found", "No such endpoint");
       if (method === "GET" || method === "HEAD") return web(res, path);
