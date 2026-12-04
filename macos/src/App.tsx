@@ -123,7 +123,7 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
         ) : bank ? (
           <QuestionBankView conn={conn} onOpenLesson={openLesson} />
         ) : selected ? (
-          <LessonView key={selected} conn={conn} lessonId={selected} />
+          <LessonView key={selected} conn={conn} lessonId={selected} onOpen={openLesson} onStudy={() => { setPlanOpen(true); refresh(); }} />
         ) : (
           <View style={styles.center}>
             <Text style={styles.muted}>Choose a lesson.</Text>

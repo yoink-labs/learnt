@@ -18,6 +18,7 @@ import {
   InvalidPayload,
   parseClientFrame,
   parseCreateLesson,
+  parseExplorationCommand,
   parseLessonCommand,
   parseStudyCommand,
   parseTutorRouting,
@@ -32,6 +33,7 @@ import { BankStore, bankRoute } from "./bank.ts";
 import { parseClientId, parseReadingUpdate, ReadingStore } from "./reading.ts";
 import { CommandRejected, tutorMessageText, Store } from "./store.ts";
 import { loadAdapter } from "./tutor.ts";
+import { ExplorationStore } from "./explorations.ts";
 import { StudyStore } from "./study.ts";
 import { TurnService } from "./turns.ts";
 import { CoachingService } from "./coaching.ts";
@@ -145,6 +147,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   const notebook = new NotebookStore(store);
   const reading = new ReadingStore(db);
   const study = new StudyStore(store, questions);
+  const explorations = new ExplorationStore(store, canvas, study);
   // A turn left streaming by a previous process can never finish: mark it interrupted.
   const restarted = store.interruptIncompleteTurns();
   if (restarted.length) console.info(`[learnt] marked ${restarted.length} incomplete turn(s) interrupted after restart`);
@@ -338,9 +341,17 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
         return sendJson(res, 200, { deleted: true });
       }
     }
-    const lessonRoute = /^\/lessons\/([^/]+)\/(snapshot|commands|reading|equations)$/.exec(route);
+    const lessonRoute = /^\/lessons\/([^/]+)\/(snapshot|commands|reading|equations|explorations)$/.exec(route);
     if (lessonRoute) {
       const lessonId = decodeURIComponent(lessonRoute[1]!);
+      if (lessonRoute[2] === "explorations") {
+        if (get) return sendJson(res, 200, explorations.list(lessonId));
+        if (method === "POST") {
+          const outcome = explorations.apply(lessonId, parseExplorationCommand(await readJson(req)));
+          bus.publish(outcome.events);
+          return sendJson(res, 200, outcome.receipt);
+        }
+      }
       if (lessonRoute[2] === "reading") {
         if (get) return sendJson(res, 200, reading.get(lessonId, parseClientId(query.get("client"))));
         if (method === "PUT") return sendJson(res, 200, reading.update(lessonId, parseReadingUpdate(await readJson(req))));

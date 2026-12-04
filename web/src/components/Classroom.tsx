@@ -1,4 +1,5 @@
-import type { LessonTarget } from "../router.ts";
+import { Explorations, useExplorations } from "./Explorations.tsx";
+import { navigate, type LessonTarget } from "../router.ts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { MAX_ATTACHMENT_PAGES, WORLD_LIMIT, screenToWorld, type AssetReference, activeTurn, handoffLabel, retryableTurn, timeline, tokenizeMath, type TimelineItem, type Turn, type SelectionAttachment, type ObjectCommandResult, type Viewport, type Attempt, type LessonObservations, type Message, type SkillStatus, type SaveCardResult, visibleObjects, type NotebookSource } from "@learnt/protocol";
 import { api, assetUrl, newCommandId, type HttpError, type TutorInfo } from "../api.ts";
@@ -70,7 +71,7 @@ function TurnStatus({ turn, retryable, retry, onRetry, onChooseModel }: {
   );
 }
 
-function Item({ item, model, onAsk, onKeep, onPlace, kept, attemptPreview, why }: {
+function Item({ item, model, onAsk, onKeep, onPlace, kept, attemptPreview, why, onExplore, exploreDisabled, suggestion }: {
   item: TimelineItem;
   model: (turnId: string) => string | null;
   onAsk(attachment: SelectionAttachment): void;
@@ -78,7 +79,10 @@ function Item({ item, model, onAsk, onKeep, onPlace, kept, attemptPreview, why }
   onPlace(hash: string, page?: number): void;
   kept: boolean;
   attemptPreview: boolean;
-  /** S12: opens “Why does the tutor think this?” for a reply that rests on observations. */
+  onExplore?: (messageId: string) => void;
+  exploreDisabled: boolean;
+  suggestion?: string;
+  /** Opens “Why does the tutor think this?” for a reply that rests on observations. */
   why?: (turnId: string) => (() => void) | null;
 }) {
   const replyText = useRef<HTMLDivElement>(null);
@@ -102,6 +106,9 @@ function Item({ item, model, onAsk, onKeep, onPlace, kept, attemptPreview, why }
   }, [message]);
   if (item.kind === "message") {
     const m = item.message;
+    const explore = onExplore && (
+      <button type="button" className="link-btn" disabled={exploreDisabled} onClick={() => onExplore(m.id)}>Explore from here</button>
+    );
     return m.author === "learner" ? (
       <div className="msg msg--learner" data-testid="learner-message" data-message-id={m.id} tabIndex={-1}>
         <div className="msg__head">
@@ -121,6 +128,7 @@ function Item({ item, model, onAsk, onKeep, onPlace, kept, attemptPreview, why }
             </figcaption>
           </figure>)}
         </div>
+        {explore}
       </div>
     ) : (
       <div className="msg msg--tutor" data-testid="tutor-message" data-message-id={m.id} tabIndex={-1}>
@@ -132,7 +140,9 @@ function Item({ item, model, onAsk, onKeep, onPlace, kept, attemptPreview, why }
           </span>
         </div>
         <div className="msg__text" ref={replyText}><MathText text={m.text} copy selectableSource /></div>
+        {suggestion && <div className="meta">Suggested exploration · {suggestion}</div>}
         <div className="msg__actions">
+          {explore}
           <button type="button" className="link-btn" disabled={kept || attemptPreview} onClick={() => onKeep(m.id)}>
             {kept ? "Kept on canvas" : "Keep this on the canvas"}
           </button>
@@ -166,7 +176,13 @@ function Item({ item, model, onAsk, onKeep, onPlace, kept, attemptPreview, why }
   return null; // status items render through TurnStatus
 }
 
-export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: boolean; target?: LessonTarget }) {
+export function Classroom({ lessonId, demo, target, files, setFiles }: {
+  lessonId: string;
+  demo: boolean;
+  target?: LessonTarget;
+  files: PickedFile[];
+  setFiles: (update: (current: PickedFile[]) => PickedFile[]) => void;
+}) {
   const { state, error, connection } = useLesson(lessonId);
   const view = useViewState(lessonId);
   const work = useCanvas(lessonId);
@@ -181,14 +197,19 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
   const tutorEdit = pages?.filter((page) => page.author === "tutor").sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
   const objects = visibleObjects(work.state).filter((object) => object.id !== state?.coaching?.objectId);
   const [draft, setDraft] = useState("");
-  const [pane, setPane] = useState<"chat" | "canvas">("chat");
+  const paneKey = `learnt:pane:${lessonId}`;
+  const [pane, setPane] = useState<"chat" | "canvas">(() => {
+    try { return sessionStorage.getItem(paneKey) === "canvas" ? "canvas" : "chat"; } catch { return "chat"; }
+  });
+  useEffect(() => {
+    try { sessionStorage.setItem(paneKey, pane); } catch { /* this window still keeps the pane */ }
+  }, [pane, paneKey]);
   const [workOpen, setWorkOpen] = useState(false);
   const [workVisited, setWorkVisited] = useState(false);
   const [editor, setEditor] = useState<ReturnType<typeof equationAt> | null>(null);
   const [searching, setSearching] = useState(false);
   const [canvasTarget, setCanvasTarget] = useState<{ id: string; sequence?: number } | null>(null);
   const [assetsOpen, setAssetsOpen] = useState(false);
-  const [files, setFiles] = useState<PickedFile[]>([]);
   const composerPicker = useRef<AttachPicker>(null);
   const [answer, setAnswer] = useState(false);
   // The canvas renders its pending question card here, above the composer (as in the classroom mockup).
@@ -278,6 +299,8 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
     }));
   };
 
+  const sequence = state?.sequence ?? 0;
+  const explorations = useExplorations(lessonId, sequence);
   const items = state ? timeline(state) : [];
   const streaming = state ? activeTurn(state) : null;
   const retryable = state ? retryableTurn(state) : null;
@@ -289,23 +312,40 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
   // pane split (which sets the chat width, and so where each message sits) are all here.
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (placed.current || !el || !state || !restored || !view.restored) return;
+    if (placed.current || !el || !state || !restored || !view.restored || !explorations.loaded) return;
     el.scrollTop = anchorScrollTop(restored.anchor, el, messageTops());
     pinned.current = !restored.anchor || restored.anchor.atEnd;
     placed.current = true;
-  }, [state !== null, restored, view.restored]);
+  }, [state !== null, restored, view.restored, explorations.loaded]);
 
   useLayoutEffect(() => {
     const el = scroller.current;
     if (el && placed.current && pinned.current) el.scrollTop = el.scrollHeight;
   }, [scrollKey]);
 
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const resize = new ResizeObserver(() => {
+      if (placed.current && pinned.current) el.scrollTop = el.scrollHeight;
+    });
+    resize.observe(el);
+    return () => resize.disconnect();
+  }, []);
+
   useEffect(() => {
     document.title = state ? `${state.title} · learnt` : "learnt";
   }, [state?.title]);
 
+  const explore = explorations.data
+    ? (id: string) => {
+      const el = scroller.current;
+      if (el) noteAnchor(captureAnchor(el, messageTops()));
+      void keeper.flush();
+      void explorations.start(id, view.view);
+    }
+    : undefined;
   // Observations change with the lesson's committed events: refresh on each new sequence.
-  const sequence = state?.sequence ?? 0;
   const loadObservations = () =>
     api.observations(lessonId).then(
       (data) => {
@@ -477,6 +517,11 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
   };
 
   const openReply = (messageId: string) => {
+    const origin = explorations.data?.origin;
+    if (origin && !state?.messages.some((message) => message.id === messageId)) {
+      navigate(`/lessons/${origin.parentId}?message=${encodeURIComponent(messageId)}`);
+      return;
+    }
     setPane("chat");
     requestAnimationFrame(() => {
       const el = scroller.current;
@@ -571,7 +616,7 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
       return;
     }
     setSendError(null);
-    setFiles([...files, ...picked]);
+    setFiles((current) => [...current, ...picked]);
   };
 
   const onSend = (e?: FormEvent) => {
@@ -593,7 +638,11 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
         clientId: CLIENT_ID, draftAt: keeper.revision, selection: selectionReference(attachment),
       };
       void outbox.queue({ lessonId, command, files }).then((queued) => {
-        if (queued) { setFiles([]); setUnsent(null); setSendError(null); }
+        if (queued) {
+          setFiles((current) => current.filter((file) => !files.includes(file)));
+          setUnsent(null);
+          setSendError(null);
+        }
       }).catch(() => setSendError("Could not save the attachment draft on this device."));
     } else void send(text, answer, attachment);
   };
@@ -678,6 +727,7 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
           Connection to learnt lost — reconnecting to check the latest reply.
         </div>
       )}
+      <Explorations explorations={explorations} />
       <div
         className="chat__scroll"
         ref={scroller}
@@ -722,7 +772,9 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
           ) : (
             <div key={item.kind === "message" ? item.message.id : `provisional-${item.turnId}`}>
               <Item item={item} model={modelOf}
-                onKeep={keepReply} onPlace={placeAsset} onAsk={askAbout} attemptPreview={attemptPreview} kept={item.kind === "message" && kept.has(item.message.id)} why={whyFor} />
+                onKeep={keepReply} onPlace={placeAsset} onAsk={askAbout} attemptPreview={attemptPreview} kept={item.kind === "message" && kept.has(item.message.id)} why={whyFor}
+                onExplore={explore} exploreDisabled={!restored || !view.restored || explorations.busy} suggestion={item.kind === "message" && item.message.author === "tutor"
+                  ? explorations.data?.suggestions[state?.turns[item.message.turnId]?.learnerMessageId ?? ""] : undefined} />
               {item.kind === "message" && item.message.author === "learner" && noticeByMessage.has(item.message.id)
                 && <RouteNotice route={noticeByMessage.get(item.message.id)!} />}
             </div>
@@ -746,7 +798,7 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
             {(outbox.first?.files ?? files).map((file, index) => <li key={index}>
               {attachmentTitle(file)}
               {!outbox.first && <button type="button" className="link-btn" aria-label={`Remove ${attachmentTitle(file)}`}
-                onClick={() => setFiles(files.filter((_, i) => i !== index))}>×</button>}
+                onClick={() => setFiles((current) => current.filter((_, i) => i !== index))}>×</button>}
             </li>)}
           </ul>}
           {outbox.first && <div className="composer__selection" role={outbox.error ? "alert" : "status"}>
@@ -754,7 +806,7 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
               ? "Attachment will send when learnt reconnects." : streaming ? "Attachment will send when the tutor finishes." : "Attachment queued to send.")}</span>
             {outbox.error && <button type="button" className="link-btn" onClick={() => {
               const intent = outbox.first;
-              void outbox.discard().then(() => { if (intent) setFiles(intent.files); }).catch((err) => setSendError(errorText(err)));
+              void outbox.discard().then(() => { if (intent) setFiles(() => intent.files); }).catch((err) => setSendError(errorText(err)));
             }}>Edit attachments</button>}
           </div>}
           {attachment && (
@@ -828,11 +880,15 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
   };
   const handledTarget = useRef<LessonTarget>();
   useEffect(() => {
-    if (target && state && handledTarget.current !== target) {
+    if (target && state && placed.current && handledTarget.current !== target) {
       handledTarget.current = target;
-      showMatch(target);
+      if (target.kind === "message" && explorations.data?.origin && !state.messages.some(({ id }) => id === target.id)) {
+        navigate(`/lessons/${explorations.data.origin.parentId}?message=${encodeURIComponent(target.id)}`);
+      } else {
+        showMatch(target);
+      }
     }
-  }, [target, state]);
+  }, [target, state, restored, view.restored, explorations.loaded]);
 
   const onAttemptPreview = useCallback((active: boolean) => {
     setAttemptPreview(active);

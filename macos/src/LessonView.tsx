@@ -10,11 +10,13 @@ import {
   retryableTurn,
   timeline,
   turnNotice,
+  type LessonExplorations,
   type TimelineItem,
   type CoachingNote,
   type Turn,
 } from '@learnt/protocol';
 import type { HostConnection } from './host';
+import { MAC_CLIENT, useLessonDraft } from './useLessonDraft';
 import { useLessonFeed } from './useLessonFeed';
 import { NotebookView } from './NotebookView';
 import { colors } from './theme';
@@ -23,9 +25,16 @@ function time(iso: string) {
   return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
-function Item({ item, conn, turn }: { item: TimelineItem; conn: HostConnection; turn?: Turn }) {
+function Action({ label, onPress, disabled }: { label: string; onPress: () => void; disabled?: boolean }) {
+  return <Pressable accessibilityRole="button" onPress={onPress} disabled={disabled} style={styles.action}>
+    <Text style={styles.retry}>{label}</Text>
+  </Pressable>;
+}
+
+function Item({ item, conn, turn, explore, suggestion }: { item: TimelineItem; conn: HostConnection; turn?: Turn; explore?: (id: string) => void; suggestion?: string }) {
   if (item.kind === 'message') {
     const m = item.message;
+    const action = explore && <Action label="Explore from here" onPress={() => explore(m.id)} />;
     if (m.author === 'learner') {
       return (
         <View style={styles.learner} testID="learner-message">
@@ -42,6 +51,7 @@ function Item({ item, conn, turn }: { item: TimelineItem; conn: HostConnection; 
             <Text key={i} style={styles.meta}>{handoffLabel(reason)} · {from.label} → {to.label}</Text>
           ))}
           {turn?.route?.consultant && <Text style={styles.meta}>Consulted for this question · {turn.route.consultant.label}</Text>}
+          {action}
         </View>
       );
     }
@@ -52,6 +62,8 @@ function Item({ item, conn, turn }: { item: TimelineItem; conn: HostConnection; 
           <Text style={styles.meta}>{time(m.createdAt)}</Text>
         </View>
         <Text style={styles.tutorText} selectable>{m.text}</Text>
+        {suggestion && <Text style={styles.meta}>Suggested exploration · {suggestion}</Text>}
+        {action}
       </View>
     );
   }
@@ -116,15 +128,34 @@ export interface NativeClassroomProps {
 }
 const EmbeddedClassroom = requireNativeComponent<NativeClassroomProps>('LearntClassroom');
 
-export function LessonView({ conn, lessonId }: { conn: HostConnection; lessonId: string }) {
+export function LessonView({ conn, lessonId, onOpen, onStudy }: {
+  conn: HostConnection; lessonId: string; onOpen: (id: string) => void; onStudy: () => void;
+}) {
   const { state, error, connection } = useLessonFeed(conn, lessonId);
+  const draftState = useLessonDraft(conn, lessonId);
+  const { draft } = draftState;
+  const [explorations, setExplorations] = useState<LessonExplorations | null>(null);
+  const [exploreError, setExploreError] = useState<string | null>(null);
+  const [exploreBusy, setExploreBusy] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [hideSlot, setHideSlot] = useState(false);
+  const [refresh, setRefresh] = useState(0);
+  const exploring = useRef(false);
+  useEffect(() => {
+    if (!state?.sequence) return;
+    let live = true;
+    conn.api.explorations(lessonId).then(
+      (data) => { if (live) setExplorations(data); },
+      (err: unknown) => { if (live) setExploreError(errorText(err)); },
+    );
+    return () => { live = false; };
+  }, [conn, lessonId, state?.sequence, refresh]);
   const [notebook, setNotebook] = useState(false);
-  const [draft, setDraft] = useState('');
   const [embedded, setEmbedded] = useState(false);
   const [request, setRequest] = useState<ClassroomRequest>({ mode: 'canvas', id: 0, draft: '' });
-  const forwarded = useRef<{ draft: string; since: number } | null>(null);
+  const forwarded = useRef<{ draft: string; since: number; revision: number } | null>(null);
   const openClassroom = (mode: ClassroomRequest['mode']) => {
-    if (mode === 'attach' && draft) forwarded.current = { draft, since: Date.now() };
+    if (mode === 'attach' && draft) forwarded.current = { draft, since: Date.now(), revision: draftState.revision() };
     setRequest((previous) => ({ mode, draft: mode === 'attach' ? draft : '', id: previous.id + 1 }));
     setNotebook(false);
     setEmbedded(true);
@@ -137,12 +168,19 @@ export function LessonView({ conn, lessonId }: { conn: HostConnection; lessonId:
   const intents = useRef(new Intents());
   const scroller = useRef<ScrollView>(null);
 
+  const place = useRef({ messageId: null, offset: 0, atEnd: true });
+  const positioned = useRef(false);
+  const openFromHere = async (id: string) => {
+    await draftState.savePlace(place.current);
+    onOpen(id);
+  };
+
   const items = state ? timeline(state) : [];
   useEffect(() => {
     const sent = forwarded.current;
     if (sent && state?.messages.some((message) => message.text === sent.draft.trim() &&
       Date.parse(message.createdAt) >= sent.since - 1000 && message.attachments?.some(({ source }) => source === 'mac'))) {
-      setDraft((previous) => previous === sent.draft ? '' : previous);
+      draftState.sent(sent.revision);
       forwarded.current = null;
     }
   }, [state]);
@@ -153,21 +191,65 @@ export function LessonView({ conn, lessonId }: { conn: HostConnection; lessonId:
   /** One learner intent, once, under a stable command ID (shared with the browser). */
   const once = (key: string, run: (commandId: string) => Promise<unknown>) => intents.current.once(key, run);
 
+  const exploreAction = async (key: string, action: (commandId: string) => Promise<void>) => {
+    if (exploring.current) return;
+    exploring.current = true;
+    setExploreBusy(true);
+    setExploreError(null);
+    try {
+      await once(key, action);
+    } catch (err) {
+      setExploreError(errorText(err));
+      setRefresh((version) => version + 1);
+    } finally {
+      exploring.current = false;
+      setExploreBusy(false);
+    }
+  };
+  const startExploration = (messageId: string) => void exploreAction(`explore:${messageId}`, async (commandId) => {
+    const { result } = await conn.api.explorationCommand(lessonId, { kind: 'exploration.start', commandId, messageId });
+    await openFromHere(result.lessonId);
+  });
+  const saveExploration = () => void exploreAction('save-exploration', async (commandId) => {
+    const { result } = await conn.api.explorationCommand(lessonId, { kind: 'exploration.save', commandId });
+    await openFromHere(result.parentId);
+  });
+  const pending = explorations?.pending;
+  const origin = explorations?.origin;
+  const acceptSlot = () => {
+    if (!pending?.suggestedDate) return;
+    const { goalId, activityId, revision, suggestedDate } = pending;
+    void exploreAction(`slot:${activityId}:${revision}:${suggestedDate}`, async (commandId) => {
+      await conn.api.studyCommand({ kind: 'study.reschedule', commandId, goalId, activityId, expectedRevision: revision, date: suggestedDate });
+      setExplorations((current) => current && { ...current, pending: null });
+      setRefresh((version) => version + 1);
+    });
+  };
+
+  const sendVersions = useRef(new Map<string, number>());
   const send = async (text: string) => {
     const key = `send:${text}`;
     if (intents.current.busy(key)) return;
     setSending(true);
     setSendError(null);
+    const draftAt = sendVersions.current.get(key) ?? draftState.revision();
+    sendVersions.current.set(key, draftAt);
     try {
-      const ran = await once(key, (commandId) => conn.api.command(lessonId, { commandId, kind: 'message.send', text }));
+      const ran = await once(key, (commandId) => conn.api.command(lessonId, { commandId, kind: 'message.send', text, clientId: MAC_CLIENT, draftAt }));
       if (!ran) return;
       setUnsent(null);
-      setDraft((d) => (d.trim() === text ? '' : d));
+      draftState.sent(draftAt);
+      sendVersions.current.delete(key);
     } catch (err) {
       setSendError(errorText(err));
-      setUnsent((err as { status?: number }).status === 0 ? text : null);
+      const network = (err as { status?: number }).status === 0;
+      setUnsent(network ? text : null);
+      if (!network) sendVersions.current.delete(key);
     } finally {
-      if (unsent && unsent !== text) intents.current.ids.forget(`send:${unsent}`);
+      if (unsent && unsent !== text) {
+        intents.current.ids.forget(`send:${unsent}`);
+        sendVersions.current.delete(`send:${unsent}`);
+      }
       setSending(false);
     }
   };
@@ -232,11 +314,56 @@ export function LessonView({ conn, lessonId }: { conn: HostConnection; lessonId:
         <NotebookView conn={conn} lessonId={lessonId} pages={state?.notebook ?? []} />
       </View>
       <View style={[styles.nativeChat, embedded && styles.concealed, notebook && styles.hidden]} accessibilityElementsHidden={embedded} pointerEvents={embedded ? 'none' : 'auto'}>
-      <ScrollView
+      {origin && (
+        <View style={styles.exploration}>
+          <Text style={styles.statusTitle}>Exploring from {origin.anchor.author === 'learner' ? 'your message' : 'the tutor’s reply'}</Text>
+          <Text style={styles.meta} numberOfLines={3}>{origin.anchor.text}</Text>
+          <Action label="Save tangent & return" onPress={saveExploration} disabled={exploreBusy} />
+        </View>
+      )}
+      {!!explorations?.branches.length && (
+        <View style={styles.exploration}>
+          <Action label={`${expanded ? 'Hide' : 'Show'} explorations (${explorations.branches.length})`} onPress={() => setExpanded(!expanded)} />
+          {expanded && explorations.branches.map((branch) => (
+            <Action key={branch.lessonId} label={`${branch.title} · ${branch.saved ? 'Saved' : 'In progress'}`} onPress={() => void exploreAction(`open:${branch.lessonId}`, () => openFromHere(branch.lessonId))} />
+          ))}
+        </View>
+      )}
+      {pending && !hideSlot && (
+        <View style={styles.exploration}>
+          <Text style={styles.statusTitle}>{pending.title} is still pending</Text>
+          <Text style={styles.meta}>
+            {pending.suggestedDate ? `Suggested slot · ${pending.suggestedDate} · ${pending.minutes} min` : 'No free slot before your deadline.'}
+          </Text>
+          <View style={styles.statusActions}>
+            {origin && <Action label="Keep exploring" onPress={() => setHideSlot(true)} />}
+            {pending.suggestedDate && <Action label="Accept slot" onPress={acceptSlot} disabled={exploreBusy} />}
+            <Action label="Dismiss" onPress={() => setHideSlot(true)} />
+            <Action label="Study plan" onPress={onStudy} />
+          </View>
+        </View>
+      )}
+      {exploreError && <Text accessibilityRole="alert" style={styles.sendErrorText}>{exploreError}</Text>}
+      {draftState.initialAnchor !== undefined && (state || error) && <ScrollView
         ref={scroller}
         style={styles.scroll}
         contentContainerStyle={styles.scrollContent}
-        onContentSizeChange={() => scroller.current?.scrollToEnd({ animated: false })}>
+        scrollEventThrottle={16}
+        onScroll={({ nativeEvent: { contentOffset, layoutMeasurement, contentSize } }) => {
+          if (positioned.current) place.current = {
+            messageId: null, offset: Math.max(0, Math.round(contentOffset.y)),
+            atEnd: contentSize.height - layoutMeasurement.height - contentOffset.y < 8,
+          };
+        }}
+        onContentSizeChange={() => {
+          if (!positioned.current) {
+            const anchor = draftState.initialAnchor;
+            place.current = { messageId: null, offset: anchor?.offset ?? 0, atEnd: anchor?.atEnd ?? true };
+            positioned.current = true;
+            if (!place.current.atEnd) scroller.current?.scrollTo({ y: place.current.offset, animated: false });
+          }
+          if (place.current.atEnd) scroller.current?.scrollToEnd({ animated: false });
+        }}>
         {error && <Text style={[styles.statusTitle, styles.statusTitleFailed]}>{error}</Text>}
         {state && items.length === 0 && <Text style={styles.empty}>Ask anything to begin.</Text>}
         {items.map((item) =>
@@ -251,10 +378,13 @@ export function LessonView({ conn, lessonId }: { conn: HostConnection; lessonId:
           ) : (
             <Item key={item.kind === 'message' ? item.message.id : `provisional-${item.turnId}`} item={item} conn={conn}
               turn={item.kind === 'message' && item.message.author === 'learner' ? turnsByMessage.get(item.message.id)
-                : state?.turns[item.kind === 'message' ? item.message.turnId : item.turnId]} />
+                : state?.turns[item.kind === 'message' ? item.message.turnId : item.turnId]}
+              explore={explorations && !exploreBusy ? startExploration : undefined}
+              suggestion={item.kind === 'message' && item.message.author === 'tutor'
+                ? explorations?.suggestions[state?.turns[item.message.turnId]?.learnerMessageId ?? ''] : undefined} />
           ),
         )}
-      </ScrollView>
+      </ScrollView>}
       {note && <WatchNote key={note.id} {...{ conn, lessonId, note }} connected={connection === 'live'} replying={!!streaming} />}
       <View style={styles.composer}>
         {sendError && (
@@ -281,9 +411,7 @@ export function LessonView({ conn, lessonId }: { conn: HostConnection; lessonId:
             value={draft}
             placeholder="Ask a follow-up…"
             placeholderTextColor={colors.tertiary}
-            onChangeText={(val) => {
-              setDraft(val);
-            }}
+            onChangeText={draftState.change}
             onSubmitEditing={onSend}
             {...submitOnEnter}
           />
@@ -410,6 +538,8 @@ const styles = StyleSheet.create({
   hidden: { display: 'none' },
   switchView: { color: colors.text, paddingHorizontal: 12, textDecorationLine: 'underline' },
   scroll: { flex: 1 },
+  exploration: { marginHorizontal: 20, marginTop: 8, padding: 8, gap: 4, backgroundColor: colors.subtle, borderRadius: 6 },
+  action: { alignSelf: 'flex-start', paddingVertical: 3 },
   scrollContent: { padding: 20, gap: 16 },
   empty: { color: colors.tertiary, textAlign: 'center', marginTop: 40 },
   meta: { fontSize: 11, color: colors.tertiary },

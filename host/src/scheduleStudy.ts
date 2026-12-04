@@ -8,6 +8,10 @@ function weekday(day: number): number {
   return new Date(day * DAY_MS).getUTCDay();
 }
 
+export function nextStudyDay(date: string): string {
+  return new Date((calendarDay(date) + 1) * DAY_MS).toISOString().slice(0, 10);
+}
+
 /** Inclusive calendar-day capacity. Whole weeks need no per-day scan. */
 export function studyCapacity(start: string, deadline: string, availability: readonly number[]): number {
   const first = calendarDay(start);

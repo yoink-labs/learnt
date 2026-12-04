@@ -40,6 +40,11 @@ const coachTool = {
 };
 
 const tools = [
+  {
+    name: "suggest_exploration",
+    description: "Offer a linked exploration when the learner's curiosity develops into a distinct line of study. The learner decides whether to open it. Answer brief asides in the current lesson.",
+    inputSchema: shape({ topic: { type: "string", minLength: 1, maxLength: 100 } }, ["topic"]),
+  },
   { name: "read_notebook", description: "Read this lesson’s ordered notebook pages, their blocks and current revisions.", inputSchema: shape({}) },
   {
     name: "compose_notebook",

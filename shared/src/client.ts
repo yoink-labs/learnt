@@ -14,6 +14,7 @@ import {
   type ServerFrame,
   type SessionInfo,
 } from "./host.ts";
+import type { ExplorationCommand, ExplorationResult, LessonExplorations } from "./exploration.ts";
 import type { ImageAsset, LessonAsset } from "./assets.ts";
 import { LessonSync } from "./lessonSync.ts";
 import type { EquationMatch, LibraryEquationMatch } from "./math.ts";
@@ -98,6 +99,11 @@ export function createHostApi(opts: HostApiOptions = {}) {
       method: "PUT",
       body: JSON.stringify(routing),
     }),
+    explorations: (id: string) => call<LessonExplorations>(`/lessons/${encodeURIComponent(id)}/explorations`),
+    explorationCommand: (id: string, command: ExplorationCommand) =>
+      call<CommandReceipt<ExplorationResult>>(`/lessons/${encodeURIComponent(id)}/explorations`, {
+        method: "POST", body: JSON.stringify(command),
+      }),
     lessons: () => call<{ lessons: Lesson[] }>("/lessons"),
     createLesson: (title: string, commandId = newCommandId()) =>
       call<CommandReceipt<CreateLessonResult>>("/lessons", {

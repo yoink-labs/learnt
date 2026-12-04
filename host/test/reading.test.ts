@@ -1,7 +1,7 @@
 /** S05 leave and resume: drafts, transcript anchors, Continue, and a follow-up after restart. */
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { makeAdapter } from "@learnt/bridge";
-import type { ContinuePreview, ReadingState, TranscriptAnchor } from "@learnt/protocol";
+import { clearSentLessonDraft, type ContinuePreview, type ReadingState, type TranscriptAnchor } from "@learnt/protocol";
 import { describe, expect, it } from "vitest";
 import { dbPath, makeSettings } from "../src/config.ts";
 import { cid, type Running, startHost, tempDir } from "./harness.ts";
@@ -53,6 +53,29 @@ describe("reading state", () => {
     const late = (await put(host, lesson, { clientId: A, draft: "older", draftAt: 100, anchor: { messageId: null, offset: 0, atEnd: true }, anchorAt: 100 })).json();
     // The draft part is stale and ignored; the anchor part is new and kept.
     expect(late).toMatchObject({ draft: "newer", draftAt: 200, anchor: { atEnd: true }, anchorAt: 100 });
+  });
+
+  it("persists a cleared native attachment caption without clearing edits made after handoff", async () => {
+    const dir = tempDir();
+    const first = await startHost(dir);
+    const lesson = await first.createLesson();
+    const native = "macos";
+    const sent = { text: "Photo of my work", at: Date.now() + 1000 };
+    await put(first, lesson, { clientId: native, draft: sent.text, draftAt: sent.at });
+    expect(await reading(first, lesson, native)).toMatchObject({ draft: sent.text, draftAt: sent.at });
+
+    const cleared = clearSentLessonDraft(sent, sent.at)!;
+    expect(cleared.at).toBeGreaterThan(sent.at);
+    await put(first, lesson, { clientId: native, draft: cleared.text, draftAt: cleared.at });
+    await put(first, lesson, { clientId: native, draft: sent.text, draftAt: sent.at });
+    await first.stop();
+    const relaunched = await startHost(dir, { cookie: first.cookie });
+    expect(await reading(relaunched, lesson, native)).toMatchObject({ draft: "", draftAt: cleared.at });
+
+    const edited = { text: "New draft after picking the photo", at: cleared.at + 1 };
+    await put(relaunched, lesson, { clientId: native, draft: edited.text, draftAt: edited.at });
+    expect(clearSentLessonDraft(edited, sent.at)).toBeNull();
+    expect(await reading(relaunched, lesson, native)).toMatchObject({ draft: edited.text, draftAt: edited.at });
   });
 
   it("clears the sender's draft when its message commits, and only that draft", async () => {

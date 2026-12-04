@@ -5,6 +5,7 @@ import { Classroom } from "./components/Classroom.tsx";
 import { StudyPage } from "./components/StudyPlan.tsx";
 import { Home } from "./components/Home.tsx";
 import { QuestionBank } from "./bank/QuestionBank.tsx";
+import type { PickedFile } from "./attachments/files.ts";
 import { useRoute } from "./router.ts";
 
 type SessionState = { kind: "loading" } | { kind: "ok"; session: SessionInfo } | { kind: "signed-out" } | { kind: "offline"; message: string };
@@ -12,6 +13,7 @@ type SessionState = { kind: "loading" } | { kind: "ok"; session: SessionInfo } |
 export function App() {
   const route = useRoute();
   const [session, setSession] = useState<SessionState>({ kind: "loading" });
+  const [stagedFiles, setStagedFiles] = useState(() => new Map<string, PickedFile[]>());
 
   useEffect(() => {
     api
@@ -43,7 +45,18 @@ export function App() {
 
   const demo = session.session.demo;
   if (route.name === "bank") return <QuestionBank cardId={route.cardId} demo={demo} />;
-  if (route.name === "lesson") return <Classroom key={route.lessonId} lessonId={route.lessonId} target={route.target} demo={demo} />;
+  if (route.name === "lesson") {
+    const { lessonId, target } = route;
+    return <Classroom key={lessonId} lessonId={lessonId} target={target} demo={demo}
+      files={stagedFiles.get(lessonId) ?? []}
+      setFiles={(update) => setStagedFiles((current) => {
+        const files = update(current.get(lessonId) ?? []);
+        const next = new Map(current);
+        if (files.length) next.set(lessonId, files);
+        else next.delete(lessonId);
+        return next;
+      })} />;
+  }
   if (route.name === "study") return <StudyPage key={route.goalId ?? (route.creating ? "new" : "active")} {...route} demo={demo} />;
   return <Home demo={demo} />;
 }
