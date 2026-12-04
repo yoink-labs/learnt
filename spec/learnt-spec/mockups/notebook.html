@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>learnt — Notebook</title>
+  <link rel="stylesheet" href="base.css">
+  <style>
+    .notebook-layout {
+      flex: 1;
+      display: flex;
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    /* Page Outline Pane (SiYuan-style structured document navigation) */
+    .outline-pane {
+      width: 224px;
+      flex-shrink: 0;
+      background: var(--bg-sidebar);
+      border-right: 1px solid var(--border-hairline);
+      padding: 14px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      overflow-y: auto;
+    }
+
+    .outline-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 8px;
+    }
+
+    .outline-title {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-tertiary);
+    }
+
+    .outline-list {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .outline-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 7px 9px;
+      border-radius: var(--radius-sm);
+      font-size: 13px;
+      color: var(--text-secondary);
+    }
+
+    .outline-item:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+
+    .outline-item.active {
+      background: var(--bg-active);
+      color: var(--text-primary);
+      font-weight: 500;
+    }
+
+    .outline-num {
+      font-size: 11.5px;
+      color: var(--text-tertiary);
+      margin-right: 4px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .outline-dot-tutor {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--tutor-ink);
+      flex-shrink: 0;
+    }
+
+    .outline-sub {
+      padding-left: 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      margin: 2px 0 6px;
+    }
+
+    .outline-sub a {
+      font-size: 12px;
+      color: var(--text-tertiary);
+      padding: 2px 4px;
+      border-radius: var(--radius-xs);
+    }
+
+    .outline-sub a:hover {
+      color: var(--text-primary);
+      background: var(--bg-hover);
+    }
+
+    /* Main Document Surface */
+    .doc-pane {
+      flex: 1;
+      min-width: 0;
+      overflow-y: auto;
+      padding: 32px 36px 56px;
+      background: var(--bg-canvas);
+    }
+
+    .doc-sheet {
+      max-width: 780px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .doc-meta-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--text-tertiary);
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border-hairline);
+    }
+
+    .doc-h1 {
+      font-size: 24px;
+      font-weight: 600;
+      letter-spacing: -0.025em;
+      margin: 0;
+      color: var(--text-primary);
+    }
+
+    /* Prose + Diagram side-by-side placement */
+    .doc-split-block {
+      display: grid;
+      grid-template-columns: 1.05fr 0.95fr;
+      gap: 22px;
+      align-items: start;
+    }
+
+    .doc-prose {
+      font-size: 14.5px;
+      line-height: 1.68;
+      color: var(--text-primary);
+    }
+
+    .doc-prose p {
+      margin: 0 0 12px;
+    }
+
+    .doc-prose p:last-child {
+      margin-bottom: 0;
+    }
+
+    .doc-diagram-card {
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+      background: var(--bg-surface);
+      box-shadow: var(--shadow-xs);
+    }
+
+    .doc-diagram-canvas {
+      padding: 10px;
+      border-bottom: 1px solid var(--border-hairline);
+    }
+
+    .doc-diagram-caption {
+      padding: 9px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--text-secondary);
+      background: var(--bg-sidebar);
+    }
+
+    /* Tutor Background Edit with "Review edit" */
+    .tutor-edit-card {
+      border: 1px solid var(--tutor-ink-border);
+      border-left: 3px dashed var(--tutor-ink);
+      border-radius: 0 var(--radius-md) var(--radius-md) 0;
+      background: var(--tutor-ink-soft);
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .tutor-edit-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .tutor-edit-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .tutor-edit-body {
+      font-size: 14px;
+      line-height: 1.62;
+      color: var(--text-primary);
+    }
+
+    .tutor-edit-body p {
+      margin: 0 0 8px;
+    }
+
+    .tutor-edit-body p:last-child {
+      margin-bottom: 0;
+    }
+
+    .tutor-edit-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-top: 8px;
+      border-top: 1px dashed var(--tutor-ink-border);
+      font-size: 12px;
+    }
+
+    .source-link {
+      color: var(--tutor-ink);
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .source-link:hover {
+      text-decoration: underline;
+    }
+
+    .concept-ref {
+      border-bottom: 1px dotted var(--text-tertiary);
+      color: var(--text-primary);
+    }
+
+    /* Compact persistent chat rail on right (keeps chat & active question alive across Canvas/Notebook) */
+    .notebook-chat-rail {
+      width: 310px;
+      flex-shrink: 0;
+      border-left: 1px solid var(--border-hairline);
+      background: var(--bg-sidebar);
+      display: flex;
+      flex-direction: column;
+    }
+
+    .rail-head {
+      padding: 11px 14px;
+      border-bottom: 1px solid var(--border-hairline);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .rail-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .rail-msg {
+      font-size: 12.5px;
+      line-height: 1.5;
+      color: var(--text-primary);
+    }
+
+    .rail-card {
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-md);
+      background: var(--bg-surface);
+      padding: 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 12.5px;
+    }
+
+    .rail-composer {
+      border-top: 1px solid var(--border-hairline);
+      padding: 10px 12px;
+      background: var(--bg-canvas);
+      display: flex;
+      gap: 6px;
+    }
+
+    .rail-composer input {
+      flex: 1;
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-sm);
+      padding: 6px 9px;
+      font-family: inherit;
+      font-size: 12.5px;
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      outline: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Compact Icon Sidebar -->
+    <aside class="sidebar sidebar-compact">
+      <a href="index.html" class="brand-dot" style="margin-bottom:16px;" title="learnt — All mockups">l</a>
+      <nav class="nav-section" style="align-items:center;">
+        <a class="nav-item" href="home.html" title="Home">
+          <svg viewBox="0 0 24 24"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+        </a>
+        <a class="nav-item" href="classroom.html" title="Classroom">
+          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
+        </a>
+        <a class="nav-item active" href="notebook.html" title="Notebook">
+          <svg viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><line x1="8" y1="8" x2="16" y2="8"/><line x1="8" y1="12" x2="16" y2="12"/><line x1="8" y1="16" x2="12" y2="16"/></svg>
+        </a>
+        <a class="nav-item" href="concept-map.html" title="Concept map">
+          <svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="8" r="3"/><circle cx="11" cy="18" r="3"/><line x1="8.5" y1="7.5" x2="15" y2="8"/><line x1="7.5" y1="8.5" x2="10" y2="15.5"/></svg>
+        </a>
+        <a class="nav-item" href="question-bank.html" title="Question bank">
+          <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.9.4-1.5 1-1.5 2.2"/><circle cx="12" cy="17" r="0.7" fill="currentColor"/></svg>
+        </a>
+        <a class="nav-item" href="study-plan.html" title="Study plans">
+          <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="8" y1="3" x2="8" y2="7"/><line x1="16" y1="3" x2="16" y2="7"/></svg>
+        </a>
+      </nav>
+    </aside>
+
+    <div class="main-col">
+      <!-- Topbar -->
+      <header class="topbar">
+        <div class="breadcrumbs">
+          <a href="home.html">Library</a>
+          <span class="crumb-sep">/</span>
+          <a href="classroom.html">GPS &amp; Trilateration</a>
+          <span class="crumb-sep">/</span>
+          <span class="crumb-current">2. Two rings &amp; ambiguity</span>
+        </div>
+
+        <div class="segmented" role="tablist" aria-label="Lesson view">
+          <a href="classroom.html" class="segmented-item" role="tab" aria-selected="false">Canvas</a>
+          <a href="notebook.html" class="segmented-item active" role="tab" aria-selected="true">Notebook</a>
+        </div>
+
+        <div class="topbar-actions">
+          <span class="model-pill">
+            <span class="model-dot"></span>
+            <strong>Claude Sonnet</strong>
+            <span>· Medium</span>
+          </span>
+        </div>
+      </header>
+
+      <div class="notebook-layout">
+        <!-- Page Outline -->
+        <aside class="outline-pane" aria-label="Page outline">
+          <div class="outline-head">
+            <span class="outline-title">Pages</span>
+            <button class="btn btn-ghost btn-sm" type="button" style="height:22px; padding:0 6px;">+ Page</button>
+          </div>
+
+          <div class="outline-list">
+            <a href="#" class="outline-item">
+              <span><span class="outline-num">1.</span>Time-of-flight ranging</span>
+            </a>
+
+            <a href="#" class="outline-item active">
+              <span><span class="outline-num">2.</span>Two rings &amp; ambiguity</span>
+              <span class="outline-dot-tutor" title="Contains tutor edit for review"></span>
+            </a>
+            <div class="outline-sub">
+              <a href="#eq-range">Range equation</a>
+              <a href="#fig-rings">Diagram: Two distance rings</a>
+              <a href="#tutor-edit">Why two circles leave a tie</a>
+            </div>
+
+            <a href="#" class="outline-item">
+              <span><span class="outline-num">3.</span>Clock drift &amp; 4th satellite</span>
+            </a>
+            <a href="#" class="outline-item">
+              <span><span class="outline-num">4.</span>3D sphere intersections</span>
+            </a>
+          </div>
+
+          <div style="margin-top:auto; padding:10px 8px 2px; border-top:1px solid var(--border-hairline); font-size:11.5px; color:var(--text-tertiary);">
+            <div style="font-weight:500; color:var(--text-secondary); margin-bottom:4px;">Backlinks (2)</div>
+            <div><a href="concept-map.html" style="text-decoration:underline;">Clock drift</a> · Concept map</div>
+            <div style="margin-top:3px;"><a href="question-bank.html" style="text-decoration:underline;">Two rings card</a> · rev 3</div>
+          </div>
+        </aside>
+
+        <!-- SiYuan-inspired Document Focus Surface -->
+        <main class="doc-pane">
+          <article class="doc-sheet">
+            <div class="doc-meta-row">
+              <span>Page 2 of 4 · Stable ID <span class="mono">pg_gps_02</span></span>
+              <span>Edited 4 min ago · Auto-saved</span>
+            </div>
+
+            <h1 class="doc-h1">2. Two rings &amp; ambiguity</h1>
+
+            <!-- Prose alongside the same GPS diagram -->
+            <div class="doc-split-block">
+              <div class="doc-prose">
+                <p>
+                  Each GPS satellite broadcasts its orbital position and the exact timestamp at which the radio pulse left its antenna. By measuring how long the signal took to arrive, the receiver computes a sphere — or in a flat 2D slice, a circle — of possible locations at distance <span class="math-inline">r<sub>i</sub></span>:
+                </p>
+
+                <div class="math-display" id="eq-range" style="font-size:16px; line-height:1.75;">
+                  <div>
+                    <span class="math-var">r<sub>i</sub></span>
+                    <span class="math-op">=</span>
+                    <span class="math-var">c</span>
+                    <span class="math-op">·</span>
+                    (<span class="math-var">t</span><sub>rx</sub> <span class="math-op">−</span> <span class="math-var">t<sub>i</sub></span>)
+                  </div>
+                  <div>
+                    (<span class="math-var">x</span> <span class="math-op">−</span> <span class="math-var">x<sub>i</sub></span>)<sup>2</sup>
+                    <span class="math-op">+</span>
+                    (<span class="math-var">y</span> <span class="math-op">−</span> <span class="math-var">y<sub>i</sub></span>)<sup>2</sup>
+                    <span class="math-op">=</span>
+                    <span class="math-var">r<sub>i</sub></span><sup>2</sup>
+                  </div>
+                </div>
+
+                <p>
+                  When a second satellite reports its own range <span class="math-inline">r<sub>2</sub></span>, the two ranges intersect twice — at <span class="math-inline">P<sub>1</sub></span> and <span class="math-inline">P<sub>2</sub></span>. Both candidate points satisfy both range equations simultaneously.
+                </p>
+              </div>
+
+              <!-- Same GPS Diagram Placed Beside Prose (Linked Object ID) -->
+              <figure class="doc-diagram-card" id="fig-rings" style="margin:0;">
+                <div class="doc-diagram-canvas canvas-grid">
+                  <svg viewBox="0 0 380 265" width="100%" height="235" role="img" aria-label="Placed GPS distance rings diagram">
+                    <circle cx="118" cy="130" r="82" fill="var(--mat-ring-a-fill)" stroke="var(--mat-ring-a)" stroke-width="1.8"/>
+                    <circle cx="228" cy="136" r="85" fill="var(--mat-ring-b-fill)" stroke="var(--mat-ring-b)" stroke-width="1.8"/>
+                    <circle cx="118" cy="130" r="4.5" fill="var(--bg-surface)" stroke="var(--mat-ring-a)" stroke-width="2"/>
+                    <text x="102" y="148" font-size="11" font-weight="600" fill="var(--text-primary)">Sat A</text>
+                    <text x="58" y="88" font-size="10.5" fill="var(--mat-ring-a)" font-family="STIX Two Math, Georgia, serif" font-style="italic">r₁ = 20,180 km</text>
+
+                    <circle cx="228" cy="136" r="4.5" fill="var(--bg-surface)" stroke="var(--mat-ring-b)" stroke-width="2"/>
+                    <text x="214" y="154" font-size="11" font-weight="600" fill="var(--text-primary)">Sat B</text>
+                    <text x="228" y="182" font-size="10" fill="var(--mat-ring-b)" font-family="STIX Two Math, Georgia, serif" font-style="italic">r₂ = 21,420 km</text>
+
+                    <!-- Learner marks -->
+                    <g transform="translate(174, 70)">
+                      <circle r="9" fill="var(--mat-learner-fill)" stroke="var(--mat-learner-mark)" stroke-width="1.6"/>
+                      <path d="M -3.5 -3.5 L 3.5 3.5 M 3.5 -3.5 L -3.5 3.5" stroke="var(--mat-learner-mark)" stroke-width="1.7" stroke-linecap="round"/>
+                      <text x="-7" y="-14" font-size="11.5" font-weight="600" fill="var(--mat-learner-mark)" font-family="STIX Two Math, Georgia, serif" font-style="italic">P₁</text>
+                    </g>
+                    <g transform="translate(167, 195)">
+                      <circle r="9" fill="var(--mat-learner-fill)" stroke="var(--mat-learner-mark)" stroke-width="1.6"/>
+                      <path d="M -3.5 -3.5 L 3.5 3.5 M 3.5 -3.5 L -3.5 3.5" stroke="var(--mat-learner-mark)" stroke-width="1.7" stroke-linecap="round"/>
+                      <text x="-6" y="23" font-size="11.5" font-weight="600" fill="var(--mat-learner-mark)" font-family="STIX Two Math, Georgia, serif" font-style="italic">P₂</text>
+                    </g>
+
+                    <!-- Tutor callout -->
+                    <line x1="184" y1="67" x2="256" y2="38" stroke="var(--tutor-ink)" stroke-width="1.25" stroke-dasharray="3 2"/>
+                    <rect x="256" y="20" width="112" height="32" rx="4" fill="var(--tutor-ink-soft)" stroke="var(--tutor-ink-border)" stroke-width="1"/>
+                    <text x="263" y="33" font-size="9" font-weight="700" fill="var(--tutor-ink)">TUTOR</text>
+                    <text x="263" y="45" font-size="9.5" fill="var(--text-primary)">Two valid points</text>
+                  </svg>
+                </div>
+                <figcaption class="doc-diagram-caption">
+                  <span>Two distance rings · <span class="mono">obj_rings_01</span></span>
+                  <a href="classroom.html" style="color:var(--text-primary); font-weight:500;">Open on canvas →</a>
+                </figcaption>
+              </figure>
+            </div>
+
+            <!-- Tutor Background Composition with "Review edit" -->
+            <section class="tutor-edit-card" id="tutor-edit" aria-label="Tutor edit">
+              <div class="tutor-edit-head">
+                <div class="tutor-edit-title">
+                  <span class="tutor-label">Tutor</span>
+                  <span>Added derivation summary · 1 background edit</span>
+                </div>
+                <div style="display:flex; gap:6px;">
+                  <button class="btn btn-secondary btn-sm" type="button">Undo</button>
+                  <button class="btn btn-primary btn-sm" type="button">Review edit</button>
+                </div>
+              </div>
+
+              <div class="tutor-edit-body">
+                <p>
+                  <strong>Breaking the tie.</strong> A third non-collinear satellite produces a circle that passes through only one of <span class="math-inline">P<sub>1</sub></span> or <span class="math-inline">P<sub>2</sub></span>. In real 3D GPS, Earth’s surface eliminates one of the two points left by three spheres — and a fourth satellite solves for receiver <a href="concept-map.html" class="concept-ref">clock drift</a> (<span class="math-inline">Δt<sub>bias</sub></span>).
+                </p>
+              </div>
+
+              <div class="tutor-edit-foot">
+                <a href="classroom.html" class="source-link">From this exchange (Turn 2 · Diagram rev 4) →</a>
+                <span style="color:var(--text-tertiary);">Edit freely — tutor wording stays in revision history</span>
+              </div>
+            </section>
+
+            <!-- Learner's own note below -->
+            <div class="doc-prose" style="padding-top:4px;">
+              <p style="color:var(--text-secondary);">
+                <em>My note:</em> Remember that even a 1 microsecond clock error shifts every ring by ~300 meters, which is why the 4th satellite is non-negotiable.
+              </p>
+            </div>
+          </article>
+        </main>
+
+        <!-- Persistent Chat Rail (keeps active question accessible in Notebook) -->
+        <aside class="notebook-chat-rail" aria-label="Lesson conversation">
+          <div class="rail-head">
+            <span>Lesson chat</span>
+            <a href="classroom.html" style="font-size:11.5px; font-weight:500; color:var(--text-secondary);">Expand</a>
+          </div>
+          <div class="rail-scroll">
+            <div class="rail-msg">
+              <span class="tutor-label" style="margin-bottom:4px;">Tutor</span>
+              <div>I summarized the two-ring tie-breaker in Page 2 so it stays beside your diagram.</div>
+            </div>
+            <div class="rail-card">
+              <div style="font-size:11px; font-weight:600; color:var(--text-secondary); display:flex; align-items:center; gap:5px;">
+                <span style="width:6px; height:6px; border-radius:50%; background:var(--tutor-ink);"></span>
+                Pending question
+              </div>
+              <div style="font-weight:500;">What single addition uniquely fixes your position in this 2D slice?</div>
+              <a href="classroom.html" class="btn btn-primary btn-sm" style="align-self:flex-start;">Answer in Classroom</a>
+            </div>
+          </div>
+          <div class="rail-composer">
+            <input type="text" placeholder="Ask about this page…">
+            <button class="btn btn-secondary btn-sm" type="button">Send</button>
+          </div>
+        </aside>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

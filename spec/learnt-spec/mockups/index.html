@@ -1,0 +1,543 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>learnt — Visual Mockups</title>
+  <link rel="stylesheet" href="base.css">
+  <style>
+    body {
+      background: var(--bg-sidebar);
+      min-height: 100vh;
+      overflow-y: auto;
+    }
+
+    .index-wrap {
+      max-width: 1040px;
+      margin: 0 auto;
+      padding: 44px 28px 64px;
+      display: flex;
+      flex-direction: column;
+      gap: 32px;
+    }
+
+    .index-hero {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      border-bottom: 1px solid var(--border-hairline);
+      padding-bottom: 24px;
+    }
+
+    .index-title {
+      font-size: 28px;
+      font-weight: 600;
+      letter-spacing: -0.03em;
+      margin: 4px 0 0;
+    }
+
+    .index-lead {
+      font-size: 14.5px;
+      color: var(--text-secondary);
+      max-width: 680px;
+      margin: 0;
+      line-height: 1.6;
+    }
+
+    .swatch-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 8px;
+    }
+
+    .swatch {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 10px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .swatch-box {
+      width: 14px;
+      height: 14px;
+      border-radius: 3px;
+      border: 1px solid rgba(0, 0, 0, 0.14);
+    }
+
+    .group-title {
+      font-size: 12px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-tertiary);
+      margin: 0 0 12px;
+    }
+
+    .screen-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+      gap: 14px;
+    }
+
+    .screen-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-lg);
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 12px;
+      box-shadow: var(--shadow-xs);
+      transition: border-color 140ms ease, transform 140ms ease;
+    }
+
+    .screen-card:hover {
+      border-color: var(--text-primary);
+      transform: translateY(-1px);
+    }
+
+    .screen-card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .screen-name {
+      font-size: 15px;
+      font-weight: 600;
+      margin: 0;
+      letter-spacing: -0.015em;
+    }
+
+    .screen-desc {
+      font-size: 13px;
+      color: var(--text-secondary);
+      margin: 6px 0 0;
+      line-height: 1.5;
+    }
+
+    .screen-card-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-top: 10px;
+      border-top: 1px solid var(--border-hairline);
+      font-size: 12px;
+      color: var(--text-tertiary);
+    }
+
+    .screen-open {
+      color: var(--text-primary);
+      font-weight: 500;
+    }
+  </style>
+</head>
+<body>
+  <div class="index-wrap">
+    <header class="index-hero">
+      <div class="brand-mark">
+        <span class="brand-dot">l</span>
+        <span>learnt</span>
+        <span class="badge badge-neutral" style="margin-left:4px;">Visual mockups · Review pack</span>
+      </div>
+      <h1 class="index-title">Personal classroom interface mockups</h1>
+      <p class="index-lead">
+        Static HTML/CSS/SVG mockups based on <span class="mono">docs/PRD.md</span>. Quiet near-monochrome surfaces where colour comes from the learner’s diagrams and marks, with ink-blue tutor annotations paired with a small <span class="tutor-label">Tutor</span> label and dashed margin mark.
+      </p>
+
+      <div class="swatch-strip">
+        <span class="swatch"><span class="swatch-box" style="background:#FFFFFF;"></span> Light canvas #FFFFFF</span>
+        <span class="swatch"><span class="swatch-box" style="background:#F9F9F9;"></span> Sidebar #F9F9F9</span>
+        <span class="swatch"><span class="swatch-box" style="background:#212121;"></span> Dark canvas #212121</span>
+        <span class="swatch"><span class="swatch-box" style="background:#181818;"></span> Dark sidebar #181818</span>
+        <span class="swatch"><span class="swatch-box" style="background:#1E4B8F;"></span> Tutor ink blue + dashed mark</span>
+      </div>
+    </header>
+
+    <section>
+      <h2 class="group-title">Core classroom &amp; entry</h2>
+      <div class="screen-grid">
+        <a href="home.html" class="screen-card">
+          <div>
+            <div class="screen-card-top">
+              <h3 class="screen-name">1. Home</h3>
+              <span class="badge badge-neutral">Desktop</span>
+            </div>
+            <p class="screen-desc">
+              “What are you curious about?” prompt, Continue preview of the GPS lesson with thumbnail, due work for the Stripe goal, and Search library.
+            </p>
+          </div>
+          <div class="screen-card-foot">
+            <span class="mono">home.html</span>
+            <span class="screen-open">Open →</span>
+          </div>
+        </a>
+
+        <a href="classroom.html" class="screen-card">
+          <div>
+            <div class="screen-card-top">
+              <h3 class="screen-name">2. Classroom (Light)</h3>
+              <span class="badge badge-neutral">Desktop</span>
+            </div>
+            <p class="screen-desc">
+              Resizable chat &amp; canvas split, GPS distance rings with learner marks and tutor note, pending question card, “Ask about this” preview, and canvas tools.
+            </p>
+          </div>
+          <div class="screen-card-foot">
+            <span class="mono">classroom.html</span>
+            <span class="screen-open">Open →</span>
+          </div>
+        </a>
+
+        <a href="notebook.html" class="screen-card">
+          <div>
+            <div class="screen-card-top">
+              <h3 class="screen-name">3. Notebook view</h3>
+              <span class="badge badge-neutral">Desktop</span>
+            </div>
+            <p class="screen-desc">
+              Same GPS lesson with page outline, prose + typeset equation beside the linked diagram, tutor edit with “Review edit”, and persistent chat rail.
+            </p>
+          </div>
+          <div class="screen-card-foot">
+            <span class="mono">notebook.html</span>
+            <span class="screen-open">Open →</span>
+          </div>
+        </a>
+      </div>
+    </section>
+
+    <section>
+      <h2 class="group-title">Knowledge, planning &amp; recall</h2>
+      <div class="screen-grid">
+        <a href="concept-map.html" class="screen-card">
+          <div>
+            <div class="screen-card-top">
+              <h3 class="screen-name">4. Global concept map</h3>
+              <span class="badge badge-neutral">Desktop</span>
+            </div>
+            <p class="screen-desc">
+              Concept-only spatial graph with nodes sized by distinct reference count; “Clock drift” selected with Plane-style side peek of appearances.
+            </p>
+          </div>
+          <div class="screen-card-foot">
+            <span class="mono">concept-map.html</span>
+            <span class="screen-open">Open →</span>
+          </div>
+        </a>
+
+        <a href="study-plan.html" class="screen-card">
+          <div>
+            <div class="screen-card-top">
+              <h3 class="screen-name">5. Study plan</h3>
+              <span class="badge badge-neutral">Desktop</span>
+            </div>
+            <p class="screen-desc">
+              Stripe coding interview goal: on-track judgment with capacity bar, per-skill evidence including untested skills, upcoming sessions, and “Save tangent &amp; return”.
+            </p>
+          </div>
+          <div class="screen-card-foot">
+            <span class="mono">study-plan.html</span>
+            <span class="screen-open">Open →</span>
+          </div>
+        </a>
+
+        <a href="question-bank.html" class="screen-card">
+          <div>
+            <div class="screen-card-top">
+              <h3 class="screen-name">6. Question bank</h3>
+              <span class="badge badge-neutral">Desktop</span>
+            </div>
+            <p class="screen-desc">
+              Saved cards with Revisit and Practice; GPS card opened to show frozen rev 3 diagram, verbatim first answer, and tutor correction.
+            </p>
+          </div>
+          <div class="screen-card-foot">
+            <span class="mono">question-bank.html</span>
+            <span class="screen-open">Open →</span>
+          </div>
+        </a>
+      </div>
+    </section>
+
+    <section>
+      <h2 class="group-title">Appearances &amp; form factors</h2>
+      <div class="screen-grid">
+        <a href="classroom-dark.html" class="screen-card">
+          <div>
+            <div class="screen-card-top">
+              <h3 class="screen-name">7. Classroom (Dark)</h3>
+              <span class="badge badge-neutral">Dark · Desktop</span>
+            </div>
+            <p class="screen-desc">
+              Charcoal canvas (#212121) and darker sidebar (#181818), verifying learner diagram palette preservation and ink-blue tutor note contrast.
+            </p>
+          </div>
+          <div class="screen-card-foot">
+            <span class="mono">classroom-dark.html</span>
+            <span class="screen-open">Open →</span>
+          </div>
+        </a>
+
+        <a href="classroom-mobile.html" class="screen-card">
+          <div>
+            <div class="screen-card-top">
+              <h3 class="screen-name">8. Classroom (iPhone)</h3>
+              <span class="badge badge-neutral">390 pt · Interactive</span>
+            </div>
+            <p class="screen-desc">
+              Full-width switchable Chat and Canvas views at iPhone width, with an interactive answerable pending question card and mobile canvas tools.
+            </p>
+          </div>
+          <div class="screen-card-foot">
+            <span class="mono">classroom-mobile.html</span>
+            <span class="screen-open">Open →</span>
+          </div>
+        </a>
+      </div>
+    </section>
+
+    <section>
+      <h2 class="group-title">Settings &amp; host controls</h2>
+      <div class="screen-grid">
+        <a href="settings-models.html" class="screen-card">
+          <div>
+            <div class="screen-card-top">
+              <h3 class="screen-name">9. Settings · Models</h3>
+              <span class="badge badge-neutral">Desktop</span>
+            </div>
+            <p class="screen-desc">
+              Full sidebar, searchable Settings section list, host provider sign-in status, enabled models with effort and consultation toggles, reorderable fallback order, background model, and recent-routes log.
+            </p>
+          </div>
+          <div class="screen-card-foot">
+            <span class="mono">settings-models.html</span>
+            <span class="screen-open">Open →</span>
+          </div>
+        </a>
+
+        <a href="settings-learning.html" class="screen-card">
+          <div>
+            <div class="screen-card-top">
+              <h3 class="screen-name">10. Settings · Learning</h3>
+              <span class="badge badge-neutral">Desktop</span>
+            </div>
+            <p class="screen-desc">
+              Per-topic pace and tutor observations with learner/Tutor attribution, evidence links and edit/revert/reset controls; Watch along, hard-pause and general preferences; active and archived goals, focuses and lessons.
+            </p>
+          </div>
+          <div class="screen-card-foot">
+            <span class="mono">settings-learning.html</span>
+            <span class="screen-open">Open →</span>
+          </div>
+        </a>
+
+        <a href="settings-devices.html" class="screen-card">
+          <div>
+            <div class="screen-card-top">
+              <h3 class="screen-name">11. Settings · Devices &amp; connection</h3>
+              <span class="badge badge-neutral">Desktop</span>
+            </div>
+            <p class="screen-desc">
+              Host Mac identity and fingerprint, learnt account sign-in state, paired devices with LAN/Tailscale/relay routes and Revoke, Pair a new device, per-route toggles with relay latency, and Test connection.
+            </p>
+          </div>
+          <div class="screen-card-foot">
+            <span class="mono">settings-devices.html</span>
+            <span class="screen-open">Open →</span>
+          </div>
+        </a>
+
+        <a href="settings-study-time.html" class="screen-card">
+          <div>
+            <div class="screen-card-top">
+              <h3 class="screen-name">12. Settings · Study time &amp; Profile</h3>
+              <span class="badge badge-neutral">Desktop</span>
+            </div>
+            <p class="screen-desc">
+              Time tracking toggle, idle/focus-loss thresholds, targets, review intervals, totals by goal and day, manual minute correction, plus Profile name, timezone, tutor bio, and weekly availability.
+            </p>
+          </div>
+          <div class="screen-card-foot">
+            <span class="mono">settings-study-time.html</span>
+            <span class="screen-open">Open →</span>
+          </div>
+        </a>
+
+        <a href="settings-library.html" class="screen-card">
+          <div>
+            <div class="screen-card-top">
+              <h3 class="screen-name">13. Settings · Library &amp; data</h3>
+              <span class="badge badge-neutral">Desktop</span>
+            </div>
+            <p class="screen-desc">
+              Library location and storage breakdown, library-wide asset list sorted by size with unreferenced filter, Back up / Open backup, per-device downloads, cache limit, pending uploads, provider context boundary, and Delete area.
+            </p>
+          </div>
+          <div class="screen-card-foot">
+            <span class="mono">settings-library.html</span>
+            <span class="screen-open">Open →</span>
+          </div>
+        </a>
+
+        <a href="settings-prompts.html" class="screen-card">
+          <div>
+            <div class="screen-card-top">
+              <h3 class="screen-name">14. Settings · Prompts</h3>
+              <span class="badge badge-neutral">Desktop</span>
+            </div>
+            <p class="screen-desc">
+              Searchable prompt library, open prompt editor with version history and Revert, effective-instructions view for a focus labelled by origin (library prompt, focus override, tutor note), and Import/Export.
+            </p>
+          </div>
+          <div class="screen-card-foot">
+            <span class="mono">settings-prompts.html</span>
+            <span class="screen-open">Open →</span>
+          </div>
+        </a>
+
+        <a href="settings-appearance.html" class="screen-card">
+          <div>
+            <div class="screen-card-top">
+              <h3 class="screen-name">15. Settings · Appearance &amp; accessibility</h3>
+              <span class="badge badge-neutral">Per device</span>
+            </div>
+            <p class="screen-desc">
+              Theme, text size, reduced motion, tutor annotation colour with live diagram preview, default chat/canvas split, math keyboard toggle, and keyboard shortcut table with Rebind and Reset.
+            </p>
+          </div>
+          <div class="screen-card-foot">
+            <span class="mono">settings-appearance.html</span>
+            <span class="screen-open">Open →</span>
+          </div>
+        </a>
+
+        <a href="settings-pairing.html" class="screen-card">
+          <div>
+            <div class="screen-card-top">
+              <h3 class="screen-name">16. Settings · Pair a new device</h3>
+              <span class="badge badge-neutral">Dialog + iPhone</span>
+            </div>
+            <p class="screen-desc">
+              Devices section with the Pair a new device dialog open: SVG QR code, text pairing code, pinned host fingerprint, expiry countdown, and a new-device inset asking to confirm the fingerprint.
+            </p>
+          </div>
+          <div class="screen-card-foot">
+            <span class="mono">settings-pairing.html</span>
+            <span class="screen-open">Open →</span>
+          </div>
+        </a>
+
+        <a href="settings-unreachable.html" class="screen-card">
+          <div>
+            <div class="screen-card-top">
+              <h3 class="screen-name">17. Settings · Host unreachable &amp; Missing dependency</h3>
+              <span class="badge badge-neutral">2 frames</span>
+            </div>
+            <p class="screen-desc">
+              Top banner with last-seen time and Retry, locked host-owned controls with last known values while device-owned sections stay editable; plus a second frame showing Models with no provider signed in.
+            </p>
+          </div>
+          <div class="screen-card-foot">
+            <span class="mono">settings-unreachable.html</span>
+            <span class="screen-open">Open →</span>
+          </div>
+        </a>
+      </div>
+    </section>
+
+    <section>
+      <h2 class="group-title">Images, assets &amp; math input</h2>
+      <div class="screen-grid">
+        <a href="classroom-image.html" class="screen-card">
+          <div>
+            <div class="screen-card-top">
+              <h3 class="screen-name">18. Classroom · Handwritten work</h3>
+              <span class="badge badge-neutral">Desktop</span>
+            </div>
+            <p class="screen-desc">
+              Photographed handwritten math page beside its linked editable transcription, an uncertain symbol callout, a Tutor annotation pointing to the exact mistaken step, and composer attach + Transcribe result.
+            </p>
+          </div>
+          <div class="screen-card-foot">
+            <span class="mono">classroom-image.html</span>
+            <span class="screen-open">Open →</span>
+          </div>
+        </a>
+
+        <a href="image-import.html" class="screen-card">
+          <div>
+            <div class="screen-card-top">
+              <h3 class="screen-name">19. Image import (Mac sheet)</h3>
+              <span class="badge badge-neutral">Desktop</span>
+            </div>
+            <p class="screen-desc">
+              Mac import sheet (Continuity/built-in Camera, Choose file, Paste, drag-and-drop, preview and Transcribe option), linking to attach-menu.html for the unified iPhone and desktop attach flow.
+            </p>
+          </div>
+          <div class="screen-card-foot">
+            <span class="mono">image-import.html</span>
+            <span class="screen-open">Open →</span>
+          </div>
+        </a>
+
+        <a href="lesson-assets.html" class="screen-card">
+          <div>
+            <div class="screen-card-top">
+              <h3 class="screen-name">20. Lesson Assets list</h3>
+              <span class="badge badge-neutral">Desktop</span>
+            </div>
+            <p class="screen-desc">
+              Lesson assets with thumbnails, source device, size, chat/canvas status, references, and actions; selected asset side-peek showing all references and the delete warning for a referenced file.
+            </p>
+          </div>
+          <div class="screen-card-foot">
+            <span class="mono">lesson-assets.html</span>
+            <span class="screen-open">Open →</span>
+          </div>
+        </a>
+
+        <a href="attach-menu.html" class="screen-card">
+          <div>
+            <div class="screen-card-top">
+              <h3 class="screen-name">21. Composer attach menu &amp; PDF picker</h3>
+              <span class="badge badge-neutral">Desktop + 390 pt</span>
+            </div>
+            <p class="screen-desc">
+              Desktop and iPhone composer attach menus (Take photo, Photo library, Choose file), iPhone attachment chip with tutor placing and transcribing on canvas, plus a third frame for the 12-page PDF picker.
+            </p>
+          </div>
+          <div class="screen-card-foot">
+            <span class="mono">attach-menu.html</span>
+            <span class="screen-open">Open →</span>
+          </div>
+        </a>
+
+        <a href="equation-editor.html" class="screen-card">
+          <div>
+            <div class="screen-card-top">
+              <h3 class="screen-name">22. Equation editor &amp; math keyboard</h3>
+              <span class="badge badge-neutral">Desktop + 390 pt</span>
+            </div>
+            <p class="screen-desc">
+              Composer with inline $…$ live preview, structured equation editor (fraction + integral), symbol palette, 3-line addressable derivation with line 2 edited, and iPhone on-screen math keyboard.
+            </p>
+          </div>
+          <div class="screen-card-foot">
+            <span class="mono">equation-editor.html</span>
+            <span class="screen-open">Open →</span>
+          </div>
+        </a>
+      </div>
+    </section>
+  </div>
+</body>
+</html>

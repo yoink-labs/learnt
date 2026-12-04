@@ -1,0 +1,526 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>learnt — Settings · Learning</title>
+  <link rel="stylesheet" href="base.css">
+  <style>
+    .scope-filter-bar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .settings-scroll {
+      padding: 13px 28px 28px;
+    }
+
+    .settings-container {
+      gap: 10px;
+    }
+
+    .settings-header {
+      padding-bottom: 8px;
+    }
+
+    .setting-row {
+      padding: 7px 14px;
+    }
+
+    .topic-obs-item {
+      padding: 8px 14px;
+      gap: 4px;
+    }
+
+    .study-item-row {
+      padding: 7px 14px;
+    }
+
+    .scope-chip {
+      height: 24px;
+      padding: 0 9px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-surface);
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+
+    .scope-chip.active {
+      background: var(--text-primary);
+      color: var(--text-inverse);
+      border-color: var(--text-primary);
+    }
+
+    .topic-obs-item {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border-hairline);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .topic-obs-item:last-child {
+      border-bottom: none;
+    }
+
+    .topic-obs-item.tutor-edited {
+      border-left: 2.5px dashed var(--tutor-ink);
+      background: linear-gradient(90deg, var(--tutor-ink-soft) 0%, var(--bg-surface) 38%);
+    }
+
+    .topic-obs-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .topic-obs-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .topic-name {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .pace-pill {
+      font-size: 11.5px;
+      font-weight: 500;
+      padding: 2px 8px;
+      border-radius: var(--radius-pill);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-default);
+      color: var(--text-primary);
+    }
+
+    .topic-note {
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      line-height: 1.45;
+      margin: 0;
+    }
+
+    .topic-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      font-size: 12px;
+    }
+
+    .topic-evidence {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--text-tertiary);
+    }
+
+    .topic-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .study-item-row {
+      padding: 10px 16px;
+      border-bottom: 1px solid var(--border-hairline);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .study-item-row:last-child {
+      border-bottom: none;
+    }
+
+    .study-item-row.archived {
+      background: var(--bg-sidebar);
+      color: var(--text-tertiary);
+    }
+
+    .study-item-row.archived .setting-label {
+      color: var(--text-secondary);
+    }
+
+    .danger-ghost {
+      color: var(--status-diff-text);
+    }
+
+    .danger-ghost:hover {
+      background: var(--status-diff-bg);
+      color: var(--status-diff-text);
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Full Sidebar -->
+    <aside class="sidebar">
+      <div class="brand-row">
+        <a href="index.html" class="brand-mark">
+          <span class="brand-dot">l</span>
+          <span>learnt</span>
+        </a>
+        <a href="index.html" class="mockup-back-link" title="All mockups">Index</a>
+      </div>
+
+      <nav class="nav-section">
+        <a class="nav-item" href="home.html">
+          <svg viewBox="0 0 24 24"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+          Home
+        </a>
+        <a class="nav-item" href="classroom.html">
+          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
+          Classroom
+        </a>
+        <a class="nav-item" href="notebook.html">
+          <svg viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><line x1="8" y1="8" x2="16" y2="8"/><line x1="8" y1="12" x2="16" y2="12"/><line x1="8" y1="16" x2="12" y2="16"/></svg>
+          Notebook
+        </a>
+      </nav>
+
+      <div class="nav-section">
+        <div class="nav-section-label">Library</div>
+        <a class="nav-item" href="concept-map.html">
+          <svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="8" r="3"/><circle cx="11" cy="18" r="3"/><line x1="8.5" y1="7.5" x2="15" y2="8"/><line x1="7.5" y1="8.5" x2="10" y2="15.5"/></svg>
+          Concept map
+          <span class="nav-count">42</span>
+        </a>
+        <a class="nav-item" href="question-bank.html">
+          <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.9.4-1.5 1-1.5 2.2"/><circle cx="12" cy="17" r="0.7" fill="currentColor"/></svg>
+          Question bank
+          <span class="nav-count">18</span>
+        </a>
+        <a class="nav-item" href="study-plan.html">
+          <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="8" y1="3" x2="8" y2="7"/><line x1="16" y1="3" x2="16" y2="7"/></svg>
+          Study plans
+          <span class="nav-count">1</span>
+        </a>
+      </div>
+
+      <div class="nav-section">
+        <div class="nav-section-label">Recent lessons</div>
+        <a class="nav-item" href="classroom.html">GPS &amp; Trilateration</a>
+        <a class="nav-item" href="study-plan.html">HTTP Idempotency</a>
+        <a class="nav-item" href="concept-map.html">Distributed Ordering</a>
+      </div>
+
+      <div class="sidebar-footer">
+        <a class="nav-item active" href="settings-models.html">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          Settings
+        </a>
+        <div class="host-status">
+          <span class="status-dot"></span>
+          <span>Mac host · local library</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Column -->
+    <div class="main-col">
+      <header class="topbar">
+        <div class="breadcrumbs">
+          <a href="settings-models.html">Settings</a>
+          <span class="crumb-sep">/</span>
+          <span class="crumb-current">Learning</span>
+        </div>
+        <div class="topbar-actions">
+          <div class="scope-filter-bar" aria-label="Filter by scope">
+            <button class="scope-chip active" type="button">All scopes</button>
+            <button class="scope-chip" type="button">Account</button>
+            <button class="scope-chip" type="button">Library</button>
+            <button class="scope-chip" type="button">Focus</button>
+            <button class="scope-chip" type="button">Lesson</button>
+          </div>
+        </div>
+      </header>
+
+      <div class="settings-layout">
+        <!-- Settings Section List -->
+        <aside class="settings-nav" aria-label="Settings sections">
+          <label class="settings-search">
+            <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/></svg>
+            <input type="search" placeholder="Search settings…" aria-label="Search settings">
+          </label>
+          <nav class="settings-nav-list">
+            <a class="settings-nav-item" href="settings-study-time.html#profile">Profile</a>
+            <a class="settings-nav-item" href="settings-models.html">
+              <span>Models</span>
+              <span class="settings-nav-meta">Auto</span>
+            </a>
+            <a class="settings-nav-item active" href="settings-learning.html">
+              <span>Learning</span>
+              <span class="settings-nav-meta">3 topics</span>
+            </a>
+            <a class="settings-nav-item" href="settings-study-time.html">Study time</a>
+            <a class="settings-nav-item" href="settings-devices.html">
+              <span>Devices and connection</span>
+              <span class="settings-nav-meta">3</span>
+            </a>
+            <a class="settings-nav-item" href="settings-library.html">Library and data</a>
+            <a class="settings-nav-item" href="settings-prompts.html">Prompts</a>
+            <a class="settings-nav-item" href="settings-appearance.html">Appearance and accessibility</a>
+          </nav>
+        </aside>
+
+        <!-- Learning Section Content -->
+        <main class="settings-scroll">
+          <div class="settings-container">
+            <div class="settings-header">
+              <div>
+                <h1 class="settings-title">Learning &amp; tutoring</h1>
+                <p class="settings-subtitle">Inspect or revert anything the tutor inferred about your pace. Resetting a topic clears its pace and notes without deleting attempts.</p>
+              </div>
+              <span class="tutor-label">2 tutor updates</span>
+            </div>
+
+            <!-- Per-Topic Pace & Tutor Observations -->
+            <section class="settings-card" aria-label="Per-topic pace and tutor observations">
+              <div class="settings-card-head">
+                <h2 class="settings-card-title">Per-topic pace &amp; tutor observations</h2>
+                <span class="settings-card-sub">Linked to supporting attempts</span>
+              </div>
+
+              <div class="topic-obs-item tutor-edited">
+                <div class="topic-obs-top">
+                  <div class="topic-obs-left">
+                    <span class="topic-name">GPS &amp; Trilateration</span>
+                    <span class="scope-pill">Lesson</span>
+                    <span class="pace-pill">Fast · Socratic</span>
+                  </div>
+                  <div class="topic-obs-left">
+                    <span class="tutor-label">Tutor</span>
+                    <span class="attr-you">updated 18 min ago</span>
+                  </div>
+                </div>
+                <p class="topic-note">“Grasped 2D ring intersections quickly; ready to move directly to 3D spheres and receiver clock bias.”</p>
+                <div class="topic-foot">
+                  <div class="topic-evidence">
+                    <a href="classroom.html" class="link-subtle">View evidence · Attempt #4 (Diagram rev 4)</a>
+                  </div>
+                  <div class="topic-actions">
+                    <button class="btn btn-secondary btn-sm" type="button">Edit</button>
+                    <button class="btn btn-secondary btn-sm" type="button">Revert</button>
+                    <button class="btn btn-ghost btn-sm" type="button">Reset topic</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="topic-obs-item tutor-edited">
+                <div class="topic-obs-top">
+                  <div class="topic-obs-left">
+                    <span class="topic-name">HTTP Idempotency</span>
+                    <span class="scope-pill">Focus · Stripe interview</span>
+                    <span class="pace-pill">Steady · Task-based</span>
+                  </div>
+                  <div class="topic-obs-left">
+                    <span class="tutor-label">Tutor</span>
+                    <span class="attr-you">updated yesterday</span>
+                  </div>
+                </div>
+                <p class="topic-note">“Missed concurrent retry race condition on first attempt; revisit lock-vs-idempotency-key trade-off before timed drill.”</p>
+                <div class="topic-foot">
+                  <div class="topic-evidence">
+                    <a href="question-bank.html" class="link-subtle">View evidence · Attempt #2 (Question bank)</a>
+                  </div>
+                  <div class="topic-actions">
+                    <button class="btn btn-secondary btn-sm" type="button">Edit</button>
+                    <button class="btn btn-secondary btn-sm" type="button">Revert</button>
+                    <button class="btn btn-ghost btn-sm" type="button">Reset topic</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="topic-obs-item">
+                <div class="topic-obs-top">
+                  <div class="topic-obs-left">
+                    <span class="topic-name">Distributed Ordering</span>
+                    <span class="scope-pill">Library</span>
+                    <span class="pace-pill">Measured · Discovery</span>
+                  </div>
+                  <div class="topic-obs-left">
+                    <span class="attr-you">Set by You · 3 days ago</span>
+                  </div>
+                </div>
+                <p class="topic-note">“Prefer concrete message-timeline diagrams before formal Lamport clock proofs.”</p>
+                <div class="topic-foot">
+                  <div class="topic-evidence">
+                    <span>Manual learner note · No tutor inference</span>
+                  </div>
+                  <div class="topic-actions">
+                    <button class="btn btn-secondary btn-sm" type="button">Edit</button>
+                    <button class="btn btn-ghost btn-sm" type="button">Reset topic</button>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- General Preferences + Watch Along & Hard Pause -->
+            <div class="settings-grid-2">
+              <section class="settings-card" aria-label="Coaching and intervention">
+                <div class="settings-card-head">
+                  <h2 class="settings-card-title">Coaching &amp; Watch along</h2>
+                  <span class="settings-card-sub">Live canvas behavior</span>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-info">
+                    <div class="setting-label-row">
+                      <span class="setting-label">Watch along</span>
+                      <span class="scope-pill">Library</span>
+                      <span class="attr-you">You</span>
+                    </div>
+                    <div class="setting-desc">Coalesce canvas marks at pauses; suppress duplicate nudges.</div>
+                  </div>
+                  <button class="toggle on" type="button" role="switch" aria-checked="true" aria-label="Watch along"></button>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-info">
+                    <div class="setting-label-row">
+                      <span class="setting-label">Allow hard pauses</span>
+                      <span class="scope-pill">Focus · Stripe</span>
+                      <span class="attr-you">You</span>
+                    </div>
+                    <div class="setting-desc">Off during timed interview drills so practice isn’t interrupted.</div>
+                  </div>
+                  <button class="toggle" type="button" role="switch" aria-checked="false" aria-label="Allow hard pauses"></button>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-info">
+                    <div class="setting-label-row">
+                      <span class="setting-label">Tutor canvas edits</span>
+                      <span class="scope-pill">Lesson</span>
+                      <span class="attr-you">You</span>
+                    </div>
+                    <div class="setting-desc">How readily the tutor edits your diagrams or notes.</div>
+                  </div>
+                  <select class="select-control" style="font-size:12px;">
+                    <option selected>Annotate beside</option>
+                    <option>Suggest for review</option>
+                    <option>Edit directly</option>
+                  </select>
+                </div>
+              </section>
+
+              <section class="settings-card" aria-label="General learning preferences">
+                <div class="settings-card-head">
+                  <h2 class="settings-card-title">General preferences</h2>
+                  <span class="settings-card-sub">Defaults for new topics</span>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-info">
+                    <div class="setting-label-row">
+                      <span class="setting-label">Explanation length</span>
+                      <span class="scope-pill">Account</span>
+                      <span class="attr-you">You</span>
+                    </div>
+                    <div class="setting-desc">Applies across devices until a topic builds local evidence.</div>
+                  </div>
+                  <div class="segmented">
+                    <button class="segmented-item active" type="button">Concise</button>
+                    <button class="segmented-item" type="button">Balanced</button>
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-info">
+                    <div class="setting-label-row">
+                      <span class="setting-label">Try an example</span>
+                      <span class="scope-pill">Library</span>
+                      <span class="tutor-label">Tutor</span>
+                    </div>
+                    <div class="setting-desc">Shifted earlier based on recent problem-first sessions.</div>
+                  </div>
+                  <div class="setting-control">
+                    <select class="select-control" style="font-size:12px;">
+                      <option selected>Early</option>
+                      <option>After concept</option>
+                    </select>
+                    <button class="btn btn-ghost btn-sm" type="button">Revert</button>
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-info">
+                    <div class="setting-label-row">
+                      <span class="setting-label">Default strategy</span>
+                      <span class="scope-pill">Library</span>
+                      <span class="attr-you">You</span>
+                    </div>
+                    <div class="setting-desc">Starting mode for newly opened questions.</div>
+                  </div>
+                  <select class="select-control" style="font-size:12px;">
+                    <option selected>Socratic discovery</option>
+                    <option>Task-based practice</option>
+                    <option>Assessment</option>
+                  </select>
+                </div>
+              </section>
+            </div>
+
+            <!-- Active & Archived Goals, Focuses and Lessons -->
+            <section class="settings-card" aria-label="Active and archived goals, focuses and lessons">
+              <div class="settings-card-head">
+                <h2 class="settings-card-title">Goals, focuses &amp; lessons</h2>
+                <span class="settings-card-sub">2 active · 1 archived (still searchable)</span>
+              </div>
+              <div class="study-item-row">
+                <div class="setting-info">
+                  <div class="setting-label-row">
+                    <span class="setting-label">Stripe — Backend Coding Interview</span>
+                    <span class="badge badge-ok">Active goal</span>
+                    <span class="scope-pill">Focus · 6 lessons</span>
+                  </div>
+                  <div class="setting-desc">Target May 14 · Includes HTTP Idempotency, Rate Limiting, Pagination</div>
+                </div>
+                <div class="setting-control">
+                  <a href="study-plan.html" class="btn btn-secondary btn-sm">Open</a>
+                  <button class="btn btn-ghost btn-sm" type="button">Archive</button>
+                  <button class="btn btn-ghost btn-sm danger-ghost" type="button">Delete</button>
+                </div>
+              </div>
+              <div class="study-item-row">
+                <div class="setting-info">
+                  <div class="setting-label-row">
+                    <span class="setting-label">GPS &amp; Trilateration</span>
+                    <span class="badge badge-neutral">Active lesson</span>
+                    <span class="scope-pill">Lesson · 4 cards</span>
+                  </div>
+                  <div class="setting-desc">Standalone exploration · Linked to Clock drift concept</div>
+                </div>
+                <div class="setting-control">
+                  <a href="classroom.html" class="btn btn-secondary btn-sm">Open</a>
+                  <button class="btn btn-ghost btn-sm" type="button">Archive</button>
+                  <button class="btn btn-ghost btn-sm danger-ghost" type="button">Delete</button>
+                </div>
+              </div>
+              <div class="study-item-row archived">
+                <div class="setting-info">
+                  <div class="setting-label-row">
+                    <span class="setting-label">SQLite Internals &amp; B-Trees</span>
+                    <span class="badge badge-unknown">Archived Apr 2</span>
+                    <span class="scope-pill">Goal · 4 lessons</span>
+                  </div>
+                  <div class="setting-desc">Removed from active planning · Material and cards preserved in library search</div>
+                </div>
+                <div class="setting-control">
+                  <button class="btn btn-secondary btn-sm" type="button">Restore</button>
+                  <button class="btn btn-ghost btn-sm danger-ghost" type="button">Delete</button>
+                </div>
+              </div>
+            </section>
+          </div>
+        </main>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

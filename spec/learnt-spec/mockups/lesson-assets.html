@@ -1,0 +1,571 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>learnt — Lesson Assets · GPS &amp; Trilateration</title>
+  <link rel="stylesheet" href="base.css">
+  <style>
+    .assets-workspace {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      overflow: hidden;
+      background: var(--bg-canvas);
+    }
+
+    .assets-main {
+      flex: 1;
+      min-width: 0;
+      overflow-y: auto;
+      padding: 16px 22px 32px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .assets-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border-hairline);
+    }
+
+    .assets-title {
+      font-size: 17px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      margin: 0;
+    }
+
+    .assets-sub {
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      margin: 2px 0 0;
+    }
+
+    /* Asset Row List */
+    .asset-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .asset-card {
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-md);
+      background: var(--bg-surface);
+      padding: 10px 12px;
+      display: grid;
+      grid-template-columns: 64px 1fr auto;
+      gap: 12px;
+      align-items: center;
+      transition: border-color 120ms ease, background 120ms ease;
+    }
+
+    .asset-card:hover {
+      border-color: var(--border-strong);
+    }
+
+    .asset-card.selected {
+      border-color: var(--text-primary);
+      background: var(--bg-sidebar);
+      box-shadow: var(--shadow-xs);
+    }
+
+    .asset-thumb-lg {
+      width: 64px;
+      height: 52px;
+      border-radius: var(--radius-xs);
+      border: 1px solid var(--border-default);
+      background: #fdfcf7;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .asset-info {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+    }
+
+    .asset-title-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .asset-filename {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .asset-meta-line {
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .asset-refs-line {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-top: 1px;
+    }
+
+    .ref-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      color: var(--text-secondary);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
+      padding: 1px 7px;
+      border-radius: var(--radius-xs);
+    }
+
+    .asset-row-actions {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+
+    /* Right Side-Peek Inspector */
+    .asset-inspector {
+      width: 368px;
+      flex-shrink: 0;
+      border-left: 1px solid var(--border-hairline);
+      background: var(--bg-sidebar);
+      overflow-y: auto;
+      padding: 12px 15px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .inspector-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .inspector-preview {
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-md);
+      background: #fdfcf7;
+      overflow: hidden;
+      box-shadow: var(--shadow-xs);
+      flex-shrink: 0;
+    }
+
+    .inspector-meta {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 4px 10px;
+      font-size: 11.5px;
+      padding: 9px 11px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+    }
+
+    .inspector-meta dt {
+      color: var(--text-tertiary);
+    }
+
+    .inspector-meta dd {
+      margin: 0;
+      color: var(--text-primary);
+      font-weight: 500;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .inspector-section-title {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-tertiary);
+      margin: 0 0 6px;
+    }
+
+    .ref-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .ref-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 9px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      font-size: 12px;
+    }
+
+    .inspector-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    /* Referenced Asset Delete Warning */
+    .delete-warning {
+      border: 1px solid var(--status-diff-border);
+      background: var(--status-diff-bg);
+      border-radius: var(--radius-md);
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .delete-warning-title {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--status-diff-text);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .delete-warning-body {
+      font-size: 11.5px;
+      color: var(--text-primary);
+      line-height: 1.45;
+    }
+
+    .delete-warning-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .danger-btn {
+      color: var(--status-diff-text);
+      border-color: var(--status-diff-border);
+      background: var(--bg-surface);
+    }
+
+    .danger-btn:hover {
+      background: #fee2e2;
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Compact Sidebar (matches Classroom) -->
+    <aside class="sidebar sidebar-compact" aria-label="Primary navigation">
+      <a href="index.html" class="brand-dot" style="margin-bottom:14px;" title="learnt · All mockups">l</a>
+      <nav class="nav-section" style="align-items:center;">
+        <a class="nav-item" href="home.html" title="Home">
+          <svg viewBox="0 0 24 24"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+        </a>
+        <a class="nav-item active" href="classroom.html" title="Classroom">
+          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
+        </a>
+        <a class="nav-item" href="notebook.html" title="Notebook">
+          <svg viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><line x1="8" y1="8" x2="16" y2="8"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
+        </a>
+        <a class="nav-item" href="concept-map.html" title="Concept map">
+          <svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="8" r="3"/><circle cx="11" cy="18" r="3"/><line x1="8.5" y1="7.5" x2="15" y2="8"/><line x1="7.5" y1="8.5" x2="10" y2="15.5"/></svg>
+        </a>
+        <a class="nav-item" href="question-bank.html" title="Question bank">
+          <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.9.4-1.5 1-1.5 2.2"/></svg>
+        </a>
+      </nav>
+      <div class="sidebar-footer" style="align-items:center;">
+        <a class="nav-item" href="settings-library.html" title="Settings">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </a>
+      </div>
+    </aside>
+
+    <!-- Main Column -->
+    <div class="main-col">
+      <header class="topbar">
+        <div class="breadcrumbs">
+          <a href="home.html">Library</a>
+          <span class="crumb-sep">/</span>
+          <a href="classroom.html">GPS &amp; Trilateration</a>
+          <span class="crumb-sep">/</span>
+          <span class="crumb-current">Assets</span>
+        </div>
+
+        <div class="segmented" role="tablist" aria-label="Lesson view">
+          <a href="classroom.html" class="segmented-item" role="tab">Canvas</a>
+          <a href="notebook.html" class="segmented-item" role="tab">Notebook</a>
+          <a href="lesson-assets.html" class="segmented-item active" role="tab" aria-selected="true">Assets (4)</a>
+        </div>
+
+        <div class="topbar-actions">
+          <a href="attach-menu.html" class="btn btn-primary btn-sm">+ Add asset</a>
+          <a href="index.html" class="mockup-back-link">Index</a>
+        </div>
+      </header>
+
+      <div class="assets-workspace">
+        <!-- Lesson Assets List -->
+        <main class="assets-main">
+          <div class="assets-header">
+            <div>
+              <h1 class="assets-title">Lesson assets · GPS &amp; Trilateration</h1>
+              <p class="assets-sub">4 files · 7.5 MB total · Deduplicated by content hash on Alex’s MacBook Pro</p>
+            </div>
+            <a href="settings-library.html" class="link-subtle">All library assets in Settings →</a>
+          </div>
+
+          <div class="asset-list" role="listbox" aria-label="Lesson assets">
+            <!-- Selected Asset: Referenced handwritten photo -->
+            <div class="asset-card selected" role="option" aria-selected="true">
+              <div class="asset-thumb-lg">
+                <svg viewBox="0 0 64 52" width="64" height="52" role="img" aria-label="Handwritten GPS clock error derivation">
+                  <rect width="64" height="52" fill="#fdfcf7"/>
+                  <line x1="8" y1="0" x2="8" y2="52" stroke="#f0c2c2" stroke-width="0.8"/>
+                  <line x1="0" y1="14" x2="64" y2="14" stroke="#e6ecf2" stroke-width="0.7"/>
+                  <line x1="0" y1="26" x2="64" y2="26" stroke="#e6ecf2" stroke-width="0.7"/>
+                  <line x1="0" y1="38" x2="64" y2="38" stroke="#e6ecf2" stroke-width="0.7"/>
+                  <text x="12" y="12" font-size="6" fill="#1f2937" font-family="serif">r = c·(tᵣ − tₛ)</text>
+                  <text x="12" y="24" font-size="6" fill="#1f2937" font-family="serif">Δr = 3×10⁸·1μs</text>
+                  <text x="12" y="36" font-size="6" fill="#c2410c" font-family="serif">= 300 km!</text>
+                </svg>
+              </div>
+              <div class="asset-info">
+                <div class="asset-title-row">
+                  <span class="asset-filename">GPS clock error derivation (handwritten)</span>
+                  <span class="badge badge-ok">On canvas</span>
+                  <span class="badge badge-neutral">In chat</span>
+                </div>
+                <div class="asset-meta-line">
+                  <span>Added Today, 4:23 PM</span>
+                  <span>·</span>
+                  <span>Alex’s iPhone</span>
+                  <span>·</span>
+                  <span class="mono">2.1 MB · HEIC</span>
+                </div>
+                <div class="asset-refs-line">
+                  <span class="ref-chip">Attempt #5</span>
+                  <span class="ref-chip">Card #12</span>
+                  <span class="ref-chip">Canvas #img-04</span>
+                  <span class="ref-chip">Chat turn 8</span>
+                  <span class="ref-chip">Notebook p. 2</span>
+                </div>
+              </div>
+              <div class="asset-row-actions">
+                <a href="classroom-image.html" class="btn btn-secondary btn-sm">Open where used</a>
+              </div>
+            </div>
+
+            <!-- Asset 2: PDF Page imported -->
+            <div class="asset-card" role="option" aria-selected="false">
+              <div class="asset-thumb-lg">
+                <svg viewBox="0 0 64 52" width="64" height="52" role="img" aria-label="Imported PDF page 3">
+                  <rect width="64" height="52" fill="#ffffff"/>
+                  <rect x="8" y="7" width="32" height="4" rx="1" fill="#0d0d0d"/>
+                  <rect x="8" y="15" width="48" height="2.5" rx="1" fill="#a1a1aa"/>
+                  <rect x="8" y="21" width="44" height="2.5" rx="1" fill="#a1a1aa"/>
+                  <rect x="8" y="28" width="48" height="16" rx="2" fill="#eef4fc" stroke="#9ab7e3" stroke-width="0.8"/>
+                  <text x="13" y="39" font-size="6" fill="#1e4b8f" font-family="monospace">p.3 · ICD-200</text>
+                </svg>
+              </div>
+              <div class="asset-info">
+                <div class="asset-title-row">
+                  <span class="asset-filename">gps-signal-spec.pdf — Page 3 (Pseudorange)</span>
+                  <span class="badge badge-ok">On canvas</span>
+                </div>
+                <div class="asset-meta-line">
+                  <span>Added Today, 3:50 PM</span>
+                  <span>·</span>
+                  <span>Alex’s MacBook Pro</span>
+                  <span>·</span>
+                  <span class="mono">1.4 MB · PDF page</span>
+                </div>
+                <div class="asset-refs-line">
+                  <span class="ref-chip">Canvas #pdf-03</span>
+                  <span class="ref-chip">Notebook p. 1</span>
+                </div>
+              </div>
+              <div class="asset-row-actions">
+                <button class="btn btn-secondary btn-sm" type="button">Open where used</button>
+                <button class="btn btn-ghost btn-sm" type="button">Download</button>
+              </div>
+            </div>
+
+            <!-- Asset 3: Tutor-generated diagram -->
+            <div class="asset-card" role="option" aria-selected="false">
+              <div class="asset-thumb-lg">
+                <svg viewBox="0 0 64 52" width="64" height="52" role="img" aria-label="Tutor generated 3-satellite diagram">
+                  <rect width="64" height="52" fill="#ffffff"/>
+                  <circle cx="24" cy="26" r="14" fill="rgba(15,118,110,0.08)" stroke="#0f766e" stroke-width="1.2"/>
+                  <circle cx="40" cy="26" r="13" fill="rgba(109,40,217,0.08)" stroke="#6d28d9" stroke-width="1.2"/>
+                  <circle cx="32" cy="16" r="2.2" fill="#c2410c"/>
+                </svg>
+              </div>
+              <div class="asset-info">
+                <div class="asset-title-row">
+                  <span class="asset-filename">3-satellite clock-bias shift diagram</span>
+                  <span class="tutor-label">Tutor</span>
+                  <span class="badge badge-ok">On canvas</span>
+                </div>
+                <div class="asset-meta-line">
+                  <span>Added Today, 3:18 PM</span>
+                  <span>·</span>
+                  <span>Generated on host</span>
+                  <span>·</span>
+                  <span class="mono">418 KB · SVG</span>
+                </div>
+                <div class="asset-refs-line">
+                  <span class="ref-chip">Canvas #diag-02</span>
+                  <span class="ref-chip">Chat turn 4</span>
+                </div>
+              </div>
+              <div class="asset-row-actions">
+                <a href="classroom.html" class="btn btn-secondary btn-sm">Open where used</a>
+                <button class="btn btn-ghost btn-sm" type="button">Download</button>
+              </div>
+            </div>
+
+            <!-- Asset 4: Chat-only photo not yet on canvas -->
+            <div class="asset-card" role="option" aria-selected="false">
+              <div class="asset-thumb-lg">
+                <svg viewBox="0 0 64 52" width="64" height="52" role="img" aria-label="Quick desk sketch in chat">
+                  <rect width="64" height="52" fill="#f4f4f5"/>
+                  <path d="M12 36 Q 32 10 52 34" fill="none" stroke="#52525b" stroke-width="1.5"/>
+                  <circle cx="32" cy="21" r="2.5" fill="#52525b"/>
+                </svg>
+              </div>
+              <div class="asset-info">
+                <div class="asset-title-row">
+                  <span class="asset-filename">quick-orbit-sketch.heic</span>
+                  <span class="badge badge-neutral">In chat only</span>
+                </div>
+                <div class="asset-meta-line">
+                  <span>Added Yesterday, 8:40 PM</span>
+                  <span>·</span>
+                  <span>Alex’s iPhone</span>
+                  <span>·</span>
+                  <span class="mono">3.6 MB · HEIC</span>
+                </div>
+                <div class="asset-refs-line">
+                  <span class="ref-chip">Chat turn 2</span>
+                </div>
+              </div>
+              <div class="asset-row-actions">
+                <button class="btn btn-secondary btn-sm" type="button">Place on canvas</button>
+                <button class="btn btn-ghost btn-sm" type="button">Delete</button>
+              </div>
+            </div>
+          </div>
+        </main>
+
+        <!-- Selected Asset Inspector & Referenced Delete Warning -->
+        <aside class="asset-inspector" aria-label="Selected asset details">
+          <div class="inspector-head">
+            <div>
+              <div style="font-size:13.5px; font-weight:600;">Selected asset</div>
+              <div style="font-size:11.5px; color:var(--text-tertiary);">gps-clock-error-derivation.heic</div>
+            </div>
+            <span class="badge badge-ok">On canvas</span>
+          </div>
+
+          <div class="inspector-preview">
+            <svg viewBox="0 0 320 118" width="100%" height="110" role="img" aria-label="Preview of selected handwritten page">
+              <rect width="320" height="118" fill="#fdfcf7"/>
+              <line x1="28" y1="0" x2="28" y2="118" stroke="#f0c2c2" stroke-width="1"/>
+              <g stroke="#e6ecf2" stroke-width="0.9">
+                <line x1="0" y1="26" x2="320" y2="26"/>
+                <line x1="0" y1="52" x2="320" y2="52"/>
+                <line x1="0" y1="78" x2="320" y2="78"/>
+                <line x1="0" y1="104" x2="320" y2="104"/>
+              </g>
+              <g fill="#1f2937" font-family="'Marker Felt', 'Bradley Hand', cursive">
+                <text x="38" y="21" font-size="11.5" font-weight="600">GPS clock error → range</text>
+                <text x="38" y="47" font-size="12">1) r = c · (tᵣ − tₛ)    2) tᵣ = t_true + Δt</text>
+                <text x="38" y="73" font-size="12">3) Δr = (3×10⁸) · (1 μs) = 3×10⁸ · 10⁻³</text>
+                <text x="38" y="99" font-size="12" fill="#c2410c">4) = 300,000 m ⇒ 300 km off!</text>
+              </g>
+            </svg>
+          </div>
+
+          <!-- Caption Input -->
+          <div style="display:flex; flex-direction:column; gap:4px;">
+            <label for="asset-caption" class="inspector-section-title" style="margin:0;">Caption (indexed in search)</label>
+            <input id="asset-caption" class="input-control" value="GPS clock error derivation (handwritten)" style="width:100%;">
+          </div>
+
+          <!-- Metadata -->
+          <dl class="inspector-meta">
+            <dt>Content hash</dt><dd class="mono">sha256:9c12f8…7b40</dd>
+            <dt>Dimensions</dt><dd>1824 × 2432 · 2.1 MB · EXIF stripped</dd>
+            <dt>Added</dt><dd>Today, 4:23 PM · Alex’s iPhone</dd>
+          </dl>
+
+          <!-- Actions -->
+          <div class="inspector-actions">
+            <a href="classroom-image.html" class="btn btn-secondary btn-sm">Open where used</a>
+            <button class="btn btn-secondary btn-sm" type="button">Place on canvas</button>
+            <button class="btn btn-secondary btn-sm" type="button">Download original</button>
+          </div>
+
+          <!-- References -->
+          <div>
+            <h2 class="inspector-section-title">Referenced by (5)</h2>
+            <div class="ref-list">
+              <div class="ref-item">
+                <span><strong>Attempt #5</strong> · Submitted answer</span>
+                <a href="classroom-image.html" class="link-subtle">Open</a>
+              </div>
+              <div class="ref-item">
+                <span><strong>Question Card #12</strong> · Frozen rev 3</span>
+                <a href="question-bank.html" class="link-subtle">Open</a>
+              </div>
+              <div class="ref-item">
+                <span><strong>Canvas object</strong> · Linked transcription</span>
+                <a href="classroom-image.html" class="link-subtle">Jump</a>
+              </div>
+              <div class="ref-item">
+                <span><strong>Chat turn 8</strong> &amp; <strong>Notebook p. 2</strong></span>
+                <a href="notebook.html" class="link-subtle">Jump</a>
+              </div>
+            </div>
+          </div>
+
+          <!-- Delete Warning for Referenced Asset -->
+          <div class="delete-warning" role="alert">
+            <div class="delete-warning-title">
+              <span>⚠</span>
+              <span>Cannot delete silently — 2 evidence records depend on it</span>
+            </div>
+            <div class="delete-warning-body">
+              Deleting this original file would break <strong>Attempt #5</strong> and <strong>Question Card #12</strong> (as well as 1 canvas object and 1 notebook placement). To declutter the workspace without losing evidence, remove it from the canvas instead.
+            </div>
+            <div class="delete-warning-actions">
+              <button class="btn btn-secondary btn-sm" type="button">Remove from canvas only</button>
+              <button class="btn btn-secondary btn-sm danger-btn" type="button">Delete anyway</button>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

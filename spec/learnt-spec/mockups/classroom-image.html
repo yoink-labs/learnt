@@ -1,0 +1,1017 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>learnt — Classroom · Handwritten Work &amp; Transcription</title>
+  <link rel="stylesheet" href="base.css">
+  <style>
+    /* Resizable split layout (matching classroom.html) */
+    .classroom-split {
+      flex: 1;
+      display: flex;
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    .chat-pane {
+      width: 400px;
+      min-width: 320px;
+      max-width: 520px;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-canvas);
+      border-right: 1px solid var(--border-hairline);
+      position: relative;
+    }
+
+    .chat-messages {
+      flex: 1;
+      overflow-y: auto;
+      padding: 16px 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .turn {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .turn-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: var(--text-tertiary);
+    }
+
+    .turn-author {
+      font-weight: 600;
+      color: var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .turn-body {
+      font-size: 13.5px;
+      line-height: 1.52;
+      color: var(--text-primary);
+    }
+
+    .turn-body p {
+      margin: 0 0 8px;
+    }
+
+    .turn-body p:last-child {
+      margin-bottom: 0;
+    }
+
+    .turn-learner .turn-bubble {
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
+      padding: 10px 12px;
+      border-radius: var(--radius-md);
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .chat-photo-chip {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 7px 9px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-default);
+    }
+
+    .chat-photo-thumb {
+      width: 46px;
+      height: 58px;
+      border-radius: 4px;
+      border: 1px solid var(--border-default);
+      background: #fdfcf7;
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+
+    .chat-photo-meta {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .chat-photo-name {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .chat-photo-sub {
+      font-size: 11px;
+      color: var(--text-tertiary);
+    }
+
+    /* Transcribe action + result card in chat */
+    .transcribe-card {
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-md);
+      background: var(--bg-surface);
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      box-shadow: var(--shadow-xs);
+    }
+
+    .transcribe-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+    }
+
+    .transcribe-title {
+      font-weight: 600;
+      color: var(--text-primary);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .transcribe-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+
+    .line-ref-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 1px 6px;
+      border-radius: var(--radius-xs);
+      background: var(--tutor-badge-bg);
+      color: var(--tutor-badge-text);
+      border: 1px solid var(--tutor-ink-border);
+      font-size: 11.5px;
+      font-weight: 500;
+    }
+
+    .turn-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 2px;
+    }
+
+    .inline-action {
+      font-size: 11.5px;
+      color: var(--text-tertiary);
+      padding: 2px 6px;
+      border-radius: var(--radius-xs);
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .inline-action:hover {
+      background: var(--bg-subtle);
+      color: var(--text-primary);
+    }
+
+    /* Composer with import affordances */
+    .composer-wrap {
+      border-top: 1px solid var(--border-hairline);
+      padding: 11px 14px 13px;
+      background: var(--bg-canvas);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .selection-preview {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 5px 9px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-default);
+      font-size: 12px;
+    }
+
+    .selection-badge {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .composer-box {
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-md);
+      background: var(--bg-surface);
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .composer-input {
+      width: 100%;
+      border: none;
+      outline: none;
+      background: transparent;
+      font-family: inherit;
+      font-size: 13px;
+      color: var(--text-primary);
+      resize: none;
+    }
+
+    .composer-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .import-tools {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .import-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 26px;
+      padding: 0 8px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-subtle);
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--text-secondary);
+    }
+
+    .import-btn:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+
+    .import-btn svg {
+      width: 13px;
+      height: 13px;
+      stroke: currentColor;
+      stroke-width: 1.75;
+      fill: none;
+    }
+
+    /* Resize Handle */
+    .split-handle {
+      width: 7px;
+      margin-left: -3px;
+      margin-right: -4px;
+      z-index: 10;
+      cursor: col-resize;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .split-handle-grip {
+      width: 3px;
+      height: 36px;
+      border-radius: 2px;
+      background: var(--border-default);
+    }
+
+    /* Right: Spatial Canvas */
+    .canvas-pane {
+      flex: 1;
+      min-width: 0;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .canvas-top-hud {
+      position: absolute;
+      top: 12px;
+      left: 14px;
+      right: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      pointer-events: none;
+      z-index: 5;
+    }
+
+    .canvas-top-hud > * {
+      pointer-events: auto;
+    }
+
+    .hud-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      height: 28px;
+      padding: 0 10px;
+      border-radius: var(--radius-pill);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-default);
+      box-shadow: var(--shadow-xs);
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .hud-pill strong {
+      color: var(--text-primary);
+      font-weight: 500;
+    }
+
+    .canvas-stage {
+      flex: 1;
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 52px 24px 72px;
+    }
+
+    /* Linked Photo + Transcription Workspace */
+    .work-pair {
+      position: relative;
+      display: flex;
+      align-items: flex-start;
+      gap: 34px;
+      width: 100%;
+      max-width: 900px;
+    }
+
+    .canvas-obj {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-md);
+      overflow: hidden;
+      position: relative;
+    }
+
+    .photo-obj {
+      width: 390px;
+      flex-shrink: 0;
+    }
+
+    .obj-head {
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--border-hairline);
+      background: var(--bg-sidebar);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+
+    .obj-head strong {
+      color: var(--text-primary);
+      font-weight: 600;
+    }
+
+    .paper-frame {
+      background: #fdfcf7;
+      padding: 8px;
+    }
+
+    .photo-foot {
+      padding: 7px 12px;
+      border-top: 1px solid var(--border-hairline);
+      background: var(--bg-surface);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--text-tertiary);
+    }
+
+    /* Connector badge between photo & transcription */
+    .link-bridge {
+      position: absolute;
+      left: 390px;
+      top: 170px;
+      width: 34px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+    }
+
+    /* Transcription Object */
+    .transcription-col {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .tx-body {
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .tx-line {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      padding: 6px 9px;
+      border-radius: var(--radius-sm);
+      border: 1px solid transparent;
+    }
+
+    .tx-line-num {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-tertiary);
+      width: 16px;
+      flex-shrink: 0;
+    }
+
+    .tx-math {
+      font-family: var(--font-math);
+      font-size: 16px;
+      color: var(--text-primary);
+      line-height: 1.45;
+    }
+
+    .tx-line.mistake-line {
+      background: var(--tutor-ink-soft);
+      border: 1px dashed var(--tutor-ink);
+    }
+
+    .uncertain-sym {
+      background: var(--status-warn-bg);
+      color: var(--status-warn-text);
+      border-bottom: 2px dotted #d97706;
+      padding: 0 3px;
+      border-radius: 3px;
+      font-style: normal;
+      cursor: pointer;
+    }
+
+    .mistake-hl {
+      color: var(--tutor-ink);
+      font-weight: 700;
+      text-decoration: underline wavy var(--tutor-ink);
+      text-underline-offset: 3px;
+    }
+
+    .uncertain-callout {
+      margin-left: 26px;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 9px;
+      border-radius: var(--radius-sm);
+      background: var(--status-warn-bg);
+      border: 1px solid var(--status-warn-border);
+      font-size: 11.5px;
+      color: var(--status-warn-text);
+    }
+
+    .uncertain-callout button {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: var(--radius-xs);
+      background: var(--bg-surface);
+      border: 1px solid var(--status-warn-border);
+      color: var(--status-warn-text);
+    }
+
+    /* Tutor Annotation pointing at Line 3 */
+    .tutor-line-note {
+      position: relative;
+      background: var(--bg-surface);
+      border: 1px solid var(--tutor-ink-border);
+      border-left: 3px dashed var(--tutor-ink);
+      border-radius: var(--radius-md);
+      padding: 11px 13px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .tutor-line-note-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 5px;
+      font-size: 11px;
+      color: var(--text-tertiary);
+    }
+
+    .tutor-line-note p {
+      margin: 0;
+      font-size: 12.5px;
+      line-height: 1.48;
+      color: var(--text-primary);
+    }
+
+    .tutor-pointer-svg {
+      position: absolute;
+      top: -22px;
+      left: 44px;
+      width: 24px;
+      height: 22px;
+      overflow: visible;
+    }
+
+    /* Floating Bottom Canvas Toolbar */
+    .canvas-toolbar-wrap {
+      position: absolute;
+      bottom: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      z-index: 6;
+    }
+
+    .canvas-toolbar {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 4px;
+      border-radius: var(--radius-lg);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-default);
+      box-shadow: var(--shadow-md);
+    }
+
+    .tool-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 30px;
+      padding: 0 10px;
+      border-radius: var(--radius-sm);
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-secondary);
+    }
+
+    .tool-btn:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+
+    .tool-btn.active {
+      background: var(--bg-active);
+      color: var(--text-primary);
+    }
+
+    .tool-btn svg {
+      width: 14px;
+      height: 14px;
+      stroke: currentColor;
+      stroke-width: 1.75;
+      fill: none;
+    }
+
+    .tool-sep {
+      width: 1px;
+      height: 18px;
+      background: var(--border-hairline);
+      margin: 0 3px;
+    }
+
+    .history-pill {
+      position: absolute;
+      bottom: 18px;
+      right: 16px;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      height: 30px;
+      padding: 0 10px;
+      border-radius: var(--radius-md);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-default);
+      box-shadow: var(--shadow-xs);
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+
+    .history-track {
+      width: 56px;
+      height: 4px;
+      border-radius: 2px;
+      background: var(--border-default);
+      position: relative;
+    }
+
+    .history-thumb {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--text-primary);
+      position: absolute;
+      right: 0;
+      top: -3px;
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Compact Icon Sidebar -->
+    <aside class="sidebar sidebar-compact">
+      <a href="index.html" class="brand-dot" style="margin-bottom:16px;" title="learnt — All mockups">l</a>
+      <nav class="nav-section" style="align-items:center;">
+        <a class="nav-item" href="home.html" title="Home">
+          <svg viewBox="0 0 24 24"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+        </a>
+        <a class="nav-item active" href="classroom-image.html" title="Classroom">
+          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
+        </a>
+        <a class="nav-item" href="notebook.html" title="Notebook">
+          <svg viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><line x1="8" y1="8" x2="16" y2="8"/><line x1="8" y1="12" x2="16" y2="12"/><line x1="8" y1="16" x2="12" y2="16"/></svg>
+        </a>
+        <a class="nav-item" href="concept-map.html" title="Concept map">
+          <svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="8" r="3"/><circle cx="11" cy="18" r="3"/><line x1="8.5" y1="7.5" x2="15" y2="8"/><line x1="7.5" y1="8.5" x2="10" y2="15.5"/></svg>
+        </a>
+        <a class="nav-item" href="question-bank.html" title="Question bank">
+          <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.9.4-1.5 1-1.5 2.2"/><circle cx="12" cy="17" r="0.7" fill="currentColor"/></svg>
+        </a>
+        <a class="nav-item" href="study-plan.html" title="Study plans">
+          <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="8" y1="3" x2="8" y2="7"/><line x1="16" y1="3" x2="16" y2="7"/></svg>
+        </a>
+      </nav>
+      <div class="sidebar-footer" style="align-items:center;">
+        <a href="settings-models.html" class="nav-item" title="Settings">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </a>
+      </div>
+    </aside>
+
+    <!-- Main Column -->
+    <div class="main-col">
+      <header class="topbar">
+        <div class="breadcrumbs">
+          <a href="home.html">Library</a>
+          <span class="crumb-sep">/</span>
+          <a href="classroom.html">GPS &amp; Trilateration</a>
+          <span class="crumb-sep">/</span>
+          <span class="crumb-current">Clock offset derivation</span>
+        </div>
+
+        <div class="segmented" role="tablist" aria-label="Lesson view">
+          <a href="classroom-image.html" class="segmented-item active" role="tab" aria-selected="true">Canvas</a>
+          <a href="notebook.html" class="segmented-item" role="tab" aria-selected="false">Notebook</a>
+        </div>
+
+        <div class="topbar-actions">
+          <a href="image-import.html" class="btn btn-secondary btn-sm">
+            <svg viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+            Add photo
+          </a>
+          <span class="model-pill">
+            <span class="model-dot"></span>
+            <strong>Claude Sonnet</strong>
+            <span>· Medium</span>
+          </span>
+        </div>
+      </header>
+
+      <div class="classroom-split">
+        <!-- Left: Chat Pane -->
+        <section class="chat-pane" aria-label="Conversation">
+          <div class="chat-messages">
+            <!-- Learner photo submission -->
+            <div class="turn turn-learner">
+              <div class="turn-meta">
+                <span class="turn-author">You</span>
+                <span>4:24 PM · Attempt #5</span>
+              </div>
+              <div class="turn-bubble turn-body">
+                <div class="chat-photo-chip">
+                  <div class="chat-photo-thumb" aria-hidden="true">
+                    <svg viewBox="0 0 46 58" width="46" height="58">
+                      <line x1="8" y1="0" x2="8" y2="58" stroke="#f2b8b5" stroke-width="0.8"/>
+                      <line x1="0" y1="14" x2="46" y2="14" stroke="#e5e7eb" stroke-width="0.6"/>
+                      <line x1="0" y1="24" x2="46" y2="24" stroke="#e5e7eb" stroke-width="0.6"/>
+                      <line x1="0" y1="34" x2="46" y2="34" stroke="#e5e7eb" stroke-width="0.6"/>
+                      <line x1="0" y1="44" x2="46" y2="44" stroke="#e5e7eb" stroke-width="0.6"/>
+                      <path d="M11 12 Q22 10 38 12" stroke="#24292f" stroke-width="1.2" fill="none"/>
+                      <path d="M11 22 Q20 21 34 22" stroke="#24292f" stroke-width="1.1" fill="none"/>
+                      <path d="M11 32 Q24 31 40 32" stroke="#1e4b8f" stroke-width="1.2" fill="none"/>
+                      <path d="M11 42 Q21 41 31 42" stroke="#24292f" stroke-width="1.1" fill="none"/>
+                    </svg>
+                  </div>
+                  <div class="chat-photo-meta">
+                    <span class="chat-photo-name">photo_4f8a.heic</span>
+                    <span class="chat-photo-sub">iPhone Continuity · 2.1 MB · EXIF stripped</span>
+                  </div>
+                  <span class="badge badge-neutral">On canvas</span>
+                </div>
+                <div>Here’s my scratchpad for how much a 1 μs receiver clock offset shifts the computed range.</div>
+              </div>
+            </div>
+
+            <!-- Transcribe Action & Result -->
+            <div class="transcribe-card" aria-label="Transcription result">
+              <div class="transcribe-head">
+                <span class="transcribe-title">
+                  <span class="badge badge-ok">Transcribed</span>
+                  <span>Linked to photo_4f8a</span>
+                </span>
+                <button class="btn btn-secondary btn-sm" type="button">Re-transcribe</button>
+              </div>
+              <div class="transcribe-foot">
+                <span>4 equations placed beside photo · <strong style="color:var(--status-warn-text);">1 symbol uncertain (μs)</strong></span>
+              </div>
+            </div>
+
+            <!-- Tutor response referencing specific line -->
+            <div class="turn">
+              <div class="turn-meta">
+                <span class="turn-author">
+                  <span class="tutor-label">Tutor</span>
+                </span>
+                <span>4:25 PM</span>
+              </div>
+              <div class="turn-body">
+                <p>Your setup on lines 1 and 2 is spot on: a clock offset <span class="math-inline">Δt</span> adds <span class="math-inline">c · Δt</span> directly to the pseudorange.</p>
+                <p>Check <span class="line-ref-chip">Line 3 · 10⁻³</span> in the transcription — I left your step as written and pinned a note beside it. A microsecond (<span class="math-inline">1 μs</span>) is <span class="math-inline">10<sup>−6</sup> s</span>, not <span class="math-inline">10<sup>−3</sup> s</span> (that’s 1 millisecond).</p>
+                <p>If you confirm the flagged <span class="math-inline">μs</span> and swap in <span class="math-inline">10<sup>−6</sup></span>, how many meters off is a 1 μs clock error?</p>
+              </div>
+              <div class="turn-actions">
+                <button class="inline-action" type="button">Jump to Line 3</button>
+                <button class="inline-action" type="button">Save as card</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Composer with Camera, File, Paste affordances -->
+          <div class="composer-wrap">
+            <div class="selection-preview">
+              <div style="display:flex; align-items:center; gap:7px; min-width:0;">
+                <span class="selection-badge">Ask about this</span>
+                <span style="color:var(--text-secondary); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Line 3 · Transcription of photo_4f8a</span>
+              </div>
+              <button class="inline-action" type="button" aria-label="Clear selection">✕</button>
+            </div>
+
+            <div class="composer-box">
+              <textarea class="composer-input" rows="2" placeholder="Reply, or paste / drop another page of handwritten work…"></textarea>
+              <div class="composer-bar">
+                <div class="import-tools" aria-label="Import image options">
+                  <a href="image-import.html" class="import-btn" title="Take photo with Mac or iPhone Continuity Camera">
+                    <svg viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+                    Camera
+                  </a>
+                  <a href="image-import.html" class="import-btn" title="Choose PNG, JPEG, HEIC or PDF file">
+                    <svg viewBox="0 0 24 24"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+                    File
+                  </a>
+                  <button class="import-btn" type="button" title="Paste image from clipboard (⌘V)">
+                    <svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="4" rx="1"/><path d="M8 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2"/></svg>
+                    Paste
+                  </button>
+                </div>
+                <button class="btn btn-primary btn-sm" type="button">Send</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Resize Handle -->
+        <div class="split-handle" role="separator" aria-orientation="vertical">
+          <div class="split-handle-grip"></div>
+        </div>
+
+        <!-- Right: Spatial Canvas with Photo + Linked Transcription -->
+        <section class="canvas-pane canvas-grid" aria-label="Lesson canvas">
+          <div class="canvas-top-hud">
+            <div class="hud-pill">
+              <strong>Handwritten derivation</strong>
+              <span>· photo_4f8a ↔ Transcription</span>
+            </div>
+            <div class="hud-pill">
+              <span>100%</span>
+            </div>
+          </div>
+
+          <div class="canvas-stage">
+            <div class="work-pair">
+              <!-- Photographed Notebook Page Object -->
+              <article class="canvas-obj photo-obj" aria-label="Photographed handwritten math page">
+                <div class="obj-head">
+                  <span><strong>photo_4f8a.heic</strong> · Original</span>
+                  <span class="badge badge-neutral">img_4f8a</span>
+                </div>
+                <div class="paper-frame">
+                  <!-- Convincing Handwritten Math Derivation SVG -->
+                  <svg viewBox="0 0 360 390" width="100%" height="370" role="img" aria-label="Photographed notebook page with handwritten GPS clock offset derivation">
+                    <!-- Paper background with subtle warm shadow -->
+                    <rect x="0" y="0" width="360" height="390" fill="#fdfcf7" rx="4"/>
+                    <!-- Notebook horizontal ruled lines -->
+                    <g stroke="#e6ecf2" stroke-width="1">
+                      <line x1="0" y1="48" x2="360" y2="48"/>
+                      <line x1="0" y1="86" x2="360" y2="86"/>
+                      <line x1="0" y1="124" x2="360" y2="124"/>
+                      <line x1="0" y1="162" x2="360" y2="162"/>
+                      <line x1="0" y1="200" x2="360" y2="200"/>
+                      <line x1="0" y1="238" x2="360" y2="238"/>
+                      <line x1="0" y1="276" x2="360" y2="276"/>
+                      <line x1="0" y1="314" x2="360" y2="314"/>
+                      <line x1="0" y1="352" x2="360" y2="352"/>
+                    </g>
+                    <!-- Left margin pink/red rule -->
+                    <line x1="42" y1="0" x2="42" y2="390" stroke="#f0c2c2" stroke-width="1.2"/>
+                    <!-- Binder holes -->
+                    <circle cx="19" cy="76" r="7" fill="#ededeb" stroke="#d4d4d8" stroke-width="1"/>
+                    <circle cx="19" cy="195" r="7" fill="#ededeb" stroke="#d4d4d8" stroke-width="1"/>
+                    <circle cx="19" cy="314" r="7" fill="#ededeb" stroke="#d4d4d8" stroke-width="1"/>
+
+                    <!-- Handwritten content (slightly angled, organic pen ink) -->
+                    <g transform="rotate(-0.8 180 195)" fill="#1f2937" font-family="'Marker Felt', 'Bradley Hand', 'Segoe Print', 'Comic Sans MS', cursive">
+                      <!-- Title -->
+                      <text x="54" y="40" font-size="16" font-weight="600" letter-spacing="0.2">GPS clock error → range error</text>
+                      <path d="M 54 45 Q 155 43 272 46" fill="none" stroke="#1f2937" stroke-width="1.3" stroke-linecap="round"/>
+
+                      <!-- Step 1 -->
+                      <text x="54" y="80" font-size="13" fill="#6b7280">1)</text>
+                      <text x="76" y="80" font-size="18">r = c · (t<tspan baseline-shift="sub" font-size="12">r</tspan> − t<tspan baseline-shift="sub" font-size="12">s</tspan>)</text>
+
+                      <!-- Step 2 -->
+                      <text x="54" y="119" font-size="13" fill="#6b7280">2)</text>
+                      <text x="76" y="119" font-size="18">t<tspan baseline-shift="sub" font-size="12">r</tspan> = t<tspan baseline-shift="sub" font-size="11">true</tspan> + Δt</text>
+
+                      <!-- Step 3 (with visible mistake 10^-3 and slightly ambiguous μs) -->
+                      <text x="54" y="158" font-size="13" fill="#6b7280">3)</text>
+                      <text x="76" y="158" font-size="17.5">Δr = c · Δt</text>
+                      <text x="90" y="195" font-size="17">= (3 × 10<tspan baseline-shift="super" font-size="12">8</tspan> m/s) · (1 </text>
+                      <!-- Ambiguous handwritten μs circled lightly in amber -->
+                      <rect x="242" y="177" width="28" height="23" rx="4" fill="rgba(245,158,11,0.14)" stroke="#d97706" stroke-width="1" stroke-dasharray="2 2"/>
+                      <text x="246" y="195" font-size="17" font-style="italic">μs</text>
+                      <text x="272" y="195" font-size="17">)</text>
+
+                      <!-- Mistake line: 10^-3 instead of 10^-6 -->
+                      <text x="90" y="233" font-size="17.5">= 3 × 10<tspan baseline-shift="super" font-size="12">8</tspan> · </text>
+                      <!-- Tutor dashed ink highlight box on the mistake in the photo -->
+                      <rect x="174" y="211" width="44" height="27" rx="5" fill="rgba(30,75,143,0.1)" stroke="#1e4b8f" stroke-width="1.5" stroke-dasharray="4 3"/>
+                      <text x="179" y="233" font-size="18" fill="#1e4b8f">10<tspan baseline-shift="super" font-size="12">−3</tspan></text>
+
+                      <text x="90" y="271" font-size="18">= 300,000 m</text>
+
+                      <!-- Step 4 conclusion -->
+                      <text x="54" y="310" font-size="13" fill="#6b7280">4)</text>
+                      <text x="76" y="310" font-size="19">⇒ 300 km off!</text>
+                      <!-- Handwritten double underline -->
+                      <path d="M 96 317 Q 158 315 216 318" fill="none" stroke="#c2410c" stroke-width="1.6" stroke-linecap="round"/>
+                      <path d="M 99 322 Q 160 320 213 323" fill="none" stroke="#c2410c" stroke-width="1.3" stroke-linecap="round"/>
+
+                      <!-- Little handwritten side doodle of satellite + clock -->
+                      <g transform="translate(274, 286)" stroke="#4b5563" fill="none" stroke-width="1.2">
+                        <circle cx="24" cy="24" r="14"/>
+                        <line x1="24" y1="24" x2="24" y2="15"/>
+                        <line x1="24" y1="24" x2="31" y2="27"/>
+                        <text x="4" y="52" font-size="10.5" fill="#6b7280" stroke="none">Δt = 1 μs</text>
+                      </g>
+                    </g>
+                  </svg>
+                </div>
+                <div class="photo-foot">
+                  <span>Captured 4:23 PM · Unmodified original</span>
+                  <span>Ask about this</span>
+                </div>
+              </article>
+
+              <!-- Visual Link Bridge between Photo and Transcription -->
+              <div class="link-bridge" aria-hidden="true">
+                <svg viewBox="0 0 34 24" width="34" height="24">
+                  <line x1="0" y1="12" x2="34" y2="12" stroke="var(--border-strong)" stroke-width="1.5" stroke-dasharray="3 3"/>
+                  <circle cx="17" cy="12" r="4" fill="var(--bg-surface)" stroke="var(--text-secondary)" stroke-width="1.5"/>
+                </svg>
+              </div>
+
+              <!-- Right Column: Linked Typeset Transcription + Tutor Note -->
+              <div class="transcription-col">
+                <article class="canvas-obj" aria-label="Editable typeset transcription">
+                  <div class="obj-head">
+                    <span><strong>Transcription</strong> · Editable · Linked to photo_4f8a</span>
+                    <span class="badge badge-warn">1 uncertain symbol</span>
+                  </div>
+                  <div class="tx-body">
+                    <div class="tx-line">
+                      <span class="tx-line-num">1</span>
+                      <span class="tx-math"><i>r</i> = <i>c</i> · (<i>t</i><sub>r</sub> − <i>t</i><sub>s</sub>)</span>
+                    </div>
+                    <div class="tx-line">
+                      <span class="tx-line-num">2</span>
+                      <span class="tx-math"><i>t</i><sub>r</sub> = <i>t</i><sub>true</sub> + Δ<i>t</i></span>
+                    </div>
+                    <div class="tx-line mistake-line">
+                      <span class="tx-line-num">3</span>
+                      <div style="display:flex; flex-direction:column; gap:5px;">
+                        <span class="tx-math">
+                          Δ<i>r</i> = (3 × 10<sup>8</sup> m/s) · (1 <span class="uncertain-sym" title="Model unsure: μs or ms">μs?</span>)
+                        </span>
+                        <span class="tx-math">
+                          = 3 × 10<sup>8</sup> · <span class="mistake-hl">10<sup>−3</sup></span> = 300,000 m
+                        </span>
+                      </div>
+                    </div>
+                    <div class="uncertain-callout">
+                      <span>Unsure symbol in line 3: read as <strong>μs</strong> (could be ms)</span>
+                      <button type="button">Confirm μs</button>
+                      <button type="button">Edit</button>
+                    </div>
+                    <div class="tx-line">
+                      <span class="tx-line-num">4</span>
+                      <span class="tx-math">⇒ 300 km off</span>
+                      <span style="margin-left:auto; font-size:11px; color:var(--text-tertiary);">Kept as written</span>
+                    </div>
+                  </div>
+                </article>
+
+                <!-- Tutor Annotation pointing specifically at Line 3 -->
+                <div class="tutor-line-note" aria-label="Tutor annotation on Line 3">
+                  <svg class="tutor-pointer-svg" viewBox="0 0 24 22" aria-hidden="true">
+                    <defs>
+                      <marker id="tutor-up" viewBox="0 0 10 10" refX="5" refY="2" markerWidth="6" markerHeight="6" orient="auto">
+                        <path d="M 1 9 L 5 1 L 9 9 z" fill="var(--tutor-ink)"/>
+                      </marker>
+                    </defs>
+                    <line x1="12" y1="22" x2="12" y2="2" stroke="var(--tutor-ink)" stroke-width="1.6" stroke-dasharray="3 2" marker-end="url(#tutor-up)"/>
+                  </svg>
+                  <div class="tutor-line-note-head">
+                    <span class="tutor-label">Tutor</span>
+                    <span>Pinned to Line 3 · <span class="mono">10⁻³</span></span>
+                  </div>
+                  <p>
+                    Check the exponent in Line 3: <span class="math-inline">1 μs = 10<sup>−6</sup> s</span>, while <span class="math-inline">10<sup>−3</sup> s</span> is <span class="math-inline">1 ms</span>. Your original step is kept as written — try recomputing <span class="math-inline">Δr</span> with <span class="math-inline">10<sup>−6</sup></span>.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Floating Bottom Canvas Toolbar -->
+          <div class="canvas-toolbar-wrap">
+            <div class="canvas-toolbar" role="toolbar" aria-label="Canvas tools">
+              <button class="tool-btn active" type="button">
+                <svg viewBox="0 0 24 24"><path d="M5 3l14 9-7 1-3 7z"/></svg>
+                Select
+              </button>
+              <button class="tool-btn" type="button">
+                <svg viewBox="0 0 24 24"><path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/></svg>
+                Draw
+              </button>
+              <button class="tool-btn" type="button">
+                <svg viewBox="0 0 24 24"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
+                Text
+              </button>
+              <span class="tool-sep"></span>
+              <a href="image-import.html" class="tool-btn">
+                <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+                Photo
+              </a>
+              <button class="tool-btn" type="button">
+                <svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+                Link
+              </button>
+            </div>
+          </div>
+
+          <!-- History Scrubber -->
+          <div class="history-pill" title="Canvas revision history">
+            <span>rev 5</span>
+            <div class="history-track"><span class="history-thumb"></span></div>
+            <span>Live</span>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

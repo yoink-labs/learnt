@@ -1,0 +1,582 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>learnt — Study Plan</title>
+  <link rel="stylesheet" href="base.css">
+  <style>
+    .plan-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 20px 28px 40px;
+    }
+
+    .plan-container {
+      max-width: 1040px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 15px;
+    }
+
+    /* Goal Header */
+    .goal-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .goal-title {
+      font-size: 22px;
+      font-weight: 600;
+      letter-spacing: -0.025em;
+      margin: 0 0 6px;
+    }
+
+    .goal-meta-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      font-size: 12.5px;
+      color: var(--text-secondary);
+    }
+
+    .meta-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 9px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
+      font-size: 12px;
+    }
+
+    /* Save Tangent & Return Card (gentle reminder when a tangent displaced scheduled work) */
+    .tangent-card {
+      border: 1px solid var(--border-strong);
+      border-left: 3px solid var(--text-primary);
+      border-radius: var(--radius-lg);
+      background: var(--bg-sidebar);
+      padding: 15px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 18px;
+      flex-wrap: wrap;
+    }
+
+    .tangent-left {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      max-width: 600px;
+    }
+
+    .tangent-kicker {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-tertiary);
+    }
+
+    .tangent-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .tangent-body {
+      font-size: 13px;
+      color: var(--text-secondary);
+      line-height: 1.45;
+    }
+
+    .tangent-slot {
+      margin-top: 6px;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--text-secondary);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      padding: 5px 10px;
+      border-radius: var(--radius-sm);
+      align-self: flex-start;
+    }
+
+    .tangent-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    /* Readiness / On-Track Judgment Card */
+    .judgment-card {
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-lg);
+      background: var(--bg-surface);
+      padding: 18px 20px;
+      display: grid;
+      grid-template-columns: 1.35fr 0.65fr;
+      gap: 20px;
+      align-items: center;
+      box-shadow: var(--shadow-xs);
+    }
+
+    .judgment-head {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 8px;
+    }
+
+    .judgment-summary {
+      font-size: 14px;
+      line-height: 1.55;
+      color: var(--text-primary);
+      margin: 0 0 10px;
+    }
+
+    .judgment-foot {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      font-size: 12px;
+      color: var(--text-tertiary);
+    }
+
+    .capacity-box {
+      border-left: 1px solid var(--border-hairline);
+      padding-left: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .cap-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12.5px;
+    }
+
+    .cap-bar {
+      height: 6px;
+      border-radius: 3px;
+      background: var(--bg-subtle);
+      overflow: hidden;
+    }
+
+    .cap-fill {
+      height: 100%;
+      width: 74%;
+      background: var(--text-primary);
+      border-radius: 3px;
+    }
+
+    /* Two-column main content: Per-skill evidence + Upcoming sessions */
+    .plan-grid {
+      display: grid;
+      grid-template-columns: 1.35fr 0.85fr;
+      gap: 20px;
+      align-items: start;
+    }
+
+    .card-panel {
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-lg);
+      background: var(--bg-surface);
+      overflow: hidden;
+    }
+
+    .card-panel-head {
+      padding: 13px 16px;
+      border-bottom: 1px solid var(--border-hairline);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: var(--bg-sidebar);
+    }
+
+    .card-panel-title {
+      font-size: 13px;
+      font-weight: 600;
+      margin: 0;
+    }
+
+    /* Per-Skill Evidence Table */
+    .skill-row {
+      padding: 10px 16px;
+      border-bottom: 1px solid var(--border-hairline);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .skill-row:last-child {
+      border-bottom: none;
+    }
+
+    .skill-row-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .skill-name {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .skill-evidence {
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      line-height: 1.45;
+    }
+
+    .skill-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: var(--text-tertiary);
+    }
+
+    .skill-meta a {
+      color: var(--text-secondary);
+      text-decoration: underline;
+    }
+
+    /* Upcoming Sessions Timeline */
+    .session-list {
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .session-item {
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-md);
+      padding: 11px 12px;
+      background: var(--bg-sidebar);
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .session-item.pending-displaced {
+      border-style: dashed;
+      border-color: var(--border-strong);
+      background: var(--bg-surface);
+    }
+
+    .session-when {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: var(--text-tertiary);
+    }
+
+    .session-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .session-sub {
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .session-milestone {
+      border-left: 3px solid var(--text-primary);
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <div class="brand-row">
+        <a href="index.html" class="brand-mark">
+          <span class="brand-dot">l</span>
+          <span>learnt</span>
+        </a>
+        <a href="index.html" class="mockup-back-link">Index</a>
+      </div>
+
+      <nav class="nav-section">
+        <a class="nav-item" href="home.html">
+          <svg viewBox="0 0 24 24"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+          Home
+        </a>
+        <a class="nav-item" href="classroom.html">
+          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
+          Classroom
+        </a>
+        <a class="nav-item" href="notebook.html">
+          <svg viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><line x1="8" y1="8" x2="16" y2="8"/><line x1="8" y1="12" x2="16" y2="12"/><line x1="8" y1="16" x2="12" y2="16"/></svg>
+          Notebook
+        </a>
+      </nav>
+
+      <div class="nav-section">
+        <div class="nav-section-label">Library</div>
+        <a class="nav-item" href="concept-map.html">
+          <svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="8" r="3"/><circle cx="11" cy="18" r="3"/><line x1="8.5" y1="7.5" x2="15" y2="8"/><line x1="7.5" y1="8.5" x2="10" y2="15.5"/></svg>
+          Concept map
+          <span class="nav-count">42</span>
+        </a>
+        <a class="nav-item" href="question-bank.html">
+          <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.9.4-1.5 1-1.5 2.2"/><circle cx="12" cy="17" r="0.7" fill="currentColor"/></svg>
+          Question bank
+          <span class="nav-count">18</span>
+        </a>
+        <a class="nav-item active" href="study-plan.html">
+          <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="8" y1="3" x2="8" y2="7"/><line x1="16" y1="3" x2="16" y2="7"/></svg>
+          Study plans
+          <span class="nav-count">1</span>
+        </a>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="host-status">
+          <span class="status-dot"></span>
+          <span>Mac host · local library</span>
+        </div>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar">
+        <div class="breadcrumbs">
+          <a href="home.html">Study plans</a>
+          <span class="crumb-sep">/</span>
+          <span class="crumb-current">Stripe — Backend Coding Interview</span>
+        </div>
+        <div class="topbar-actions">
+          <button class="btn btn-secondary btn-sm" type="button">Edit availability</button>
+          <button class="btn btn-secondary btn-sm" type="button">Focus prompt</button>
+        </div>
+      </header>
+
+      <main class="plan-scroll">
+        <div class="plan-container">
+          <!-- Goal Header -->
+          <div class="goal-header">
+            <div>
+              <h1 class="goal-title">Stripe — Backend Coding Interview</h1>
+              <div class="goal-meta-row">
+                <span class="meta-chip">Target: <strong>May 14</strong> (18 days)</span>
+                <span class="meta-chip">Availability: <strong>6 hrs / week</strong> (EDT)</span>
+                <span class="meta-chip">Active prompt: <strong>Pair-programming interviewer</strong></span>
+              </div>
+            </div>
+            <a href="classroom.html" class="btn btn-primary">Start next session</a>
+          </div>
+
+          <!-- Save Tangent & Return Card -->
+          <section class="tangent-card" aria-label="Tangent reminder">
+            <div class="tangent-left">
+              <span class="tangent-kicker">Displaced session · Active tangent</span>
+              <div class="tangent-title">Your GPS &amp; Trilateration tangent overlapped “HTTP pagination &amp; idempotency”</div>
+              <div class="tangent-body">
+                Both places are preserved. Your HTTP idempotency exercise is still open and pending — nothing was moved automatically.
+              </div>
+              <div class="tangent-slot">
+                <span>Suggested slot: <strong>Thu 7:00 PM</strong> (35 min)</span>
+                <button class="btn btn-secondary btn-sm" style="height:22px; padding:0 8px; font-size:11.5px;" type="button">Accept slot</button>
+                <button class="btn btn-ghost btn-sm" style="height:22px; padding:0 6px; font-size:11.5px;" type="button">Dismiss</button>
+              </div>
+            </div>
+
+            <div class="tangent-actions">
+              <a href="classroom.html" class="btn btn-secondary">Keep exploring</a>
+              <button class="btn btn-primary" type="button">Save tangent &amp; return</button>
+            </div>
+          </section>
+
+          <!-- Overall On-Track Judgment + Capacity -->
+          <section class="judgment-card" aria-label="Readiness judgment">
+            <div>
+              <div class="judgment-head">
+                <span class="badge badge-ok">On track</span>
+                <span class="badge badge-unknown">2 skills untested</span>
+              </div>
+              <p class="judgment-summary">
+                <strong>On track for debugging and API integration.</strong> You isolated two unfamiliar bugs independently and explained retry semantics clearly. <strong>Timed debugging</strong> and <strong>Concurrency edge cases</strong> are still untested, so overall readiness is partial until sampled.
+              </p>
+              <div class="judgment-foot">
+                <span>Sources: Official recruiter brief · 2 candidate reports · 6 observed attempts</span>
+                <a href="question-bank.html" style="color:var(--text-primary); text-decoration:underline;">Inspect evidence</a>
+              </div>
+            </div>
+
+            <div class="capacity-box">
+              <div class="cap-row">
+                <span style="color:var(--text-secondary);">Planned remaining work</span>
+                <strong>11.5 hrs</strong>
+              </div>
+              <div class="cap-row">
+                <span style="color:var(--text-secondary);">Available before May 14</span>
+                <strong>15.5 hrs</strong>
+              </div>
+              <div class="cap-bar"><div class="cap-fill"></div></div>
+              <div style="font-size:11.5px; color:var(--text-tertiary);">
+                Fits your schedule with 4 hrs buffer for spaced reviews.
+              </div>
+            </div>
+          </section>
+
+          <!-- Main Grid: Per-Skill Evidence + Upcoming Sessions -->
+          <div class="plan-grid">
+            <!-- Per-Skill Evidence -->
+            <section class="card-panel" aria-label="Per-skill evidence">
+              <div class="card-panel-head">
+                <h2 class="card-panel-title">Per-skill evidence (5 target skills)</h2>
+                <span style="font-size:11.5px; color:var(--text-tertiary);">Readiness comes from attempts, not hours</span>
+              </div>
+
+              <div class="skill-row">
+                <div class="skill-row-top">
+                  <span class="skill-name">Bug isolation &amp; root-cause debugging</span>
+                  <span class="badge badge-ok">Independently demonstrated</span>
+                </div>
+                <div class="skill-evidence">
+                  Isolated two unfamiliar parser and webhook signature bugs without hints across 2 spaced sessions.
+                </div>
+                <div class="skill-meta">
+                  <span>Last attempt: 3 days ago · Spaced transfer passed</span>
+                  <a href="question-bank.html">View 2 attempts</a>
+                </div>
+              </div>
+
+              <div class="skill-row">
+                <div class="skill-row-top">
+                  <span class="skill-name">HTTP pagination &amp; idempotency keys</span>
+                  <span class="badge badge-warn">Demonstrated with help</span>
+                </div>
+                <div class="skill-evidence">
+                  Implemented cursor pagination cleanly; needed 1 hint on handling partial failure before persisting the idempotency record.
+                </div>
+                <div class="skill-meta">
+                  <span>Last attempt: 2 days ago · 1 hint used</span>
+                  <a href="question-bank.html">View exchange</a>
+                </div>
+              </div>
+
+              <div class="skill-row">
+                <div class="skill-row-top">
+                  <span class="skill-name">Rate limiter &amp; monotonic time</span>
+                  <span class="badge badge-diff">Observed difficulty</span>
+                </div>
+                <div class="skill-evidence">
+                  Off-by-one boundary error on sliding-window expiry and used wall-clock time instead of monotonic clock. Spaced review queued.
+                </div>
+                <div class="skill-meta">
+                  <span>Linked concept: <a href="concept-map.html">Clock drift</a></span>
+                  <a href="question-bank.html">Practice card</a>
+                </div>
+              </div>
+
+              <div class="skill-row">
+                <div class="skill-row-top">
+                  <span class="skill-name">Timed debugging round (45 min)</span>
+                  <span class="badge badge-unknown">Untested · Unknown</span>
+                </div>
+                <div class="skill-evidence">
+                  No timed attempts recorded yet. Untested represents missing evidence, not low ability.
+                </div>
+                <div class="skill-meta">
+                  <span>Scheduled: Tomorrow 7:00 PM · Independent round</span>
+                  <a href="classroom.html">Run diagnostic</a>
+                </div>
+              </div>
+
+              <div class="skill-row">
+                <div class="skill-row-top">
+                  <span class="skill-name">Concurrency &amp; lock contention</span>
+                  <span class="badge badge-unknown">Untested · Unknown</span>
+                </div>
+                <div class="skill-evidence">
+                  Required by recruiter brief for backend integration round. Not yet sampled.
+                </div>
+                <div class="skill-meta">
+                  <span>Scheduled: Sun May 3</span>
+                  <a href="classroom.html">Start early</a>
+                </div>
+              </div>
+            </section>
+
+            <!-- Upcoming Sessions Timeline -->
+            <section class="card-panel" aria-label="Upcoming sessions">
+              <div class="card-panel-head">
+                <h2 class="card-panel-title">Upcoming sessions (EDT)</h2>
+                <span style="font-size:11.5px; color:var(--text-tertiary);">Flexible timeline</span>
+              </div>
+
+              <div class="session-list">
+                <div class="session-item pending-displaced">
+                  <div class="session-when">
+                    <span>Pending · Displaced today</span>
+                    <span>35 min</span>
+                  </div>
+                  <div class="session-title">HTTP pagination &amp; idempotency</div>
+                  <div class="session-sub">Fresh independent retry without hints.</div>
+                </div>
+
+                <div class="session-item">
+                  <div class="session-when">
+                    <span>Due today · Spaced review</span>
+                    <span>15 min</span>
+                  </div>
+                  <div class="session-title">Sliding-window rate limiter card</div>
+                  <div class="session-sub">Transfer problem testing boundary condition + monotonic clock.</div>
+                </div>
+
+                <div class="session-item">
+                  <div class="session-when">
+                    <span>Tomorrow · 7:00 PM</span>
+                    <span>45 min</span>
+                  </div>
+                  <div class="session-title">Timed debugging mock (untested skill)</div>
+                  <div class="session-sub">Independent format · Feedback deferred to debrief.</div>
+                </div>
+
+                <div class="session-item">
+                  <div class="session-when">
+                    <span>Sun May 3 · 10:30 AM</span>
+                    <span>60 min</span>
+                  </div>
+                  <div class="session-title">Concurrency &amp; double-charge prevention</div>
+                  <div class="session-sub">Pair-programming mode · New lesson.</div>
+                </div>
+
+                <div class="session-item session-milestone">
+                  <div class="session-when">
+                    <span>Milestone · Thu May 14</span>
+                    <span>Fixed date</span>
+                  </div>
+                  <div class="session-title">Stripe Backend Coding Interview</div>
+                  <div class="session-sub">All 5 target skills scheduled for spaced verification by May 11.</div>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+</body>
+</html>

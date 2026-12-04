@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>learnt — Settings · Prompts</title>
+  <link rel="stylesheet" href="base.css">
+  <style>
+    .settings-scroll {
+      padding: 14px 24px 32px;
+    }
+
+    .settings-container {
+      max-width: 960px;
+      gap: 12px;
+    }
+
+    .settings-header {
+      padding-bottom: 10px;
+    }
+
+    /* Two-column Prompt Library + Editor */
+    .prompts-workspace {
+      display: grid;
+      grid-template-columns: 248px 1fr;
+      gap: 12px;
+      align-items: start;
+    }
+
+    .prompt-list-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-xs);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .prompt-search-wrap {
+      padding: 9px 10px;
+      border-bottom: 1px solid var(--border-hairline);
+      background: var(--bg-sidebar);
+    }
+
+    .prompt-list {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .prompt-item {
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--border-hairline);
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      text-align: left;
+      transition: background 120ms ease;
+    }
+
+    .prompt-item:last-child {
+      border-bottom: none;
+    }
+
+    .prompt-item:hover {
+      background: var(--bg-hover);
+    }
+
+    .prompt-item.active {
+      background: var(--bg-active);
+    }
+
+    .prompt-item-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .prompt-item-name {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .prompt-item-meta {
+      font-size: 11px;
+      color: var(--text-tertiary);
+    }
+
+    /* Prompt Editor + Version History */
+    .editor-body {
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .prompt-textarea {
+      width: 100%;
+      height: 126px;
+      padding: 9px 12px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border-default);
+      background: var(--bg-subtle);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      line-height: 1.5;
+      color: var(--text-primary);
+      resize: vertical;
+    }
+
+    .prompt-textarea:focus {
+      outline: none;
+      border-color: var(--text-primary);
+      background: var(--bg-surface);
+    }
+
+    .history-bar {
+      border-top: 1px solid var(--border-hairline);
+      background: var(--bg-sidebar);
+      padding: 9px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .history-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+
+    .version-list {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .version-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 5px 8px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      font-size: 12px;
+    }
+
+    .version-row.current {
+      border-color: var(--border-strong);
+    }
+
+    .version-meta {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .version-tag {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .version-note {
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Effective Instructions View */
+    .effective-body {
+      padding: 12px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .origin-part {
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-md);
+      padding: 10px 12px;
+      background: var(--bg-surface);
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .origin-part.origin-tutor {
+      border-color: var(--tutor-ink-border);
+      border-left: 2.5px dashed var(--tutor-ink);
+      background: var(--tutor-ink-soft);
+    }
+
+    .origin-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11.5px;
+    }
+
+    .origin-badges {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .origin-text {
+      font-size: 12.5px;
+      line-height: 1.5;
+      color: var(--text-primary);
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Full Sidebar -->
+    <aside class="sidebar">
+      <div class="brand-row">
+        <a href="index.html" class="brand-mark">
+          <span class="brand-dot">l</span>
+          <span>learnt</span>
+        </a>
+        <a href="index.html" class="mockup-back-link" title="All mockups">Index</a>
+      </div>
+
+      <nav class="nav-section">
+        <a class="nav-item" href="home.html">
+          <svg viewBox="0 0 24 24"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+          Home
+        </a>
+        <a class="nav-item" href="classroom.html">
+          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
+          Classroom
+        </a>
+        <a class="nav-item" href="notebook.html">
+          <svg viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><line x1="8" y1="8" x2="16" y2="8"/><line x1="8" y1="12" x2="16" y2="12"/><line x1="8" y1="16" x2="12" y2="16"/></svg>
+          Notebook
+        </a>
+      </nav>
+
+      <div class="nav-section">
+        <div class="nav-section-label">Library</div>
+        <a class="nav-item" href="concept-map.html">
+          <svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="8" r="3"/><circle cx="11" cy="18" r="3"/><line x1="8.5" y1="7.5" x2="15" y2="8"/><line x1="7.5" y1="8.5" x2="10" y2="15.5"/></svg>
+          Concept map
+          <span class="nav-count">42</span>
+        </a>
+        <a class="nav-item" href="question-bank.html">
+          <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.9.4-1.5 1-1.5 2.2"/><circle cx="12" cy="17" r="0.7" fill="currentColor"/></svg>
+          Question bank
+          <span class="nav-count">18</span>
+        </a>
+        <a class="nav-item" href="study-plan.html">
+          <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="8" y1="3" x2="8" y2="7"/><line x1="16" y1="3" x2="16" y2="7"/></svg>
+          Study plans
+          <span class="nav-count">1</span>
+        </a>
+      </div>
+
+      <div class="nav-section">
+        <div class="nav-section-label">Recent lessons</div>
+        <a class="nav-item" href="classroom.html">GPS &amp; Trilateration</a>
+        <a class="nav-item" href="study-plan.html">HTTP Idempotency</a>
+        <a class="nav-item" href="concept-map.html">Distributed Ordering</a>
+      </div>
+
+      <div class="sidebar-footer">
+        <a class="nav-item active" href="settings-prompts.html">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          Settings
+        </a>
+        <div class="host-status">
+          <span class="status-dot"></span>
+          <span>Mac host · local library</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Column -->
+    <div class="main-col">
+      <header class="topbar">
+        <div class="breadcrumbs">
+          <a href="settings-models.html">Settings</a>
+          <span class="crumb-sep">/</span>
+          <span class="crumb-current">Prompts</span>
+        </div>
+        <div class="topbar-actions">
+          <button class="btn btn-secondary btn-sm" type="button">Import</button>
+          <button class="btn btn-secondary btn-sm" type="button">Export</button>
+          <button class="btn btn-primary btn-sm" type="button">+ New prompt</button>
+        </div>
+      </header>
+
+      <div class="settings-layout">
+        <!-- Settings Section List -->
+        <aside class="settings-nav" aria-label="Settings sections">
+          <label class="settings-search">
+            <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/></svg>
+            <input type="search" placeholder="Search settings…" aria-label="Search settings">
+          </label>
+          <nav class="settings-nav-list">
+            <a class="settings-nav-item" href="settings-study-time.html#profile">Profile</a>
+            <a class="settings-nav-item" href="settings-models.html">
+              <span>Models</span>
+              <span class="settings-nav-meta">Auto</span>
+            </a>
+            <a class="settings-nav-item" href="settings-learning.html">
+              <span>Learning</span>
+              <span class="settings-nav-meta">3 topics</span>
+            </a>
+            <a class="settings-nav-item" href="settings-study-time.html">Study time</a>
+            <a class="settings-nav-item" href="settings-devices.html">
+              <span>Devices and connection</span>
+              <span class="settings-nav-meta">3</span>
+            </a>
+            <a class="settings-nav-item" href="settings-library.html">Library and data</a>
+            <a class="settings-nav-item active" href="settings-prompts.html">
+              <span>Prompts</span>
+              <span class="settings-nav-meta">4</span>
+            </a>
+            <a class="settings-nav-item" href="settings-appearance.html">Appearance and accessibility</a>
+          </nav>
+        </aside>
+
+        <!-- Prompts Content -->
+        <main class="settings-scroll">
+          <div class="settings-container">
+            <div class="settings-header">
+              <div>
+                <h1 class="settings-title">Prompts</h1>
+                <p class="settings-subtitle">Reusable instructions for focuses, with version history and exact inspection of what the tutor receives on each turn.</p>
+              </div>
+              <span class="scope-pill">Host · Library</span>
+            </div>
+
+            <!-- Searchable Prompt List + Open Editor with Version History -->
+            <div class="prompts-workspace">
+              <section class="prompt-list-card" aria-label="Prompt library">
+                <div class="prompt-search-wrap">
+                  <label class="settings-search" style="background:var(--bg-surface);">
+                    <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/></svg>
+                    <input type="search" placeholder="Filter prompts…" aria-label="Filter prompts">
+                  </label>
+                </div>
+                <div class="prompt-list" role="listbox" aria-label="Library prompts">
+                  <button class="prompt-item active" type="button" role="option" aria-selected="true">
+                    <div class="prompt-item-top">
+                      <span class="prompt-item-name">Stripe Interview Coach</span>
+                      <span class="scope-pill">v4</span>
+                    </div>
+                    <div class="prompt-item-meta">Used by 1 focus · Edited today</div>
+                  </button>
+                  <button class="prompt-item" type="button" role="option" aria-selected="false">
+                    <div class="prompt-item-top">
+                      <span class="prompt-item-name">First-Principles Physics</span>
+                      <span class="scope-pill">v2</span>
+                    </div>
+                    <div class="prompt-item-meta">Used by GPS &amp; Trilateration</div>
+                  </button>
+                  <button class="prompt-item" type="button" role="option" aria-selected="false">
+                    <div class="prompt-item-top">
+                      <span class="prompt-item-name">Derivation Checker</span>
+                      <span class="scope-pill">v3</span>
+                    </div>
+                    <div class="prompt-item-meta">Handwritten math &amp; proofs</div>
+                  </button>
+                  <button class="prompt-item" type="button" role="option" aria-selected="false">
+                    <div class="prompt-item-top">
+                      <span class="prompt-item-name">Quick Recall Drill</span>
+                      <span class="scope-pill">v1</span>
+                    </div>
+                    <div class="prompt-item-meta">Question bank practice mode</div>
+                  </button>
+                </div>
+              </section>
+
+              <section class="settings-card" aria-label="Prompt editor">
+                <div class="settings-card-head">
+                  <div style="display:flex; align-items:center; gap:7px; min-width:0;">
+                    <h2 class="settings-card-title" style="white-space:nowrap;">Stripe Interview Coach</h2>
+                    <span class="scope-pill">Library prompt</span>
+                    <span class="attr-you">v4</span>
+                  </div>
+                  <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+                    <span class="badge badge-ok">Saved · Applies next turn</span>
+                  </div>
+                </div>
+                <div class="editor-body">
+                  <textarea class="prompt-textarea" aria-label="Prompt text">Coach for backend &amp; API design interviews at Stripe.
+1. Ask me to sketch failure modes (retries, idempotency keys, partial writes) on the canvas before giving hints.
+2. Distinguish collaboration from hints; never reveal the full solution unless I ask.
+3. Keep explanations concise and tie edge cases back to real HTTP status codes.</textarea>
+                </div>
+                <div class="history-bar">
+                  <div class="history-head">
+                    <span>Version history</span>
+                    <span style="font-weight:400; color:var(--text-tertiary);">Reverting restores exact text</span>
+                  </div>
+                  <div class="version-list">
+                    <div class="version-row current">
+                      <div class="version-meta">
+                        <span class="version-tag">v4</span>
+                        <span class="version-note">Today, 3:10 PM · Added HTTP status code rule</span>
+                      </div>
+                      <span class="badge badge-neutral">Current</span>
+                    </div>
+                    <div class="version-row">
+                      <div class="version-meta">
+                        <span class="version-tag">v3</span>
+                        <span class="version-note">Dec 1, 8:42 PM · Required canvas sketch before hints</span>
+                      </div>
+                      <button class="btn btn-secondary btn-sm" type="button">Revert</button>
+                    </div>
+                    <div class="version-row">
+                      <div class="version-meta">
+                        <span class="version-tag">v2</span>
+                        <span class="version-note">Nov 28, 6:15 PM · Initial Stripe rubric draft</span>
+                      </div>
+                      <button class="btn btn-secondary btn-sm" type="button">Revert</button>
+                    </div>
+                  </div>
+                </div>
+              </section>
+            </div>
+
+            <!-- Effective Instructions View for a Focus -->
+            <section class="settings-card" aria-label="Effective instructions for focus">
+              <div class="settings-card-head">
+                <div style="display:flex; align-items:center; gap:8px;">
+                  <h2 class="settings-card-title">Effective instructions sent to tutor</h2>
+                  <span class="scope-pill">Focus</span>
+                </div>
+                <div style="display:flex; align-items:center; gap:8px;">
+                  <span style="font-size:12px; color:var(--text-secondary);">Focus:</span>
+                  <select class="select-control" aria-label="Inspect focus" style="height:26px; font-size:12px;">
+                    <option selected>Stripe Coding Interview</option>
+                    <option>GPS &amp; Radio Navigation</option>
+                    <option>Distributed Systems Fundamentals</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="effective-body">
+                <div class="origin-part">
+                  <div class="origin-head">
+                    <span class="origin-badges">
+                      <span class="badge badge-neutral">Library prompt</span>
+                      <span style="color:var(--text-secondary); font-weight:500;">Stripe Interview Coach · v4</span>
+                    </span>
+                    <span class="attr-you">Set by You</span>
+                  </div>
+                  <div class="origin-text">
+                    Coach for backend &amp; API design interviews at Stripe. Ask me to sketch failure modes (retries, idempotency keys, partial writes) on the canvas before giving hints. Keep explanations concise and tie edge cases back to real HTTP status codes.
+                  </div>
+                </div>
+
+                <div class="origin-part">
+                  <div class="origin-head">
+                    <span class="origin-badges">
+                      <span class="badge badge-warn">Focus override</span>
+                      <span style="color:var(--text-secondary); font-weight:500;">Stripe Coding Interview</span>
+                    </span>
+                    <span class="attr-you">Set by You · Dec 2</span>
+                  </div>
+                  <div class="origin-text">
+                    Prioritize Python examples over Go. Treat retry-storm and duplicate-charge scenarios as high priority before the Dec 18 interview deadline.
+                  </div>
+                </div>
+
+                <div class="origin-part origin-tutor">
+                  <div class="origin-head">
+                    <span class="origin-badges">
+                      <span class="tutor-label">Tutor</span>
+                      <span class="badge badge-neutral" style="background:var(--bg-surface);">Tutor note</span>
+                      <span style="color:var(--tutor-ink); font-weight:500;">Inferred from HTTP Idempotency · Turn 11</span>
+                    </span>
+                    <a href="settings-learning.html" class="link-subtle">Edit in Learning →</a>
+                  </div>
+                  <div class="origin-text">
+                    Alex grasps idempotency-key storage quickly once state transitions are drawn, but tends to skip concurrent in-flight lock handling unless prompted.
+                  </div>
+                </div>
+              </div>
+            </section>
+          </div>
+        </main>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

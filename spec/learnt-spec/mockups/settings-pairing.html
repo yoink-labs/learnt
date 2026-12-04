@@ -1,0 +1,514 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>learnt — Settings · Pair a new device</title>
+  <link rel="stylesheet" href="base.css">
+  <style>
+    .app-shell {
+      position: relative;
+    }
+
+    .backdrop-dim {
+      opacity: 0.42;
+      filter: saturate(0.75);
+      pointer-events: none;
+    }
+
+    .identity-card {
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .identity-title {
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    .identity-kv {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 4px 12px;
+      font-size: 12px;
+    }
+
+    .identity-k { color: var(--text-tertiary); }
+    .identity-v { color: var(--text-primary); font-weight: 500; }
+
+    /* Modal Scrim + Two-Stage Pairing Overlay (Mac Dialog + New Device Inset) */
+    .pairing-scrim {
+      position: absolute;
+      inset: 0;
+      background: rgba(13, 13, 13, 0.28);
+      backdrop-filter: blur(1.5px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      gap: 24px;
+      z-index: 20;
+    }
+
+    /* Mac Pairing Dialog */
+    .pairing-dialog {
+      width: 560px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-lg);
+      box-shadow: 0 22px 54px rgba(0, 0, 0, 0.2);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .dialog-head {
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--border-hairline);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .dialog-title {
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+      margin: 0;
+    }
+
+    .dialog-sub {
+      font-size: 12px;
+      color: var(--text-secondary);
+      margin: 2px 0 0;
+    }
+
+    .dialog-body {
+      padding: 16px 18px;
+      display: grid;
+      grid-template-columns: 184px 1fr;
+      gap: 18px;
+      align-items: start;
+    }
+
+    .qr-box {
+      padding: 12px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border-default);
+      background: #ffffff;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .qr-caption {
+      font-size: 11px;
+      color: var(--text-tertiary);
+      text-align: center;
+    }
+
+    .pairing-details {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .detail-block {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .detail-label {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      color: var(--text-tertiary);
+    }
+
+    .code-box {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-default);
+      background: var(--bg-subtle);
+      font-family: var(--font-mono);
+      font-size: 13.5px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      color: var(--text-primary);
+    }
+
+    .fp-box {
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--tutor-ink-border);
+      background: var(--tutor-ink-soft);
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--tutor-badge-text);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .expiry-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--text-secondary);
+      padding-top: 2px;
+    }
+
+    .countdown-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 9px;
+      border-radius: var(--radius-pill);
+      background: var(--status-warn-bg);
+      color: var(--status-warn-text);
+      border: 1px solid var(--status-warn-border);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+
+    .dialog-foot {
+      padding: 11px 18px;
+      border-top: 1px solid var(--border-hairline);
+      background: var(--bg-sidebar);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 11.5px;
+      color: var(--text-tertiary);
+    }
+
+    /* New Device Fingerprint Confirmation Inset (iPhone) */
+    .device-inset-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .inset-label {
+      font-size: 11.5px;
+      font-weight: 500;
+      color: #ffffff;
+      background: rgba(13, 13, 13, 0.72);
+      padding: 3px 10px;
+      border-radius: var(--radius-pill);
+    }
+
+    .phone-inset {
+      width: 282px;
+      border-radius: 30px;
+      border: 6px solid #18181b;
+      background: var(--bg-canvas);
+      box-shadow: 0 22px 54px rgba(0, 0, 0, 0.26);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .phone-status {
+      height: 30px;
+      padding: 6px 16px 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .phone-notch {
+      width: 68px;
+      height: 15px;
+      border-radius: 10px;
+      background: #18181b;
+    }
+
+    .phone-body {
+      padding: 14px 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+    }
+
+    .phone-step-title {
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+      color: var(--text-primary);
+      margin: 0;
+    }
+
+    .phone-step-desc {
+      font-size: 12px;
+      color: var(--text-secondary);
+      line-height: 1.45;
+      margin: 0;
+    }
+
+    .phone-host-card {
+      padding: 10px 12px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border-default);
+      background: var(--bg-sidebar);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .phone-fp-display {
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--tutor-ink-border);
+      background: var(--tutor-ink-soft);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--tutor-badge-text);
+      text-align: center;
+      letter-spacing: 0.02em;
+    }
+
+    .phone-actions {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      margin-top: 2px;
+    }
+
+    .phone-actions .btn {
+      width: 100%;
+      height: 34px;
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Full Sidebar (Dimmed Behind Modal) -->
+    <aside class="sidebar backdrop-dim">
+      <div class="brand-row">
+        <a href="index.html" class="brand-mark">
+          <span class="brand-dot">l</span>
+          <span>learnt</span>
+        </a>
+        <a href="index.html" class="mockup-back-link">Index</a>
+      </div>
+      <nav class="nav-section">
+        <a class="nav-item" href="home.html">Home</a>
+        <a class="nav-item" href="classroom.html">Classroom</a>
+        <a class="nav-item" href="notebook.html">Notebook</a>
+      </nav>
+      <div class="nav-section">
+        <div class="nav-section-label">Library</div>
+        <a class="nav-item" href="concept-map.html">Concept map <span class="nav-count">42</span></a>
+        <a class="nav-item" href="question-bank.html">Question bank <span class="nav-count">18</span></a>
+        <a class="nav-item" href="study-plan.html">Study plans <span class="nav-count">1</span></a>
+      </div>
+      <div class="sidebar-footer">
+        <a class="nav-item active" href="settings-devices.html">Settings</a>
+        <div class="host-status"><span class="status-dot"></span><span>Mac host · local library</span></div>
+      </div>
+    </aside>
+
+    <!-- Main Column (Dimmed Devices Section Behind Modal) -->
+    <div class="main-col backdrop-dim">
+      <header class="topbar">
+        <div class="breadcrumbs">
+          <span>Settings</span>
+          <span class="crumb-sep">/</span>
+          <span class="crumb-current">Devices and connection</span>
+        </div>
+        <div class="topbar-actions">
+          <button class="btn btn-primary btn-sm" type="button">Pair a new device</button>
+        </div>
+      </header>
+      <div class="settings-layout">
+        <aside class="settings-nav">
+          <div class="settings-search"><input type="search" placeholder="Search settings…" disabled></div>
+          <nav class="settings-nav-list">
+            <span class="settings-nav-item">Profile</span>
+            <span class="settings-nav-item">Models</span>
+            <span class="settings-nav-item">Learning</span>
+            <span class="settings-nav-item">Study time</span>
+            <span class="settings-nav-item active">Devices and connection</span>
+            <span class="settings-nav-item">Library and data</span>
+            <span class="settings-nav-item">Prompts</span>
+            <span class="settings-nav-item">Appearance and accessibility</span>
+          </nav>
+        </aside>
+        <main class="settings-scroll">
+          <div class="settings-container">
+            <div class="settings-header">
+              <div>
+                <h1 class="settings-title">Devices &amp; connection</h1>
+                <p class="settings-subtitle">Your Mac is the single writer for your library.</p>
+              </div>
+              <span class="scope-pill">Host · Mac</span>
+            </div>
+            <div class="settings-grid-2">
+              <section class="settings-card">
+                <div class="settings-card-head"><h2 class="settings-card-title">Host Mac</h2><span class="badge badge-ok">Online</span></div>
+                <div class="identity-card">
+                  <div class="identity-title">Alex’s MacBook Pro</div>
+                  <div class="identity-kv">
+                    <span class="identity-k">Fingerprint</span>
+                    <span class="identity-v mono">SHA256: 9f4a·c81e·2b07·d312</span>
+                  </div>
+                </div>
+              </section>
+              <section class="settings-card">
+                <div class="settings-card-head"><h2 class="settings-card-title">learnt account</h2><span class="badge badge-ok">Signed in</span></div>
+                <div class="identity-card">
+                  <div class="identity-title">alex@example.com</div>
+                  <div class="identity-kv">
+                    <span class="identity-k">Registry</span>
+                    <span class="identity-v">Cloudflare D1 · 3 paired devices</span>
+                  </div>
+                </div>
+              </section>
+            </div>
+          </div>
+        </main>
+      </div>
+    </div>
+
+    <!-- Pairing Dialog + New Device Confirmation Inset -->
+    <div class="pairing-scrim" role="dialog" aria-modal="true" aria-labelledby="pair-dialog-title">
+      <!-- Mac Pairing Dialog -->
+      <section class="pairing-dialog">
+        <div class="dialog-head">
+          <div>
+            <h2 class="dialog-title" id="pair-dialog-title">Pair a new device</h2>
+            <p class="dialog-sub">Scan from the learnt app on your phone, tablet, or browser to pin Alex’s MacBook Pro.</p>
+          </div>
+          <a href="settings-devices.html" class="btn btn-ghost btn-sm" aria-label="Close dialog">✕</a>
+        </div>
+
+        <div class="dialog-body">
+          <!-- Plausible Static SVG QR Code -->
+          <div class="qr-box">
+            <svg viewBox="0 0 21 21" width="152" height="152" shape-rendering="crispEdges" role="img" aria-label="Pairing QR code for Alex's MacBook Pro">
+              <rect width="21" height="21" fill="#ffffff"/>
+              <!-- Top-left finder -->
+              <path fill="#0d0d0d" d="M0,0h7v7h-7z M1,1v5h5v-5z M2,2h3v3h-3z"/>
+              <!-- Top-right finder -->
+              <path fill="#0d0d0d" d="M14,0h7v7h-7z M15,1v5h5v-5z M16,2h3v3h-3z"/>
+              <!-- Bottom-left finder -->
+              <path fill="#0d0d0d" d="M0,14h7v7h-7z M1,15v5h5v-5z M2,16h3v3h-3z"/>
+              <!-- Timing patterns -->
+              <path fill="#0d0d0d" d="M8,6h1v1h-1z M10,6h1v1h-1z M12,6h1v1h-1z M6,8h1v1h-1z M6,10h1v1h-1z M6,12h1v1h-1z"/>
+              <!-- Data modules -->
+              <path fill="#0d0d0d" d="
+                M8,0h2v1h-2z M11,0h2v2h-1v-1h-1z
+                M9,2h2v1h-2z M12,3h1v2h-1z M8,3h1v2h-1z M10,4h1v1h-1z
+                M0,8h2v1h-2z M3,8h2v2h-1v-1h-1z M1,10h2v1h-2z M4,11h1v2h-1z M0,12h3v1h-3z
+                M8,8h1v1h-1z M10,8h3v1h-3z M14,8h2v1h-2z M18,8h3v1h-3z
+                M9,9h1v2h-1z M11,10h2v1h-2z M15,9h2v2h-1v-1h-1z M19,10h2v2h-1v-1h-1z
+                M8,11h1v2h-1z M12,11h2v2h-2z M16,12h3v1h-3z M10,12h1v1h-1z
+                M8,14h2v2h-1v-1h-1z M11,14h1v3h-1z M13,14h3v1h-3z M18,14h2v2h-1v-1h-1z
+                M9,16h1v2h-1z M12,16h2v1h-2z M15,16h2v2h-2z M19,17h2v1h-2z
+                M8,19h3v2h-1v-1h-2z M12,18h2v3h-1v-2h-1z M16,19h2v2h-2z M19,19h2v2h-1v-1h-1z
+              "/>
+            </svg>
+            <span class="qr-caption">Point camera at QR code</span>
+          </div>
+
+          <!-- Code as Text, Host Fingerprint & Expiry Countdown -->
+          <div class="pairing-details">
+            <div class="detail-block">
+              <span class="detail-label">Or enter pairing code</span>
+              <div class="code-box">
+                <span>LRNT-84K2-9MXP-4Q7V</span>
+                <button class="btn btn-secondary btn-sm" type="button">Copy</button>
+              </div>
+            </div>
+
+            <div class="detail-block">
+              <span class="detail-label">Host fingerprint (verify on new device)</span>
+              <div class="fp-box">
+                <span>SHA256: 9f4a·c81e·2b07·d312</span>
+                <span class="scope-pill" style="background:var(--bg-surface);">Pinned</span>
+              </div>
+            </div>
+
+            <div class="expiry-row">
+              <span class="countdown-pill">Expires in 04:18</span>
+              <button class="btn btn-secondary btn-sm" type="button">Generate new code</button>
+            </div>
+
+            <div style="font-size:11.5px; color:var(--text-secondary); line-height:1.45;">
+              Single-use token. Once scanned, confirm the fingerprint matches on the new device. Five failed attempts pause pairing for 60 seconds.
+            </div>
+          </div>
+        </div>
+
+        <div class="dialog-foot">
+          <span>Waiting for confirmation from <strong style="color:var(--text-primary);">Alex’s iPhone</strong>…</span>
+          <a href="settings-devices.html" class="btn btn-secondary btn-sm">Cancel</a>
+        </div>
+      </section>
+
+      <!-- New Device Fingerprint Confirmation Inset -->
+      <div class="device-inset-wrap">
+        <span class="inset-label">On new device · Alex’s iPhone</span>
+        <div class="phone-inset" aria-label="New device confirming host fingerprint">
+          <div class="phone-status">
+            <span>4:26</span>
+            <div class="phone-notch" aria-hidden="true"></div>
+            <span>5G · 92%</span>
+          </div>
+          <div class="phone-body">
+            <div class="brand-mark" style="font-size:13px;">
+              <span class="brand-dot" style="width:16px; height:16px; font-size:10px;">l</span>
+              <span>Pair with host Mac</span>
+            </div>
+
+            <div>
+              <h3 class="phone-step-title">Confirm host fingerprint</h3>
+              <p class="phone-step-desc" style="margin-top:3px;">
+                Check that this fingerprint matches the one shown on Alex’s MacBook Pro before finishing.
+              </p>
+            </div>
+
+            <div class="phone-host-card">
+              <div style="display:flex; align-items:center; justify-content:space-between;">
+                <span style="font-size:12.5px; font-weight:600;">Alex’s MacBook Pro</span>
+                <span class="badge badge-ok">LAN</span>
+              </div>
+              <div class="phone-fp-display">SHA256: 9f4a·c81e·2b07·d312</div>
+              <div style="font-size:11px; color:var(--text-tertiary);">
+                If these characters do not match, stop pairing immediately.
+              </div>
+            </div>
+
+            <div class="phone-actions">
+              <a href="settings-devices.html" class="btn btn-primary">Matches — Finish pairing</a>
+              <a href="settings-devices.html" class="btn btn-secondary">Doesn’t match — Cancel</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

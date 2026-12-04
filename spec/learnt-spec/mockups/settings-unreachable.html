@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>learnt — Settings · Host Unreachable &amp; Missing Dependency</title>
+  <link rel="stylesheet" href="base.css">
+  <style>
+    body {
+      background: var(--bg-sidebar);
+      min-height: 100vh;
+      overflow-y: auto;
+      padding: 16px 20px 40px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 24px;
+    }
+
+    .frame-section {
+      width: 100%;
+      max-width: 1210px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .frame-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      padding: 0 2px;
+    }
+
+    .desktop-frame {
+      width: 100%;
+      height: 700px;
+      border-radius: 12px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-canvas);
+      box-shadow: var(--shadow-md);
+      overflow: hidden;
+      display: flex;
+    }
+
+    .desktop-frame.compact {
+      height: 540px;
+    }
+
+    .desktop-frame .app-shell {
+      height: 100%;
+      min-height: 0;
+    }
+
+    /* Host Unreachable Banner */
+    .unreachable-banner {
+      background: var(--status-warn-bg);
+      border-bottom: 1px solid var(--status-warn-border);
+      padding: 9px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      font-size: 12.5px;
+      color: var(--status-warn-text);
+      flex-shrink: 0;
+    }
+
+    .unreachable-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .status-dot-warn {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #d97706;
+      flex-shrink: 0;
+    }
+
+    /* Lock mark & disabled host-owned controls */
+    .lock-icon {
+      width: 13px;
+      height: 13px;
+      stroke: currentColor;
+      stroke-width: 1.8;
+      fill: none;
+      flex-shrink: 0;
+      opacity: 0.78;
+    }
+
+    .locked-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-default);
+      padding: 2px 8px;
+      border-radius: var(--radius-pill);
+    }
+
+    .is-locked-section .settings-card {
+      background: var(--bg-sidebar);
+      border-color: var(--border-hairline);
+    }
+
+    .is-locked-section .setting-row {
+      opacity: 0.72;
+    }
+
+    .is-locked-section .toggle,
+    .is-locked-section .select-control,
+    .is-locked-section .btn {
+      cursor: not-allowed;
+      opacity: 0.55;
+      pointer-events: none;
+    }
+
+    .settings-scroll {
+      padding: 14px 24px 24px;
+    }
+
+    .settings-container {
+      gap: 12px;
+    }
+
+    .settings-header {
+      padding-bottom: 10px;
+    }
+
+    .setting-row {
+      padding: 9px 16px;
+    }
+
+    .nav-lock {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      color: var(--text-tertiary);
+    }
+
+    /* Missing Dependency Empty State */
+    .missing-dep-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-lg);
+      padding: 40px 28px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 12px;
+      box-shadow: var(--shadow-xs);
+      margin-top: 8px;
+    }
+
+    .missing-dep-icon {
+      width: 42px;
+      height: 42px;
+      border-radius: 10px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-default);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-secondary);
+    }
+
+    .missing-dep-title {
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+      margin: 0;
+      color: var(--text-primary);
+    }
+
+    .missing-dep-desc {
+      font-size: 13px;
+      color: var(--text-secondary);
+      max-width: 460px;
+      line-height: 1.55;
+      margin: 0;
+    }
+
+    .missing-dep-foot {
+      font-size: 11.5px;
+      color: var(--text-tertiary);
+      margin-top: 4px;
+    }
+  </style>
+</head>
+<body>
+  <!-- FRAME 1: Host Unreachable -->
+  <section class="frame-section" aria-label="Frame 1: Settings with host unreachable">
+    <div class="frame-bar">
+      <span><strong>Frame 1 · Host unreachable</strong> — Read-only last known values on host-owned sections; device-owned sections stay editable</span>
+      <a href="index.html" class="mockup-back-link">← All mockups</a>
+    </div>
+
+    <div class="desktop-frame">
+      <div class="app-shell">
+        <aside class="sidebar">
+          <div class="brand-row">
+            <a href="index.html" class="brand-mark"><span class="brand-dot">l</span><span>learnt</span></a>
+            <span class="scope-pill">Web client</span>
+          </div>
+          <nav class="nav-section">
+            <a class="nav-item" href="home.html">Home</a>
+            <a class="nav-item" href="classroom.html">Classroom</a>
+            <a class="nav-item" href="notebook.html">Notebook</a>
+          </nav>
+          <div class="nav-section">
+            <div class="nav-section-label">Library</div>
+            <a class="nav-item" href="concept-map.html">Concept map <span class="nav-count">42</span></a>
+            <a class="nav-item" href="question-bank.html">Question bank <span class="nav-count">18</span></a>
+            <a class="nav-item" href="study-plan.html">Study plans <span class="nav-count">1</span></a>
+          </div>
+          <div class="sidebar-footer">
+            <a class="nav-item active" href="settings-unreachable.html">Settings</a>
+            <div class="host-status" style="color:var(--status-warn-text);">
+              <span class="status-dot-warn"></span>
+              <span>Host unreachable</span>
+            </div>
+          </div>
+        </aside>
+
+        <div class="main-col">
+          <!-- Host Unreachable Banner -->
+          <div class="unreachable-banner" role="alert">
+            <div class="unreachable-left">
+              <span class="status-dot-warn"></span>
+              <span>
+                <strong>Alex’s MacBook Pro is unreachable.</strong> Last seen 14 minutes ago (4:12 PM). Host-owned settings show last known values and are locked so no edit is silently queued.
+              </span>
+            </div>
+            <button class="btn btn-secondary btn-sm" type="button" style="background:var(--bg-surface);">Retry</button>
+          </div>
+
+          <header class="topbar">
+            <div class="breadcrumbs">
+              <span>Settings</span>
+              <span class="crumb-sep">/</span>
+              <span class="crumb-current">Models</span>
+            </div>
+            <div class="topbar-actions">
+              <span class="locked-pill">
+                <svg class="lock-icon" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+                Read-only · Last known values
+              </span>
+            </div>
+          </header>
+
+          <div class="settings-layout">
+            <aside class="settings-nav" aria-label="Settings sections">
+              <label class="settings-search">
+                <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/></svg>
+                <input type="search" placeholder="Search settings…" aria-label="Search settings">
+              </label>
+              <nav class="settings-nav-list">
+                <a class="settings-nav-item" href="#"><span>Profile</span><span class="nav-lock">🔒</span></a>
+                <a class="settings-nav-item active" href="#"><span>Models</span><span class="nav-lock">🔒</span></a>
+                <a class="settings-nav-item" href="#"><span>Learning</span><span class="nav-lock">🔒</span></a>
+                <a class="settings-nav-item" href="#"><span>Study time</span><span class="nav-lock">🔒</span></a>
+                <a class="settings-nav-item" href="#"><span>Devices and connection</span><span class="nav-lock">🔒</span></a>
+                <a class="settings-nav-item" href="#"><span>Library and data</span><span class="nav-lock">🔒</span></a>
+                <a class="settings-nav-item" href="#"><span>Prompts</span><span class="nav-lock">🔒</span></a>
+                <a class="settings-nav-item" href="settings-appearance.html">
+                  <span>Appearance and accessibility</span>
+                  <span class="badge badge-ok" style="padding:1px 6px; font-size:10px;">Editable</span>
+                </a>
+              </nav>
+            </aside>
+
+            <main class="settings-scroll is-locked-section">
+              <div class="settings-container">
+                <div class="settings-header">
+                  <div>
+                    <h1 class="settings-title" style="display:flex; align-items:center; gap:8px;">
+                      Models
+                      <span class="locked-pill">
+                        <svg class="lock-icon" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+                        Host locked
+                      </span>
+                    </h1>
+                    <p class="settings-subtitle">Showing last known configuration synced from Alex’s MacBook Pro at 4:12 PM. Controls re-enable automatically on reconnect.</p>
+                  </div>
+                  <span class="scope-pill">Host · Mac</span>
+                </div>
+
+                <section class="settings-card">
+                  <div class="settings-card-head">
+                    <h2 class="settings-card-title">Routing &amp; default tutor</h2>
+                    <span class="settings-card-sub">Last known · 4:12 PM</span>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-label-row">
+                        <span class="setting-label">Default tutor model</span>
+                        <span class="scope-pill">Library</span>
+                      </div>
+                      <div class="setting-desc">Primary model used for lessons unless Auto routing or a fallback triggers.</div>
+                    </div>
+                    <div class="setting-control">
+                      <select class="select-control" disabled aria-label="Default tutor model">
+                        <option selected>Claude Sonnet 4.5 (Anthropic)</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-label-row">
+                        <span class="setting-label">Auto routing</span>
+                        <span class="scope-pill">Library</span>
+                      </div>
+                      <div class="setting-desc">Allows the host to route complex derivations or vision turns to an eligible specialist.</div>
+                    </div>
+                    <div class="setting-control">
+                      <button class="toggle on" type="button" disabled aria-checked="true" aria-label="Auto routing locked"></button>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-label-row">
+                        <span class="setting-label">Background connections model</span>
+                        <span class="scope-pill">Library</span>
+                      </div>
+                      <div class="setting-desc">Cheaper model for concept-map links and summary indexing.</div>
+                    </div>
+                    <div class="setting-control">
+                      <select class="select-control" disabled aria-label="Background model">
+                        <option selected>Claude Haiku 4.5 (Anthropic)</option>
+                      </select>
+                    </div>
+                  </div>
+                </section>
+
+                <section class="settings-card">
+                  <div class="settings-card-head">
+                    <h2 class="settings-card-title">Fallback order</h2>
+                    <span class="settings-card-sub">Locked while host is offline</span>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-label">1. Claude Sonnet 4.5 → 2. GPT-5 → 3. Gemini 2.5 Pro</div>
+                      <div class="setting-desc">Triggers on rate limit, 5xx timeout, or context overflow.</div>
+                    </div>
+                    <div class="setting-control">
+                      <button class="btn btn-secondary btn-sm" type="button" disabled>Reorder</button>
+                    </div>
+                  </div>
+                </section>
+              </div>
+            </main>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- FRAME 2: Missing Dependency State (Models with no provider signed in) -->
+  <section class="frame-section" aria-label="Frame 2: Missing dependency state in Models">
+    <div class="frame-bar">
+      <span><strong>Frame 2 · Missing dependency state</strong> — Models section with no provider signed in (one explanation, one action)</span>
+      <span>Same pattern applies to relay, paired devices, backups &amp; time tracking</span>
+    </div>
+
+    <div class="desktop-frame compact">
+      <div class="app-shell">
+        <aside class="sidebar">
+          <div class="brand-row">
+            <a href="index.html" class="brand-mark"><span class="brand-dot">l</span><span>learnt</span></a>
+            <a href="index.html" class="mockup-back-link">Index</a>
+          </div>
+          <nav class="nav-section">
+            <a class="nav-item" href="home.html">Home</a>
+            <a class="nav-item" href="classroom.html">Classroom</a>
+            <a class="nav-item" href="notebook.html">Notebook</a>
+          </nav>
+          <div class="sidebar-footer">
+            <a class="nav-item active" href="settings-models.html">Settings</a>
+            <div class="host-status"><span class="status-dot"></span><span>Mac host · local library</span></div>
+          </div>
+        </aside>
+
+        <div class="main-col">
+          <header class="topbar">
+            <div class="breadcrumbs">
+              <span>Settings</span>
+              <span class="crumb-sep">/</span>
+              <span class="crumb-current">Models</span>
+            </div>
+            <div class="topbar-actions">
+              <span class="badge badge-warn">No provider signed in</span>
+            </div>
+          </header>
+
+          <div class="settings-layout">
+            <aside class="settings-nav" aria-label="Settings sections">
+              <label class="settings-search">
+                <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/></svg>
+                <input type="search" placeholder="Search settings…" aria-label="Search settings">
+              </label>
+              <nav class="settings-nav-list">
+                <a class="settings-nav-item" href="settings-study-time.html#profile">Profile</a>
+                <a class="settings-nav-item active" href="settings-models.html">
+                  <span>Models</span>
+                  <span class="settings-nav-meta">Setup</span>
+                </a>
+                <a class="settings-nav-item" href="settings-learning.html">Learning</a>
+                <a class="settings-nav-item" href="settings-study-time.html">Study time</a>
+                <a class="settings-nav-item" href="settings-devices.html">Devices and connection</a>
+                <a class="settings-nav-item" href="settings-library.html">Library and data</a>
+                <a class="settings-nav-item" href="settings-prompts.html">Prompts</a>
+                <a class="settings-nav-item" href="settings-appearance.html">Appearance and accessibility</a>
+              </nav>
+            </aside>
+
+            <main class="settings-scroll">
+              <div class="settings-container">
+                <div class="settings-header">
+                  <div>
+                    <h1 class="settings-title">Models</h1>
+                    <p class="settings-subtitle">Provider sign-in, routing, reasoning effort, and fallback order on Alex’s MacBook Pro.</p>
+                  </div>
+                  <span class="scope-pill">Host · Mac</span>
+                </div>
+
+                <section class="missing-dep-card" aria-label="No provider signed in">
+                  <div class="missing-dep-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="1.7" fill="none">
+                      <path d="M12 2L2 7l10 5 10-5-10-5z"/>
+                      <path d="M2 17l10 5 10-5"/>
+                      <path d="M2 12l10 5 10-5"/>
+                    </svg>
+                  </div>
+                  <h2 class="missing-dep-title">No model provider signed in</h2>
+                  <p class="missing-dep-desc">
+                    Model settings appear once at least one provider (Anthropic, OpenAI, or Google) is signed in on Alex’s MacBook Pro. Credentials stay in the Mac keychain and are never synced.
+                  </p>
+                  <a href="settings-models.html" class="btn btn-primary" style="margin-top:4px;">Sign in on the Mac</a>
+                  <span class="missing-dep-foot">Once signed in, enabled models, effort levels, and fallback order fill in automatically.</span>
+                </section>
+              </div>
+            </main>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</body>
+</html>

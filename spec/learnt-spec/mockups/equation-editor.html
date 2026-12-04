@@ -1,0 +1,757 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>learnt — Reading &amp; Writing Math · Equation Editor</title>
+  <link rel="stylesheet" href="base.css">
+  <style>
+    body {
+      background: var(--bg-sidebar);
+      min-height: 100vh;
+      overflow-y: auto;
+      padding: 16px 20px 36px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .showcase-bar {
+      width: 100%;
+      max-width: 1218px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12.5px;
+      color: var(--text-secondary);
+    }
+
+    .math-stage {
+      width: 100%;
+      max-width: 1218px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+      gap: 20px;
+    }
+
+    .frame-col {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .frame-caption {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--text-tertiary);
+      padding: 0 2px;
+    }
+
+    /* Frame 1: Desktop Classroom — Inline $...$ Live Preview + Structured Equation Editor + 3-Line Derivation */
+    .desktop-frame {
+      width: 808px;
+      height: 668px;
+      border-radius: 14px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-canvas);
+      box-shadow: var(--shadow-md);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .desktop-body {
+      flex: 1;
+      min-height: 0;
+      padding: 14px 18px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      overflow-y: auto;
+    }
+
+    /* Structured Equation Editor Panel */
+    .eq-editor-card {
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-lg);
+      background: var(--bg-surface);
+      box-shadow: var(--shadow-sm);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .eq-head {
+      padding: 9px 14px;
+      background: var(--bg-sidebar);
+      border-bottom: 1px solid var(--border-hairline);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .eq-title {
+      font-size: 12.5px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    /* Structured Visual Expression Canvas (Fraction + Integral) */
+    .eq-visual-stage {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border-hairline);
+      background: var(--bg-canvas);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .eq-math-field {
+      min-height: 68px;
+      padding: 10px 14px;
+      border-radius: var(--radius-md);
+      border: 1.5px solid var(--text-primary);
+      background: var(--bg-surface);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .math-rendered {
+      font-family: var(--font-math);
+      font-size: 20px;
+      color: var(--text-primary);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .math-frac {
+      display: inline-flex;
+      flex-direction: column;
+      align-items: center;
+      vertical-align: middle;
+      font-size: 0.8em;
+      line-height: 1.15;
+      margin: 0 2px;
+    }
+
+    .math-frac-num {
+      border-bottom: 1.3px solid var(--text-primary);
+      padding: 0 4px 1px;
+    }
+
+    .math-frac-den {
+      padding: 1px 4px 0;
+    }
+
+    .math-integral {
+      display: inline-flex;
+      align-items: center;
+      gap: 1px;
+    }
+
+    .int-sym {
+      font-size: 30px;
+      line-height: 1;
+      font-style: normal;
+    }
+
+    .int-limits {
+      display: inline-flex;
+      flex-direction: column;
+      justify-content: space-between;
+      height: 30px;
+      font-size: 11px;
+      line-height: 1;
+      margin-right: 2px;
+    }
+
+    .active-slot {
+      display: inline-block;
+      padding: 1px 5px;
+      border-radius: 3px;
+      background: var(--tutor-ink-soft);
+      border: 1px dashed var(--tutor-ink);
+      color: var(--text-primary);
+    }
+
+    .cursor-caret {
+      display: inline-block;
+      width: 1.5px;
+      height: 18px;
+      background: var(--tutor-ink);
+      margin-left: 2px;
+      vertical-align: middle;
+    }
+
+    /* Symbol Palette */
+    .palette-bar {
+      padding: 8px 14px;
+      background: var(--bg-sidebar);
+      border-bottom: 1px solid var(--border-hairline);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .palette-tabs {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .palette-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+
+    .sym-btn {
+      height: 27px;
+      min-width: 30px;
+      padding: 0 8px;
+      border-radius: var(--radius-xs);
+      border: 1px solid var(--border-default);
+      background: var(--bg-surface);
+      font-family: var(--font-math);
+      font-size: 13.5px;
+      color: var(--text-primary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .sym-btn.active {
+      border-color: var(--tutor-ink);
+      background: var(--tutor-ink-soft);
+      color: var(--tutor-badge-text);
+    }
+
+    .sym-btn:hover {
+      background: var(--bg-hover);
+    }
+
+    /* Three-Line Addressable Derivation */
+    .derivation-block {
+      padding: 10px 14px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .derivation-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+
+    .deriv-line {
+      display: grid;
+      grid-template-columns: 28px 110px 20px 1fr auto;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-surface);
+      font-family: var(--font-math);
+      font-size: 15.5px;
+    }
+
+    .deriv-line.editing {
+      border-color: var(--tutor-ink);
+      background: var(--tutor-ink-soft);
+      box-shadow: 0 0 0 2px rgba(30, 75, 143, 0.1);
+    }
+
+    .line-num {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-tertiary);
+      text-align: center;
+      background: var(--bg-subtle);
+      border-radius: 4px;
+      padding: 2px 0;
+    }
+
+    .deriv-line.editing .line-num {
+      background: var(--tutor-ink);
+      color: #ffffff;
+    }
+
+    .deriv-lhs {
+      text-align: right;
+    }
+
+    .deriv-eq {
+      text-align: center;
+      font-style: normal;
+      color: var(--text-secondary);
+    }
+
+    .deriv-note {
+      font-family: var(--font-sans);
+      font-size: 11px;
+      color: var(--text-tertiary);
+    }
+
+    /* Composer with $...$ Live Preview */
+    .composer-card {
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-md);
+      background: var(--bg-surface);
+      overflow: hidden;
+      margin-top: auto;
+    }
+
+    .live-preview-ribbon {
+      padding: 7px 12px;
+      background: var(--bg-sidebar);
+      border-bottom: 1px solid var(--border-hairline);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12.5px;
+    }
+
+    .composer-source {
+      padding: 9px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .source-code-text {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text-primary);
+    }
+
+    .dollar-hl {
+      background: var(--tutor-ink-soft);
+      color: var(--tutor-badge-text);
+      padding: 1px 3px;
+      border-radius: 3px;
+    }
+
+    /* Frame 2: iPhone (390 pt) — On-Screen Math Keyboard under Answer Field */
+    .phone-frame {
+      width: 390px;
+      height: 668px;
+      border-radius: 38px;
+      border: 8px solid #18181b;
+      background: var(--bg-canvas);
+      box-shadow: var(--shadow-md);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .ios-status {
+      height: 36px;
+      padding: 8px 20px 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 600;
+      flex-shrink: 0;
+    }
+
+    .ios-notch {
+      width: 88px;
+      height: 20px;
+      border-radius: 12px;
+      background: #18181b;
+    }
+
+    .phone-header {
+      padding: 6px 14px 8px;
+      border-bottom: 1px solid var(--border-hairline);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 13.5px;
+      font-weight: 600;
+    }
+
+    .phone-content {
+      flex: 1;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      overflow-y: auto;
+    }
+
+    .question-card {
+      border: 1px solid var(--tutor-ink-border);
+      border-left: 2.5px dashed var(--tutor-ink);
+      background: var(--tutor-ink-soft);
+      border-radius: 0 var(--radius-md) var(--radius-md) 0;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .answer-field-box {
+      border: 1.5px solid var(--text-primary);
+      border-radius: var(--radius-md);
+      background: var(--bg-surface);
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    /* On-Screen Touch Math Keyboard */
+    .math-keyboard {
+      background: #ececef;
+      border-top: 1px solid var(--border-default);
+      padding: 8px 7px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .kb-tabs {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 3px 2px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+
+    .kb-tab-pill {
+      padding: 2px 8px;
+      border-radius: var(--radius-pill);
+    }
+
+    .kb-tab-pill.active {
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      box-shadow: var(--shadow-xs);
+    }
+
+    .kb-row {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 5px;
+    }
+
+    .kb-key {
+      height: 36px;
+      border-radius: 6px;
+      background: #ffffff;
+      border: 1px solid rgba(0, 0, 0, 0.08);
+      box-shadow: 0 1px 0 rgba(0, 0, 0, 0.16);
+      font-family: var(--font-math);
+      font-size: 15px;
+      color: var(--text-primary);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .kb-key.fn {
+      background: #dcdce2;
+      font-family: var(--font-sans);
+      font-size: 12px;
+      font-weight: 500;
+    }
+
+    .kb-key.primary {
+      background: #0d0d0d;
+      color: #ffffff;
+      font-family: var(--font-sans);
+      font-size: 12.5px;
+      font-weight: 600;
+      grid-column: span 2;
+    }
+  </style>
+</head>
+<body>
+  <div class="showcase-bar">
+    <div class="brand-mark">
+      <span class="brand-dot">l</span>
+      <span>learnt</span>
+      <span style="color:var(--text-tertiary); font-weight:400;">· Reading &amp; writing math — Inline $...$ preview, structured equation editor &amp; iPhone math keyboard</span>
+    </div>
+    <div style="display:flex; gap:10px; align-items:center;">
+      <a href="classroom.html" class="mockup-back-link">Classroom</a>
+      <a href="index.html" class="mockup-back-link">← All mockups</a>
+    </div>
+  </div>
+
+  <div class="math-stage">
+    <!-- FRAME 1: Desktop Equation Editor + 3-Line Derivation + Composer with $...$ Live Preview -->
+    <div class="frame-col">
+      <div class="frame-caption">
+        <span><strong>Frame 1 · Desktop</strong> — Structured equation editor, symbol palette, 3-line derivation &amp; inline $…$ preview</span>
+        <span>Stored as LaTeX · Rendered locally</span>
+      </div>
+
+      <div class="desktop-frame">
+        <header class="topbar">
+          <div class="breadcrumbs">
+            <span>Library</span>
+            <span class="crumb-sep">/</span>
+            <span class="crumb-current">GPS &amp; Trilateration</span>
+          </div>
+          <div class="topbar-actions">
+            <span class="badge badge-neutral">MathLive + KaTeX</span>
+            <button class="btn btn-secondary btn-sm" type="button">Copy LaTeX</button>
+          </div>
+        </header>
+
+        <div class="desktop-body">
+          <!-- Open Structured Equation Editor -->
+          <section class="eq-editor-card" aria-label="Structured equation editor">
+            <div class="eq-head">
+              <div class="eq-title">
+                <span>Equation editor</span>
+                <span class="scope-pill">⌘E</span>
+                <span style="font-weight:400; font-size:11.5px; color:var(--text-tertiary);">Build visually — no LaTeX required</span>
+              </div>
+              <div style="display:flex; gap:6px;">
+                <button class="btn btn-secondary btn-sm" type="button">Insert inline</button>
+                <button class="btn btn-primary btn-sm" type="button">Insert block</button>
+              </div>
+            </div>
+
+            <!-- Visual Structured Expression (Fraction + Integral) -->
+            <div class="eq-visual-stage">
+              <div class="eq-math-field" aria-label="Equation field showing fraction and integral">
+                <div class="math-rendered">
+                  <span class="math-var">Δr̄</span>
+                  <span class="math-op">=</span>
+                  <span class="math-frac">
+                    <span class="math-frac-num">1</span>
+                    <span class="math-frac-den"><i>T</i></span>
+                  </span>
+                  <span class="math-integral">
+                    <span class="int-sym">∫</span>
+                    <span class="int-limits"><span><i>T</i></span><span>0</span></span>
+                  </span>
+                  <span class="active-slot"><i>c</i> · Δ<i>t</i>(<i>τ</i>)<span class="cursor-caret"></span></span>
+                  <span><i>dτ</i></span>
+                </div>
+                <span class="mono" style="font-size:11px; color:var(--text-tertiary);">\frac{1}{T}\int_0^T c\,\Delta t(\tau)\,d\tau</span>
+              </div>
+            </div>
+
+            <!-- Symbol Palette -->
+            <div class="palette-bar" aria-label="Math symbol palette">
+              <div class="palette-tabs">
+                <div class="segmented">
+                  <button class="segmented-item active" type="button">Structures</button>
+                  <button class="segmented-item" type="button">Greek</button>
+                  <button class="segmented-item" type="button">Relations</button>
+                  <button class="segmented-item" type="button">Calculus</button>
+                </div>
+                <span style="font-size:11px; color:var(--text-tertiary);">Plain text like <span class="mono">a/b</span>, <span class="mono">x^2</span>, <span class="mono">sqrt(x)</span> normalizes automatically</span>
+              </div>
+              <div class="palette-row">
+                <button class="sym-btn active" type="button" title="Fraction">a/b</button>
+                <button class="sym-btn" type="button" title="Exponent">xⁿ</button>
+                <button class="sym-btn" type="button" title="Subscript">xᵢ</button>
+                <button class="sym-btn" type="button" title="Square root">√x</button>
+                <button class="sym-btn" type="button" title="Summation">∑ᵢ</button>
+                <button class="sym-btn active" type="button" title="Integral">∫ₐᵇ</button>
+                <button class="sym-btn" type="button" title="Matrix">[ ]</button>
+                <button class="sym-btn" type="button" title="Delta">Δ</button>
+                <button class="sym-btn" type="button" title="Micro">μ</button>
+                <button class="sym-btn" type="button" title="Tau">τ</button>
+                <button class="sym-btn" type="button" title="Theta">θ</button>
+                <button class="sym-btn" type="button" title="Pi">π</button>
+                <button class="sym-btn" type="button" title="Less than or equal">≤</button>
+                <button class="sym-btn" type="button" title="Approximately">≈</button>
+                <button class="sym-btn" type="button" title="Implies">⇒</button>
+              </div>
+            </div>
+
+            <!-- Three-Line Addressable Derivation (Line 2 Being Edited) -->
+            <div class="derivation-block" aria-label="Three-line derivation">
+              <div class="derivation-head">
+                <span><strong>Multi-line derivation</strong> · Auto-aligned on <span class="mono">=</span> · Addressable lines for tutor feedback</span>
+                <button class="btn btn-secondary btn-sm" type="button">+ Add line</button>
+              </div>
+
+              <div class="deriv-line">
+                <span class="line-num">1</span>
+                <span class="deriv-lhs"><i>r</i><sub>meas</sub></span>
+                <span class="deriv-eq">=</span>
+                <span><i>c</i> · (<i>t</i><sub>r</sub> − <i>t</i><sub>s</sub>)</span>
+                <span class="deriv-note">Pseudorange</span>
+              </div>
+
+              <div class="deriv-line editing" aria-current="step">
+                <span class="line-num">2</span>
+                <span class="deriv-lhs">Δ<i>r</i></span>
+                <span class="deriv-eq">=</span>
+                <span>(3 × 10<sup>8</sup> m/s) · <span class="active-slot" style="padding:0 4px;">10<sup>−6</sup> s<span class="cursor-caret" style="height:14px;"></span></span></span>
+                <span class="badge badge-neutral" style="background:var(--bg-surface); color:var(--tutor-badge-text); border-color:var(--tutor-ink-border);">Editing line 2</span>
+              </div>
+
+              <div class="deriv-line">
+                <span class="line-num">3</span>
+                <span class="deriv-lhs">Δ<i>r</i></span>
+                <span class="deriv-eq">=</span>
+                <span>300 m</span>
+                <span class="deriv-note">Tutor can point to Line 2</span>
+              </div>
+            </div>
+          </section>
+
+          <!-- Composer with $...$ Inline Live Preview -->
+          <section class="composer-card" aria-label="Chat composer with live LaTeX preview">
+            <div class="live-preview-ribbon">
+              <div>
+                <span style="font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:0.03em; color:var(--text-tertiary); margin-right:8px;">Live preview</span>
+                <span>When <span class="math-inline">Δt = 1 μs</span>, the range error is <span class="math-inline">Δr = c · Δt = 300 m</span>.</span>
+              </div>
+              <span class="badge badge-ok">Parsed</span>
+            </div>
+            <div class="composer-source">
+              <div class="source-code-text">
+                When <span class="dollar-hl">$\Delta t = 1\ \mu\text{s}$</span>, the range error is <span class="dollar-hl">$\Delta r = c \cdot \Delta t = 300\ \text{m}$</span>.
+              </div>
+              <div style="display:flex; gap:6px; flex-shrink:0;">
+                <button class="btn btn-secondary btn-sm" type="button">∑ Equation</button>
+                <button class="btn btn-primary btn-sm" type="button">Send</button>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+
+    <!-- FRAME 2: iPhone (390 pt) — On-Screen Math Keyboard Under Answer Field -->
+    <div class="frame-col">
+      <div class="frame-caption">
+        <span><strong>Frame 2 · iPhone (390 pt)</strong> — On-screen math keyboard</span>
+        <span>Edited locally · Sends LaTeX</span>
+      </div>
+
+      <div class="phone-frame" aria-label="iPhone answer field with on-screen math keyboard">
+        <div class="ios-status">
+          <span>4:25</span>
+          <div class="ios-notch" aria-hidden="true"></div>
+          <span>5G · 91%</span>
+        </div>
+
+        <div class="phone-header">
+          <span>← GPS &amp; Trilateration</span>
+          <span class="scope-pill">Question #5</span>
+        </div>
+
+        <div class="phone-content">
+          <div class="question-card">
+            <div style="display:flex; align-items:center; justify-content:space-between;">
+              <span class="tutor-label">Tutor · Pending question</span>
+              <span style="font-size:11px; color:var(--text-tertiary);">Math answer</span>
+            </div>
+            <div style="font-size:13px; line-height:1.45; color:var(--text-primary);">
+              Write the clock-bias range error <span class="math-inline">Δr</span> as a fraction of the speed of light <span class="math-inline">c</span> and frequency <span class="math-inline">f</span> when <span class="math-inline">Δt = 1/f</span>.
+            </div>
+          </div>
+
+          <div class="answer-field-box" aria-label="Mathematical answer field">
+            <div style="display:flex; align-items:center; justify-content:space-between; font-size:11px; color:var(--text-tertiary);">
+              <span>Your answer (exact form preserved)</span>
+              <span style="color:var(--tutor-ink); font-weight:500;">Math keyboard on</span>
+            </div>
+            <div class="math-rendered" style="font-size:21px; padding:4px 0;">
+              <span>Δ<i>r</i></span>
+              <span class="math-op">=</span>
+              <span class="math-frac">
+                <span class="math-frac-num"><i>c</i></span>
+                <span class="math-frac-den"><span class="active-slot" style="padding:0 4px;"><i>f</i><span class="cursor-caret" style="height:14px;"></span></span></span>
+              </span>
+            </div>
+          </div>
+
+          <div style="font-size:11.5px; color:var(--text-tertiary); line-height:1.4;">
+            Equivalent forms (like <span class="mono">c * f^-1</span>) are judged fairly by the tutor.
+          </div>
+        </div>
+
+        <!-- On-Screen Math Keyboard -->
+        <div class="math-keyboard" role="group" aria-label="On-screen math keyboard">
+          <div class="kb-tabs">
+            <div style="display:flex; gap:4px;">
+              <span class="kb-tab-pill active">123 · Math</span>
+              <span class="kb-tab-pill">αβγ</span>
+              <span class="kb-tab-pill">∫ ∑ √</span>
+            </div>
+            <span class="kb-tab-pill">ABC</span>
+          </div>
+
+          <div class="kb-row">
+            <button class="kb-key" type="button">a/b</button>
+            <button class="kb-key" type="button">xⁿ</button>
+            <button class="kb-key" type="button">√</button>
+            <button class="kb-key" type="button">∫</button>
+            <button class="kb-key" type="button">Δ</button>
+            <button class="kb-key" type="button">μ</button>
+          </div>
+
+          <div class="kb-row">
+            <button class="kb-key" type="button">7</button>
+            <button class="kb-key" type="button">8</button>
+            <button class="kb-key" type="button">9</button>
+            <button class="kb-key" type="button">(</button>
+            <button class="kb-key" type="button">)</button>
+            <button class="kb-key" type="button">÷</button>
+          </div>
+
+          <div class="kb-row">
+            <button class="kb-key" type="button">4</button>
+            <button class="kb-key" type="button">5</button>
+            <button class="kb-key" type="button">6</button>
+            <button class="kb-key" type="button">c</button>
+            <button class="kb-key" type="button">f</button>
+            <button class="kb-key" type="button">×</button>
+          </div>
+
+          <div class="kb-row">
+            <button class="kb-key" type="button">1</button>
+            <button class="kb-key" type="button">2</button>
+            <button class="kb-key" type="button">3</button>
+            <button class="kb-key" type="button">=</button>
+            <button class="kb-key" type="button">−</button>
+            <button class="kb-key" type="button">+</button>
+          </div>
+
+          <div class="kb-row">
+            <button class="kb-key" type="button">0</button>
+            <button class="kb-key" type="button">.</button>
+            <button class="kb-key fn" type="button">←</button>
+            <button class="kb-key fn" type="button">⌫</button>
+            <button class="kb-key primary" type="button">Submit</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

@@ -1,0 +1,630 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>learnt — Settings · Library and data</title>
+  <link rel="stylesheet" href="base.css">
+  <style>
+    .settings-scroll {
+      padding: 14px 28px 36px;
+    }
+
+    .settings-container {
+      gap: 12px;
+    }
+
+    .settings-header {
+      padding-bottom: 10px;
+    }
+
+    .setting-row {
+      padding: 9px 16px;
+    }
+
+    /* Storage Breakdown Bar */
+    .storage-summary {
+      padding: 12px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .storage-top {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .storage-path {
+      font-size: 12px;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .storage-total {
+      font-size: 15px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-primary);
+      white-space: nowrap;
+    }
+
+    .storage-bar {
+      height: 10px;
+      border-radius: var(--radius-pill);
+      background: var(--bg-subtle);
+      overflow: hidden;
+      display: flex;
+      gap: 2px;
+    }
+
+    .seg-images { background: #1e4b8f; width: 64%; }
+    .seg-backups { background: #52525b; width: 19.5%; }
+    .seg-other { background: #a1a1aa; width: 13%; }
+    .seg-db { background: #0f766e; width: 3.5%; }
+
+    .storage-legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .legend-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 2px;
+      flex-shrink: 0;
+    }
+
+    /* Library-wide Asset Table */
+    .filter-strip {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .filter-pill {
+      padding: 3px 9px;
+      border-radius: var(--radius-pill);
+      font-size: 11.5px;
+      font-weight: 500;
+      border: 1px solid var(--border-default);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+    }
+
+    .filter-pill.active {
+      background: var(--text-primary);
+      color: var(--text-inverse);
+      border-color: var(--text-primary);
+    }
+
+    .asset-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+
+    .asset-table th {
+      text-align: left;
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      color: var(--text-tertiary);
+      padding: 7px 14px;
+      border-bottom: 1px solid var(--border-hairline);
+      background: var(--bg-sidebar);
+    }
+
+    .asset-table td {
+      padding: 8px 14px;
+      border-bottom: 1px solid var(--border-hairline);
+      vertical-align: middle;
+    }
+
+    .asset-table tr:last-child td {
+      border-bottom: none;
+    }
+
+    .asset-table tr.unreferenced-row {
+      background: var(--status-warn-bg);
+    }
+
+    .asset-cell {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .asset-thumb {
+      width: 34px;
+      height: 28px;
+      border-radius: 4px;
+      border: 1px solid var(--border-default);
+      background: #fdfcf7;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      overflow: hidden;
+    }
+
+    .asset-name {
+      font-weight: 500;
+      color: var(--text-primary);
+    }
+
+    .asset-meta {
+      font-size: 11px;
+      color: var(--text-tertiary);
+    }
+
+    .num-cell {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-primary);
+      white-space: nowrap;
+    }
+
+    /* Backup & Provider Context Cards */
+    .backup-status {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--text-secondary);
+      margin-top: 2px;
+    }
+
+    .provider-statement {
+      padding: 12px 16px;
+      font-size: 12.5px;
+      line-height: 1.55;
+      color: var(--text-secondary);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .provider-statement ul {
+      margin: 0;
+      padding-left: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .provider-statement strong {
+      color: var(--text-primary);
+      font-weight: 500;
+    }
+
+    /* Danger Zone */
+    .danger-card {
+      border-color: var(--status-diff-border);
+      margin-top: 6px;
+    }
+
+    .danger-card .settings-card-head {
+      background: var(--status-diff-bg);
+      border-bottom-color: var(--status-diff-border);
+    }
+
+    .danger-card .settings-card-title {
+      color: var(--status-diff-text);
+    }
+
+    .danger-preview {
+      margin-top: 6px;
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+
+    .danger-btn {
+      color: var(--status-diff-text);
+      border-color: var(--status-diff-border);
+      background: var(--bg-surface);
+    }
+
+    .danger-btn:hover {
+      background: var(--status-diff-bg);
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Full Sidebar -->
+    <aside class="sidebar">
+      <div class="brand-row">
+        <a href="index.html" class="brand-mark">
+          <span class="brand-dot">l</span>
+          <span>learnt</span>
+        </a>
+        <a href="index.html" class="mockup-back-link" title="All mockups">Index</a>
+      </div>
+
+      <nav class="nav-section">
+        <a class="nav-item" href="home.html">
+          <svg viewBox="0 0 24 24"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+          Home
+        </a>
+        <a class="nav-item" href="classroom.html">
+          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
+          Classroom
+        </a>
+        <a class="nav-item" href="notebook.html">
+          <svg viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><line x1="8" y1="8" x2="16" y2="8"/><line x1="8" y1="12" x2="16" y2="12"/><line x1="8" y1="16" x2="12" y2="16"/></svg>
+          Notebook
+        </a>
+      </nav>
+
+      <div class="nav-section">
+        <div class="nav-section-label">Library</div>
+        <a class="nav-item" href="concept-map.html">
+          <svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="8" r="3"/><circle cx="11" cy="18" r="3"/><line x1="8.5" y1="7.5" x2="15" y2="8"/><line x1="7.5" y1="8.5" x2="10" y2="15.5"/></svg>
+          Concept map
+          <span class="nav-count">42</span>
+        </a>
+        <a class="nav-item" href="question-bank.html">
+          <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.9.4-1.5 1-1.5 2.2"/><circle cx="12" cy="17" r="0.7" fill="currentColor"/></svg>
+          Question bank
+          <span class="nav-count">18</span>
+        </a>
+        <a class="nav-item" href="study-plan.html">
+          <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="8" y1="3" x2="8" y2="7"/><line x1="16" y1="3" x2="16" y2="7"/></svg>
+          Study plans
+          <span class="nav-count">1</span>
+        </a>
+      </div>
+
+      <div class="nav-section">
+        <div class="nav-section-label">Recent lessons</div>
+        <a class="nav-item" href="classroom.html">GPS &amp; Trilateration</a>
+        <a class="nav-item" href="study-plan.html">HTTP Idempotency</a>
+        <a class="nav-item" href="concept-map.html">Distributed Ordering</a>
+      </div>
+
+      <div class="sidebar-footer">
+        <a class="nav-item active" href="settings-library.html">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          Settings
+        </a>
+        <div class="host-status">
+          <span class="status-dot"></span>
+          <span>Mac host · local library</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Column -->
+    <div class="main-col">
+      <header class="topbar">
+        <div class="breadcrumbs">
+          <a href="settings-models.html">Settings</a>
+          <span class="crumb-sep">/</span>
+          <span class="crumb-current">Library and data</span>
+        </div>
+        <div class="topbar-actions">
+          <button class="btn btn-secondary btn-sm" type="button">Open backup</button>
+          <button class="btn btn-primary btn-sm" type="button">Back up library</button>
+        </div>
+      </header>
+
+      <div class="settings-layout">
+        <!-- Settings Section List -->
+        <aside class="settings-nav" aria-label="Settings sections">
+          <label class="settings-search">
+            <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/></svg>
+            <input type="search" placeholder="Search settings…" aria-label="Search settings">
+          </label>
+          <nav class="settings-nav-list">
+            <a class="settings-nav-item" href="settings-study-time.html#profile">Profile</a>
+            <a class="settings-nav-item" href="settings-models.html">
+              <span>Models</span>
+              <span class="settings-nav-meta">Auto</span>
+            </a>
+            <a class="settings-nav-item" href="settings-learning.html">
+              <span>Learning</span>
+              <span class="settings-nav-meta">3 topics</span>
+            </a>
+            <a class="settings-nav-item" href="settings-study-time.html">Study time</a>
+            <a class="settings-nav-item" href="settings-devices.html">
+              <span>Devices and connection</span>
+              <span class="settings-nav-meta">3</span>
+            </a>
+            <a class="settings-nav-item active" href="settings-library.html">
+              <span>Library and data</span>
+              <span class="settings-nav-meta">1.4 GB</span>
+            </a>
+            <a class="settings-nav-item" href="settings-prompts.html">Prompts</a>
+            <a class="settings-nav-item" href="settings-appearance.html">Appearance and accessibility</a>
+          </nav>
+        </aside>
+
+        <!-- Library & Data Content -->
+        <main class="settings-scroll">
+          <div class="settings-container">
+            <div class="settings-header">
+              <div>
+                <h1 class="settings-title">Library and data</h1>
+                <p class="settings-subtitle">Local storage on Alex’s MacBook Pro, personal backups, device downloads, and provider data boundaries.</p>
+              </div>
+              <span class="scope-pill">Host · Mac</span>
+            </div>
+
+            <!-- Location, Size & Storage Breakdown -->
+            <section class="settings-card" aria-label="Library location and storage breakdown">
+              <div class="settings-card-head">
+                <div style="display:flex; align-items:center; gap:8px;">
+                  <h2 class="settings-card-title">Library location &amp; storage</h2>
+                  <span class="scope-pill">Library</span>
+                </div>
+                <button class="btn btn-secondary btn-sm" type="button">Reveal in Finder</button>
+              </div>
+              <div class="storage-summary">
+                <div class="storage-top">
+                  <div class="storage-path">
+                    <span class="mono" style="color:var(--text-primary);">~/learnt-library/</span>
+                    <span>· SQLite + content-hashed assets</span>
+                  </div>
+                  <div class="storage-total">1.42 GB total</div>
+                </div>
+                <div class="storage-bar" role="img" aria-label="Storage breakdown: Images 912 MB, Backups 276 MB, Other assets 184 MB, Database 48 MB">
+                  <div class="seg-images" title="Images: 912 MB"></div>
+                  <div class="seg-backups" title="Backups: 276 MB"></div>
+                  <div class="seg-other" title="Other assets: 184 MB"></div>
+                  <div class="seg-db" title="Database: 48 MB"></div>
+                </div>
+                <div class="storage-legend">
+                  <span class="legend-item"><span class="legend-dot" style="background:#1e4b8f;"></span>Images · 912 MB</span>
+                  <span class="legend-item"><span class="legend-dot" style="background:#52525b;"></span>Backups · 276 MB</span>
+                  <span class="legend-item"><span class="legend-dot" style="background:#a1a1aa;"></span>Other assets (PDFs) · 184 MB</span>
+                  <span class="legend-item"><span class="legend-dot" style="background:#0f766e;"></span>Database · 48 MB</span>
+                </div>
+              </div>
+            </section>
+
+            <!-- Backups & Restore -->
+            <section class="settings-card" aria-label="Backups and restore">
+              <div class="settings-card-head">
+                <div style="display:flex; align-items:center; gap:8px;">
+                  <h2 class="settings-card-title">Personal backups</h2>
+                  <span class="scope-pill">Host · Mac</span>
+                </div>
+                <span class="badge badge-ok">Up to date</span>
+              </div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label-row">
+                    <span class="setting-label">Last backup · Today, 2:15 PM</span>
+                    <span class="attr-you">Includes current edit</span>
+                  </div>
+                  <div class="setting-desc">
+                    Destination: <span class="mono">~/Backups/learnt-2026-12-03.learntbackup</span> (276 MB · personal). Contains lessons, notebook revisions, canvas assets, attempts and preferences; excludes provider keys and pairing tokens.
+                  </div>
+                </div>
+                <div class="setting-control">
+                  <button class="btn btn-secondary btn-sm" type="button">Open backup</button>
+                  <button class="btn btn-primary btn-sm" type="button">Back up library</button>
+                </div>
+              </div>
+            </section>
+
+            <!-- Library-wide Asset List (Sorted by Size + Unreferenced Filter) -->
+            <section class="settings-card" aria-label="Library-wide assets">
+              <div class="settings-card-head">
+                <div style="display:flex; align-items:center; gap:8px;">
+                  <h2 class="settings-card-title">Library assets</h2>
+                  <span class="settings-card-sub">Sorted by size · Deduplicated by content hash</span>
+                </div>
+                <div class="filter-strip" role="group" aria-label="Filter assets">
+                  <button class="filter-pill active" type="button">All (46)</button>
+                  <button class="filter-pill" type="button">Unreferenced (3)</button>
+                </div>
+              </div>
+              <table class="asset-table">
+                <thead>
+                  <tr>
+                    <th>Asset</th>
+                    <th>Lesson</th>
+                    <th>Source</th>
+                    <th>References</th>
+                    <th style="text-align:right;">Size</th>
+                    <th style="text-align:right;">Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>
+                      <div class="asset-cell">
+                        <div class="asset-thumb">
+                          <svg viewBox="0 0 32 24" width="28" height="22"><rect width="32" height="24" fill="#fdfcf7"/><line x1="4" y1="6" x2="28" y2="6" stroke="#cbd5e1" stroke-width="1"/><line x1="4" y1="12" x2="24" y2="12" stroke="#475569" stroke-width="1.2"/><line x1="4" y1="18" x2="20" y2="18" stroke="#475569" stroke-width="1.2"/></svg>
+                        </div>
+                        <div>
+                          <div class="asset-name">stripe-api-spec-p1–p4.pdf</div>
+                          <div class="asset-meta mono">sha256:4a81…e20c · PDF (4 pages)</div>
+                        </div>
+                      </div>
+                    </td>
+                    <td>HTTP Idempotency</td>
+                    <td>Alex’s MacBook Pro</td>
+                    <td><span class="badge badge-neutral">4 refs · Canvas, Notebook</span></td>
+                    <td class="num-cell" style="text-align:right;">14.8 MB</td>
+                    <td style="text-align:right;"><a href="lesson-assets.html" class="link-subtle">Inspect</a></td>
+                  </tr>
+                  <tr class="unreferenced-row">
+                    <td>
+                      <div class="asset-cell">
+                        <div class="asset-thumb">
+                          <svg viewBox="0 0 32 24" width="28" height="22"><rect width="32" height="24" fill="#f4f4f5"/><circle cx="16" cy="12" r="6" fill="none" stroke="#71717a" stroke-width="1.2"/></svg>
+                        </div>
+                        <div>
+                          <div class="asset-name">whiteboard-blurry-take1.heic</div>
+                          <div class="asset-meta mono">sha256:2f09…a19e · 3024×4032</div>
+                        </div>
+                      </div>
+                    </td>
+                    <td>GPS &amp; Trilateration</td>
+                    <td>Alex’s iPhone</td>
+                    <td><span class="badge badge-warn">Unreferenced · 0 refs</span></td>
+                    <td class="num-cell" style="text-align:right;">3.6 MB</td>
+                    <td style="text-align:right;"><button class="btn btn-secondary btn-sm danger-btn" type="button">Delete</button></td>
+                  </tr>
+                  <tr>
+                    <td>
+                      <div class="asset-cell">
+                        <div class="asset-thumb">
+                          <svg viewBox="0 0 32 24" width="28" height="22"><rect width="32" height="24" fill="#fdfcf7"/><line x1="5" y1="7" x2="27" y2="7" stroke="#1e293b" stroke-width="1"/><line x1="5" y1="13" x2="22" y2="13" stroke="#1e4b8f" stroke-width="1.2"/><line x1="5" y1="19" x2="18" y2="19" stroke="#c2410c" stroke-width="1.2"/></svg>
+                        </div>
+                        <div>
+                          <div class="asset-name">gps-clock-error-derivation.heic</div>
+                          <div class="asset-meta mono">sha256:9c12…7b40 · 1824×2432</div>
+                        </div>
+                      </div>
+                    </td>
+                    <td>GPS &amp; Trilateration</td>
+                    <td>Alex’s iPhone</td>
+                    <td><span class="badge badge-neutral">3 refs · Attempt #5, Card</span></td>
+                    <td class="num-cell" style="text-align:right;">2.1 MB</td>
+                    <td style="text-align:right;"><a href="lesson-assets.html" class="link-subtle">Inspect</a></td>
+                  </tr>
+                </tbody>
+              </table>
+            </section>
+
+            <!-- Per-Device Downloads, Cache Limit & Pending Uploads -->
+            <div class="settings-grid-2">
+              <section class="settings-card" aria-label="Per-device downloads and cache">
+                <div class="settings-card-head">
+                  <div style="display:flex; align-items:center; gap:8px;">
+                    <h2 class="settings-card-title">This device downloads</h2>
+                    <span class="scope-pill">Per device</span>
+                  </div>
+                  <span class="settings-card-sub">22.8 MB of 500 MB</span>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-info">
+                    <div class="setting-label">GPS &amp; Trilateration</div>
+                    <div class="setting-desc">14.2 MB · Canvas, notebook &amp; 3 assets</div>
+                  </div>
+                  <div class="setting-control">
+                    <button class="btn btn-secondary btn-sm" type="button">Remove</button>
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-info">
+                    <div class="setting-label">HTTP Idempotency</div>
+                    <div class="setting-desc">8.6 MB · Stripe interview study plan</div>
+                  </div>
+                  <div class="setting-control">
+                    <button class="btn btn-secondary btn-sm" type="button">Remove</button>
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-info">
+                    <div class="setting-label">Offline cache limit</div>
+                    <div class="setting-desc">Oldest unused previews evict first.</div>
+                  </div>
+                  <div class="setting-control">
+                    <select class="select-control" aria-label="Offline cache limit">
+                      <option>250 MB</option>
+                      <option selected>500 MB</option>
+                      <option>1 GB</option>
+                      <option>2 GB</option>
+                    </select>
+                  </div>
+                </div>
+              </section>
+
+              <section class="settings-card" aria-label="Pending uploads and export">
+                <div class="settings-card-head">
+                  <div style="display:flex; align-items:center; gap:8px;">
+                    <h2 class="settings-card-title">Sync queue &amp; export</h2>
+                    <span class="scope-pill">Library</span>
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-info">
+                    <div class="setting-label-row">
+                      <span class="setting-label">Pending uploads</span>
+                      <span class="badge badge-ok">0 pending</span>
+                    </div>
+                    <div class="setting-desc">All photos and drafts from paired devices are committed to Alex’s MacBook Pro.</div>
+                  </div>
+                  <div class="setting-control">
+                    <button class="btn btn-secondary btn-sm" type="button" disabled style="opacity:0.5;">Retry all</button>
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-info">
+                    <div class="setting-label">Export library</div>
+                    <div class="setting-desc">Plain Markdown with LaTeX equations, SVG diagrams, and original asset files.</div>
+                  </div>
+                  <div class="setting-control">
+                    <button class="btn btn-secondary btn-sm" type="button">Export…</button>
+                  </div>
+                </div>
+              </section>
+            </div>
+
+            <!-- What Context Is Sent to Providers -->
+            <section class="settings-card" aria-label="Context sent to model providers">
+              <div class="settings-card-head">
+                <h2 class="settings-card-title">What context goes to model providers</h2>
+                <span class="settings-card-sub">Plain statement · Per turn</span>
+              </div>
+              <div class="provider-statement">
+                <div>Each turn sends only the minimum context needed for the active lesson directly from your Mac to your signed-in provider:</div>
+                <ul>
+                  <li><strong>Sent:</strong> Recent messages in the open lesson, linked canvas objects/transcriptions, relevant focus prompt &amp; topic pace notes, and any image you explicitly attach.</li>
+                  <li><strong>Never sent:</strong> Unrelated lessons, EXIF/GPS photo metadata (stripped on import), pairing tokens, backups, or your full SQLite library.</li>
+                </ul>
+              </div>
+            </section>
+
+            <!-- Delete Area (Set Apart) -->
+            <section class="settings-card danger-card" aria-label="Permanent deletion">
+              <div class="settings-card-head">
+                <h2 class="settings-card-title">Delete data</h2>
+                <span class="settings-card-sub" style="color:var(--status-diff-text);">Permanent · Preview before confirming</span>
+              </div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">Delete a lesson or clear unreferenced assets</div>
+                  <div class="setting-desc">Removing a lesson deletes its messages and canvas objects. Assets still referenced by a saved question card or another lesson are preserved.</div>
+                  <div class="danger-preview">
+                    <strong>Preview · “Distributed Ordering”</strong> — Would delete 14 messages, 2 canvas objects, 1 notebook page, and 0 shared assets (1 card in Question bank keeps its frozen revision).
+                  </div>
+                </div>
+                <div class="setting-control">
+                  <button class="btn btn-secondary btn-sm danger-btn" type="button">Delete lesson…</button>
+                </div>
+              </div>
+            </section>
+          </div>
+        </main>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

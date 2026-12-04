@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>learnt — Settings · Study time &amp; Profile</title>
+  <link rel="stylesheet" href="base.css">
+  <style>
+    .summary-strip {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border-hairline);
+    }
+
+    .stat-box {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .stat-label {
+      font-size: 11px;
+      color: var(--text-tertiary);
+    }
+
+    .stat-value {
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      color: var(--text-primary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .stat-sub {
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+
+    .chart-wrap {
+      padding: 12px 16px 10px;
+    }
+
+    .goal-totals {
+      padding: 10px 16px;
+      border-top: 1px solid var(--border-hairline);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 12px;
+    }
+
+    .goal-total-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .goal-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      display: inline-block;
+      margin-right: 6px;
+    }
+
+    .correction-bar {
+      padding: 10px 16px;
+      background: var(--bg-sidebar);
+      border-top: 1px solid var(--border-hairline);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      font-size: 12px;
+    }
+
+    .interval-chips {
+      display: inline-flex;
+      gap: 4px;
+    }
+
+    .interval-chip {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      padding: 2px 7px;
+      border-radius: var(--radius-xs);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
+      color: var(--text-primary);
+    }
+
+    .availability-grid {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      gap: 6px;
+      padding: 12px 16px 14px;
+    }
+
+    .day-cell {
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-sm);
+      padding: 7px 6px;
+      text-align: center;
+      background: var(--bg-surface);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .day-cell.off {
+      background: var(--bg-sidebar);
+      border-style: dashed;
+      color: var(--text-tertiary);
+    }
+
+    .day-name {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+
+    .day-hours {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-primary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .day-cell.off .day-hours {
+      color: var(--text-tertiary);
+      font-weight: 500;
+    }
+
+    .profile-fields {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border-hairline);
+    }
+
+    .field-group {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .field-label {
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Full Sidebar -->
+    <aside class="sidebar">
+      <div class="brand-row">
+        <a href="index.html" class="brand-mark">
+          <span class="brand-dot">l</span>
+          <span>learnt</span>
+        </a>
+        <a href="index.html" class="mockup-back-link" title="All mockups">Index</a>
+      </div>
+
+      <nav class="nav-section">
+        <a class="nav-item" href="home.html">
+          <svg viewBox="0 0 24 24"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+          Home
+        </a>
+        <a class="nav-item" href="classroom.html">
+          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
+          Classroom
+        </a>
+        <a class="nav-item" href="notebook.html">
+          <svg viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><line x1="8" y1="8" x2="16" y2="8"/><line x1="8" y1="12" x2="16" y2="12"/><line x1="8" y1="16" x2="12" y2="16"/></svg>
+          Notebook
+        </a>
+      </nav>
+
+      <div class="nav-section">
+        <div class="nav-section-label">Library</div>
+        <a class="nav-item" href="concept-map.html">
+          <svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="8" r="3"/><circle cx="11" cy="18" r="3"/><line x1="8.5" y1="7.5" x2="15" y2="8"/><line x1="7.5" y1="8.5" x2="10" y2="15.5"/></svg>
+          Concept map
+          <span class="nav-count">42</span>
+        </a>
+        <a class="nav-item" href="question-bank.html">
+          <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.9.4-1.5 1-1.5 2.2"/><circle cx="12" cy="17" r="0.7" fill="currentColor"/></svg>
+          Question bank
+          <span class="nav-count">18</span>
+        </a>
+        <a class="nav-item" href="study-plan.html">
+          <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="8" y1="3" x2="8" y2="7"/><line x1="16" y1="3" x2="16" y2="7"/></svg>
+          Study plans
+          <span class="nav-count">1</span>
+        </a>
+      </div>
+
+      <div class="nav-section">
+        <div class="nav-section-label">Recent lessons</div>
+        <a class="nav-item" href="classroom.html">GPS &amp; Trilateration</a>
+        <a class="nav-item" href="study-plan.html">HTTP Idempotency</a>
+        <a class="nav-item" href="concept-map.html">Distributed Ordering</a>
+      </div>
+
+      <div class="sidebar-footer">
+        <a class="nav-item active" href="settings-study-time.html">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          Settings
+        </a>
+        <div class="host-status">
+          <span class="status-dot"></span>
+          <span>Mac host · local library</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Column -->
+    <div class="main-col">
+      <header class="topbar">
+        <div class="breadcrumbs">
+          <a href="settings-models.html">Settings</a>
+          <span class="crumb-sep">/</span>
+          <span class="crumb-current">Study time &amp; Profile</span>
+        </div>
+        <div class="topbar-actions">
+          <span style="font-size:12px; color:var(--text-tertiary);">Weekly capacity: <strong style="color:var(--text-primary);">6 hrs / week</strong> (EDT)</span>
+        </div>
+      </header>
+
+      <div class="settings-layout">
+        <!-- Settings Section List -->
+        <aside class="settings-nav" aria-label="Settings sections">
+          <label class="settings-search">
+            <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/></svg>
+            <input type="search" placeholder="Search settings…" aria-label="Search settings">
+          </label>
+          <nav class="settings-nav-list">
+            <a class="settings-nav-item" href="#profile">Profile</a>
+            <a class="settings-nav-item" href="settings-models.html">
+              <span>Models</span>
+              <span class="settings-nav-meta">Auto</span>
+            </a>
+            <a class="settings-nav-item" href="settings-learning.html">
+              <span>Learning</span>
+              <span class="settings-nav-meta">3 topics</span>
+            </a>
+            <a class="settings-nav-item active" href="settings-study-time.html">Study time</a>
+            <a class="settings-nav-item" href="settings-devices.html">
+              <span>Devices and connection</span>
+              <span class="settings-nav-meta">3</span>
+            </a>
+            <a class="settings-nav-item" href="settings-library.html">Library and data</a>
+            <a class="settings-nav-item" href="settings-prompts.html">Prompts</a>
+            <a class="settings-nav-item" href="settings-appearance.html">Appearance and accessibility</a>
+          </nav>
+        </aside>
+
+        <!-- Study Time + Profile Content -->
+        <main class="settings-scroll">
+          <div class="settings-container">
+            <div class="settings-header">
+              <div>
+                <h1 class="settings-title">Study time &amp; profile</h1>
+                <p class="settings-subtitle">Active time tracking, review cadence, recorded-minute corrections, and your weekly availability.</p>
+              </div>
+              <span class="badge badge-ok">5h 20m / 6h this week</span>
+            </div>
+
+            <!-- Study Time: 2-Column Top Grid -->
+            <div class="settings-grid-2">
+              <!-- Tracking, Idle Thresholds, Review Intervals & Targets -->
+              <section class="settings-card" aria-label="Time tracking and schedule controls">
+                <div class="settings-card-head">
+                  <h2 class="settings-card-title">Tracking, targets &amp; intervals</h2>
+                  <span class="scope-pill">Library</span>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-info">
+                    <div class="setting-label-row">
+                      <span class="setting-label">Time tracking</span>
+                      <span class="attr-you">You</span>
+                    </div>
+                    <div class="setting-desc">Count active lesson time toward goal capacity.</div>
+                  </div>
+                  <button class="toggle on" type="button" role="switch" aria-checked="true" aria-label="Time tracking"></button>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-info">
+                    <div class="setting-label-row">
+                      <span class="setting-label">Idle &amp; focus-loss thresholds</span>
+                    </div>
+                    <div class="setting-desc">Pause timer after inactivity or switching apps.</div>
+                  </div>
+                  <div class="setting-control">
+                    <select class="select-control" style="font-size:12px;" aria-label="Idle threshold">
+                      <option selected>Idle 5m</option>
+                      <option>Idle 3m</option>
+                      <option>Idle 10m</option>
+                    </select>
+                    <select class="select-control" style="font-size:12px;" aria-label="Focus-loss threshold">
+                      <option selected>Blur 2m</option>
+                      <option>Blur 1m</option>
+                      <option>Blur 5m</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-info">
+                    <div class="setting-label-row">
+                      <span class="setting-label">Daily / weekly targets</span>
+                      <span class="scope-pill">Focus</span>
+                    </div>
+                    <div class="setting-desc">Reminder at 7:00 PM EDT on study days.</div>
+                  </div>
+                  <div class="setting-control">
+                    <input class="input-control" style="width:68px; text-align:right;" value="45 min" aria-label="Daily target">
+                    <input class="input-control" style="width:68px; text-align:right;" value="6 hrs" aria-label="Weekly target">
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-info">
+                    <div class="setting-label-row">
+                      <span class="setting-label">Review intervals</span>
+                      <span class="attr-you">You</span>
+                    </div>
+                    <div class="setting-desc">Spaced revisit steps for saved question cards.</div>
+                  </div>
+                  <div class="interval-chips">
+                    <span class="interval-chip">1d</span>
+                    <span class="interval-chip">3d</span>
+                    <span class="interval-chip">7d</span>
+                    <span class="interval-chip">21d</span>
+                  </div>
+                </div>
+              </section>
+
+              <!-- Totals by Goal & Day + Manual Correction -->
+              <section class="settings-card" aria-label="Recorded totals and corrections">
+                <div class="settings-card-head">
+                  <h2 class="settings-card-title">Totals by goal &amp; day</h2>
+                  <span class="settings-card-sub">Mon–Sun · Target 45m/day</span>
+                </div>
+                <div class="summary-strip">
+                  <div class="stat-box">
+                    <span class="stat-label">This week</span>
+                    <span class="stat-value">5h 20m</span>
+                    <span class="stat-sub">89% of 6h target</span>
+                  </div>
+                  <div class="stat-box">
+                    <span class="stat-label">Today</span>
+                    <span class="stat-value">35 min</span>
+                    <span class="stat-sub">Adjusted −7m</span>
+                  </div>
+                  <div class="stat-box">
+                    <span class="stat-label">Streak</span>
+                    <span class="stat-value">5 days</span>
+                    <span class="stat-sub">Sun is rest day</span>
+                  </div>
+                </div>
+
+                <!-- Compact Daily SVG Bar Chart -->
+                <div class="chart-wrap">
+                  <svg viewBox="0 0 380 86" width="100%" height="86" role="img" aria-label="Daily study minutes Monday through Sunday">
+                    <!-- 45m target dashed line -->
+                    <line x1="6" y1="24" x2="374" y2="24" stroke="var(--border-strong)" stroke-width="1" stroke-dasharray="3 3"/>
+                    <text x="374" y="20" text-anchor="end" font-size="9.5" fill="var(--text-tertiary)" font-family="-apple-system, sans-serif">45m target</text>
+
+                    <!-- Bars (Stripe goal = #0d0d0d, GPS = #0f766e) -->
+                    <!-- Mon: 55m -->
+                    <rect x="14" y="16" width="32" height="52" rx="3" fill="var(--text-primary)"/>
+                    <text x="30" y="81" text-anchor="middle" font-size="10.5" fill="var(--text-secondary)">Mon</text>
+                    <!-- Tue: 62m -->
+                    <rect x="66" y="10" width="32" height="44" rx="3" fill="var(--text-primary)"/>
+                    <rect x="66" y="54" width="32" height="14" rx="2" fill="var(--mat-ring-a)"/>
+                    <text x="82" y="81" text-anchor="middle" font-size="10.5" fill="var(--text-secondary)">Tue</text>
+                    <!-- Wed: 48m -->
+                    <rect x="118" y="22" width="32" height="46" rx="3" fill="var(--text-primary)"/>
+                    <text x="134" y="81" text-anchor="middle" font-size="10.5" fill="var(--text-secondary)">Wed</text>
+                    <!-- Thu: 50m -->
+                    <rect x="170" y="20" width="32" height="30" rx="3" fill="var(--text-primary)"/>
+                    <rect x="170" y="50" width="32" height="18" rx="2" fill="var(--mat-ring-a)"/>
+                    <text x="186" y="81" text-anchor="middle" font-size="10.5" fill="var(--text-secondary)">Thu</text>
+                    <!-- Fri: 70m -->
+                    <rect x="222" y="6" width="32" height="46" rx="3" fill="var(--text-primary)"/>
+                    <rect x="222" y="52" width="32" height="16" rx="2" fill="var(--mat-ring-a)"/>
+                    <text x="238" y="81" text-anchor="middle" font-size="10.5" fill="var(--text-secondary)">Fri</text>
+                    <!-- Sat (Today): 35m -->
+                    <rect x="274" y="34" width="32" height="34" rx="3" fill="var(--mat-ring-a)"/>
+                    <text x="290" y="81" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--text-primary)">Sat</text>
+                    <!-- Sun: Rest -->
+                    <rect x="326" y="62" width="32" height="6" rx="2" fill="var(--border-hairline)"/>
+                    <text x="342" y="81" text-anchor="middle" font-size="10.5" fill="var(--text-tertiary)">Sun</text>
+                  </svg>
+                </div>
+
+                <div class="goal-totals">
+                  <div class="goal-total-row">
+                    <span><span class="goal-dot" style="background:var(--text-primary);"></span>Stripe — Backend Coding Interview</span>
+                    <strong>3h 45m</strong>
+                  </div>
+                  <div class="goal-total-row">
+                    <span><span class="goal-dot" style="background:var(--mat-ring-a);"></span>GPS &amp; Trilateration (exploration)</span>
+                    <strong>1h 35m</strong>
+                  </div>
+                </div>
+
+                <!-- Manual Correction to Recorded Minutes -->
+                <div class="correction-bar">
+                  <div>
+                    <strong style="color:var(--text-primary);">Correct today’s entry:</strong>
+                    <span>GPS &amp; Trilateration · 42 min →</span>
+                    <input class="input-control" style="width:52px; height:23px; font-size:12px; text-align:right; margin:0 3px;" value="35" aria-label="Corrected minutes">
+                    <span>min</span>
+                  </div>
+                  <button class="btn btn-secondary btn-sm" type="button">Save correction</button>
+                </div>
+              </section>
+            </div>
+
+            <!-- Profile & Weekly Availability -->
+            <section class="settings-card" id="profile" aria-label="Profile and weekly availability">
+              <div class="settings-card-head">
+                <div style="display:flex; align-items:center; gap:8px;">
+                  <h2 class="settings-card-title">Profile &amp; weekly availability</h2>
+                  <span class="scope-pill">Account · Synced</span>
+                </div>
+                <span class="settings-card-sub">Used by study planner &amp; tutor context</span>
+              </div>
+
+              <div class="profile-fields">
+                <div class="field-group">
+                  <label class="field-label">Display name <span class="attr-you">· You</span></label>
+                  <input class="input-control" value="Alex Rivera" aria-label="Display name">
+                </div>
+                <div class="field-group">
+                  <label class="field-label">Timezone <span class="attr-you">· Used for due dates &amp; reminders</span></label>
+                  <select class="select-control" aria-label="Timezone">
+                    <option selected>America/New_York (EDT, UTC−4)</option>
+                    <option>America/Los_Angeles (PDT, UTC−7)</option>
+                    <option>UTC</option>
+                  </select>
+                </div>
+                <div class="field-group" style="grid-column: span 2;">
+                  <label class="field-label">Short description for the tutor <span class="scope-pill">Library</span></label>
+                  <input class="input-control" value="Backend engineer preparing for Stripe coding interviews; comfortable with Go and Python; prefers derivations from first principles." aria-label="Short description for tutor">
+                </div>
+              </div>
+
+              <div class="availability-grid" aria-label="Weekly study availability">
+                <div class="day-cell">
+                  <span class="day-name">Mon</span>
+                  <span class="day-hours">1h 00m</span>
+                </div>
+                <div class="day-cell">
+                  <span class="day-name">Tue</span>
+                  <span class="day-hours">1h 00m</span>
+                </div>
+                <div class="day-cell">
+                  <span class="day-name">Wed</span>
+                  <span class="day-hours">1h 00m</span>
+                </div>
+                <div class="day-cell">
+                  <span class="day-name">Thu</span>
+                  <span class="day-hours">1h 00m</span>
+                </div>
+                <div class="day-cell">
+                  <span class="day-name">Fri</span>
+                  <span class="day-hours">30m</span>
+                </div>
+                <div class="day-cell">
+                  <span class="day-name">Sat</span>
+                  <span class="day-hours">1h 30m</span>
+                </div>
+                <div class="day-cell off">
+                  <span class="day-name">Sun</span>
+                  <span class="day-hours">Rest</span>
+                </div>
+              </div>
+            </section>
+          </div>
+        </main>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

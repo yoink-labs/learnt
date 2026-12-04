@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>learnt — Settings · Appearance and accessibility</title>
+  <link rel="stylesheet" href="base.css">
+  <style>
+    .settings-scroll {
+      padding: 14px 28px 36px;
+    }
+
+    .settings-container {
+      gap: 12px;
+    }
+
+    .settings-header {
+      padding-bottom: 10px;
+    }
+
+    .setting-row {
+      padding: 9px 16px;
+    }
+
+    /* Tutor Annotation Colour Picker + Live Diagram Preview */
+    .color-preview-grid {
+      padding: 12px 16px;
+      display: grid;
+      grid-template-columns: 1fr 310px;
+      gap: 16px;
+      align-items: center;
+    }
+
+    .swatch-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 8px;
+    }
+
+    .color-option {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-default);
+      background: var(--bg-surface);
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .color-option.active {
+      border-color: var(--text-primary);
+      color: var(--text-primary);
+      font-weight: 500;
+      box-shadow: var(--shadow-xs);
+    }
+
+    .color-dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .live-preview-box {
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-md);
+      background-color: var(--bg-canvas);
+      background-image: radial-gradient(var(--bg-canvas-dot) 1px, transparent 1px);
+      background-size: 14px 14px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .preview-caption {
+      font-size: 10.5px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-tertiary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    /* Default Split Ratio Visual */
+    .split-control {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .split-mini {
+      width: 112px;
+      height: 22px;
+      border-radius: var(--radius-xs);
+      border: 1px solid var(--border-default);
+      background: var(--bg-subtle);
+      display: flex;
+      overflow: hidden;
+      font-size: 10px;
+      font-weight: 500;
+      color: var(--text-secondary);
+    }
+
+    .split-mini-chat {
+      width: 42%;
+      background: var(--bg-surface);
+      border-right: 1px solid var(--border-strong);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .split-mini-canvas {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* Keyboard Shortcuts Table */
+    .shortcut-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+
+    .shortcut-table th {
+      text-align: left;
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      color: var(--text-tertiary);
+      padding: 7px 14px;
+      border-bottom: 1px solid var(--border-hairline);
+      background: var(--bg-sidebar);
+    }
+
+    .shortcut-table td {
+      padding: 8px 14px;
+      border-bottom: 1px solid var(--border-hairline);
+      vertical-align: middle;
+    }
+
+    .shortcut-table tr:last-child td {
+      border-bottom: none;
+    }
+
+    .kbd {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 22px;
+      height: 22px;
+      padding: 0 6px;
+      border-radius: 4px;
+      border: 1px solid var(--border-default);
+      background: var(--bg-subtle);
+      box-shadow: 0 1px 0 var(--border-strong);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--text-primary);
+    }
+
+    .kbd-combo {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Full Sidebar -->
+    <aside class="sidebar">
+      <div class="brand-row">
+        <a href="index.html" class="brand-mark">
+          <span class="brand-dot">l</span>
+          <span>learnt</span>
+        </a>
+        <a href="index.html" class="mockup-back-link" title="All mockups">Index</a>
+      </div>
+
+      <nav class="nav-section">
+        <a class="nav-item" href="home.html">
+          <svg viewBox="0 0 24 24"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+          Home
+        </a>
+        <a class="nav-item" href="classroom.html">
+          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
+          Classroom
+        </a>
+        <a class="nav-item" href="notebook.html">
+          <svg viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><line x1="8" y1="8" x2="16" y2="8"/><line x1="8" y1="12" x2="16" y2="12"/><line x1="8" y1="16" x2="12" y2="16"/></svg>
+          Notebook
+        </a>
+      </nav>
+
+      <div class="nav-section">
+        <div class="nav-section-label">Library</div>
+        <a class="nav-item" href="concept-map.html">
+          <svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="8" r="3"/><circle cx="11" cy="18" r="3"/><line x1="8.5" y1="7.5" x2="15" y2="8"/><line x1="7.5" y1="8.5" x2="10" y2="15.5"/></svg>
+          Concept map
+          <span class="nav-count">42</span>
+        </a>
+        <a class="nav-item" href="question-bank.html">
+          <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.9.4-1.5 1-1.5 2.2"/><circle cx="12" cy="17" r="0.7" fill="currentColor"/></svg>
+          Question bank
+          <span class="nav-count">18</span>
+        </a>
+        <a class="nav-item" href="study-plan.html">
+          <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="8" y1="3" x2="8" y2="7"/><line x1="16" y1="3" x2="16" y2="7"/></svg>
+          Study plans
+          <span class="nav-count">1</span>
+        </a>
+      </div>
+
+      <div class="nav-section">
+        <div class="nav-section-label">Recent lessons</div>
+        <a class="nav-item" href="classroom.html">GPS &amp; Trilateration</a>
+        <a class="nav-item" href="study-plan.html">HTTP Idempotency</a>
+        <a class="nav-item" href="concept-map.html">Distributed Ordering</a>
+      </div>
+
+      <div class="sidebar-footer">
+        <a class="nav-item active" href="settings-appearance.html">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          Settings
+        </a>
+        <div class="host-status">
+          <span class="status-dot"></span>
+          <span>Mac host · local library</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Column -->
+    <div class="main-col">
+      <header class="topbar">
+        <div class="breadcrumbs">
+          <a href="settings-models.html">Settings</a>
+          <span class="crumb-sep">/</span>
+          <span class="crumb-current">Appearance and accessibility</span>
+        </div>
+        <div class="topbar-actions">
+          <span class="scope-pill">Per device · Alex’s MacBook Pro</span>
+        </div>
+      </header>
+
+      <div class="settings-layout">
+        <!-- Settings Section List -->
+        <aside class="settings-nav" aria-label="Settings sections">
+          <label class="settings-search">
+            <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/></svg>
+            <input type="search" placeholder="Search settings…" aria-label="Search settings">
+          </label>
+          <nav class="settings-nav-list">
+            <a class="settings-nav-item" href="settings-study-time.html#profile">Profile</a>
+            <a class="settings-nav-item" href="settings-models.html">
+              <span>Models</span>
+              <span class="settings-nav-meta">Auto</span>
+            </a>
+            <a class="settings-nav-item" href="settings-learning.html">
+              <span>Learning</span>
+              <span class="settings-nav-meta">3 topics</span>
+            </a>
+            <a class="settings-nav-item" href="settings-study-time.html">Study time</a>
+            <a class="settings-nav-item" href="settings-devices.html">
+              <span>Devices and connection</span>
+              <span class="settings-nav-meta">3</span>
+            </a>
+            <a class="settings-nav-item" href="settings-library.html">Library and data</a>
+            <a class="settings-nav-item" href="settings-prompts.html">Prompts</a>
+            <a class="settings-nav-item active" href="settings-appearance.html">
+              <span>Appearance and accessibility</span>
+              <span class="settings-nav-meta">Local</span>
+            </a>
+          </nav>
+        </aside>
+
+        <!-- Appearance Content -->
+        <main class="settings-scroll">
+          <div class="settings-container">
+            <div class="settings-header">
+              <div>
+                <h1 class="settings-title">Appearance and accessibility</h1>
+                <p class="settings-subtitle">Applies immediately on Alex’s MacBook Pro and persists across restarts without changing your iPhone or iPad.</p>
+              </div>
+              <span class="scope-pill">Per device</span>
+            </div>
+
+            <!-- Theme, Text Size & Reduced Motion -->
+            <section class="settings-card" aria-label="Theme and readability">
+              <div class="settings-card-head">
+                <div style="display:flex; align-items:center; gap:8px;">
+                  <h2 class="settings-card-title">Display &amp; readability</h2>
+                  <span class="scope-pill">Per device</span>
+                </div>
+                <span class="attr-you">Set by You</span>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">Theme</div>
+                  <div class="setting-desc">Quiet near-monochrome surfaces; learner diagram colours stay preserved in dark mode.</div>
+                </div>
+                <div class="setting-control">
+                  <div class="segmented" role="group" aria-label="Theme">
+                    <button class="segmented-item active" type="button">Light</button>
+                    <button class="segmented-item" type="button">Dark</button>
+                    <button class="segmented-item" type="button">System</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">Text size</div>
+                  <div class="setting-desc">Scales chat, notebook prose, and typeset math together.</div>
+                </div>
+                <div class="setting-control">
+                  <div class="segmented" role="group" aria-label="Text size">
+                    <button class="segmented-item" type="button">Small</button>
+                    <button class="segmented-item active" type="button">Default (14 pt)</button>
+                    <button class="segmented-item" type="button">Large</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">Reduced motion</div>
+                  <div class="setting-desc">Replaces canvas zoom easing and drawer transitions with instant updates.</div>
+                </div>
+                <div class="setting-control">
+                  <button class="toggle" type="button" role="switch" aria-checked="false" aria-label="Reduced motion"></button>
+                </div>
+              </div>
+            </section>
+
+            <!-- Tutor Annotation Colour + Live Preview on Sample Diagram -->
+            <section class="settings-card" aria-label="Tutor annotation colour">
+              <div class="settings-card-head">
+                <div style="display:flex; align-items:center; gap:8px;">
+                  <h2 class="settings-card-title">Tutor annotation colour</h2>
+                  <span class="scope-pill">Per device</span>
+                </div>
+                <span class="settings-card-sub">Always paired with dashed margin mark + Tutor label</span>
+              </div>
+              <div class="color-preview-grid">
+                <div>
+                  <div class="setting-label">Annotation ink</div>
+                  <div class="setting-desc" style="margin-top:2px;">Distinguishes tutor notes and callouts from your own marks without relying on colour alone.</div>
+                  <div class="swatch-row" role="radiogroup" aria-label="Tutor annotation colour">
+                    <button class="color-option active" type="button" aria-checked="true">
+                      <span class="color-dot" style="background:#1e4b8f;"></span>Ink blue (Default)
+                    </button>
+                    <button class="color-option" type="button" aria-checked="false">
+                      <span class="color-dot" style="background:#3730a3;"></span>Indigo
+                    </button>
+                    <button class="color-option" type="button" aria-checked="false">
+                      <span class="color-dot" style="background:#0f766e;"></span>Deep teal
+                    </button>
+                    <button class="color-option" type="button" aria-checked="false">
+                      <span class="color-dot" style="background:#6b21a8;"></span>Plum
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Live Preview Sample Diagram -->
+                <div class="live-preview-box">
+                  <div class="preview-caption">
+                    <span>Live preview</span>
+                    <span class="tutor-label">Tutor</span>
+                  </div>
+                  <svg viewBox="0 0 280 102" width="100%" height="96" role="img" aria-label="Sample GPS diagram showing ink-blue tutor annotation">
+                    <!-- Learner rings -->
+                    <circle cx="62" cy="54" r="36" fill="rgba(15,118,110,0.06)" stroke="#0f766e" stroke-width="1.5"/>
+                    <circle cx="106" cy="54" r="34" fill="rgba(109,40,217,0.05)" stroke="#6d28d9" stroke-width="1.5"/>
+                    <circle cx="84" cy="27" r="3.5" fill="#c2410c"/>
+                    <circle cx="84" cy="81" r="3.5" fill="#c2410c"/>
+                    <text x="42" y="57" font-size="9" fill="#0f766e" font-family="sans-serif">Sat A</text>
+                    <text x="108" y="57" font-size="9" fill="#6d28d9" font-family="sans-serif">Sat B</text>
+                    <!-- Tutor dashed callout -->
+                    <path d="M 90 28 C 118 22, 134 24, 148 30" fill="none" stroke="#1e4b8f" stroke-width="1.4" stroke-dasharray="3 2.5"/>
+                    <rect x="150" y="14" width="124" height="58" rx="6" fill="#eef4fc" stroke="#9ab7e3" stroke-width="1"/>
+                    <line x1="150" y1="16" x2="150" y2="70" stroke="#1e4b8f" stroke-width="2.5" stroke-dasharray="4 2.5"/>
+                    <text x="158" y="29" font-size="9" font-weight="600" fill="#183d75" font-family="sans-serif">Tutor · Intersection</text>
+                    <text x="158" y="43" font-size="9.5" fill="#0d0d0d" font-family="sans-serif">Two circles still leave</text>
+                    <text x="158" y="56" font-size="9.5" fill="#0d0d0d" font-family="sans-serif">two candidate points.</text>
+                  </svg>
+                </div>
+              </div>
+            </section>
+
+            <!-- Layout & Math Input -->
+            <section class="settings-card" aria-label="Workspace layout and math input">
+              <div class="settings-card-head">
+                <div style="display:flex; align-items:center; gap:8px;">
+                  <h2 class="settings-card-title">Classroom layout &amp; math input</h2>
+                  <span class="scope-pill">Per device</span>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">Default chat and canvas split</div>
+                  <div class="setting-desc">Starting width ratio when opening a lesson on desktop.</div>
+                </div>
+                <div class="setting-control split-control">
+                  <div class="split-mini" aria-hidden="true">
+                    <div class="split-mini-chat">42%</div>
+                    <div class="split-mini-canvas">58%</div>
+                  </div>
+                  <select class="select-control" aria-label="Default chat and canvas split">
+                    <option>35 / 65 (Canvas focus)</option>
+                    <option selected>42 / 58 (Balanced)</option>
+                    <option>50 / 50 (Equal)</option>
+                  </select>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">On-screen math keyboard</div>
+                  <div class="setting-desc">Show the touch symbol keypad inside the equation editor. Defaults off on Mac, on for iPhone and iPad.</div>
+                </div>
+                <div class="setting-control">
+                  <button class="toggle" type="button" role="switch" aria-checked="false" aria-label="On-screen math keyboard"></button>
+                </div>
+              </div>
+            </section>
+
+            <!-- Keyboard Shortcuts Table -->
+            <section class="settings-card" aria-label="Keyboard shortcuts">
+              <div class="settings-card-head">
+                <div style="display:flex; align-items:center; gap:8px;">
+                  <h2 class="settings-card-title">Keyboard shortcuts</h2>
+                  <span class="scope-pill">Per device</span>
+                </div>
+                <button class="btn btn-secondary btn-sm" type="button">Reset all to defaults</button>
+              </div>
+              <table class="shortcut-table">
+                <thead>
+                  <tr>
+                    <th>Action</th>
+                    <th>Scope</th>
+                    <th>Shortcut</th>
+                    <th style="text-align:right;">Customize</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>Open Settings</strong></td>
+                    <td>Global</td>
+                    <td><span class="kbd-combo"><span class="kbd">⌘</span><span class="kbd">,</span></span></td>
+                    <td style="text-align:right;"><button class="btn btn-secondary btn-sm" type="button">Rebind</button></td>
+                  </tr>
+                  <tr>
+                    <td><strong>Switch Canvas / Notebook</strong></td>
+                    <td>Classroom</td>
+                    <td><span class="kbd-combo"><span class="kbd">⌘</span><span class="kbd">\</span></span></td>
+                    <td style="text-align:right;"><button class="btn btn-secondary btn-sm" type="button">Rebind</button></td>
+                  </tr>
+                  <tr>
+                    <td><strong>Open equation editor</strong></td>
+                    <td>Composer &amp; Canvas</td>
+                    <td><span class="kbd-combo"><span class="kbd">⌘</span><span class="kbd">E</span></span></td>
+                    <td style="text-align:right;">
+                      <button class="btn btn-secondary btn-sm" type="button">Rebind</button>
+                      <button class="btn btn-ghost btn-sm" type="button">Reset</button>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td><strong>Ask about selection</strong></td>
+                    <td>Canvas</td>
+                    <td><span class="kbd-combo"><span class="kbd">⌘</span><span class="kbd">K</span></span></td>
+                    <td style="text-align:right;"><button class="btn btn-secondary btn-sm" type="button">Rebind</button></td>
+                  </tr>
+                  <tr>
+                    <td><strong>Search library</strong></td>
+                    <td>Global</td>
+                    <td><span class="kbd-combo"><span class="kbd">⌘</span><span class="kbd">P</span></span></td>
+                    <td style="text-align:right;"><button class="btn btn-secondary btn-sm" type="button">Rebind</button></td>
+                  </tr>
+                </tbody>
+              </table>
+            </section>
+          </div>
+        </main>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>learnt — Global Concept Map</title>
+  <link rel="stylesheet" href="base.css">
+  <style>
+    .map-workspace {
+      flex: 1;
+      display: flex;
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    /* Spatial Concept Canvas (Heptabase-inspired) */
+    .map-canvas {
+      flex: 1;
+      min-width: 0;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      padding: 20px;
+    }
+
+    .map-hud-top {
+      position: absolute;
+      top: 14px;
+      left: 16px;
+      right: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      pointer-events: none;
+      z-index: 4;
+    }
+
+    .map-hud-top > * {
+      pointer-events: auto;
+    }
+
+    .map-search {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      height: 30px;
+      padding: 0 10px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-md);
+      box-shadow: var(--shadow-xs);
+      width: 240px;
+    }
+
+    .map-search input {
+      border: none;
+      outline: none;
+      background: transparent;
+      font-family: inherit;
+      font-size: 12.5px;
+      color: var(--text-primary);
+      width: 100%;
+    }
+
+    .map-legend {
+      position: absolute;
+      bottom: 14px;
+      left: 16px;
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      padding: 6px 11px;
+      border-radius: var(--radius-md);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      box-shadow: var(--shadow-xs);
+    }
+
+    .legend-size {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    /* Plane-style Side Peek */
+    .side-peek {
+      width: 372px;
+      flex-shrink: 0;
+      background: var(--bg-surface);
+      border-left: 1px solid var(--border-default);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      box-shadow: -4px 0 16px rgba(0, 0, 0, 0.03);
+    }
+
+    .peek-head {
+      padding: 14px 16px 12px;
+      border-bottom: 1px solid var(--border-hairline);
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .peek-title {
+      font-size: 17px;
+      font-weight: 600;
+      margin: 0;
+      letter-spacing: -0.02em;
+    }
+
+    .peek-sub {
+      font-size: 12px;
+      color: var(--text-tertiary);
+      margin-top: 3px;
+    }
+
+    .peek-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .peek-section-label {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-tertiary);
+      margin: 0 0 8px;
+    }
+
+    .peek-def {
+      font-size: 13px;
+      line-height: 1.55;
+      color: var(--text-secondary);
+      margin: 0;
+    }
+
+    .appearance-list {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .appearance-card {
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-md);
+      background: var(--bg-sidebar);
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      transition: border-color 120ms ease;
+    }
+
+    .appearance-card:hover {
+      border-color: var(--border-strong);
+      background: var(--bg-surface);
+    }
+
+    .appearance-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 12px;
+    }
+
+    .appearance-lesson {
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .appearance-kind {
+      font-size: 10.5px;
+      padding: 1px 6px;
+      border-radius: var(--radius-xs);
+      border: 1px solid var(--border-default);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+    }
+
+    .appearance-snippet {
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      line-height: 1.45;
+    }
+
+    .appearance-foot {
+      font-size: 11px;
+      color: var(--text-tertiary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .relation-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 7px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-hairline);
+      font-size: 12.5px;
+    }
+
+    .relation-verb {
+      font-size: 11px;
+      color: var(--text-tertiary);
+      font-family: var(--font-mono);
+    }
+
+    .peek-footer {
+      padding: 12px 16px;
+      border-top: 1px solid var(--border-hairline);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: var(--bg-sidebar);
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <div class="brand-row">
+        <a href="index.html" class="brand-mark">
+          <span class="brand-dot">l</span>
+          <span>learnt</span>
+        </a>
+        <a href="index.html" class="mockup-back-link">Index</a>
+      </div>
+
+      <nav class="nav-section">
+        <a class="nav-item" href="home.html">
+          <svg viewBox="0 0 24 24"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+          Home
+        </a>
+        <a class="nav-item" href="classroom.html">
+          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
+          Classroom
+        </a>
+        <a class="nav-item" href="notebook.html">
+          <svg viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><line x1="8" y1="8" x2="16" y2="8"/><line x1="8" y1="12" x2="16" y2="12"/><line x1="8" y1="16" x2="12" y2="16"/></svg>
+          Notebook
+        </a>
+      </nav>
+
+      <div class="nav-section">
+        <div class="nav-section-label">Library</div>
+        <a class="nav-item active" href="concept-map.html">
+          <svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="8" r="3"/><circle cx="11" cy="18" r="3"/><line x1="8.5" y1="7.5" x2="15" y2="8"/><line x1="7.5" y1="8.5" x2="10" y2="15.5"/></svg>
+          Concept map
+          <span class="nav-count">42</span>
+        </a>
+        <a class="nav-item" href="question-bank.html">
+          <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.9.4-1.5 1-1.5 2.2"/><circle cx="12" cy="17" r="0.7" fill="currentColor"/></svg>
+          Question bank
+          <span class="nav-count">18</span>
+        </a>
+        <a class="nav-item" href="study-plan.html">
+          <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="8" y1="3" x2="8" y2="7"/><line x1="16" y1="3" x2="16" y2="7"/></svg>
+          Study plans
+          <span class="nav-count">1</span>
+        </a>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="host-status">
+          <span class="status-dot"></span>
+          <span>Mac host · local library</span>
+        </div>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar">
+        <div class="breadcrumbs">
+          <a href="home.html">Library</a>
+          <span class="crumb-sep">/</span>
+          <span class="crumb-current">Global concept map</span>
+        </div>
+
+        <div class="segmented" aria-label="Map scope">
+          <span class="segmented-item active">Concepts only</span>
+          <span class="segmented-item">Lesson view</span>
+        </div>
+
+        <div class="topbar-actions">
+          <span style="font-size:12px; color:var(--text-tertiary);">42 concepts · 68 links</span>
+        </div>
+      </header>
+
+      <div class="map-workspace">
+        <!-- Concept-only Spatial Graph -->
+        <section class="map-canvas canvas-grid" aria-label="Concept map graph">
+          <div class="map-hud-top">
+            <div class="map-search">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text-tertiary)" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.65" y2="16.65"/></svg>
+              <input type="text" value="Clock drift" aria-label="Filter concepts">
+            </div>
+            <div class="badge badge-neutral" style="background:var(--bg-surface);">Node size = distinct references</div>
+          </div>
+
+          <svg viewBox="0 0 740 520" width="100%" height="100%" style="max-height:560px;" role="img" aria-label="Global concept map with Clock drift selected">
+            <!-- Directional edges -->
+            <g stroke="var(--border-strong)" stroke-width="1.4" fill="none">
+              <!-- Clock drift (360, 250) to Trilateration (175, 165) -->
+              <line x1="316" y1="230" x2="218" y2="184" stroke="var(--text-primary)" stroke-width="1.7"/>
+              <!-- Clock drift to Time-of-flight (160, 345) -->
+              <line x1="318" y1="270" x2="202" y2="326" stroke="var(--text-primary)" stroke-width="1.7"/>
+              <!-- Clock drift to Lamport clocks (555, 165) -->
+              <line x1="404" y1="230" x2="516" y2="181" stroke="var(--text-primary)" stroke-width="1.7"/>
+              <!-- Clock drift to NTP sync (560, 345) -->
+              <line x1="404" y1="270" x2="526" y2="329" stroke="var(--text-primary)" stroke-width="1.7"/>
+              <!-- Clock drift to Relativistic offset (355, 90) -->
+              <line x1="358" y1="202" x2="356" y2="122" stroke="var(--text-primary)" stroke-width="1.4" stroke-dasharray="4 3"/>
+              <!-- Secondary graph edges -->
+              <line x1="172" y1="206" x2="164" y2="308"/>
+              <line x1="138" y1="150" x2="88" y2="115"/>
+              <line x1="590" y1="184" x2="646" y2="236"/>
+              <line x1="556" y1="202" x2="560" y2="312"/>
+              <line x1="528" y1="364" x2="432" y2="424"/>
+              <line x1="362" y1="298" x2="395" y2="412" stroke="var(--text-primary)" stroke-width="1.5"/>
+            </g>
+
+            <!-- Edge relationship labels -->
+            <g font-size="10.5" fill="var(--text-tertiary)" font-family="ui-monospace, SF Mono, monospace" text-anchor="middle">
+              <rect x="234" y="191" width="66" height="16" rx="3" fill="var(--bg-canvas)"/>
+              <text x="267" y="202">requires 4th</text>
+
+              <rect x="224" y="294" width="60" height="16" rx="3" fill="var(--bg-canvas)"/>
+              <text x="254" y="305">distorts</text>
+
+              <rect x="434" y="189" width="64" height="16" rx="3" fill="var(--bg-canvas)"/>
+              <text x="466" y="200">motivates</text>
+
+              <rect x="438" y="295" width="66" height="16" rx="3" fill="var(--bg-canvas)"/>
+              <text x="471" y="306">bounded by</text>
+
+              <rect x="319" y="150" width="76" height="16" rx="3" fill="var(--bg-canvas)"/>
+              <text x="357" y="161">contributes</text>
+
+              <rect x="348" y="352" width="62" height="16" rx="3" fill="var(--bg-canvas)"/>
+              <text x="379" y="363">breaks</text>
+            </g>
+
+            <!-- Peripheral small nodes -->
+            <g>
+              <circle cx="72" cy="102" r="22" fill="var(--bg-surface)" stroke="var(--border-default)" stroke-width="1.5"/>
+              <text x="72" y="100" text-anchor="middle" font-size="10.5" fill="var(--text-secondary)">GDOP</text>
+              <text x="72" y="113" text-anchor="middle" font-size="9.5" fill="var(--text-tertiary)">2 refs</text>
+            </g>
+
+            <g>
+              <circle cx="355" cy="90" r="28" fill="var(--bg-surface)" stroke="var(--border-default)" stroke-width="1.5"/>
+              <text x="355" y="88" text-anchor="middle" font-size="11" fill="var(--text-primary)">Relativistic</text>
+              <text x="355" y="101" text-anchor="middle" font-size="9.5" fill="var(--text-tertiary)">3 refs</text>
+            </g>
+
+            <g>
+              <circle cx="662" cy="252" r="28" fill="var(--bg-surface)" stroke="var(--border-default)" stroke-width="1.5"/>
+              <text x="662" y="249" text-anchor="middle" font-size="11" fill="var(--text-primary)">Vector</text>
+              <text x="662" y="262" text-anchor="middle" font-size="9.5" fill="var(--text-tertiary)">4 refs</text>
+            </g>
+
+            <!-- Medium nodes -->
+            <g>
+              <circle cx="175" cy="165" r="41" fill="var(--bg-surface)" stroke="var(--mat-ring-a)" stroke-width="2"/>
+              <text x="175" y="163" text-anchor="middle" font-size="12" font-weight="600" fill="var(--text-primary)">Trilateration</text>
+              <text x="175" y="178" text-anchor="middle" font-size="10.5" fill="var(--text-tertiary)">7 refs</text>
+            </g>
+
+            <g>
+              <circle cx="160" cy="345" r="41" fill="var(--bg-surface)" stroke="var(--mat-ring-a)" stroke-width="1.8"/>
+              <text x="160" y="343" text-anchor="middle" font-size="11" font-weight="500" fill="var(--text-primary)">Time-of-flight</text>
+              <text x="160" y="357" text-anchor="middle" font-size="10" fill="var(--text-tertiary)">6 refs</text>
+            </g>
+
+            <g>
+              <circle cx="555" cy="165" r="40" fill="var(--bg-surface)" stroke="var(--mat-ring-b)" stroke-width="1.8"/>
+              <text x="555" y="159" text-anchor="middle" font-size="11" font-weight="500" fill="var(--text-primary)">Lamport</text>
+              <text x="555" y="172" text-anchor="middle" font-size="11" font-weight="500" fill="var(--text-primary)">clocks</text>
+              <text x="555" y="186" text-anchor="middle" font-size="9.5" fill="var(--text-tertiary)">5 refs</text>
+            </g>
+
+            <g>
+              <circle cx="560" cy="345" r="35" fill="var(--bg-surface)" stroke="var(--mat-ring-b)" stroke-width="1.6"/>
+              <text x="560" y="343" text-anchor="middle" font-size="11" font-weight="500" fill="var(--text-primary)">NTP sync</text>
+              <text x="560" y="357" text-anchor="middle" font-size="10" fill="var(--text-tertiary)">4 refs</text>
+            </g>
+
+            <g>
+              <circle cx="408" cy="442" r="38" fill="var(--bg-surface)" stroke="var(--mat-learner-mark)" stroke-width="1.6"/>
+              <text x="408" y="440" text-anchor="middle" font-size="11" font-weight="500" fill="var(--text-primary)">Rate limiter</text>
+              <text x="408" y="454" text-anchor="middle" font-size="10" fill="var(--text-tertiary)">4 refs</text>
+            </g>
+
+            <!-- Selected Largest Node: Clock drift (9 refs) -->
+            <g>
+              <circle cx="360" cy="250" r="56" fill="none" stroke="var(--text-primary)" stroke-width="1.3" stroke-dasharray="4 3"/>
+              <circle cx="360" cy="250" r="48" fill="var(--text-primary)" stroke="var(--text-primary)" stroke-width="2"/>
+              <text x="360" y="247" text-anchor="middle" font-size="13.5" font-weight="600" fill="var(--text-inverse)">Clock drift</text>
+              <text x="360" y="264" text-anchor="middle" font-size="11" fill="var(--text-inverse)" opacity="0.82">9 refs · 3 lessons</text>
+            </g>
+          </svg>
+
+          <div class="map-legend">
+            <span class="legend-size"><span style="width:8px; height:8px; border-radius:50%; border:1.5px solid var(--mat-ring-a); display:inline-block;"></span> GPS</span>
+            <span class="legend-size"><span style="width:8px; height:8px; border-radius:50%; border:1.5px solid var(--mat-ring-b); display:inline-block;"></span> Distributed Systems</span>
+            <span class="legend-size"><span style="width:8px; height:8px; border-radius:50%; border:1.5px solid var(--mat-learner-mark); display:inline-block;"></span> Interview Prep</span>
+          </div>
+        </section>
+
+        <!-- Plane-style Side Peek for "Clock drift" -->
+        <aside class="side-peek" aria-label="Selected concept: Clock drift">
+          <div class="peek-head">
+            <div>
+              <h1 class="peek-title">Clock drift</h1>
+              <div class="peek-sub">9 distinct references · 3 lessons · 2 diagrams</div>
+            </div>
+            <button class="btn btn-ghost btn-sm" type="button" aria-label="Close side peek">✕</button>
+          </div>
+
+          <div class="peek-scroll">
+            <div>
+              <h2 class="peek-section-label">Your working summary</h2>
+              <p class="peek-def">
+                Divergence between independent hardware oscillators over time. Even microsecond bias shifts GPS range rings by hundreds of meters and breaks wall-clock ordering in distributed nodes.
+              </p>
+            </div>
+
+            <div>
+              <h2 class="peek-section-label">Appearances (4)</h2>
+              <div class="appearance-list">
+                <a href="notebook.html" class="appearance-card">
+                  <div class="appearance-top">
+                    <span class="appearance-lesson">GPS &amp; Trilateration</span>
+                    <span class="appearance-kind">Equation · Notebook</span>
+                  </div>
+                  <div class="appearance-snippet">
+                    <span class="math-inline">Δd = c · Δt<sub>bias</sub></span> — “A 1 μs receiver error shifts every ring by ~300 m, requiring a fourth satellite.”
+                  </div>
+                  <div class="appearance-foot">
+                    <span>Page 2 · Two rings &amp; ambiguity</span>
+                    <span>Open →</span>
+                  </div>
+                </a>
+
+                <a href="classroom.html" class="appearance-card">
+                  <div class="appearance-top">
+                    <span class="appearance-lesson">GPS &amp; Trilateration</span>
+                    <span class="appearance-kind">Diagram · Canvas</span>
+                  </div>
+                  <div class="appearance-snippet">
+                    Two distance rings with learner intersection marks (<span class="math-inline">P<sub>1</sub></span>, <span class="math-inline">P<sub>2</sub></span>) and tutor note on bias shift.
+                  </div>
+                  <div class="appearance-foot">
+                    <span>Canvas · rev 4</span>
+                    <span>Open →</span>
+                  </div>
+                </a>
+
+                <a href="classroom.html" class="appearance-card">
+                  <div class="appearance-top">
+                    <span class="appearance-lesson">Distributed Ordering</span>
+                    <span class="appearance-kind">Diagram · Canvas</span>
+                  </div>
+                  <div class="appearance-snippet">
+                    Skewed node timelines showing why physical timestamps disagree on causal event order across Node A and Node B.
+                  </div>
+                  <div class="appearance-foot">
+                    <span>Canvas · rev 7 · Linked by background model</span>
+                    <span>Open →</span>
+                  </div>
+                </a>
+
+                <a href="study-plan.html" class="appearance-card">
+                  <div class="appearance-top">
+                    <span class="appearance-lesson">Stripe: Rate Limiter</span>
+                    <span class="appearance-kind">Code note</span>
+                  </div>
+                  <div class="appearance-snippet">
+                    Why token-bucket refills should read a monotonic clock instead of <span class="mono">time.time()</span> when NTP steps backward.
+                  </div>
+                  <div class="appearance-foot">
+                    <span>Practice exercise · 4 days ago</span>
+                    <span>Open →</span>
+                  </div>
+                </a>
+              </div>
+            </div>
+
+            <div>
+              <h2 class="peek-section-label">Connected concepts</h2>
+              <div style="display:flex; flex-direction:column; gap:6px;">
+                <div class="relation-row">
+                  <span>Trilateration</span>
+                  <span class="relation-verb">requires 4th</span>
+                </div>
+                <div class="relation-row">
+                  <span>Lamport clocks</span>
+                  <span class="relation-verb">motivates</span>
+                </div>
+                <div class="relation-row">
+                  <span>NTP sync</span>
+                  <span class="relation-verb">bounded by</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="peek-footer">
+            <a href="classroom.html" class="btn btn-primary btn-sm">Explore from here</a>
+            <a href="question-bank.html" class="btn btn-secondary btn-sm">Practice cards (3)</a>
+          </div>
+        </aside>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

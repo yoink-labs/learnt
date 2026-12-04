@@ -1,0 +1,665 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>learnt — Settings · Models</title>
+  <link rel="stylesheet" href="base.css">
+  <style>
+    .provider-strip {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+    }
+
+    .settings-scroll {
+      padding: 14px 28px 28px;
+    }
+
+    .settings-container {
+      gap: 11px;
+    }
+
+    .settings-header {
+      padding-bottom: 9px;
+    }
+
+    .setting-row {
+      padding: 8px 16px;
+    }
+
+    .model-table td {
+      padding: 7px 14px;
+    }
+
+    .fallback-item {
+      padding: 7px 14px;
+    }
+
+    .route-log-item {
+      padding: 7px 14px;
+    }
+
+    .provider-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-md);
+      padding: 11px 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      box-shadow: var(--shadow-xs);
+    }
+
+    .provider-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .provider-name {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .provider-meta {
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .model-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+
+    .model-table th {
+      text-align: left;
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      color: var(--text-tertiary);
+      padding: 8px 14px;
+      border-bottom: 1px solid var(--border-hairline);
+      background: var(--bg-sidebar);
+    }
+
+    .model-table td {
+      padding: 9px 14px;
+      border-bottom: 1px solid var(--border-hairline);
+      vertical-align: middle;
+    }
+
+    .model-table tr:last-child td {
+      border-bottom: none;
+    }
+
+    .model-name-cell {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .model-name {
+      font-weight: 500;
+      color: var(--text-primary);
+    }
+
+    .model-provider {
+      font-size: 11.5px;
+      color: var(--text-tertiary);
+    }
+
+    .fallback-list {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .fallback-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 14px;
+      border-bottom: 1px solid var(--border-hairline);
+      font-size: 12.5px;
+    }
+
+    .fallback-item:last-child {
+      border-bottom: none;
+    }
+
+    .drag-grip {
+      color: var(--text-tertiary);
+      font-size: 13px;
+      letter-spacing: -1px;
+      cursor: grab;
+      user-select: none;
+    }
+
+    .fallback-rank {
+      width: 19px;
+      height: 19px;
+      border-radius: 50%;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      flex-shrink: 0;
+    }
+
+    .fallback-info {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .fallback-arrows {
+      display: inline-flex;
+      gap: 2px;
+    }
+
+    .arrow-btn {
+      width: 22px;
+      height: 22px;
+      border-radius: var(--radius-xs);
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      font-size: 11px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .arrow-btn:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+
+    .trigger-row {
+      padding: 9px 14px;
+      background: var(--bg-sidebar);
+      border-top: 1px solid var(--border-hairline);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .trigger-check {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .check-box {
+      width: 14px;
+      height: 14px;
+      border-radius: 3px;
+      border: 1px solid var(--border-strong);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      background: var(--bg-surface);
+      color: var(--text-inverse);
+    }
+
+    .check-box.checked {
+      background: var(--text-primary);
+      border-color: var(--text-primary);
+    }
+
+    .route-log-item {
+      padding: 9px 14px;
+      border-bottom: 1px solid var(--border-hairline);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .route-log-item:last-child {
+      border-bottom: none;
+    }
+
+    .route-log-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+    }
+
+    .route-models {
+      font-weight: 500;
+      color: var(--text-primary);
+    }
+
+    .route-time {
+      font-size: 11px;
+      color: var(--text-tertiary);
+    }
+
+    .route-reason {
+      font-size: 12px;
+      color: var(--text-secondary);
+      line-height: 1.4;
+    }
+
+    .badge-consult {
+      background: var(--tutor-badge-bg);
+      color: var(--tutor-badge-text);
+      border-color: var(--tutor-ink-border);
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Full Sidebar -->
+    <aside class="sidebar">
+      <div class="brand-row">
+        <a href="index.html" class="brand-mark">
+          <span class="brand-dot">l</span>
+          <span>learnt</span>
+        </a>
+        <a href="index.html" class="mockup-back-link" title="All mockups">Index</a>
+      </div>
+
+      <nav class="nav-section">
+        <a class="nav-item" href="home.html">
+          <svg viewBox="0 0 24 24"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+          Home
+        </a>
+        <a class="nav-item" href="classroom.html">
+          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
+          Classroom
+        </a>
+        <a class="nav-item" href="notebook.html">
+          <svg viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><line x1="8" y1="8" x2="16" y2="8"/><line x1="8" y1="12" x2="16" y2="12"/><line x1="8" y1="16" x2="12" y2="16"/></svg>
+          Notebook
+        </a>
+      </nav>
+
+      <div class="nav-section">
+        <div class="nav-section-label">Library</div>
+        <a class="nav-item" href="concept-map.html">
+          <svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="8" r="3"/><circle cx="11" cy="18" r="3"/><line x1="8.5" y1="7.5" x2="15" y2="8"/><line x1="7.5" y1="8.5" x2="10" y2="15.5"/></svg>
+          Concept map
+          <span class="nav-count">42</span>
+        </a>
+        <a class="nav-item" href="question-bank.html">
+          <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.9.4-1.5 1-1.5 2.2"/><circle cx="12" cy="17" r="0.7" fill="currentColor"/></svg>
+          Question bank
+          <span class="nav-count">18</span>
+        </a>
+        <a class="nav-item" href="study-plan.html">
+          <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="8" y1="3" x2="8" y2="7"/><line x1="16" y1="3" x2="16" y2="7"/></svg>
+          Study plans
+          <span class="nav-count">1</span>
+        </a>
+      </div>
+
+      <div class="nav-section">
+        <div class="nav-section-label">Recent lessons</div>
+        <a class="nav-item" href="classroom.html">GPS &amp; Trilateration</a>
+        <a class="nav-item" href="study-plan.html">HTTP Idempotency</a>
+        <a class="nav-item" href="concept-map.html">Distributed Ordering</a>
+      </div>
+
+      <div class="sidebar-footer">
+        <a class="nav-item active" href="settings-models.html">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          Settings
+        </a>
+        <div class="host-status">
+          <span class="status-dot"></span>
+          <span>Mac host · local library</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Column -->
+    <div class="main-col">
+      <header class="topbar">
+        <div class="breadcrumbs">
+          <a href="settings-models.html">Settings</a>
+          <span class="crumb-sep">/</span>
+          <span class="crumb-current">Models</span>
+        </div>
+        <div class="topbar-actions">
+          <span style="font-size:12px; color:var(--text-tertiary);">Changes save on edit · Applied on Mac host</span>
+          <span class="model-pill">
+            <span class="model-dot"></span>
+            <strong>Claude Sonnet</strong>
+            <span>· Medium</span>
+          </span>
+        </div>
+      </header>
+
+      <div class="settings-layout">
+        <!-- Settings Section List -->
+        <aside class="settings-nav" aria-label="Settings sections">
+          <label class="settings-search">
+            <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/></svg>
+            <input type="search" placeholder="Search settings…" aria-label="Search settings">
+          </label>
+          <nav class="settings-nav-list">
+            <a class="settings-nav-item" href="settings-study-time.html#profile">Profile</a>
+            <a class="settings-nav-item active" href="settings-models.html">
+              <span>Models</span>
+              <span class="settings-nav-meta">Auto</span>
+            </a>
+            <a class="settings-nav-item" href="settings-learning.html">
+              <span>Learning</span>
+              <span class="settings-nav-meta">3 topics</span>
+            </a>
+            <a class="settings-nav-item" href="settings-study-time.html">Study time</a>
+            <a class="settings-nav-item" href="settings-devices.html">
+              <span>Devices and connection</span>
+              <span class="settings-nav-meta">3</span>
+            </a>
+            <a class="settings-nav-item" href="settings-library.html">Library and data</a>
+            <a class="settings-nav-item" href="settings-prompts.html">Prompts</a>
+            <a class="settings-nav-item" href="settings-appearance.html">Appearance and accessibility</a>
+          </nav>
+        </aside>
+
+        <!-- Models Section Content -->
+        <main class="settings-scroll">
+          <div class="settings-container">
+            <div class="settings-header">
+              <div>
+                <h1 class="settings-title">Models &amp; routing</h1>
+                <p class="settings-subtitle">Provider credentials live on your Mac host. Routing, consultation and fallback apply on the next turn.</p>
+              </div>
+              <span class="scope-pill">Host · Mac</span>
+            </div>
+
+            <!-- Provider Sign-in Status on Host -->
+            <section class="provider-strip" aria-label="Provider sign-in status">
+              <div class="provider-card">
+                <div class="provider-top">
+                  <span class="provider-name">Anthropic</span>
+                  <span class="badge badge-ok">Signed in</span>
+                </div>
+                <div class="provider-meta">
+                  <span>Mac Keychain · OAuth</span>
+                  <span>Reset 2h 14m</span>
+                </div>
+              </div>
+              <div class="provider-card">
+                <div class="provider-top">
+                  <span class="provider-name">OpenAI</span>
+                  <span class="badge badge-ok">Signed in</span>
+                </div>
+                <div class="provider-meta">
+                  <span>Mac Keychain · API</span>
+                  <span>Ready</span>
+                </div>
+              </div>
+              <div class="provider-card">
+                <div class="provider-top">
+                  <span class="provider-name">Local (Ollama)</span>
+                  <span class="badge badge-unknown">Not configured</span>
+                </div>
+                <div class="provider-meta">
+                  <span>No local runtime</span>
+                  <a href="#setup-local" class="link-subtle">Set up</a>
+                </div>
+              </div>
+            </section>
+
+            <!-- Default Tutor, Auto Routing & Background Model -->
+            <section class="settings-card" aria-label="Routing defaults">
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label-row">
+                    <span class="setting-label">Default tutor</span>
+                    <span class="scope-pill">Library</span>
+                    <span class="attr-you">Set by You</span>
+                  </div>
+                  <div class="setting-desc">Handles ordinary exchanges and owns canvas edits during a lesson.</div>
+                </div>
+                <div class="setting-control">
+                  <select class="select-control" aria-label="Default tutor">
+                    <option selected>Claude Sonnet</option>
+                    <option>GPT-5.2</option>
+                    <option>Claude Opus</option>
+                  </select>
+                  <div class="segmented" aria-label="Reasoning effort">
+                    <button class="segmented-item" type="button">Low</button>
+                    <button class="segmented-item active" type="button">Medium</button>
+                    <button class="segmented-item" type="button">High</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label-row">
+                    <span class="setting-label">Auto routing</span>
+                    <span class="scope-pill">Library</span>
+                    <span class="attr-you">Set by You</span>
+                  </div>
+                  <div class="setting-desc">Consults an eligible stronger model on difficult questions; active tutor writes one unified reply.</div>
+                </div>
+                <div class="setting-control">
+                  <button class="toggle on" type="button" role="switch" aria-checked="true" aria-label="Auto routing"></button>
+                </div>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label-row">
+                    <span class="setting-label">Background connections model</span>
+                    <span class="scope-pill">Library</span>
+                    <span class="attr-you">Set by You</span>
+                  </div>
+                  <div class="setting-desc">Cheaper model used for concept links, library indexing and subtle recall hints.</div>
+                </div>
+                <div class="setting-control">
+                  <select class="select-control" aria-label="Background connections model">
+                    <option selected>Claude Haiku · Low</option>
+                    <option>GPT-5 mini · Low</option>
+                  </select>
+                </div>
+              </div>
+            </section>
+
+            <!-- Enabled Models & Consultation -->
+            <section class="settings-card" aria-label="Enabled models">
+              <div class="settings-card-head">
+                <h2 class="settings-card-title">Enabled models &amp; consultation</h2>
+                <span class="settings-card-sub">4 enabled on Mac · 2 eligible for Auto consultation</span>
+              </div>
+              <table class="model-table">
+                <thead>
+                  <tr>
+                    <th>Model</th>
+                    <th>Reasoning effort</th>
+                    <th>Role</th>
+                    <th>Allow consult</th>
+                    <th>Enabled</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>
+                      <div class="model-name-cell">
+                        <span class="model-name">Claude Sonnet</span>
+                        <span class="model-provider">Anthropic</span>
+                      </div>
+                    </td>
+                    <td>
+                      <select class="select-control" style="height:24px; font-size:12px;">
+                        <option>Low</option>
+                        <option selected>Medium</option>
+                        <option>High</option>
+                      </select>
+                    </td>
+                    <td><span class="badge badge-neutral">Default tutor</span></td>
+                    <td><span style="color:var(--text-tertiary); font-size:11.5px;">Active</span></td>
+                    <td><button class="toggle on" type="button" role="switch" aria-checked="true"></button></td>
+                  </tr>
+                  <tr>
+                    <td>
+                      <div class="model-name-cell">
+                        <span class="model-name">Claude Opus</span>
+                        <span class="model-provider">Anthropic</span>
+                      </div>
+                    </td>
+                    <td>
+                      <select class="select-control" style="height:24px; font-size:12px;">
+                        <option>Medium</option>
+                        <option selected>High</option>
+                      </select>
+                    </td>
+                    <td><span class="badge badge-consult">Consultant</span></td>
+                    <td><button class="toggle on" type="button" role="switch" aria-checked="true"></button></td>
+                    <td><button class="toggle on" type="button" role="switch" aria-checked="true"></button></td>
+                  </tr>
+                  <tr>
+                    <td>
+                      <div class="model-name-cell">
+                        <span class="model-name">GPT-5.2</span>
+                        <span class="model-provider">OpenAI</span>
+                      </div>
+                    </td>
+                    <td>
+                      <select class="select-control" style="height:24px; font-size:12px;">
+                        <option>Low</option>
+                        <option selected>Medium</option>
+                        <option>High</option>
+                      </select>
+                    </td>
+                    <td><span class="badge badge-consult">Consultant · Fallback</span></td>
+                    <td><button class="toggle on" type="button" role="switch" aria-checked="true"></button></td>
+                    <td><button class="toggle on" type="button" role="switch" aria-checked="true"></button></td>
+                  </tr>
+                  <tr>
+                    <td>
+                      <div class="model-name-cell">
+                        <span class="model-name">Claude Haiku</span>
+                        <span class="model-provider">Anthropic</span>
+                      </div>
+                    </td>
+                    <td>
+                      <select class="select-control" style="height:24px; font-size:12px;">
+                        <option selected>Low</option>
+                        <option>Medium</option>
+                      </select>
+                    </td>
+                    <td><span class="badge badge-neutral">Background</span></td>
+                    <td><button class="toggle" type="button" role="switch" aria-checked="false"></button></td>
+                    <td><button class="toggle on" type="button" role="switch" aria-checked="true"></button></td>
+                  </tr>
+                </tbody>
+              </table>
+            </section>
+
+            <!-- Fallback Order + Recent Routes Side-by-Side -->
+            <div class="settings-grid-2">
+              <!-- Fallback Order & Triggers -->
+              <section class="settings-card" aria-label="Fallback order and triggers">
+                <div class="settings-card-head">
+                  <h2 class="settings-card-title">Fallback order</h2>
+                  <span class="scope-pill">Host · Mac</span>
+                </div>
+                <div class="fallback-list">
+                  <div class="fallback-item">
+                    <span class="drag-grip" aria-hidden="true">⋮⋮</span>
+                    <span class="fallback-rank">1</span>
+                    <div class="fallback-info">
+                      <span><strong>Claude Sonnet</strong> <span style="color:var(--text-tertiary);">· Active</span></span>
+                      <span class="fallback-arrows">
+                        <button class="arrow-btn" type="button" aria-label="Move up" disabled>↑</button>
+                        <button class="arrow-btn" type="button" aria-label="Move down">↓</button>
+                      </span>
+                    </div>
+                  </div>
+                  <div class="fallback-item">
+                    <span class="drag-grip" aria-hidden="true">⋮⋮</span>
+                    <span class="fallback-rank">2</span>
+                    <div class="fallback-info">
+                      <span><strong>GPT-5.2</strong> <span style="color:var(--text-tertiary);">· Ready</span></span>
+                      <span class="fallback-arrows">
+                        <button class="arrow-btn" type="button" aria-label="Move up">↑</button>
+                        <button class="arrow-btn" type="button" aria-label="Move down">↓</button>
+                      </span>
+                    </div>
+                  </div>
+                  <div class="fallback-item">
+                    <span class="drag-grip" aria-hidden="true">⋮⋮</span>
+                    <span class="fallback-rank">3</span>
+                    <div class="fallback-info">
+                      <span><strong>Claude Opus</strong> <span style="color:var(--text-tertiary);">· Higher cost</span></span>
+                      <span class="fallback-arrows">
+                        <button class="arrow-btn" type="button" aria-label="Move up">↑</button>
+                        <button class="arrow-btn" type="button" aria-label="Move down" disabled>↓</button>
+                      </span>
+                    </div>
+                  </div>
+                </div>
+                <div class="trigger-row">
+                  <strong style="color:var(--text-primary); font-weight:500;">Triggers:</strong>
+                  <span class="trigger-check"><span class="check-box checked">✓</span> Usage limit (default)</span>
+                  <span class="trigger-check"><span class="check-box checked">✓</span> Provider error (5xx)</span>
+                  <span class="trigger-check"><span class="check-box"></span> Timeout &gt; 45s</span>
+                </div>
+              </section>
+
+              <!-- Recent Routes Log -->
+              <section class="settings-card" aria-label="Recent routes log">
+                <div class="settings-card-head">
+                  <h2 class="settings-card-title">Recent routes</h2>
+                  <span class="settings-card-sub">Last 24 hours</span>
+                </div>
+                <div class="route-log-item">
+                  <div class="route-log-top">
+                    <span class="route-models">Claude Sonnet → Claude Opus</span>
+                    <span class="badge badge-consult">Consulted for this question</span>
+                  </div>
+                  <div class="route-reason">GPS &amp; Trilateration · Checked 3D sphere intersection edge case; Sonnet wrote the reply.</div>
+                  <div class="route-time">Today, 4:12 PM · Turn #14</div>
+                </div>
+                <div class="route-log-item">
+                  <div class="route-log-top">
+                    <span class="route-models">Claude Sonnet → GPT-5.2</span>
+                    <span class="badge badge-warn">Switched after usage limit</span>
+                  </div>
+                  <div class="route-reason">HTTP Idempotency · Anthropic hourly limit reached; pending question preserved.</div>
+                  <div class="route-time">Yesterday, 8:40 PM · Handoff #1</div>
+                </div>
+                <div class="route-log-item">
+                  <div class="route-log-top">
+                    <span class="route-models">Claude Haiku</span>
+                    <span class="badge badge-neutral">Background link</span>
+                  </div>
+                  <div class="route-reason">Linked “Clock drift” across GPS &amp; Trilateration and Distributed Ordering.</div>
+                  <div class="route-time">Yesterday, 6:15 PM</div>
+                </div>
+              </section>
+            </div>
+          </div>
+        </main>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
