@@ -24,7 +24,7 @@ function TurnStatus({ turn, retryable, retry, onRetry }: { turn: Turn; retryable
         {notice.detail && <span>{notice.detail} </span>}
         <span>Your message is saved.</span>
       </div>
-      {retryable && (
+      {retryable && notice.recovery !== "none" && (
         <div className="turn-status__actions">
           <button type="button" className="btn btn--secondary btn--small" disabled={retry.busy} onClick={onRetry} data-testid="retry">
             {retry.busy ? "Retrying…" : "Retry"}
@@ -154,6 +154,7 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
       setSendError(errorText(err));
       setUnsent((err as HttpError).status === 0 ? text : null);
     } finally {
+      if (unsent && unsent !== text) ids.current.forget(`send:${unsent}`);
       setSending(false);
     }
   };
@@ -194,7 +195,7 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
     <section className="chat" aria-label="Conversation">
       {connection === "reconnecting" && (
         <div className="chat__banner" role="status" data-testid="reconnecting">
-          Connection to learnt lost — reconnecting. Everything you sent is saved; a reply that was cut off will offer Retry.
+          Connection to learnt lost — reconnecting to check the latest reply.
         </div>
       )}
       <div

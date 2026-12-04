@@ -37,7 +37,12 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
     const body = (await res.json().catch(() => null)) as ApiError | null;
     throw new HttpError(res.status, body?.error.code ?? "http_error", body?.error.message ?? res.statusText);
   }
-  return (await res.json()) as T;
+  try {
+    return (await res.json()) as T;
+  } catch {
+    // The host may already have committed, even if the receipt body was cut off.
+    throw new HttpError(0, "network", "Could not read the host response.");
+  }
 }
 
 export interface TutorInfo {

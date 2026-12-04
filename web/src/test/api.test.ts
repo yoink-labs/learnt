@@ -1,8 +1,18 @@
-import { describe, expect, it } from "vitest";
-import { relativeTime, titleFromQuestion } from "../api.ts";
+import { describe, expect, it, vi } from "vitest";
+import { api, relativeTime, titleFromQuestion } from "../api.ts";
 import { parseRoute } from "../router.ts";
 
 describe("web helpers", () => {
+  it("keeps a truncated success receipt eligible for a same-ID network retry", async () => {
+    vi.stubGlobal("fetch", async () => new Response('{"commandId":'));
+    try {
+      await expect(api.command("lesson", { commandId: "c", kind: "message.send", text: "hello" }))
+        .rejects.toMatchObject({ status: 0, code: "network" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("derives a lesson title from a question", () => {
     expect(titleFromQuestion("  Why does flipping a spinning wheel turn the chair?\nmore")).toBe(
       "Why does flipping a spinning wheel turn the chair?",

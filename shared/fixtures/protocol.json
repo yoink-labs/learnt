@@ -225,7 +225,8 @@
         "adapter": "demo",
         "model": null,
         "createdAt": "2026-12-04T10:00:00Z",
-        "completedAt": "2026-12-04T10:00:00Z"
+        "completedAt": "2026-12-04T10:00:00Z",
+        "reason": "cancelled"
       }
     ],
     "messages": [

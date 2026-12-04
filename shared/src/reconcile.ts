@@ -73,8 +73,10 @@ export function applyEvent(state: LessonViewState, event: LessonEvent): LessonVi
       next = { ...next, messages: upsertMessage(next.messages, event.result.message) };
       break;
     case "turn.interrupted":
+      next = settle(next, { ...event.result.turn, reason: event.result.reason });
+      break;
     case "turn.failed":
-      next = settle(next, event.result.turn);
+      next = settle(next, { ...event.result.turn, error: event.result.error });
       break;
   }
   return next;
@@ -126,8 +128,8 @@ export function latestTurnFor(state: LessonViewState, message: Message): Turn | 
   let latest: Turn | undefined;
   for (const turn of Object.values(state.turns)) {
     if (turn.learnerMessageId !== message.id && turn.id !== message.turnId) continue;
-    // Map order is arrival order (snapshot sorts turns by creation), so a later entry wins ties.
-    if (!latest || turn.createdAt >= latest.createdAt) latest = turn;
+    // Snapshot and replay both insert turns in commit order.
+    latest = turn;
   }
   return latest;
 }
@@ -158,6 +160,6 @@ export function activeTurn(state: LessonViewState): Turn | null {
 /** The lesson's latest turn when it can be retried (interrupted or failed, and nothing streaming). */
 export function retryableTurn(state: LessonViewState): Turn | null {
   let latest: Turn | null = null;
-  for (const turn of Object.values(state.turns)) if (!latest || turn.createdAt >= latest.createdAt) latest = turn;
+  for (const turn of Object.values(state.turns)) latest = turn;
   return latest && (latest.status === "interrupted" || latest.status === "failed") ? latest : null;
 }

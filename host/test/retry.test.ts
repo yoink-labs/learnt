@@ -87,6 +87,10 @@ describe("stop, interrupt and retry", () => {
     expect(again.json().error.code).toBe("turn_in_progress");
     host.fake.release(first.json().result.turnId);
     await host.waitSettled(lesson);
+    const completedId = first.json().result.turnId;
+    const beforeStop = await host.snapshot(lesson);
+    expect((await stop(host, lesson, completedId)).json().result.status).toBe("completed");
+    expect(await host.snapshot(lesson)).toEqual(beforeStop);
     const late = await retry(host, lesson, turnId);
     expect(late.json().error.code).toBe("turn_not_retryable");
     expect((await retry(host, lesson, first.json().result.turnId)).json().error.code).toBe("turn_not_retryable");
@@ -104,6 +108,7 @@ describe("stop, interrupt and retry", () => {
     host.fake.sinks.get(turnId)!.error({ code: "rate_limited", message: "Usage limit reached.", recoverable: true, recovery: "choose_model" });
     await flush();
     let snap = await host.snapshot(lesson);
+    expect(snap.messages.map(m => m.author)).toEqual(["learner"]);
     expect(snap.turns[0]!.status).toBe("failed");
     const failed = host.host.store.eventsAfter(lesson, 0).at(-1)!;
     expect(failed.type === "turn.failed" && failed.result.error).toEqual({

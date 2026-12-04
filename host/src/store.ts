@@ -138,7 +138,7 @@ export class Store {
     return this.db.read(() => {
       const lesson = this.db.get("SELECT * FROM lessons WHERE id = ?", lessonId);
       if (!lesson) throw new CommandRejected("not_found", "Lesson not found", 404);
-      const turns = this.db.all("SELECT * FROM turns WHERE lesson_id = ? ORDER BY created_at, rowid", lessonId);
+      const turns = this.db.all("SELECT * FROM turns WHERE lesson_id = ? ORDER BY rowid", lessonId);
       const messages = this.db.all("SELECT * FROM messages WHERE lesson_id = ? ORDER BY position", lessonId);
       return {
         schemaVersion: SCHEMA_VERSION,
@@ -366,7 +366,7 @@ export class Store {
       if (row.status !== "interrupted" && row.status !== "failed") {
         throw new CommandRejected("turn_not_retryable", "Only an interrupted or failed reply can be retried.", 409);
       }
-      const latest = this.db.get("SELECT id FROM turns WHERE lesson_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1", lessonId);
+      const latest = this.db.get("SELECT id FROM turns WHERE lesson_id = ? ORDER BY rowid DESC LIMIT 1", lessonId);
       if (latest?.id !== cmd.turnId) {
         throw new CommandRejected("turn_not_retryable", "Only the latest reply can be retried.", 409);
       }

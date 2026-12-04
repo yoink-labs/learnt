@@ -88,7 +88,7 @@ describe("reconciliation", () => {
     const interrupted = s.turns["turn_02"]!;
     expect(retryableTurn(s)?.id).toBe("turn_02");
     const seq = s.sequence;
-    const retry = { ...interrupted, id: "turn_03", status: "streaming" as const, completedAt: null, createdAt: "2026-12-04T10:05:00Z" };
+    const retry = { ...interrupted, id: "turn_03", status: "streaming" as const, completedAt: null, createdAt: "2026-12-03T10:05:00Z" };
     const started: LessonEvent = {
       schemaVersion: 1, sequence: seq + 1, type: "turn.started", lessonId: L, commandId: "cmd_retry_3", result: { turn: retry },
     };
