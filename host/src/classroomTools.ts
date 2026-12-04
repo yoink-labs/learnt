@@ -191,8 +191,9 @@ export function runClassroomTool(
         value = recorded.observation;
         events.push(recorded.event);
       } else if (bank && call.name === "save_to_bank") {
-        const saved = bank.saveIn(lessonId, parseTutorSave(args), { author: "tutor", turnId }, commandId);
-        value = { card: saved.card, created: saved.created };
+        const input = parseTutorSave(args);
+        const saved = bank.saveIn(lessonId, input, { author: "tutor", turnId }, commandId);
+        value = { card: saved.card, created: saved.created, ...(!saved.created && input.note && { note: input.note }) };
         if (saved.event) events.push(saved.event);
       } else {
         throw new InvalidPayload("Unknown classroom tool.");

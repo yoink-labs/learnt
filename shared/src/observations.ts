@@ -252,7 +252,8 @@ export function renderLearnerContext(ctx: TutorLearnerContext | null | undefined
   if (ctx.practice) {
     const p = ctx.practice;
     lines.push(`Practice requested on saved card ${p.cardId} (${p.skill.label}): ${p.prompt}`);
-    lines.push(`  original: ${p.summary}. Open a fresh ${p.kind === "numeric" ? "typed-answer" : "diagram"} question testing the same idea with ask_question, a new questionId and practiceOf: "${p.cardId}". Don't repeat the original numbers.`);
+    if (p.openedQuestionId) lines.push(`  This request already opened question ${p.openedQuestionId}. Continue with that question.`);
+    else lines.push(`  original: ${p.summary}. Open a fresh ${p.kind === "numeric" ? "typed-answer" : "diagram"} question testing the same idea with ask_question, a new questionId and practiceOf: "${p.cardId}". Don't repeat the original numbers.`);
   }
   if (!lines.length) return "";
   return [

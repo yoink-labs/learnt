@@ -137,6 +137,15 @@ describe("saving an exchange (the learner, from the question card)", () => {
     expect(listed.cards[0]!.exchange).toEqual({ turnId: asked.turnId, messageId: asked.id });
   });
 
+  it("requires a signed-in session for all bank reads and writes", async () => {
+    const host = await startHost(tempDir(), { signedIn: false });
+    for (const path of ["/bank", "/lessons/l/cards", "/lessons/l/cards/c"]) {
+      expect((await host.get(`/api/v1${path}`)).status).toBe(401);
+    }
+    expect((await cmd(host, "l", { kind: "card.save", questionId: "q" })).status).toBe(401);
+    expect((await cmd(host, "l", { kind: "card.practice", cardId: "c" })).status).toBe(401);
+  });
+
   it("rejects an unknown question, a question from another lesson and a blank reason", async () => {
     const g = await gpsLesson();
     const other = await g.host.createLesson("Other");
@@ -148,8 +157,10 @@ describe("saving an exchange (the learner, from the question card)", () => {
 });
 
 describe("Revisit", () => {
-  it("opens the diagram as first answered and the preserved first answer, whatever happened since", async () => {
+  it("opens the diagram as asked and the preserved first answer, whatever happened since", async () => {
     const g = await gpsLesson();
+    const ring = (await g.host.snapshot(g.lesson)).objects.find((o) => o.id === g.ids.ring("a"))!;
+    await ok(g.host, g.lesson, { kind: "object.update", objectId: ring.id, expectedRevision: ring.revision, patch: { text: "Changed before answering" } });
     const { m1, first } = await wrongFirstAnswer(g);
     const { card } = (await ok(g.host, g.lesson, { kind: "card.save", questionId: g.ids.step("ab") })).result;
     const frozen = await revisit(g.host, g.lesson, card.id);
@@ -163,7 +174,7 @@ describe("Revisit", () => {
     expect(second.result.correct).toBe(true);
 
     const later = await revisit(g.host, g.lesson, card.id);
-    expect(later.canvasSequence).toBe(first.canvasSequence);
+    expect(later.canvasSequence).toBeLessThan(first.canvasSequence);
     expect(later.firstAttempt).toEqual(first);
     expect(later.objects).toEqual(frozen.objects);
     // Frozen: ring A at revision 1 and only the first mark.
@@ -171,10 +182,29 @@ describe("Revisit", () => {
     expect(atRevisit.get(ringA.id)).toBe(1);
     expect(atRevisit.has(m1.id)).toBe(true);
     expect(atRevisit.has(m2.id)).toBe(false);
-    expect(later.objects.map((o) => [o.id, o.revision])).toEqual(Object.entries(first.objectRevisions));
+    expect(first.objectRevisions[ring.id]).toBe(2);
     // The original question's later attempt is counted, the first answer kept.
     expect(later).toMatchObject({ attempts: 2, status: { status: "independent", attemptId: second.id } });
     expect(later.messages.map((m) => m.author)).toEqual(["learner", "tutor"]);
+  });
+
+  it("keeps a saved unanswered version separate from a later prompt's first answer", async () => {
+    const host = await startHost(tempDir());
+    const lesson = await host.createLesson();
+    host.fake.auto = false;
+    const turnId = (await host.send(lesson, "Ask me a question")).json().result.turnId;
+    await expect.poll(() => host.fake.sinks.has(turnId)).toBe(true);
+    const sink = host.fake.sinks.get(turnId)!;
+    const question = { questionId: "sum", prompt: "1 + 1?", criteria: { kind: "numeric" as const, value: 2, tolerance: 0 } };
+    expect(sink.question!(question).ok).toBe(true);
+    const saved = await ok(host, lesson, { kind: "card.save", questionId: "sum" });
+    expect(sink.question!({ ...question, prompt: "3 - 1?" }).ok).toBe(true);
+    host.fake.release(turnId);
+    await host.waitSettled(lesson);
+    await ok(host, lesson, { kind: "question.submit", questionId: "sum", questionVersion: 2, answer: "2" });
+    expect(await revisit(host, lesson, saved.result.card.id)).toMatchObject({
+      question: { prompt: "1 + 1?", version: 1 }, firstAttempt: null, attempts: 0,
+    });
   });
 
   it("an unanswered card freezes the diagram as asked; unknown cards are 404", async () => {
@@ -215,6 +245,27 @@ describe("the tutor saves through the save_to_bank classroom tool", () => {
     await g.host.waitSettled(g.lesson);
     expect((await bank(g.host)).cards.map((c) => c.card.id)).toEqual([entry.card.id]);
     expect((await g.host.waitSettled(g.lesson)).messages.at(-1)!.text).not.toContain("question bank");
+  });
+
+  it("attributes a later correction only to the card the tutor names", async () => {
+    const g = await gpsLesson();
+    await wrongFirstAnswer(g);
+    const qid = g.ids.step("ab");
+    const saved = await ok(g.host, g.lesson, { kind: "card.save", questionId: qid });
+    const cardId = saved.result.card.id;
+    await g.host.stop();
+    const host = await startHost(g.dir);
+    await host.send(g.lesson, "What is angular momentum?");
+    await host.waitSettled(g.lesson);
+    expect((await revisit(host, g.lesson, cardId)).correction).toBeNull();
+    host.fake.auto = false;
+    const turnId = (await host.send(g.lesson, "Explain the two crossings")).json().result.turnId;
+    await expect.poll(() => host.fake.sinks.has(turnId)).toBe(true);
+    const note = "Both crossings satisfy the two distances.";
+    expect(host.fake.sinks.get(turnId)!.tool!({ name: "save_to_bank", actionId: "note", args: { questionId: qid, reason: "Review", note } }).ok).toBe(true);
+    host.fake.release(turnId);
+    await host.waitSettled(g.lesson);
+    expect((await revisit(host, g.lesson, cardId)).correction).toMatchObject({ text: note, turnId });
   });
 
   it("validates arguments, stays in the lesson and reuses its receipt when the tool call is redelivered", async () => {
@@ -276,10 +327,11 @@ describe("Practice", () => {
     const objects = (await g.host.snapshot(g.lesson)).objects;
     const points = commonIntersections(["d", "e"].map((k) => ringCircle(objects.find((o) => o.id === pid.ring(k))!)));
     expect(points).toHaveLength(2);
-    // Earlier marks are part of the canvas: remove them so only the practice marks are submitted.
-    for (const o of objects.filter((o) => o.kind === "mark")) await ok(g.host, g.lesson, { kind: "object.delete", objectId: o.id, expectedRevision: o.revision });
+    // The browser submits every visible mark, including the original answer's.
     const marks = [await mark(g.host, g.lesson, points[0]!), await mark(g.host, g.lesson, points[1]!)];
-    const attempt = await submit(g.host, g.lesson, pq, { markIds: marks.map((m) => m.id) });
+    const markIds = [...objects.filter((o) => o.kind === "mark"), ...marks].map((o) => o.id);
+    const attempt = await submit(g.host, g.lesson, pq, { markIds });
+    expect(attempt.selected.map((m) => m.objectId)).toEqual(marks.map((m) => m.id));
     expect(attempt).toMatchObject({ questionId: pid.question, number: 1, revisionOf: null, result: { correct: true } });
 
     // Stored independently: the original question's attempts didn't change.
@@ -296,6 +348,37 @@ describe("Practice", () => {
     const r = await revisit(g.host, g.lesson, card.id);
     expect(r.firstAttempt).toEqual(first);
     expect(r.objects.some((o) => o.id === pid.ring("d"))).toBe(false);
+  });
+
+  it("replays save and Practice receipts after restart and resumes an already issued question on turn retry", async () => {
+    const g = await gpsLesson();
+    const save = { kind: "card.save", questionId: g.ids.step("ab"), commandId: cid() };
+    const saved = await ok(g.host, g.lesson, save);
+    await g.host.stop();
+    const host = await startHost(g.dir);
+    host.fake.auto = false;
+    expect(await ok(host, g.lesson, save)).toEqual(saved);
+    const cardId = saved.result.card.id;
+    const request = { kind: "card.practice", cardId, commandId: cid() };
+    const receipt = await ok(host, g.lesson, request);
+    const turnId = receipt.result.turnId;
+    await expect.poll(() => host.fake.sinks.has(turnId)).toBe(true);
+    const sink = host.fake.sinks.get(turnId)!;
+    const question = { questionId: "fresh", prompt: "How many crossings?", criteria: { kind: "numeric" as const, value: 2, tolerance: 0 } };
+    expect(sink.question!({ ...question, practiceOf: "another_card" }).ok).toBe(false);
+    expect(sink.question!(question)).toMatchObject({ ok: true, question: { practiceOf: cardId } });
+    await ok(host, g.lesson, { kind: "turn.cancel", turnId });
+    await host.stop();
+    const resumed = await startHost(g.dir, { tutor: null, adapter: "demo" });
+    const before = await resumed.snapshot(g.lesson);
+    expect(await ok(resumed, g.lesson, request)).toEqual(receipt);
+    expect((await resumed.snapshot(g.lesson)).latestSequence).toBe(before.latestSequence);
+    await ok(resumed, g.lesson, { kind: "turn.retry", turnId });
+    const after = await resumed.waitSettled(g.lesson);
+    expect(after.messages.at(-1)?.text).toContain("ready on the question card");
+    const card = await revisit(resumed, g.lesson, cardId);
+    expect(card.practice.map((q) => q.question.id)).toEqual(["fresh"]);
+    expect((await events(resumed, g.lesson, 0)).filter((e) => e.type === "card.saved")).toHaveLength(1);
   });
 
   it("a second Practice opens another fresh question; the fractions lesson practises with a new sum", async () => {

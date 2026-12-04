@@ -3,8 +3,7 @@
  * spec/learnt-spec/mockups/question-bank.html.
  *
  *  - The list finds a card by topic, lesson or goal words and topic chips.
- *  - Revisit (or selecting a card) opens it: the diagram frozen at the first
- *    answer's canvas version, the preserved first answer, the correction and
+ *  - Revisit (or selecting a card) opens it: the diagram frozen when asked, the preserved first answer, the correction and
  *    the practice history, with a link back to the exchange.
  *  - Practice asks the tutor for a fresh question for the card and opens the
  *    lesson, where it appears on the question card with its own attempts.
@@ -153,7 +152,7 @@ export function CardDetail({ data, practicing, onPractice, error }: { data: Card
 
       <section>
         <h2 className="detail-section-label">
-          Original diagram (frozen {firstAttempt ? `at your first answer, version ${data.canvasSequence}` : `as asked, version ${data.canvasSequence}`})
+          Original diagram (frozen as asked, version {data.canvasSequence})
         </h2>
         <div className="snapshot-box">
           <div className="snapshot-bar">
@@ -271,7 +270,7 @@ export function QuestionBank({ cardId, demo }: { cardId?: string; demo: boolean 
     return () => {
       live = false;
     };
-  }, [selected?.card.id, selected?.practice.length, selectedPracticeAttempts, selected?.attempts]);
+  }, [selected?.card.id, selected?.practice.length, selectedPracticeAttempts, selected?.attempts, selected?.correction?.text, selected?.exchange.messageId]);
 
   const practice = async (c: BankEntry) => {
     if (practicing) return;

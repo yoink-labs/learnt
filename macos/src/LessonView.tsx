@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
   activeTurn,
   handoffLabel,
@@ -165,6 +165,11 @@ export function LessonView({ conn, lessonId }: { conn: HostConnection; lessonId:
     <View style={styles.root}>
       <View style={styles.header}>
         <Text style={styles.title} numberOfLines={1} testID="lesson-title">{state?.title ?? 'Loading…'}</Text>
+        <Pressable accessibilityRole="link" onPress={() => {
+          Linking.openURL(`${conn.hostUrl}/#/lessons/${encodeURIComponent(lessonId)}`).catch((err) => setSendError(errorText(err)));
+        }}>
+          <Text style={styles.buttonSecondaryText}>Open classroom canvas in browser</Text>
+        </Pressable>
         <View style={styles.conn}>
           <View style={[styles.dot, { backgroundColor: connection === 'live' ? colors.ok : colors.warnText }]} />
           <Text style={styles.meta}>{connection === 'live' ? 'Live' : connection === 'connecting' ? 'Connecting' : 'Reconnecting'}</Text>

@@ -178,7 +178,7 @@ const tools = [
   {
     name: "save_to_bank",
     description:
-      "Save an exchange worth revisiting to the learner's question bank: a wrong first answer, a misconception you corrected, or a step that needed a hint. Routine questions stay in the lesson history. Give why it is worth revisiting and, if you corrected the learner, the correction in a sentence or two. The card keeps the prompt, the diagram as first answered and the first answer. Saving a saved question returns its card.",
+      "Save an exchange worth revisiting to the learner's question bank: a wrong first answer, a misconception you corrected, or a step that needed a hint. Routine questions stay in the lesson history. Give why it is worth revisiting and, if you corrected the learner, the correction in a sentence or two. The card keeps the prompt, the diagram as asked and the first answer. Saving a saved question returns its card.",
     inputSchema: shape(
       {
         questionId: id,

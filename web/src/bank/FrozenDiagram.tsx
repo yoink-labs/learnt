@@ -1,6 +1,6 @@
 /**
- * The diagram as it was when the learner first answered (S13 Revisit):
- * read-only, from the objects at the attempt's canvas version. Submitted marks
+ * The diagram as it was when the tutor asked (S13 Revisit):
+ * read-only, from the objects at the question's canvas version. Submitted marks
  * show how they were graded.
  */
 import { diagramBounds, gradedMarks, layoutObjects, markPoint, ringCenter, type Attempt, type CanvasObject, type PlacedObject } from "@learnt/protocol";

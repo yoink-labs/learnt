@@ -1,11 +1,11 @@
 /**
  * The question bank in the native Mac window (S13): the same cards, Revisit and
  * Practice as the browser, over the same host API and shared helpers.
- * Revisit draws the diagram frozen at the first answer with plain views
+ * Revisit draws the diagram frozen when asked with plain views
  * (rings as circles, marks with how they were graded).
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
   bankTopics,
   cardBadge,
@@ -51,7 +51,7 @@ function Diagram({ objects, attempt, width }: { objects: CanvasObject[]; attempt
   const at = (x: number, y: number) => ({ left: dx + (x - box.x) * fit, top: (y - box.y) * fit });
   let n = 0;
   return (
-    <View style={[styles.diagram, { width, height }]} testID="frozen-diagram" accessibilityLabel="The diagram as it was when you first answered">
+    <View style={[styles.diagram, { width, height }]} testID="frozen-diagram" accessibilityLabel="The diagram as it was when the question was asked">
       {placed.map((o) => {
         const p = at(o.x, o.y);
         if (o.kind === 'ring' || o.kind === 'ellipse') {
@@ -87,7 +87,7 @@ function Diagram({ objects, attempt, width }: { objects: CanvasObject[]; attempt
   );
 }
 
-function Detail({ data, onPractice, practicing, error }: { data: CardRevisit; onPractice(): void; practicing: boolean; error: string | null }) {
+function Detail({ data, onOpenExchange, onOpenDiagram, onPractice, practicing, error }: { onOpenExchange(): void; onOpenDiagram(): void; data: CardRevisit; onPractice(): void; practicing: boolean; error: string | null }) {
   const { card, question, firstAttempt, correction, practice } = data;
   const attempts = practice.reduce((k, p) => k + p.attempts.length, 0);
   return (
@@ -101,13 +101,20 @@ function Detail({ data, onPractice, practicing, error }: { data: CardRevisit; on
           <Text style={styles.primaryText}>{practicing ? 'Starting…' : 'Practice'}</Text>
         </Pressable>
       </View>
+      <Pressable accessibilityRole="link" onPress={onOpenExchange}>
+        <Text style={styles.secondaryText}>Open original exchange in browser</Text>
+      </Pressable>
       {card.reason && <Text style={styles.muted}>{card.reason}</Text>}
       {error && <Text style={styles.error}>{error}</Text>}
 
       <Text style={styles.label}>
-        ORIGINAL DIAGRAM (FROZEN {firstAttempt ? 'AT YOUR FIRST ANSWER' : 'AS ASKED'}, VERSION {data.canvasSequence})
+        ORIGINAL DIAGRAM (FROZEN AS ASKED, VERSION {data.canvasSequence})
       </Text>
-      <Diagram objects={data.objects} attempt={firstAttempt} width={560} />
+      {data.objects.some((o) => !o.deleted && !['ring', 'ellipse', 'mark', 'text', 'rect'].includes(o.kind)) ? (
+        <Pressable accessibilityRole="link" onPress={onOpenDiagram}>
+          <Text style={styles.secondaryText}>View complete frozen diagram in browser</Text>
+        </Pressable>
+      ) : <Diagram objects={data.objects} attempt={firstAttempt} width={560} />}
 
       <Text style={styles.label}>FIRST ANSWER (PRESERVED)</Text>
       <View style={styles.answer} testID="first-answer">
@@ -179,7 +186,7 @@ export function QuestionBankView({ conn, onOpenLesson }: { conn: HostConnection;
     return () => {
       live = false;
     };
-  }, [conn, selected?.card.id, selected?.practice.length, selectedPracticeAttempts, selected?.attempts]);
+  }, [conn, selected?.card.id, selected?.practice.length, selectedPracticeAttempts, selected?.attempts, selected?.correction?.text, selected?.exchange.messageId]);
 
   const practice = (c: BankEntry) => {
     if (practicing) return;
@@ -242,7 +249,13 @@ export function QuestionBankView({ conn, onOpenLesson }: { conn: HostConnection;
       </View>
       <View style={styles.flex}>
         {revisit && selected && revisit.card.id === selected.card.id ? (
-          <Detail data={revisit} practicing={practicing === revisit.card.id} onPractice={() => practice(selected)} error={practiceError} />
+          <Detail data={revisit} onOpenDiagram={() => {
+            Linking.openURL(`${conn.hostUrl}/#/bank/${encodeURIComponent(revisit.card.id)}`).catch((err: Error) => setError(err.message));
+          }} onOpenExchange={() => {
+            const message = revisit.exchange.messageId;
+            const route = `#/lessons/${encodeURIComponent(revisit.card.lessonId)}${message ? `?message=${encodeURIComponent(message)}` : ''}`;
+            Linking.openURL(`${conn.hostUrl}/${route}`).catch((err: Error) => setError(err.message));
+          }} practicing={practicing === revisit.card.id} onPractice={() => practice(selected)} error={practiceError} />
         ) : (
           <View style={styles.center}>
             <Text style={styles.muted}>{bank ? (selected ? 'Opening the card…' : 'Choose a card to revisit it.') : 'Loading the question bank…'}</Text>

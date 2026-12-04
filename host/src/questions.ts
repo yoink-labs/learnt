@@ -339,7 +339,21 @@ export class QuestionStore {
     if (!this.db.get("SELECT 1 FROM turns WHERE id = ? AND lesson_id = ?", turnId, lessonId)) {
       throw new CommandRejected("not_found", "Turn not found in this lesson", 404);
     }
-    const cmd = asked.practiceOf ? this.practiceQuestion(lessonId, asked) : asked;
+    const practice = this.db.get(
+      `SELECT cp.card_id, (
+         SELECT q.id FROM questions q JOIN turns qt ON qt.id = q.turn_id
+         WHERE qt.learner_message_id = current.learner_message_id AND q.practice_of = cp.card_id LIMIT 1
+       ) AS question_id FROM turns current JOIN turns original ON original.learner_message_id = current.learner_message_id
+       JOIN card_practice cp ON cp.turn_id = original.id WHERE current.id = ?`, turnId,
+    );
+    if (practice && asked.practiceOf && asked.practiceOf !== practice.card_id) {
+      throw new InvalidPayload("practiceOf: this turn is for a different card");
+    }
+    if (practice?.question_id && asked.questionId !== practice.question_id) {
+      throw new InvalidPayload("questionId: this Practice request already opened a question");
+    }
+    const practiceOf = asked.practiceOf ?? (practice && s(practice.card_id));
+    const cmd = practiceOf ? this.practiceQuestion(lessonId, { ...asked, practiceOf }) : asked;
     if (cmd.criteria.kind === "ring_intersection") {
       for (const id of cmd.criteria.ringIds) {
         const row = this.db.get("SELECT kind FROM canvas_objects WHERE id = ? AND lesson_id = ? AND deleted = 0", id, lessonId);
@@ -370,7 +384,13 @@ export class QuestionStore {
       this.checkTarget(lessonId, cmd.target, topicOf(cmd.skill?.id ?? null, cmd.topic ?? null));
       if (latest) throw new InvalidPayload("questionId: a fresh exercise needs a new question ID");
     }
-    if (cmd.practiceOf && latest && !same) throw new InvalidPayload("questionId: a practice question needs a new question ID");
+    if (latest && (latest.practice_of || cmd.practiceOf)) {
+      const sameRequest = this.db.get(
+        "SELECT 1 FROM turns a JOIN turns b ON a.learner_message_id = b.learner_message_id WHERE a.id = ? AND b.id = ?",
+        s(latest.turn_id), turnId,
+      );
+      if (!same || !sameRequest) throw new InvalidPayload("questionId: a practice question needs a new question ID");
+    }
     let question: Question;
     let events: Outcome["events"] = [];
     let sequence = Number(lesson.last_sequence);
@@ -481,6 +501,16 @@ export class QuestionStore {
         });
         if (selected.length !== live.filter((o) => o.kind === "mark").length) {
           throw new CommandRejected("marks_changed", "The candidate marks changed. Review the canvas and check again.", 409);
+        }
+        if (question.practiceOf) {
+          // Clients submit the live canvas. Marks left untouched since this
+          // example opened belong to earlier work and must not affect its grade.
+          const changed = new Set(this.db.all(
+            `SELECT DISTINCT r.object_id FROM object_revisions r JOIN canvas_objects o ON o.id = r.object_id
+             WHERE r.lesson_id = ? AND r.sequence > ? AND o.kind = 'mark'`,
+            lessonId, Number(qrow.sequence),
+          ).map((r) => s(r.object_id)));
+          selected = selected.filter((mark) => changed.has(mark.objectId));
         }
         const rings = criteria.ringIds.map((id) => {
           const ring = byId.get(id);

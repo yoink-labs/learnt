@@ -91,7 +91,7 @@ export function QuestionCard({ view, answers, markCount, marking, viewing, submi
         </span>
         {!numeric && (
           <span className="meta">
-            {markCount} candidate mark{markCount === 1 ? "" : "s"}
+            {question.practiceOf ? "Add or move marks for this practice answer" : `${markCount} candidate mark${markCount === 1 ? "" : "s"}`}
           </span>
         )}
       </div>
