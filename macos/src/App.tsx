@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Appearance, NativeEventEmitter, NativeModules, useColorScheme, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Linking, Appearance, NativeEventEmitter, NativeModules, useColorScheme, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { ANNOTATION_INKS, DEFAULT_APPEARANCE, parseDeviceAppearance, TEXT_SIZES, type DeviceAppearance, type Lesson, type SearchResult, type StudyPlan } from '@learnt/protocol';
 import { connect, type HostConnection } from './host';
 import { LessonView } from './LessonView';
@@ -50,6 +50,7 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
   const [conn, setConn] = useState<HostConnection | null>(null);
   const [fatal, setFatal] = useState<string | null>(null);
   const [lessons, setLessons] = useState<Lesson[]>([]);
+  const [conceptError, setConceptError] = useState<string | null>(null);
   const [listError, setListError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(lessonId ?? null);
   /** The active sidebar destination. */
@@ -149,6 +150,13 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
           style={[styles.lessonRow, panel === 'search' && styles.lessonRowActive]}>
           <Text style={styles.lessonTitle}>Search library</Text>
         </Pressable>
+        {conn && <Pressable accessibilityRole="link" style={styles.lessonRow} onPress={() => {
+          setConceptError(null);
+          Linking.openURL(`${conn.hostUrl}/#/concepts`).catch(() => setConceptError('Could not open the concept map in the browser.'));
+        }}>
+          <Text style={styles.lessonTitle}>Concept map in browser</Text>
+        </Pressable>}
+        {conceptError && <Text accessibilityRole="alert" style={styles.errorPad}>{conceptError}</Text>}
         <Pressable
           testID="open-bank"
           accessibilityRole="button"

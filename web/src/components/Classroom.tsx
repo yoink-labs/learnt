@@ -28,6 +28,7 @@ import { MathText } from "../math/MathText.tsx";
 import { delimit, equationAt, mathAnswer } from "../math/source.ts";
 import { WorkPane } from "../coaching/WorkPane.tsx";
 import { EvidencePanel } from "../evidence/EvidencePanel.tsx";
+import { LessonConnections, type ConnectionSeed } from "../concepts/Concepts.tsx";
 import { ModelRouting, RouteNotice } from "./ModelRouting.tsx";
 import { useShortcut, type Appearance } from "../settings/appearance.ts";
 import { whyByTurn } from "../evidence/whyText.ts";
@@ -72,11 +73,13 @@ function TurnStatus({ turn, retryable, retry, onRetry, onChooseModel }: {
   );
 }
 
-function Item({ item, model, onAsk, onKeep, onPlace, kept, attemptPreview, why, onExplore, exploreDisabled, suggestion }: {
+function Item({ item, model, onAsk, onKeep, onConnect, citation, onPlace, kept, attemptPreview, why, onExplore, exploreDisabled, suggestion }: {
   item: TimelineItem;
   model: (turnId: string) => string | null;
   onAsk(attachment: SelectionAttachment): void;
   onKeep(messageId: string): void;
+  onConnect(seed: ConnectionSeed): void;
+  citation?: { start: number; end: number };
   onPlace(hash: string, page?: number): void;
   kept: boolean;
   attemptPreview: boolean;
@@ -110,6 +113,14 @@ function Item({ item, model, onAsk, onKeep, onPlace, kept, attemptPreview, why, 
     const explore = onExplore && (
       <button type="button" className="link-btn" disabled={exploreDisabled} onClick={() => onExplore(m.id)}>Explore from here</button>
     );
+    const cited = citation && citation.end <= m.text.length ? (
+      <blockquote className="concept-quote msg__reference" aria-label="Linked passage"><MathText text={m.text.slice(citation.start, citation.end)} /></blockquote>
+    ) : null;
+    const connect = () => onConnect({
+      source: { kind: "message", lessonId: m.lessonId, messageId: m.id,
+        ...(passage?.kind === "passage" ? { range: { start: passage.start, end: passage.end } } : {}) },
+      preview: passage?.preview ?? m.text.slice(0, 250),
+    });
     return m.author === "learner" ? (
       <div className="msg msg--learner" data-testid="learner-message" data-message-id={m.id} tabIndex={-1}>
         <div className="msg__head">
@@ -117,6 +128,7 @@ function Item({ item, model, onAsk, onKeep, onPlace, kept, attemptPreview, why, 
           <span className="msg__time">{time(m.createdAt)}</span>
         </div>
         <div className="msg__bubble">
+          {cited}
           {m.selection && <div className="msg__reference">{m.selection.preview}</div>}
           {m.text && <MathText text={m.text} copy />}
           {m.attachments?.map((file, index) => <figure className="chat-attachment" key={file.hash + ":" + index}>
@@ -130,6 +142,9 @@ function Item({ item, model, onAsk, onKeep, onPlace, kept, attemptPreview, why, 
           </figure>)}
         </div>
         {explore}
+        <div className="msg__actions">
+          <button type="button" className="link-btn" onClick={connect}>Connect passage</button>
+        </div>
       </div>
     ) : (
       <div className="msg msg--tutor" data-testid="tutor-message" data-message-id={m.id} tabIndex={-1}>
@@ -140,6 +155,7 @@ function Item({ item, model, onAsk, onKeep, onPlace, kept, attemptPreview, why, 
             {time(m.createdAt)}
           </span>
         </div>
+        {cited}
         <div className="msg__text" ref={replyText}><MathText text={m.text} copy selectableSource /></div>
         {suggestion && <div className="meta">Suggested exploration · {suggestion}</div>}
         <div className="msg__actions">
@@ -147,6 +163,7 @@ function Item({ item, model, onAsk, onKeep, onPlace, kept, attemptPreview, why, 
           <button type="button" className="link-btn" disabled={kept || attemptPreview} onClick={() => onKeep(m.id)}>
             {kept ? "Kept on canvas" : "Keep this on the canvas"}
           </button>
+          <button type="button" className="link-btn" onMouseDown={(e) => e.preventDefault()} onClick={connect}>Connect passage</button>
           {passage && <button type="button" className="link-btn" onMouseDown={(e) => e.preventDefault()} onClick={() => onAsk(passage)}>Ask about this</button>}
           {(() => {
             const open = why?.(m.turnId);
@@ -177,13 +194,14 @@ function Item({ item, model, onAsk, onKeep, onPlace, kept, attemptPreview, why, 
   return null; // status items render through TurnStatus
 }
 
-export function Classroom({ lessonId, demo, target, files, setFiles, appearance }: {
+export function Classroom({ lessonId, demo, target, connections, files, setFiles, appearance }: {
   lessonId: string;
   demo: boolean;
   target?: LessonTarget;
   files: PickedFile[];
   appearance: Appearance;
   setFiles: (update: (current: PickedFile[]) => PickedFile[]) => void;
+  connections?: true;
 }) {
   const { state, error, connection } = useLesson(lessonId);
   const view = useViewState(lessonId);
@@ -211,9 +229,27 @@ export function Classroom({ lessonId, demo, target, files, setFiles, appearance 
   const [editor, setEditor] = useState<ReturnType<typeof equationAt> | null>(null);
   const [searching, setSearching] = useState(false);
   useShortcut(appearance.shortcuts.search, () => setSearching(true));
-  const [canvasTarget, setCanvasTarget] = useState<{ id: string; sequence?: number; revision?: number } | null>(null);
+  const [canvasTarget, setCanvasTarget] = useState<{ id: string; sequence?: number; citation?: true; revision?: number } | null>(null);
   const [assetsOpen, setAssetsOpen] = useState(false);
   const composerPicker = useRef<AttachPicker>(null);
+  const [connectionsOpen, setConnectionsOpen] = useState(!!connections);
+  const [connectionSeed, setConnectionSeed] = useState<ConnectionSeed | null>(null);
+  const connectionsButton = useRef<HTMLButtonElement>(null);
+  const connectionsOrigin = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (connections) setConnectionsOpen(true);
+  }, [connections]);
+  const openConnections = (seed: ConnectionSeed | null) => {
+    connectionsOrigin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setConnectionSeed(seed);
+    setConnectionsOpen(true);
+  };
+  const closeConnections = () => {
+    setConnectionsOpen(false);
+    setConnectionSeed(null);
+    const target = connectionsOrigin.current;
+    (target?.isConnected ? target : connectionsButton.current)?.focus({ preventScroll: true });
+  };
   const [messageTarget, setMessageTarget] = useState<string | null>(null);
   const [answer, setAnswer] = useState(false);
   // The canvas renders its pending question card here, above the composer (as in the classroom mockup).
@@ -711,13 +747,13 @@ export function Classroom({ lessonId, demo, target, files, setFiles, appearance 
       }).catch((err: unknown) => setSendError(errorText(err)));
     } else if (match.kind === "canvas") {
       setPane("canvas");
-      if (match.id === state?.coaching?.objectId) {
+      if (!match.citation && match.id === state?.coaching?.objectId) {
         setWorkVisited(true);
         setWorkOpen(true);
         return;
       }
       setWorkOpen(false);
-      setCanvasTarget({ id: match.id, ...(match.revision ? { revision: match.revision } : {}) });
+      setCanvasTarget(match);
     } else {
       setPane("chat");
       pinned.current = false;
@@ -804,7 +840,8 @@ export function Classroom({ lessonId, demo, target, files, setFiles, appearance 
           ) : (
             <div key={item.kind === "message" ? item.message.id : `provisional-${item.turnId}`}>
               <Item item={item} model={modelOf}
-                onKeep={keepReply} onPlace={placeAsset} onAsk={askAbout} attemptPreview={attemptPreview} kept={item.kind === "message" && kept.has(item.message.id)} why={whyFor}
+                citation={item.kind === "message" && target?.kind === "message" && target.id === item.message.id ? target.range : undefined}
+                onKeep={keepReply} onConnect={openConnections} onPlace={placeAsset} onAsk={askAbout} attemptPreview={attemptPreview} kept={item.kind === "message" && kept.has(item.message.id)} why={whyFor}
                 onExplore={explore} exploreDisabled={!restored || !view.restored || explorations.busy} suggestion={item.kind === "message" && item.message.author === "tutor"
                   ? explorations.data?.suggestions[state?.turns[item.message.turnId]?.learnerMessageId ?? ""] : undefined} />
               {item.kind === "message" && item.message.author === "learner" && noticeByMessage.has(item.message.id)
@@ -921,6 +958,7 @@ export function Classroom({ lessonId, demo, target, files, setFiles, appearance 
   useEffect(() => {
     if (target && state && placed.current && handledTarget.current !== target) {
       handledTarget.current = target;
+      if (!connections) setConnectionsOpen(false);
       if (target.kind === "message" && explorations.data?.origin && !state.messages.some(({ id }) => id === target.id)) {
         navigate(`/lessons/${explorations.data.origin.parentId}?message=${encodeURIComponent(target.id)}`);
       } else {
@@ -961,6 +999,10 @@ export function Classroom({ lessonId, demo, target, files, setFiles, appearance 
       questionSlot={questionSlot}
       onAsk={askAbout}
       askShortcut={appearance.shortcuts.ask}
+      onConnect={(object) => openConnections({
+        source: { kind: "object", lessonId, objectId: object.id, revision: object.revision },
+        preview: object.text,
+      })}
       onTranscribe={(photo) => void transcribe(photo)}
       canTranscribe={mode === "ready" && !notReady}
       onOpenReply={openReply}
@@ -1058,6 +1100,10 @@ export function Classroom({ lessonId, demo, target, files, setFiles, appearance 
             onClick={() => setWhy(why ? null : { focus: null })} data-testid="open-evidence">
             Evidence{observations?.observations.length ? ` · ${observations.observations.length}` : ""}
           </button>
+          <button ref={connectionsButton} type="button" className="btn btn--secondary btn--small"
+            aria-expanded={connectionsOpen} onClick={() => connectionsOpen ? closeConnections() : openConnections(null)}>
+            Connections
+          </button>
           <button type="button" className="model-chip" data-testid="model-chip" disabled={!canConfigure}
             title={canConfigure ? "Configure tutor models" : tutor?.readiness.detail ?? "Tutor"}
             onClick={() => setModelRoutingOpen(true)}>
@@ -1109,6 +1155,7 @@ export function Classroom({ lessonId, demo, target, files, setFiles, appearance 
           onCorrect={correctObservation}
         />
       )}
+      {connectionsOpen && <LessonConnections lessonId={lessonId} seed={connectionSeed} onSeed={setConnectionSeed} onClose={closeConnections} />}
       {searching && <EquationSearch lessonId={lessonId} onClose={() => setSearching(false)} onSelect={showMatch} />}
     </div>
   );

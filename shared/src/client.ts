@@ -17,12 +17,14 @@ import {
 import type { AssessmentCommand, AssessmentLibrary, AssessmentResult, AssessmentRun } from "./assessment.ts";
 import type { ExplorationCommand, ExplorationResult, LessonExplorations } from "./exploration.ts";
 import type { ImageAsset, LessonAsset } from "./assets.ts";
+import type { ObjectRevision } from "./canvas.ts";
 import { LessonSync } from "./lessonSync.ts";
 import type { EquationMatch, LibraryEquationMatch } from "./math.ts";
 import type { Attempt, LessonQuestions } from "./questions.ts";
 import type { NotebookPage, NotebookPosition } from "./notebook.ts";
 import type { LessonObservations } from "./observations.ts";
 import type { CardRevisit, QuestionBank } from "./bank.ts";
+import type { ConceptGraph, ConnectConcepts } from "./concepts.ts";
 import type { SearchFilter, SearchResponse } from "./search.ts";
 import type { ContinuePreview, ReadingState, ReadingUpdate } from "./reading.ts";
 import type { LessonViewState } from "./reconcile.ts";
@@ -161,6 +163,11 @@ export function createHostApi(opts: HostApiOptions = {}) {
       }),
     libraryEquations: (query: string) =>
       call<{ matches: LibraryEquationMatch[] }>("/equations?q=" + encodeURIComponent(query)),
+    concepts: (lessonId?: string) => call<ConceptGraph>(lessonId ? `/concepts?lesson=${encodeURIComponent(lessonId)}` : "/concepts"),
+    connectConcepts: (command: ConnectConcepts) => call<CommandReceipt<{ connectionId: string | null }>>("/concepts/connect", {
+      method: "POST",
+      body: JSON.stringify(command),
+    }),
     /** S14: search the library by words, a remembered description or an equation. */
     search: (query: string, filter: SearchFilter = "all") =>
       call<SearchResponse>(`/search?q=${encodeURIComponent(query)}&filter=${encodeURIComponent(filter)}`),
@@ -169,6 +176,8 @@ export function createHostApi(opts: HostApiOptions = {}) {
     questions: (lessonId: string) => call<LessonQuestions>(`/lessons/${encodeURIComponent(lessonId)}/questions`),
     attempt: (lessonId: string, attemptId: string) =>
       call<{ attempt: Attempt }>(`/lessons/${encodeURIComponent(lessonId)}/attempts/${encodeURIComponent(attemptId)}`),
+    objectRevisions: (lessonId: string, objectId: string) =>
+      call<{ revisions: ObjectRevision[] }>(`/lessons/${encodeURIComponent(lessonId)}/objects/${encodeURIComponent(objectId)}/revisions`),
     snapshot: (lessonId: string) => call<LessonSnapshot>(`/lessons/${encodeURIComponent(lessonId)}/snapshot`),
     /** S12: this lesson's observations and those retrieved for it, with their evidence and exchanges. */
     observations: (lessonId: string) => call<LessonObservations>(`/lessons/${encodeURIComponent(lessonId)}/observations`),

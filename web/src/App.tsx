@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { SessionInfo } from "@learnt/protocol";
 import { api, HttpError } from "./api.ts";
+import { ConceptPage } from "./concepts/Concepts.tsx";
 import { Classroom } from "./components/Classroom.tsx";
 import { StudyPage } from "./components/StudyPlan.tsx";
 import { AssessmentsPage } from "./assessment/AssessmentsPage.tsx";
@@ -72,12 +73,13 @@ export function App() {
     );
 
   const demo = session.session.demo;
+  if (route.name === "concepts") return <ConceptPage demo={demo} />;
   if (route.name === "assessments") return <AssessmentsPage key={route.runId ?? "library"} runId={route.runId} demo={demo} />;
   if (route.name === "bank") return <QuestionBank cardId={route.cardId} demo={demo} />;
   if (route.name === "library") return <LibraryPage key={navigation} query={route.query} filter={route.filter} demo={demo} />;
   if (route.name === "lesson") {
     const { lessonId, target } = route;
-    return <Classroom key={lessonId} lessonId={lessonId} target={target} demo={demo} appearance={appearance}
+    return <Classroom key={lessonId} lessonId={lessonId} target={target} connections={route.connections} demo={demo} appearance={appearance}
       files={stagedFiles.get(lessonId) ?? []}
       setFiles={(update) => setStagedFiles((current) => {
         const files = update(current.get(lessonId) ?? []);

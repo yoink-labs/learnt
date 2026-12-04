@@ -69,7 +69,7 @@ export function openLabel(result: SearchResult): string {
 }
 
 /** A result previewed in place: the larger diagram, the equation or the full match, and Open. */
-export function ResultPreview({ result }: { result: SearchResult }) {
+export function ResultPreview({ result, onUse }: { result: SearchResult; onUse?(result: SearchResult): void }) {
   return (
     <div className="search-preview" data-testid="search-preview">
       <div className="search-preview__head">
@@ -86,9 +86,13 @@ export function ResultPreview({ result }: { result: SearchResult }) {
       {!result.equation && result.snippet && (
         <p className="search-preview__text"><Snippet text={result.snippet} /></p>
       )}
-      <a className="btn btn--primary btn--small" href={`#${searchLink(result.location)}`} data-testid="search-open">
-        {openLabel(result)}
-      </a>
+      {onUse ? (
+        <button type="button" className="btn btn--primary btn--small" onClick={() => onUse(result)}>Use this passage</button>
+      ) : (
+        <a className="btn btn--primary btn--small" href={`#${searchLink(result.location)}`} data-testid="search-open">
+          {openLabel(result)}
+        </a>
+      )}
     </div>
   );
 }
@@ -102,11 +106,12 @@ export interface SearchResultsProps {
   layout: "panel" | "page";
   asking: boolean;
   onSelect(key: string | null): void;
-  onAsk(query: string): void;
+  onAsk?(query: string): void;
+  onUse?(result: SearchResult): void;
 }
 
 /** The result list, the no-match offer and the in-place preview. Presentational. */
-export function SearchResults({ query, response, loading, error, selected, layout, asking, onSelect, onAsk }: SearchResultsProps) {
+export function SearchResults({ query, response, loading, error, selected, layout, asking, onSelect, onAsk, onUse }: SearchResultsProps) {
   if (error) return <p className="form-error" role="alert">{error}</p>;
   if (!query.trim()) {
     return <p className="meta search-hint">Search lesson titles, chat, captions on diagrams, question cards and equations such as <code>$x^2$</code>.</p>;
@@ -116,10 +121,12 @@ export function SearchResults({ query, response, loading, error, selected, layou
     return (
       <div className="search-empty" role="status" data-testid="search-no-match">
         <p>{noMatchText(response.query)}</p>
-        <p className="meta">Ask it as a new question and the tutor will start a lesson on it.</p>
-        <button type="button" className="btn btn--primary btn--small" data-testid="search-ask" disabled={asking} onClick={() => onAsk(response.query)}>
-          {asking ? "Starting…" : `Ask “${response.query}” as a new question`}
-        </button>
+        {onAsk && <>
+          <p className="meta">Ask it as a new question and the tutor will start a lesson on it.</p>
+          <button type="button" className="btn btn--primary btn--small" data-testid="search-ask" disabled={asking} onClick={() => onAsk(response.query)}>
+            {asking ? "Starting…" : `Ask “${response.query}” as a new question`}
+          </button>
+        </>}
       </div>
     );
   }
@@ -137,7 +144,7 @@ export function SearchResults({ query, response, loading, error, selected, layou
             <span className="search-hit__lesson">{r.kind === "lesson" ? "Lesson" : `in ${r.lessonTitle}`}</span>
           </button>
           {r.preview && r.key !== selected && <DiagramThumb result={r} size="small" />}
-          {layout === "panel" && r.key === selected && <ResultPreview result={r} />}
+          {layout === "panel" && r.key === selected && <ResultPreview result={r} onUse={onUse} />}
         </li>
       ))}
     </ul>
@@ -147,7 +154,7 @@ export function SearchResults({ query, response, loading, error, selected, layou
     <div className="search-page__split">
       {list}
       <aside className="search-page__preview" aria-label="Preview">
-        {chosen ? <ResultPreview result={chosen} /> : <p className="meta">Select a result to preview it here.</p>}
+        {chosen ? <ResultPreview result={chosen} onUse={onUse} /> : <p className="meta">Select a result to preview it here.</p>}
       </aside>
     </div>
   );
@@ -169,12 +176,13 @@ export function FilterPills({ filter, onFilter }: { filter: SearchFilter; onFilt
  * The search box, filters and results, querying the host as the learner types.
  * Answers to an older query are dropped, so a slow response never replaces a newer one.
  */
-export function LibrarySearch({ initialQuery = "", initialFilter = "all", layout, autoFocus, onAsk, asking = false, onChange }: {
+export function LibrarySearch({ initialQuery = "", initialFilter = "all", layout, autoFocus, onAsk, asking = false, onChange, pick }: {
   initialQuery?: string;
   initialFilter?: SearchFilter;
   layout: "panel" | "page";
   autoFocus?: boolean;
-  onAsk(query: string): void;
+  onAsk?(query: string): void;
+  pick?: { accepts(result: SearchResult): boolean; choose(result: SearchResult): void };
   asking?: boolean;
   onChange?(query: string, filter: SearchFilter): void;
 }) {
@@ -219,6 +227,10 @@ export function LibrarySearch({ initialQuery = "", initialFilter = "all", layout
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query, filter]);
 
+  const visible = response && response.query === query.trim() && response.filter === filter
+    ? pick ? { ...response, results: response.results.filter(pick.accepts) } : response
+    : null;
+
   return (
     <div className={`library-search library-search--${layout}`}>
       <label className="search-input">
@@ -238,7 +250,7 @@ export function LibrarySearch({ initialQuery = "", initialFilter = "all", layout
       <FilterPills filter={filter} onFilter={setFilter} />
       <SearchResults
         query={query}
-        response={response && response.query === query.trim() && response.filter === filter ? response : null}
+        response={visible}
         loading={loading}
         error={error}
         selected={selected}
@@ -246,6 +258,7 @@ export function LibrarySearch({ initialQuery = "", initialFilter = "all", layout
         asking={asking}
         onSelect={setSelected}
         onAsk={onAsk}
+        onUse={pick?.choose}
       />
     </div>
   );

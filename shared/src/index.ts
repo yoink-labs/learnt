@@ -25,3 +25,4 @@ export * from "./search.ts";
 export * from "./settings.ts";
 export * from "./pairing.ts";
 export * from "./assessment.ts";
+export * from "./concepts.ts";

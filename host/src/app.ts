@@ -47,6 +47,7 @@ import { ObservationStore, observationRoute } from "./observations.ts";
 import { BankStore, bankRoute } from "./bank.ts";
 import { parseClientId, parseReadingUpdate, ReadingStore } from "./reading.ts";
 import { CommandRejected, newId, tutorMessageText, Store } from "./store.ts";
+import { ConceptStore, parseConnectConcepts } from "./concepts.ts";
 import { LibrarySearch } from "./search.ts";
 import { loadAdapter } from "./tutor.ts";
 import { ExplorationStore } from "./explorations.ts";
@@ -182,6 +183,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   const adapter = opts.adapter ?? loadAdapter(settings.adapter, settings.dataDir);
   const coaching = new CoachingService(canvas, questions, observations, bus, adapter, opts.workClock);
   const turns = new TurnService(store, bus, adapter, opts.openTimeoutMs, opts.idleTimeoutMs);
+  const concepts = new ConceptStore(store, turns);
   turns.canvas = canvas;
   turns.assets = assets;
   turns.questions = questions;
@@ -453,6 +455,10 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       const models = routing.tutors.length || routing.backgroundModel ? await withTimeout(adapter.catalog(), TUTOR_TIMEOUT_MS, "catalog") : [];
       librarySettings.apply({ commandId: newId("cmd"), expectedSequence, kind: "routing.set", routing }, models);
       return sendJson(res, 200, turns.router.config() ?? { routing: null, routingVersion: null });
+    }
+    if (route === "/concepts" && get) return sendJson(res, 200, concepts.graph(query.get("lesson")));
+    if (route === "/concepts/connect" && method === "POST") {
+      return sendJson(res, 200, await concepts.connect(parseConnectConcepts(await readJson(req))));
     }
     if (route === "/search" && get) {
       const filter = query.get("filter") ?? "all";
