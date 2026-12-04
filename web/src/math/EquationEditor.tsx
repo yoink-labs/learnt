@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Equation } from "./MathText.tsx";
-import { insertAt, readDerivation, structures, writeDerivation } from "./source.ts";
+import { insertAt, readDerivation, structures, writeDerivation } from "@learnt/protocol";
 
 export function EquationEditor({ latex, display, maxLength, onSave, onClose, mathKeyboard = true }: {
   latex: string;

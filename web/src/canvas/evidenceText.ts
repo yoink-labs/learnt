@@ -5,8 +5,7 @@
  * The first answer is always listed as it was submitted, also after a
  * correction or a revision.
  */
-import { SKILL_STATUS_TEXT, type Attempt, type Evidence, type QuestionState, type SkillStatus } from "@learnt/protocol";
-import { STATUS_TEXT } from "./answerStore.ts";
+import { SKILL_STATUS_TEXT, STATUS_TEXT, type Attempt, type Evidence, type QuestionState, type SkillStatus } from "@learnt/protocol";
 
 export interface HistoryLine {
   /** Attempt or evidence ID. */

@@ -1,9 +1,10 @@
-import React from 'react';
-import { Image, StyleSheet, Text, View } from 'react-native';
+import React, { useMemo } from 'react';
+import { Image, StyleSheet, View } from 'react-native';
 import {
-  API_PREFIX, worldToScreen, type PlacedObject, type Point, type Viewport,
+  API_PREFIX, pairwiseIntersections, ringCircle, worldToScreen, type PlacedObject, type Point, type Viewport,
 } from '@learnt/protocol';
 import { colors } from '../../theme';
+import { MathText } from '../math/MathText';
 
 export const objectName = (object: PlacedObject) => object.text.trim() || ({
   text: object.anchorId ? 'Attached label' : 'Note',
@@ -16,7 +17,7 @@ const selectedInk = '#047f98';
 const box = (x: number, y: number, width: number, height: number) =>
   ({ position: 'absolute' as const, left: x, top: y, width, height });
 
-export function CanvasDrawing({ objects, viewport, selected, highlight, trail, arrow, hostUrl, authorization }: {
+export function CanvasDrawing({ objects, viewport, selected, highlight, trail, arrow, hostUrl, authorization, crossings, graded }: {
   objects: PlacedObject[];
   viewport: Viewport;
   selected: string | null;
@@ -25,7 +26,10 @@ export function CanvasDrawing({ objects, viewport, selected, highlight, trail, a
   arrow: boolean;
   hostUrl: string;
   authorization: string;
+  crossings?: boolean;
+  graded?: Record<string, boolean>;
 }) {
+  const points = useMemo(() => crossings ? canvasCrossings(objects) : [], [crossings, objects]);
   return (
     <View pointerEvents="none" style={StyleSheet.absoluteFill} accessibilityElementsHidden>
       {objects.map((object) => (
@@ -37,8 +41,13 @@ export function CanvasDrawing({ objects, viewport, selected, highlight, trail, a
           highlighted={object.id === highlight}
           hostUrl={hostUrl}
           authorization={authorization}
+          correct={graded?.[object.id]}
         />
       ))}
+      {points.map((position, index) => {
+        const { x, y } = worldToScreen(viewport, position);
+        return <View key={index} style={[box(x - 3, y - 3, 6, 6), styles.crossing]} />;
+      })}
       {arrow && trail.length === 2
         ? <Arrow start={worldToScreen(viewport, trail[0]!)} end={worldToScreen(viewport, trail[1]!)} ink={accent} width={2} />
         : <Stroke points={trail.map((p) => worldToScreen(viewport, p))} ink={accent} width={2} />}
@@ -46,20 +55,27 @@ export function CanvasDrawing({ objects, viewport, selected, highlight, trail, a
   );
 }
 
-function Shape({ object, viewport, selected, highlighted, hostUrl, authorization }: {
+export function canvasCrossings(objects: readonly PlacedObject[]): Point[] {
+  return pairwiseIntersections(objects.filter((object) => object.kind === 'ring').slice(0, 16).map(ringCircle), .5)
+    .flatMap((entry) => entry.points);
+}
+
+function Shape({ object, viewport, selected, highlighted, hostUrl, authorization, correct }: {
   object: PlacedObject;
   viewport: Viewport;
   selected: boolean;
   highlighted: boolean;
   hostUrl: string;
   authorization: string;
+  correct?: boolean;
 }) {
   const start = worldToScreen(viewport, object);
   const width = object.width * viewport.zoom;
   const height = object.height * viewport.zoom;
   const frame = box(start.x, start.y, width, height);
   const tutor = object.createdBy === 'tutor' || object.author === 'tutor';
-  const ink = selected ? selectedInk : tutor ? colors.tutorInk : colors.secondary;
+  const ink = correct !== undefined ? (correct ? '#177346' : '#aa411a')
+    : selected ? selectedInk : tutor ? colors.tutorInk : colors.secondary;
   const lineWidth = selected ? 3 : 1.8;
   const labelSize = Math.max(8, Math.min(28, 14 * viewport.zoom));
   let shape: React.ReactNode;
@@ -89,7 +105,8 @@ function Shape({ object, viewport, selected, highlighted, hostUrl, authorization
     case 'mark':
       shape = (
         <>
-          <View style={[frame, { borderColor: ink, borderWidth: lineWidth, borderRadius: Math.min(width, height) / 2, backgroundColor: '#e5f7ee' }]} />
+          <View style={[frame, { borderColor: ink, borderWidth: lineWidth, borderRadius: Math.min(width, height) / 2,
+            backgroundColor: correct === false ? '#fce7d6' : '#e5f7ee' }]} />
           <Line a={{ x: start.x + width * .25, y: start.y + height * .25 }} b={{ x: start.x + width * .75, y: start.y + height * .75 }} ink={ink} width={lineWidth} />
           <Line a={{ x: start.x + width * .25, y: start.y + height * .75 }} b={{ x: start.x + width * .75, y: start.y + height * .25 }} ink={ink} width={lineWidth} />
         </>
@@ -120,16 +137,14 @@ function Shape({ object, viewport, selected, highlighted, hostUrl, authorization
       {shape}
       {(selected || highlighted) && <View style={[frame, styles.outline, { borderColor: selected ? selectedInk : '#bf7b13' }]} />}
       {!!label && (
-        <Text style={[styles.label, {
+        <View style={[styles.label, {
           left: labelLeft,
           top: labelTop,
           width: object.kind === 'ring' ? Math.max(72, width / 2) : Math.max(16, width - 10),
           maxHeight: object.kind === 'ring' ? undefined : height,
-          fontSize: labelSize,
-          color: tutor ? colors.tutorInk : colors.text,
         }]}>
-          {label}
-        </Text>
+          <MathText text={label} style={{ fontSize: labelSize, fontWeight: '600', color: tutor ? colors.tutorInk : colors.text }} />
+        </View>
       )}
     </>
   );
@@ -164,5 +179,6 @@ function Arrow({ start, end, ink, width }: { start: Point; end: Point; ink: stri
 const styles = StyleSheet.create({
   image: { backgroundColor: colors.subtle, borderRadius: 4 },
   outline: { borderWidth: 1.5, borderStyle: 'dashed', borderRadius: 5 },
-  label: { position: 'absolute', fontWeight: '600' },
+  label: { position: 'absolute', overflow: 'hidden' },
+  crossing: { borderWidth: 1, borderColor: '#a15c16', borderRadius: 3, backgroundColor: '#fbedcc' },
 });

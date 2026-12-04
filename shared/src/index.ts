@@ -25,6 +25,8 @@ export * from "./search.ts";
 export * from "./settings.ts";
 export * from "./pairing.ts";
 export * from "./assessment.ts";
+export * from "./answerStore.ts";
+export { delimit, displayLatex, equationAt, insertAt, mathAnswer, readDerivation, structures, writeDerivation } from "./equationSource.ts";
 export * from "./concepts.ts";
 export * from "./packages.ts";
 export * from "./chess.ts";
