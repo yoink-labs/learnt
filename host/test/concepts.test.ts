@@ -89,7 +89,7 @@ describe("concept connections", () => {
     expect((await graph(host, distributed)).connections).toEqual([edge]);
     expect((await graph(host, unlinked)).connections).toEqual([]);
     expect(conceptSourceLink(edge.source.source)).toContain(`&start=12&end=${12 + clock.length}`);
-    expect(conceptSourceLink(edge.target.source)).toBe(`/lessons/${gps}?object=timing`);
+    expect(conceptSourceLink(edge.target.source)).toBe(`/lessons/${gps}?object=timing&rev=1`);
     expect(await host.snapshot(gps)).toEqual(before);
     expect((await host.get(viewport)).json()).toEqual(beforeView);
 
