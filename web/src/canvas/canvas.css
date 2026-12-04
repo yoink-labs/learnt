@@ -1,0 +1,59 @@
+/* Live canvas (S07). The dot grid is drawn in world space by the SVG, so it pans and zooms with the content. */
+.canvas--live { background-image: none; }
+.canvas__svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: default; touch-action: none; outline: none; user-select: none; }
+.canvas__svg:focus-visible { box-shadow: inset 0 0 0 2px var(--tutor-ink-border); }
+.canvas__svg--panning { cursor: grabbing; }
+.canvas__dot { fill: var(--bg-canvas-dot); }
+
+.cobj { cursor: grab; outline: none; }
+.cobj--moving { cursor: grabbing; }
+.cobj__shape { fill: var(--bg-surface); fill-opacity: 0.92; stroke: var(--text-secondary); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.cobj--ellipse .cobj__shape { fill: #eef6f4; stroke: #0f766e; }
+.cobj__note { fill: var(--bg-surface); stroke: var(--border-default); stroke-width: 1; vector-effect: non-scaling-stroke; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.06)); }
+.cobj--tutor .cobj__shape, .cobj--tutor .cobj__note { stroke: var(--tutor-ink); stroke-dasharray: 5 3; }
+.cobj--conflict .cobj__shape, .cobj--conflict .cobj__note { stroke: #d97706; stroke-width: 2; }
+.cobj__selection { fill: none; stroke: var(--text-primary); pointer-events: none; }
+.cobj:focus-visible .cobj__selection { stroke: var(--tutor-ink); }
+
+.cobj__label {
+  width: 100%; height: 100%; box-sizing: border-box; padding: 8px 10px; overflow: hidden;
+  font-size: 14px; line-height: 1.35; color: var(--text-primary); overflow-wrap: anywhere; white-space: pre-wrap;
+}
+.cobj__label--rect, .cobj__label--ellipse { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; font-weight: 550; }
+.cobj__label--ellipse { padding: 18% 14%; }
+.cobj__placeholder { color: var(--text-tertiary); font-style: italic; font-weight: 400; }
+.cobj__badge { display: inline-block; margin: 0 6px 4px 0; font-size: 10.5px; }
+
+.canvas__editor {
+  position: absolute; z-index: 3; box-sizing: border-box; padding: 8px 10px; resize: none;
+  font: inherit; line-height: 1.35; color: var(--text-primary); background: var(--bg-surface);
+  border: 1.5px solid var(--text-primary); border-radius: 6px; box-shadow: var(--shadow-sm); outline: none;
+}
+.canvas__editor--rect, .canvas__editor--ellipse { text-align: center; }
+
+.canvas__zoom { font: inherit; font-size: 12.5px; cursor: pointer; }
+.canvas__chip, .canvas__zoom { z-index: 2; }
+
+.canvas__toolbar {
+  position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 2;
+  display: flex; align-items: center; gap: 2px; padding: 4px; border-radius: 10px;
+  background: var(--bg-surface); border: 1px solid var(--border-default); box-shadow: var(--shadow-sm);
+}
+.tool { font: inherit; font-size: 13px; display: inline-flex; gap: 6px; align-items: center; padding: 5px 11px; border-radius: 7px; border: 0; background: none; color: var(--text-primary); cursor: pointer; }
+.tool:hover:not(:disabled) { background: var(--bg-hover); }
+.tool:disabled { opacity: 0.4; cursor: default; }
+.tool:focus-visible { outline: 2px solid var(--tutor-ink-border); }
+.tool-sep { width: 1px; height: 18px; background: var(--border-default); margin: 0 4px; }
+
+.canvas__notices { position: absolute; top: 52px; right: 14px; z-index: 4; display: flex; flex-direction: column; gap: 8px; max-width: min(380px, calc(100% - 28px)); }
+.canvas-notice {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 9px 12px; font-size: 13px; line-height: 1.4;
+  background: var(--bg-surface); border: 1px solid var(--border-default); border-radius: var(--radius-md); box-shadow: var(--shadow-sm);
+}
+.canvas-notice .link-btn { margin-left: 0; }
+.canvas-notice--conflict { background: var(--status-warn-bg); color: var(--status-warn-text); border-color: #f2c98a; flex-direction: column; align-items: stretch; }
+.canvas-notice--conflict .link-btn { color: inherit; }
+.canvas-notice__actions { display: flex; gap: 6px; margin-top: 4px; }
+.canvas-notice--error { background: var(--status-diff-bg); color: var(--status-diff-text); }
+
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
