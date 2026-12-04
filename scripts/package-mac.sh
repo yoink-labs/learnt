@@ -48,9 +48,9 @@ done
 (cd "$DEPS" && npm ci --omit=dev --workspace host --workspace bridge --workspace shared --no-audit --no-fund)
 rm -rf "$DEPS/node_modules/.bin" "$DEPS/node_modules/@learnt"
 
-env -u SKIP_BUNDLING scripts/build-mac.sh Release ARCHS="$ARCH" ONLY_ACTIVE_ARCH=YES
+env -u SKIP_BUNDLING scripts/build-mac.sh Release ARCHS="$ARCH" ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO
 APP="$STAGING/learnt.app"
-ditto "$LEARNT_MAC_DERIVED_DATA/Build/Products/Release/learnt.app" "$APP"
+ditto --norsrc --noextattr "$LEARNT_MAC_DERIVED_DATA/Build/Products/Release/learnt.app" "$APP"
 RESOURCES="$APP/Contents/Resources"
 HELPERS="$APP/Contents/Helpers"
 mkdir -p "$HELPERS"
@@ -64,8 +64,8 @@ ditto "$DEPS/node_modules" "$RESOURCES/node_modules"
 RELEASE="$({ git rev-parse HEAD; shasum -a 256 < "$RESOURCES/learnt.mjs"; printf '%s\n' "$NODE_VERSION"; } | shasum -a 256 | cut -d ' ' -f 1)"
 /usr/libexec/PlistBuddy -c "Add :LearntPackageRelease string $RELEASE" "$APP/Contents/Info.plist"
 
-# Replace the develop-and-connect client's sandbox signature. The installed app
-# owns its local host and library. Sign native dependencies before the app seal.
+# The standalone app owns its local host and library. Sign only after staging,
+# so Finder metadata from the Xcode output cannot invalidate the final seal.
 IDENTITY="${LEARNT_MAC_SIGN_IDENTITY:--}"
 SIGN=(--force --sign "$IDENTITY")
 if [[ "$IDENTITY" != "-" ]]; then
