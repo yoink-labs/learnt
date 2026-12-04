@@ -12,8 +12,14 @@ struct LearntMacApp: App {
 
   var body: some Scene {
     Window("learnt", id: "main") {
-      ReactNativeView(factory: appDelegate.reactNativeFactory, properties: appDelegate.properties)
-        .frame(minWidth: 640, minHeight: 420)
+      Group {
+        if let properties = appDelegate.properties {
+          ReactNativeView(factory: appDelegate.reactNativeFactory, properties: properties)
+        } else {
+          ProgressView("Opening your library…")
+        }
+      }
+      .frame(minWidth: 640, minHeight: 420)
     }
     .defaultSize(width: 1100, height: 720)
     .commands {
@@ -160,14 +166,17 @@ final class LearntLaunch: RCTEventEmitter {
   }
 
   fileprivate static var browserSession: String?
-  fileprivate static let hostUrl = handoff.hostUrl
-  private static var handoff = LaunchHandoff.take()
-  static let properties = handoff.initialProperties
+  fileprivate static var hostUrl: String? { handoff?.hostUrl }
+  private static var handoff: LaunchHandoff?
+
+  static func configure(_ launch: LaunchHandoff) {
+    handoff = launch
+  }
 
   @objc(takeToken:rejecter:)
   func takeToken(resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
-    let token = Self.handoff.launchToken
-    Self.handoff.launchToken = nil
+    let token = Self.handoff?.launchToken
+    Self.handoff?.launchToken = nil
     resolve(token)
   }
   @objc(setBrowserSession:resolver:rejecter:)
@@ -286,10 +295,11 @@ final class LearntClassroom: NSView, WKNavigationDelegate, WKUIDelegate, WKDownl
 
 // MARK: - App Delegate
 
-class AppDelegate: NSObject, NSApplicationDelegate {
+class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
   private let reactNativeDelegate: ReactNativeDelegate
   let reactNativeFactory: RCTReactNativeFactory
-  let properties = LearntLaunch.properties
+  @Published private(set) var properties: [AnyHashable: Any]?
+  private var packagedHost: PackagedHost?
 
   override init() {
     let delegate = ReactNativeDelegate()
@@ -299,6 +309,49 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     reactNativeDelegate = delegate
     reactNativeFactory = factory
     super.init()
+  }
+
+  func applicationDidFinishLaunching(_ notification: Notification) {
+    let launch = LaunchHandoff.take()
+    guard launch.hostUrl == nil, launch.launchToken == nil, launch.launchFileError == nil,
+          let resources = Bundle.main.resourceURL,
+          let release = Bundle.main.object(forInfoDictionaryKey: "LearntPackageRelease") as? String else {
+      configure(launch)
+      return
+    }
+    let host = PackagedHost()
+    packagedHost = host
+    host.start(resources: resources, release: release) { [weak self] reply in
+      var handoff = launch
+      if let reply, reply.release == release, let url = reply.hostUrl, let token = reply.token {
+        handoff = LaunchHandoff(hostUrl: url, launchToken: token, lessonId: launch.lessonId)
+      } else if let runningRelease = reply?.release, runningRelease != release {
+        handoff.launchFileError = "Another version of learnt has this library open. Quit that version, then reopen this one."
+      } else {
+        handoff.launchFileError = reply?.error ?? "Could not start the local library. Reopen learnt to try again."
+      }
+      if handoff.launchFileError != nil {
+        _ = self?.packagedHost?.stop(completion: {})
+      }
+      self?.configure(handoff)
+    }
+  }
+
+  private func configure(_ launch: LaunchHandoff) {
+    LearntLaunch.configure(launch)
+    properties = launch.initialProperties
+  }
+
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    var waiting = true
+    let finish = {
+      guard waiting else { return }
+      waiting = false
+      sender.reply(toApplicationShouldTerminate: true)
+    }
+    guard packagedHost?.stop(completion: finish) == true else { return .terminateNow }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: finish)
+    return .terminateLater
   }
 
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

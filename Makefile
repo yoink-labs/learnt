@@ -5,7 +5,7 @@ SHELL := /bin/bash
 DATA_DIR ?= $(CURDIR)/.learnt-data
 ARGS ?=
 
-.PHONY: install build test typecheck check dev run clean mac-install mac mac-typecheck run-mac ios-install ios
+.PHONY: install build test typecheck check dev run clean mac-install mac mac-package mac-typecheck run-mac ios-install ios
 
 install: ## Install the npm workspaces (shared, bridge, host, web)
 	npm install
@@ -48,6 +48,9 @@ mac-typecheck: ## Typecheck the Mac client (with the shared code it bundles)
 
 mac: ## Build the Mac client (Release, JS bundled in) into Xcode DerivedData
 	scripts/build-mac.sh Release
+
+mac-package: ## Build an architecture-specific, self-contained Mac app ZIP
+	scripts/package-mac.sh
 
 run-mac: build ## Host plus the browser and the Mac window, both signed in, on one library
 	node host/dist/learnt.mjs --mac-app "$(MAC_APP)" $(ARGS)

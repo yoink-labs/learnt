@@ -11,6 +11,7 @@ import { macLaunchCommand } from "./launchFile.ts";
 import { defaultDataDir, makeSettings } from "./config.ts";
 import { runTerminal } from "./terminal.ts";
 import { connectTerminal, listenForTerminal } from "./terminalLaunch.ts";
+import { runPackagedHost } from "./packaged.ts";
 
 const DEV_WEB_PORT = 5173;
 const ADAPTERS = ["demo", "daex"];
@@ -222,4 +223,18 @@ async function main(argv: string[]): Promise<void> {
   process.on("SIGTERM", stop);
 }
 
-void main(process.argv.slice(2));
+const args = process.argv.slice(2);
+if (args[0] === "--packaged-host") {
+  // Stdout is the private AppKit handoff pipe, reserved for one JSON response.
+  console.log = console.info = console.error;
+  void runPackagedHost(args[1] ?? "").catch((err: unknown) => {
+    const message = err instanceof Error ? err.message : "";
+    const error = message.startsWith("Could not back up the library") || message.startsWith("Another learnt host")
+      ? message : "Could not start the local library. Check library access and reopen learnt.";
+    process.stdout.end(JSON.stringify({ error }) + "\n");
+    process.stdin.pause();
+    process.exitCode = 1;
+  });
+} else {
+  void main(args);
+}
