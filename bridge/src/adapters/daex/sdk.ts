@@ -20,7 +20,7 @@ export const TESTED_RUNTIME_VERSION = "1.2.138-beta.45";
 
 export type SdkEnvelope = AgentChatEventEnvelope;
 
-export type SdkThreadLike = Pick<DaexThread, "id" | "key" | "model" | "send" | "setModel"> & {
+export type SdkThreadLike = Pick<DaexThread, "id" | "key" | "model" | "send" | "setModel" | "updateMcpServers" | "mcpCapability" | "permissionCapability"> & {
   interrupt(): Promise<void>;
   on(channel: "event" | "status" | "usage", cb: (envelope: SdkEnvelope) => void): () => void;
 };

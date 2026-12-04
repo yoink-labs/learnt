@@ -4,7 +4,7 @@
  * Deltas are transient: they go to subscribers only. The committed tutor message
  * (turn.completed) replaces the streaming preview on clients.
  */
-import type { BridgeErrorBody, LessonEvent, ObjectCommand, ObjectCommandResult, OpenQuestionCommand, OpenQuestionResult, ServerFrame } from "@learnt/protocol";
+import type { BridgeErrorBody, CanvasObject, LessonEvent, TutorCanvasContext, ObjectCommand, ObjectCommandResult, OpenQuestionCommand, OpenQuestionResult, ServerFrame } from "@learnt/protocol";
 import {
   AdapterError,
   type TurnSink,
@@ -13,8 +13,11 @@ import {
   type TutorCanvasOutcome,
   type TutorQuestionCommand,
   type TutorQuestionOutcome,
+  type TutorToolCall,
+  type TutorToolOutcome,
 } from "@learnt/bridge";
-import type { CanvasStore } from "./canvas.ts";
+import { resolveSelection, type CanvasStore } from "./canvas.ts";
+import { runClassroomTool } from "./classroomTools.ts";
 import type { QuestionStore } from "./questions.ts";
 import { InvalidPayload } from "./protocol.ts";
 import { CommandRejected, newId } from "./store.ts";
@@ -29,6 +32,7 @@ interface Live {
   index: number;
   text: string;
   chunks: Map<number, string>;
+  baseline?: Map<string, number>;
 }
 
 const errorBody = (err: unknown): BridgeErrorBody =>
@@ -64,6 +68,7 @@ function deadline<T>(promise: Promise<T>, ms: number, error: () => Error, signal
 export class TurnService {
   /** lesson ID → adapter thread ID (this process only). */
   private threads = new Map<string, string>();
+  private baselines = new Map<string, Map<string, number>>();
   /** turn ID → streaming state. */
   private live = new Map<string, Live>();
   private tasks = new Set<Promise<void>>();
@@ -128,7 +133,8 @@ export class TurnService {
       }), this.idleTimeoutMs).unref();
       // The sink owns streaming completion. A pending send acknowledgement must
       // not retain a shutdown task or hide a later rejection.
-      void Promise.resolve(this.adapter.send({ threadId, turnId, text }, this.sinkFor(turnId)))
+      const context = this.canvasContext(live, turnId, threadId);
+      void Promise.resolve(this.adapter.send({ threadId, turnId, text, ...(context ? { context } : {}) }, this.sinkFor(turnId)))
         .catch((err: unknown) => this.guard(() => {
           if (this.live.has(turnId)) this.settle(turnId, this.store.failTurn(turnId, errorBody(err)));
         }));
@@ -162,12 +168,54 @@ export class TurnService {
   sinkFor(turnId: string): TurnSink {
     return {
       delta: (index, text) => this.guard(() => this.onDelta(turnId, index, text)),
-      completed: (text, model) => this.guard(() => this.settle(turnId, this.store.completeTurn(turnId, text, model))),
+      completed: (text, model) => this.guard(() => {
+        const live = this.live.get(turnId);
+        const events = this.store.completeTurn(turnId, text, model);
+        if (events.length && live?.threadId && live.baseline) this.baselines.set(live.threadId, live.baseline);
+        this.settle(turnId, events);
+      }),
       cancelled: () => this.guard(() => this.settle(turnId, this.store.interruptTurn(turnId, "cancelled"))),
       error: (error) => this.guard(() => this.settle(turnId, this.store.failTurn(turnId, error))),
+      tool: (call) => this.classroomTool(turnId, call),
       canvas: (command) => this.tutorEdit(turnId, command),
       question: (command) => this.tutorQuestion(turnId, command),
     };
+  }
+
+  private canvasContext(live: Live, turnId: string, threadId: string): TutorCanvasContext | undefined {
+    if (!this.canvas) return;
+    const selection = this.store.learnerMessage(turnId).selection;
+    const resolved = selection ? resolveSelection(this.store, live.lessonId, selection) : null;
+    const baseline = this.baselines.get(threadId);
+    const current = this.canvas.objects(live.lessonId, true);
+    const changes = current.filter((o: CanvasObject) =>
+      (baseline?.has(o.id) || !o.deleted) && baseline?.get(o.id) !== o.revision
+      && !(o.id === resolved?.selectedObject?.id && o.revision === resolved.selectedObject.revision),
+    );
+    live.baseline = new Map(current.filter((o) => !o.deleted || baseline?.has(o.id)).map((o) => [o.id, o.revision]));
+    const exercise = this.questions?.tutorExercise(live.lessonId);
+    if (!resolved && !changes.length && !exercise) return;
+    return {
+      ...(exercise ? { exercise } : {}),
+      selection: resolved?.attachment ?? null,
+      selectedObject: resolved?.selectedObject ?? null,
+      ...(resolved?.passage ? { passage: resolved.passage } : {}),
+      changes,
+    };
+  }
+
+  private classroomTool(turnId: string, call: TutorToolCall): TutorToolOutcome {
+    const live = this.live.get(turnId);
+    if (this.closed || !live || !this.canvas) return { ok: false, code: "turn_ended", message: "This turn has ended." };
+    try {
+      const { result, events } = runClassroomTool(this.canvas, live.lessonId, turnId, call);
+      this.bus.publish(events);
+      live.idleTimer?.refresh();
+      return result;
+    } catch (error) {
+      if (error instanceof CommandRejected) return { ok: false, code: error.code, message: error.message };
+      throw error;
+    }
   }
 
   /** A tutor canvas edit: the learner's command handler with the author derived from this turn. */

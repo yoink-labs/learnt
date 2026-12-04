@@ -9,6 +9,7 @@ import type {
 } from "./contract.ts";
 import { bridgeError, fromSdkError } from "./errors.ts";
 import { TESTED_RUNTIME_VERSION, type SdkClientLike, type SdkThreadLike } from "./sdk.ts";
+import { CLASSROOM_MCP_NAME } from "./classroomMcp.ts";
 import { TurnRecorder } from "./turn.ts";
 
 export type DaexSessionOptions = {
@@ -27,8 +28,7 @@ type OpenThread = {
 
 /**
  * DAEX SDK session layer (used by DaexAdapter and the probe). Threads are deny-by-default: the
- * classroom tools arrive later as lesson-scoped MCP servers (S04+), and the
- * provider's own file, shell and web tools are never offered to a tutor.
+ * classroom tools use a lesson-scoped MCP endpoint with a turn-bound bearer.
  */
 export class DaexSession implements DaexSessionApi {
   readonly name = "daex";
@@ -126,9 +126,23 @@ export class DaexSession implements DaexSessionApi {
         provider,
         model: options.model,
         cwd: this.opts.cwd,
-        permissions: { fallback: "deny" },
+        permissions: options.classroom ? {
+          fallback: "deny",
+          autoApproveMcpServers: Object.hasOwn(options.classroom, CLASSROOM_MCP_NAME) ? [CLASSROOM_MCP_NAME] : [],
+          deniedTools: ["Read", "Glob", "Grep", "LS", "Bash", "Write", "Edit", "NotebookEdit", "Web*", "Agent", "Task"],
+        } : { fallback: "deny" },
+        ...(options.classroom && {
+          settingSources: "none" as const,
+          mcpServers: options.classroom,
+          refresh: { mcpServers: options.classroom },
+          loadUserMcpServers: false,
+        }),
         ...(text ? { instructions: { mode: "append", text } } : {}),
       });
+      if (options.classroom && (!thread.mcpCapability?.strictRequested || thread.mcpCapability.level !== "enforced"
+        || thread.permissionCapability?.level !== "enforced")) {
+        throw bridgeError("model_unavailable", "Choose a model that enforces classroom tool isolation.", { provider });
+      }
       const entry: OpenThread = {
         thread,
         provider: thread.model?.provider ?? provider,
@@ -141,6 +155,19 @@ export class DaexSession implements DaexSessionApi {
       return this.info(entry);
     } catch (err) {
       throw fromSdkError(err, { provider, model: options.model });
+    }
+  }
+
+  async setClassroomTools(key: string, servers: NonNullable<OpenThreadOptions["classroom"]>): Promise<void> {
+    const entry = this.entry(key);
+    this.beginUpdate(key);
+    try {
+      const report = await entry.thread.updateMcpServers(servers);
+      if (!report?.strictRequested || report.level !== "enforced" || entry.thread.permissionCapability?.level !== "enforced") {
+        throw bridgeError("model_unavailable", "The provider could not isolate this classroom turn.", entry);
+      }
+    } finally {
+      this.updating.delete(key);
     }
   }
 

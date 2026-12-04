@@ -311,7 +311,7 @@ describe("migration 0008", () => {
         db.run(`INSERT INTO object_revisions (object_id, revision, lesson_id, parent_revision, op, author, turn_id, gesture_id, gesture_key, command_id, sequence, payload_json, state_json, created_at)
                 VALUES ('o', 1, 'l', NULL, 'create', 'learner', NULL, 'g', 'g', 'c1', 2, '{}', '{}', 'a')`);
       });
-      expect(db.migrate()).toEqual(["0008_rings_questions.sql"]);
+      expect(db.migrate(MIGRATIONS.slice(0, 8))).toEqual(["0008_rings_questions.sql"]);
       expect(db.get("SELECT kind, created_by FROM canvas_objects WHERE id = 'o'")).toMatchObject({ kind: "pen", created_by: "learner" });
       expect(db.get("SELECT gesture_key FROM object_revisions WHERE object_id = 'o'")?.gesture_key).toBe("g");
       expect(() => db.write(() => db.run("INSERT INTO canvas_objects (id, lesson_id, kind, state_json, revision, author, created_by, created_at, updated_at) VALUES ('r', 'l', 'ring', '{}', 1, 'learner', 'learner', 'a', 'a')"))).not.toThrow();

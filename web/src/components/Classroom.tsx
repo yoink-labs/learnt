@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { activeTurn, retryableTurn, timeline, tokenizeMath, type EquationMatch, type TimelineItem, type Turn } from "@learnt/protocol";
+import { activeTurn, retryableTurn, timeline, tokenizeMath, type EquationMatch, type TimelineItem, type Turn, type SelectionAttachment, type ObjectCommandResult, type Viewport } from "@learnt/protocol";
 import { api, type HttpError, type TutorInfo } from "../api.ts";
 import { composerHint, composerMode, errorText, Intents, isSendKey, turnNotice, tutorLabel } from "../chat.ts";
 import { useLesson } from "../useLesson.ts";
@@ -8,6 +8,7 @@ import { CLIENT_ID, useResume } from "../useResume.ts";
 import { ClassroomIcon, HomeIcon, NotebookIcon } from "./icons.tsx";
 import { SplitPane } from "./SplitPane.tsx";
 import { CanvasPane } from "../canvas/CanvasPane.tsx";
+import { exchangeTop, keepReplyCommand, quotedPassage, replySelectionRange, selectionReference } from "../discussion.ts";
 import { useViewState } from "../canvas/useViewState.ts";
 import { EquationEditor } from "../math/EquationEditor.tsx";
 import { EquationSearch } from "../math/EquationSearch.tsx";
@@ -46,7 +47,33 @@ function TurnStatus({ turn, retryable, retry, onRetry }: { turn: Turn; retryable
   );
 }
 
-function Item({ item, model }: { item: TimelineItem; model: (turnId: string) => string | null }) {
+function Item({ item, model, onAsk, onKeep, kept, attemptPreview }: {
+  item: TimelineItem;
+  model: (turnId: string) => string | null;
+  onAsk(attachment: SelectionAttachment): void;
+  onKeep(messageId: string): void;
+  kept: boolean;
+  attemptPreview: boolean;
+}) {
+  const replyText = useRef<HTMLDivElement>(null);
+  const [passage, setPassage] = useState<SelectionAttachment | null>(null);
+  const message = item.kind === "message" ? item.message : null;
+  useEffect(() => {
+    if (message?.author !== "tutor") return;
+    const readSelection = () => {
+      const node = replyText.current;
+      const selection = document.getSelection();
+      if (!node || !selection?.rangeCount || selection.isCollapsed || !node.contains(selection.getRangeAt(0).commonAncestorContainer)) {
+        setPassage(null);
+        return;
+      }
+      const range = selection.getRangeAt(0);
+      const { start, end } = replySelectionRange(node, range, message.text);
+      setPassage(quotedPassage(message.id, message.text, start, end));
+    };
+    document.addEventListener("selectionchange", readSelection);
+    return () => document.removeEventListener("selectionchange", readSelection);
+  }, [message]);
   if (item.kind === "message") {
     const m = item.message;
     return m.author === "learner" ? (
@@ -55,7 +82,10 @@ function Item({ item, model }: { item: TimelineItem; model: (turnId: string) => 
           <span className="msg__who">{m.purpose === "math_answer" ? "You · Math answer" : "You"}</span>
           <span className="msg__time">{time(m.createdAt)}</span>
         </div>
-        <div className="msg__bubble"><MathText text={m.text} copy /></div>
+        <div className="msg__bubble">
+          {m.selection && <div className="msg__reference">{m.selection.preview}</div>}
+          <MathText text={m.text} copy />
+        </div>
       </div>
     ) : (
       <div className="msg msg--tutor" data-testid="tutor-message" data-message-id={m.id} tabIndex={-1}>
@@ -65,7 +95,13 @@ function Item({ item, model }: { item: TimelineItem; model: (turnId: string) => 
             {time(m.createdAt)}
           </span>
         </div>
-        <div className="msg__text"><MathText text={m.text} copy /></div>
+        <div className="msg__text" ref={replyText}><MathText text={m.text} copy selectableSource /></div>
+        <div className="msg__actions">
+          <button type="button" className="link-btn" disabled={kept || attemptPreview} onClick={() => onKeep(m.id)}>
+            {kept ? "Kept on canvas" : "Keep this on the canvas"}
+          </button>
+          {passage && <button type="button" className="link-btn" onMouseDown={(e) => e.preventDefault()} onClick={() => onAsk(passage)}>Ask about this</button>}
+        </div>
       </div>
     );
   }
@@ -96,10 +132,18 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
   const [canvasTarget, setCanvasTarget] = useState<{ id: string } | null>(null);
   const [answer, setAnswer] = useState(false);
   // The canvas renders its pending question card here, above the composer (as in the classroom mockup).
+  const [attemptPreview, setAttemptPreview] = useState(false);
   const [questionSlot, setQuestionSlot] = useState<HTMLDivElement | null>(null);
   const [sending, setSending] = useState(false);
   /** Text whose send failed on the network: Retry resends it with the same command ID. */
-  const [unsent, setUnsent] = useState<{ text: string; answer: boolean } | null>(null);
+  const [unsent, setUnsent] = useState<{ text: string; answer: boolean; attachment: SelectionAttachment | null; key: string } | null>(null);
+  const attachmentKey = `learnt:selection:${lessonId}`;
+  const [attachment, setAttachment] = useState<SelectionAttachment | null>(() => {
+    try { return JSON.parse(localStorage.getItem(attachmentKey) ?? "null"); } catch { return null; }
+  });
+  const [kept, setKept] = useState<Set<string>>(() => new Set());
+  const [keepError, setKeepError] = useState<string | null>(null);
+  const keepPositions = useRef(new Map<string, Viewport>());
   const [sendError, setSendError] = useState<string | null>(null);
   const [retry, setRetry] = useState<RetryState>({ busy: false, error: null });
   const [tutor, setTutor] = useState<TutorInfo | null>(null);
@@ -185,32 +229,72 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
   /** Run one learner intent at most once at a time, under a stable command ID (shared Intents). */
   const once = (key: string, run: (commandId: string) => Promise<unknown>) => intents.current.once(key, run);
 
-  const sendKey = (text: string, isAnswer: boolean) => `send:${isAnswer}:${text}`;
-  const send = async (text: string, isAnswer: boolean) => {
-    const key = sendKey(text, isAnswer);
+  const attach = (value: SelectionAttachment | null) => {
+    setAttachment(value);
+    if (value) localStorage.setItem(attachmentKey, JSON.stringify(value));
+    else localStorage.removeItem(attachmentKey);
+  };
+  const currentAttachment = useRef(attachment);
+  currentAttachment.current = attachment;
+
+  const askAbout = (value: SelectionAttachment) => {
+    attach(value);
+    setPane("chat");
+    requestAnimationFrame(() => input.current?.focus());
+  };
+
+  const keepReply = (messageId: string) => {
+    if (attemptPreview) return;
+    setKeepError(null);
+    const position = keepPositions.current.get(messageId) ?? view.view.viewport;
+    keepPositions.current.set(messageId, position);
+    void once(`keep:${messageId}`, async (commandId) => {
+      const receipt = await api.command<ObjectCommandResult>(lessonId, keepReplyCommand(messageId, commandId, position));
+      keepPositions.current.delete(messageId);
+      view.setSelected(receipt.result.objectId);
+      setPane("canvas");
+    }).catch((error) => {
+      if ((error as HttpError).status !== 0) keepPositions.current.delete(messageId);
+      setKeepError(errorText(error));
+    });
+  };
+
+  const openReply = (messageId: string) => {
+    setPane("chat");
+    requestAnimationFrame(() => {
+      const el = scroller.current;
+      if (!el) return;
+      const top = exchangeTop(messageTops(), messageId);
+      if (top === undefined) return;
+      el.scrollTop = top;
+      el.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`)?.focus({ preventScroll: true });
+    });
+  };
+
+  const send = async (text: string, isAnswer: boolean, attached: SelectionAttachment | null) => {
+    const selection = selectionReference(attached);
+    const key = `send:${JSON.stringify([text, isAnswer, selection])}`;
     if (intents.current.busy(key)) return;
     setSending(true);
     setSendError(null);
     const draftAt = sendVersions.current.get(key) ?? keeper.revision;
     sendVersions.current.set(key, draftAt);
     try {
-      const ran = await once(key, (commandId) => api.command(lessonId, { commandId, kind: "message.send", text, ...(isAnswer ? { purpose: "math_answer" } : {}), clientId: CLIENT_ID, draftAt }));
+      const ran = await once(key, (commandId) => api.command(lessonId, { commandId, kind: "message.send", text, ...(isAnswer ? { purpose: "math_answer" } : {}), clientId: CLIENT_ID, draftAt, selection }));
       if (!ran) return;
       setUnsent(null);
       sendVersions.current.delete(key);
       setDraft(keeper.sent(draftAt));
       if (isAnswer) setAnswer(false);
+      if (currentAttachment.current === attached) attach(null);
     } catch (err) {
       if ((err as HttpError).status !== 0) sendVersions.current.delete(key);
       setSendError(errorText(err));
-      setUnsent((err as HttpError).status === 0 ? { text, answer: isAnswer } : null);
+      setUnsent((err as HttpError).status === 0 ? { text, answer: isAnswer, attachment: attached, key } : null);
     } finally {
-      if (unsent) {
-        const oldKey = sendKey(unsent.text, unsent.answer);
-        if (oldKey !== key) {
-          intents.current.ids.forget(oldKey);
-          sendVersions.current.delete(oldKey);
-        }
+      if (unsent && unsent.key !== key) {
+        intents.current.ids.forget(unsent.key);
+        sendVersions.current.delete(unsent.key);
       }
       setSending(false);
     }
@@ -228,7 +312,7 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
     pinned.current = true;
     const el = scroller.current;
     if (el) el.scrollTop = el.scrollHeight;
-    void send(text, answer);
+    void send(text, answer, attachment);
   };
 
   const onStop = () => {
@@ -315,6 +399,7 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
             The tutor isn't ready: {tutor.readiness.detail ?? "unknown reason"}. Your draft stays here.
           </div>
         )}
+        {keepError && <div className="turn-status turn-status--failed" role="alert">{keepError}</div>}
         {items.map((item) =>
           item.kind === "status" ? (
             <TurnStatus
@@ -325,13 +410,20 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
               onRetry={() => onRetry(item.turn)}
             />
           ) : (
-            <Item key={item.kind === "message" ? item.message.id : `provisional-${item.turnId}`} item={item} model={modelOf} />
+            <Item key={item.kind === "message" ? item.message.id : `provisional-${item.turnId}`} item={item} model={modelOf}
+              onKeep={keepReply} onAsk={askAbout} attemptPreview={attemptPreview} kept={item.kind === "message" && kept.has(item.message.id)} />
           ),
         )}
       </div>
       <div className="question-slot" ref={setQuestionSlot} />
       <div className="composer-wrap">
         <form className={`composer composer--${mode}`} onSubmit={onSend} data-testid="composer" data-mode={mode}>
+          {attachment && (
+            <div className="composer__selection">
+              <div><strong>Ask about this</strong><div className="composer__preview">{attachment.preview}</div></div>
+              <button type="button" className="link-btn" aria-label="Remove selection" onClick={() => attach(null)}>×</button>
+            </div>
+          )}
           <textarea
             ref={input}
             className="composer__input"
@@ -358,7 +450,7 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
                 <span className="composer__error">
                   {sendError}
                   {unsent && mode === "ready" && (
-                    <button type="button" className="link-btn" onClick={() => void send(unsent.text, unsent.answer)}>
+                    <button type="button" className="link-btn" onClick={() => void send(unsent.text, unsent.answer, unsent.attachment)}>
                       Retry
                     </button>
                   )}
@@ -396,6 +488,13 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
       onSelect={view.setSelected}
       searchTarget={canvasTarget}
       questionSlot={questionSlot}
+      onAsk={askAbout}
+      onOpenReply={openReply}
+      onKeptReplies={setKept}
+      onAttemptPreview={setAttemptPreview}
+      tutorFocus={state?.tutorFocus}
+      tutorHighlight={state?.tutorHighlight}
+      restored={view.restored}
     />
   );
 

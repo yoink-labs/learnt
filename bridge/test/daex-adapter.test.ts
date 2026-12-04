@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DaexAdapter } from "../src/adapters/daex/index.ts";
 import { Recorder, type Recorded } from "./recorder.ts";
 import { FakeClient } from "./fake-daex.ts";
@@ -69,9 +69,9 @@ describe("daex adapter in-process", () => {
 
   it("opens one DAEX thread per lesson on the default model when the host passes none", async () => {
     const h = harness();
-    expect(await h.open("L1")).toEqual({ threadId: "learnt-lesson-L1", model: "anthropic/claude-opus-5-5" });
+    expect(await h.open("L1")).toEqual({ threadId: "learnt-classroom-L1", model: "anthropic/claude-opus-5-5" });
     expect(h.client.openCalls[0]).toMatchObject({
-      key: "learnt-lesson-L1",
+      key: "learnt-classroom-L1",
       opts: { provider: "claude", permissions: { fallback: "deny" } },
     });
     const h2 = harness({ defaultModel: MODEL });
@@ -91,6 +91,71 @@ describe("daex adapter in-process", () => {
     await h.open("L1", MODEL, history);
     const resumed = h.client.openCalls[1]?.opts as { instructions: { text: string } };
     expect(resumed.instructions.text).not.toContain("Earlier in this lesson");
+  });
+
+  it("refuses to start a classroom turn with incomplete SDK isolation", async () => {
+    const h = harness();
+    try {
+      const { threadId } = await h.open();
+      const thread = h.client.threadsByKey.get(threadId)!;
+      thread.mcpCapability = { ...thread.mcpCapability!, strictRequested: false };
+      const error = await new Promise((resolve) => {
+        h.adapter.send({ threadId, turnId: "t1", text: "Hello" }, {
+          tool: () => ({ ok: true, value: null }), delta() {}, completed() {}, cancelled() {}, error: resolve,
+        });
+      });
+      expect(error).toMatchObject({ code: "model_unavailable" });
+      h.client.nextThread = () => thread;
+      thread.mcpCapability = { ...thread.mcpCapability!, strictRequested: true };
+      thread.permissionCapability = { level: "best-effort", mechanism: "fake", residual: "unfiltered reads" };
+      expect(await h.call("thread.open", { lessonId: "L1", model: MODEL, history: [] }))
+        .toMatchObject({ ok: false, error: { code: "model_unavailable" } });
+      expect(thread.sent).toHaveLength(0);
+    } finally {
+      await h.adapter.dispose();
+    }
+  });
+
+  it("advertises lesson tools through SDK MCP and binds calls to the active turn", async () => {
+    const h = harness();
+    try {
+      const { threadId } = await h.open();
+      const thread = h.client.threadsByKey.get(threadId)!;
+      thread.script = () => "hold";
+      const tool = vi.fn(() => ({ ok: true as const, value: { id: "box", revision: 2 } }));
+      const completed = new Promise<void>((resolve, reject) => {
+        h.adapter.send({ threadId, turnId: "t1", text: "Label this", context: {
+          selection: { kind: "object", objectId: "box", revision: 1, preview: "Box · rev 1" },
+          selectedObject: null, changes: [],
+        } }, { tool, delta() {}, completed: () => resolve(), cancelled: () => reject(new Error("Cancelled")), error: reject });
+      });
+      await vi.waitFor(() => expect(thread.sent).toHaveLength(1));
+      expect(thread.sent[0]).toContain('"objectId":"box","revision":1');
+      const config = thread.mcpServers!.classroom!;
+      if (config.type !== "http") throw new Error("Expected Streamable HTTP");
+      const rpc = (method: string, params?: object, headers: Record<string, string> = config.headers ?? {}) =>
+        fetch(config.url, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: 3, method, params }) });
+      const listed = await (await rpc("tools/list")).json() as { result: { tools: { name: string }[] } };
+      expect(listed.result.tools.map((entry) => entry.name)).toEqual([
+        "read_selection", "read_current_objects", "create_object", "update_object", "add_label", "highlight", "move_view",
+      ]);
+      expect(listed.result.tools.find((entry) => entry.name === "create_object")).toMatchObject({
+        inputSchema: { properties: { object: { properties: { kind: { enum: expect.arrayContaining(["ring", "mark"]) } } } } },
+      });
+      const params = { name: "add_label", arguments: { objectId: "box", expectedRevision: 1, text: "Distance" } };
+      expect((await rpc("tools/call", params, {})).status).toBe(401);
+      expect((await rpc("tools/call", params, { ...config.headers, Origin: "https://example.com" })).status).toBe(403);
+      expect(await (await rpc("tools/call", params)).json()).toMatchObject({
+        result: { content: [{ type: "text", text: expect.stringContaining('"revision":2') }] },
+      });
+      expect(tool).toHaveBeenCalledTimes(1);
+      expect(tool).toHaveBeenCalledWith({ name: "add_label", actionId: "3", args: params.arguments });
+      thread.emit({ type: "done", status: "completed", turnId: "turn-1" });
+      await completed;
+      expect((await rpc("tools/call", params)).status).toBe(401);
+    } finally {
+      await h.adapter.dispose();
+    }
   });
 
   it("reports a turn as finished inside its terminal sink callback", async () => {

@@ -14,6 +14,11 @@
  */
 import {
   learnerGestureKey,
+  objectPreview,
+  selectionPreview,
+  type SelectionReference,
+  type SelectionAttachment,
+  type KeepReplyCommand,
   isHistoryCommand,
   isObjectCommand,
   type CanvasHistory,
@@ -64,6 +69,35 @@ export function toCanvasObject(row: Row): CanvasObject {
   };
 }
 
+export function resolveSelection(store: Store, lessonId: string, ref: SelectionReference): {
+  attachment: SelectionAttachment;
+  selectedObject: CanvasObject | null;
+  passage?: string;
+} {
+  if (ref.kind === "passage") {
+    const { text } = store.tutorReply(lessonId, ref.messageId);
+    const passage = text.slice(ref.start, ref.end);
+    if (ref.end > text.length || !passage.trim()) {
+      throw new CommandRejected("bad_request", "Select a non-empty passage in the reply.", 400);
+    }
+    return { attachment: { ...ref, preview: selectionPreview(passage) }, selectedObject: null, passage };
+  }
+  const row = store.db.get(
+    `SELECT r.*, o.created_at AS object_created_at, o.created_by
+       FROM object_revisions r JOIN canvas_objects o ON o.id = r.object_id
+      WHERE r.lesson_id = ? AND r.object_id = ? AND r.revision = ?`,
+    lessonId, ref.objectId, ref.revision,
+  );
+  if (!row) throw new CommandRejected("not_found", "Object revision not found in this lesson", 404);
+  const rev = toRevision(row);
+  if (rev.state.deleted) throw new CommandRejected("object_deleted", "That revision is a deleted object.", 409);
+  const selectedObject: CanvasObject = {
+    ...rev.state, id: ref.objectId, lessonId, revision: rev.revision, author: rev.author,
+    createdBy: s(row.created_by) as EditAuthor, createdAt: s(row.object_created_at), updatedAt: rev.createdAt,
+  };
+  return { selectedObject, attachment: { ...ref, preview: objectPreview(selectedObject) } };
+}
+
 function toRevision(row: Row): ObjectRevision {
   return {
     objectId: s(row.object_id),
@@ -96,6 +130,7 @@ function props(o: ObjectProps): ObjectProps {
   if (o.anchorId) out.anchorId = o.anchorId;
   if (o.fromId) out.fromId = o.fromId;
   if (o.toId) out.toId = o.toId;
+  if (o.sourceMessageId) out.sourceMessageId = o.sourceMessageId;
   return out;
 }
 
@@ -125,15 +160,13 @@ export class CanvasStore {
   // ------------------------------------------------------------ reads
 
   objects(lessonId: string, includeDeleted = false): CanvasObject[] {
-    return this.db.read(() => {
-      this.store.lessonRow(lessonId);
-      return this.db
-        .all(
-          `SELECT * FROM canvas_objects WHERE lesson_id = ? ${includeDeleted ? "" : "AND deleted = 0"} ORDER BY created_at, id`,
-          lessonId,
-        )
-        .map(toCanvasObject);
-    });
+    this.store.lessonRow(lessonId);
+    return this.db
+      .all(
+        `SELECT * FROM canvas_objects WHERE lesson_id = ? ${includeDeleted ? "" : "AND deleted = 0"} ORDER BY created_at, id`,
+        lessonId,
+      )
+      .map(toCanvasObject);
   }
 
   revisions(lessonId: string, objectId: string): ObjectRevision[] {
@@ -184,10 +217,8 @@ export class CanvasStore {
 
   // ------------------------------------------------------------ commands
 
-  apply(lessonId: string, cmd: ObjectCommand, actor: Actor): Outcome {
-    if (!isObjectCommand(parseLessonCommand(cmd))) {
-      throw new InvalidPayload("body.kind: expected an object command");
-    } // Internal tutor callers share the HTTP bounds and payload checks.
+  apply(lessonId: string, cmd: ObjectCommand | KeepReplyCommand, actor: Actor): Outcome {
+    if (cmd.kind === "canvas.keep_reply") parseLessonCommand(cmd);
     const turnId = actor.author === "tutor" ? actor.turnId : null;
     // The actor is part of the payload identity: the same command ID from a different author is a different command.
     const digest = payloadHash(`lesson:${lessonId}`, { ...cmd, author: actor.author, turnId });
@@ -200,7 +231,9 @@ export class CanvasStore {
         if (!turn) throw new CommandRejected("not_found", "Turn not found in this lesson", 404);
         if (turn.status !== "streaming") throw new CommandRejected("turn_ended", "This turn can no longer edit the canvas.", 409);
       }
-      const { object, event } = cmd.kind === "object.create" ? this.create(lessonId, cmd, actor) : this.edit(lessonId, cmd, actor);
+      const { object, event } = cmd.kind === "canvas.keep_reply"
+        ? this.keepReply(lessonId, cmd)
+        : this.applyObject(lessonId, cmd, actor);
       const result: ObjectCommandResult = { objectId: object.id, revision: object.revision, object };
       const receipt: Receipt = {
         commandId: cmd.commandId,
@@ -213,13 +246,29 @@ export class CanvasStore {
     });
   }
 
-  private create(lessonId: string, cmd: Extract<ObjectCommand, { kind: "object.create" }>, actor: Actor) {
+  /** Shared write path. The caller owns the transaction and its receipt. */
+  applyObject(lessonId: string, payload: unknown, actor: Actor) {
+    const cmd = parseLessonCommand(payload);
+    if (!isObjectCommand(cmd)) throw new InvalidPayload("Expected an object command");
+    return cmd.kind === "object.create" ? this.create(lessonId, cmd, actor) : this.edit(lessonId, cmd, actor);
+  }
+
+  private keepReply(lessonId: string, cmd: KeepReplyCommand) {
+    const reply = this.store.tutorReply(lessonId, cmd.messageId);
+    return this.create(lessonId, {
+      kind: "object.create", commandId: cmd.commandId,
+      object: { kind: "text", x: cmd.x, y: cmd.y, width: 320, height: 200, text: reply.text },
+    }, LEARNER, reply.id);
+  }
+
+  private create(lessonId: string, cmd: Extract<ObjectCommand, { kind: "object.create" }>, actor: Actor, sourceMessageId?: string) {
     const id = cmd.objectId ?? newId("obj");
     if (this.db.get("SELECT 1 FROM canvas_objects WHERE id = ?", id)) {
       throw new CommandRejected("object_exists", "An object with this ID already exists.", 409);
     }
     const { kind, text = "", ...rest } = cmd.object;
-    const state: State = { ...props({ ...rest, text }), kind, deleted: false };
+    const state: State = { ...props({ ...rest, text, sourceMessageId }), kind, deleted: false };
+    if (actor.author === "tutor" && kind === "mark") this.checkGradedGeometry(lessonId, kind, id);
     this.checkShape(lessonId, id, state);
     const now = utcnow();
     this.db.run(
@@ -237,15 +286,7 @@ export class CanvasStore {
   }
 
   private edit(lessonId: string, cmd: Exclude<ObjectCommand, { kind: "object.create" }>, actor: Actor) {
-    const current = this.current(lessonId, cmd.objectId);
-    if (current.revision !== cmd.expectedRevision) {
-      throw new CommandRejected(
-        "stale_revision",
-        `This object changed since you started editing it (now revision ${current.revision}, your edit was based on ${cmd.expectedRevision}).`,
-        409,
-        { current },
-      );
-    }
+    const current = this.atCurrentRevision(lessonId, cmd.objectId, cmd.expectedRevision);
     const base = stateOf(current);
     let op: RevisionOp;
     let next: State;
@@ -269,7 +310,37 @@ export class CanvasStore {
         next = { ...base, deleted: false };
         break;
     }
+    if (actor.author === "tutor" && (base.deleted !== next.deleted || base.x !== next.x || base.y !== next.y
+      || base.width !== next.width || base.height !== next.height)) {
+      this.checkGradedGeometry(lessonId, current.kind, current.id);
+    }
     return this.put(lessonId, current, op, next, this.infoFor(cmd, actor), actor);
+  }
+
+  private checkGradedGeometry(lessonId: string, kind: ObjectKind, id: string): void {
+    if (kind !== "ring" && kind !== "mark") return;
+    // Every mark participates in every GPS submission. Only rings named by a
+    // submittable question version affect that question's grading.
+    const graded = this.db.get(
+      `SELECT 1 FROM questions q WHERE q.lesson_id = ?
+       AND q.version = (SELECT MAX(version) FROM questions WHERE id = q.id)
+       AND (? = 'mark' OR EXISTS (SELECT 1 FROM json_each(q.criteria_json, '$.ringIds') WHERE value = ?))
+       LIMIT 1`, lessonId, kind, id,
+    );
+    if (graded) throw new CommandRejected("forbidden", "Only the learner can change this question's graded geometry.", 403);
+  }
+
+  atCurrentRevision(lessonId: string, objectId: string, expectedRevision: number): CanvasObject {
+    const current = this.current(lessonId, objectId);
+    if (current.revision !== expectedRevision) {
+      throw new CommandRejected(
+        "stale_revision",
+        `This object changed since you started editing it (now revision ${current.revision}, your edit was based on ${expectedRevision}).`,
+        409,
+        { current },
+      );
+    }
+    return current;
   }
 
   private current(lessonId: string, objectId: string): CanvasObject {

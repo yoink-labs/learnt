@@ -5,6 +5,7 @@ import {
   conflictFor,
   edgePoint,
   LABEL_MAX,
+  objectPreview,
   layoutObjects,
   panBy,
   pathToObject,
@@ -29,7 +30,10 @@ import {
   type PlacedObject,
   type Point,
   type Viewport,
+  type SelectionAttachment,
+  type TutorViewEvent,
 } from "@learnt/protocol";
+import { followTutor, pauseFollowing, returnPosition, type TutorFollow } from "./follow.ts";
 import { useCanvas } from "./useCanvas.ts";
 import { KeyboardDrag, nudgeFor } from "./keyboardDrag.ts";
 import { STATUS_TEXT, type AnswerStore, type AnswerView } from "./answerStore.ts";
@@ -145,10 +149,31 @@ export interface CanvasPaneProps {
   onSelect(id: string | null): void;
   /** Where the question card renders (above the composer in the chat column); inside the canvas when absent. */
   questionSlot?: HTMLElement | null;
+  onAsk(attachment: SelectionAttachment): void;
+  onOpenReply(messageId: string): void;
+  onKeptReplies(ids: Set<string>): void;
+  onAttemptPreview(active: boolean): void;
+  tutorFocus?: TutorViewEvent;
+  tutorHighlight?: TutorViewEvent;
+  restored: boolean;
 }
 
-export function CanvasPane({ lessonId, viewport, selectedObjectId, searchTarget, onViewport, onSelect, questionSlot }: CanvasPaneProps) {
+export function CanvasPane({
+  lessonId, viewport: workViewport, selectedObjectId, searchTarget, onViewport: saveViewport, onSelect,
+  onAsk, onOpenReply, onKeptReplies, onAttemptPreview, tutorFocus, tutorHighlight, restored, questionSlot,
+}: CanvasPaneProps) {
+  const [follow, setFollow] = useState<TutorFollow>({ mode: "idle" });
+  const handledFocus = useRef(0);
+  const blockedHighlight = useRef(0);
   const { sync, state, history, historyView, answers, answerView, beforeSubmit } = useCanvas(lessonId);
+  const preview = historyView.preview;
+  const readOnly = preview !== null;
+  const attemptPreview = !!preview?.attempt;
+  const viewport = !readOnly && follow.mode === "following" ? follow.viewport : workViewport;
+  const onViewport = useCallback((next: Viewport) => {
+    setFollow(pauseFollowing);
+    saveViewport(next);
+  }, [saveViewport]);
   const svg = useRef<SVGSVGElement>(null);
   const [size, setSize] = useState({ width: 800, height: 600 });
   const [tool, setTool] = useState<Tool>("select");
@@ -166,8 +191,14 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, searchTarget,
   const vp = useRef(viewport);
   vp.current = viewport;
 
-  const preview = historyView.preview;
-  const readOnly = preview !== null;
+  useEffect(() => {
+    const ids = new Set<string>();
+    for (const object of Object.values(state.objects)) {
+      if (!object.deleted && object.sourceMessageId) ids.add(object.sourceMessageId);
+    }
+    onKeptReplies(ids);
+  }, [state.objects, onKeptReplies]);
+
   const live = visibleObjects(state);
   const source = preview ? (preview.objects ?? []) : live;
   const rawById = new Map(source.map((o) => [o.id, o]));
@@ -197,6 +228,36 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, searchTarget,
     return () => ro.disconnect();
   }, []);
 
+  useLayoutEffect(() => {
+    onAttemptPreview(attemptPreview);
+    if (attemptPreview) setFollow(pauseFollowing);
+  }, [attemptPreview, onAttemptPreview]);
+
+  const focusTarget = tutorFocus ? byId.get(tutorFocus.result.objectId) : null;
+  useLayoutEffect(() => {
+    // Consume navigation received in a historical view. Returning to live
+    // must not trigger an old tutor move or highlight from that interval.
+    if (readOnly) {
+      handledFocus.current = Math.max(handledFocus.current, tutorFocus?.sequence ?? 0);
+      blockedHighlight.current = Math.max(blockedHighlight.current, tutorHighlight?.sequence ?? 0);
+      return;
+    }
+    if (!tutorFocus || tutorFocus.sequence <= handledFocus.current || !restored || state.sequence < tutorFocus.sequence) return;
+    if (drag || !size.width || !size.height || !svg.current?.clientWidth) return;
+    handledFocus.current = tutorFocus.sequence;
+    if (!focusTarget || focusTarget.revision < tutorFocus.result.revision) return;
+    const destination = centerOn(viewport, placedBounds(focusTarget), size);
+    setFollow((previous) => followTutor(previous, { viewport: workViewport, selectedObjectId }, destination));
+  });
+
+  const returnToWork = () => {
+    const origin = returnPosition(follow);
+    if (!origin) return;
+    setFollow({ mode: "idle" });
+    saveViewport(origin.viewport);
+    onSelect(origin.selectedObjectId);
+  };
+
   useEffect(() => {
     if (!searchTarget || searchTarget === focusedResult.current) return;
     if (readOnly) {
@@ -216,7 +277,8 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, searchTarget,
     const el = svg.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey && !e.metaKey && scrollableMath(e.target as Element)) return;
+      const target = e.target as Element;
+      if (!e.ctrlKey && !e.metaKey && (scrollableMath(target) || target.closest("[data-kept-content]"))) return;
       e.preventDefault();
       const rect = el.getBoundingClientRect();
       const at = { x: e.clientX - rect.left, y: e.clientY - rect.top };
@@ -398,7 +460,7 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, searchTarget,
   // ------------------------------------------------------------ pointer
 
   const onPointerDown = (e: PointerEvent<SVGSVGElement>) => {
-    if (e.button !== 0 || drag) return;
+    if (e.button !== 0 || drag || (e.target as Element).closest("[data-reply-link]")) return;
     if (scrollableMath(e.target as Element)) return;
     if (editing) commitEditing();
     flushNudge();
@@ -445,6 +507,7 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, searchTarget,
     if (!drag || e.pointerId !== drag.pointerId) return;
     const p = local(e);
     if (drag.kind === "pan") {
+      if (p.x === drag.last.x && p.y === drag.last.y) return;
       onViewport(panBy(viewport, p.x - drag.last.x, p.y - drag.last.y));
       setDrag({ ...drag, last: p });
       return;
@@ -591,6 +654,8 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, searchTarget,
 
   const renderObject = (o: PlacedObject) => {
     const isSelected = o.id === selected?.id;
+    const highlighted = !readOnly && tutorHighlight && tutorHighlight.sequence > blockedHighlight.current
+      && tutorHighlight.result.objectId === o.id && tutorHighlight.result.revision === o.revision;
     const tutor = o.createdBy === "tutor" || o.author === "tutor";
     const cls = [
       "cobj",
@@ -652,8 +717,8 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, searchTarget,
           </>
         )}
         {(o.kind === "text" || o.kind === "rect" || o.kind === "ellipse") && editing?.id !== o.id && (
-          <foreignObject x={o.x} y={o.y} width={o.width} height={o.height} pointerEvents="none">
-            <div className={`cobj__label cobj__label--${o.kind}${o.anchorId ? " cobj__label--attached" : ""}`}>
+          <foreignObject x={o.x} y={o.y} width={o.width} height={o.sourceMessageId ? Math.max(1, o.height - 34) : o.height} pointerEvents={o.sourceMessageId ? "auto" : "none"}>
+            <div data-kept-content={o.sourceMessageId ? "" : undefined} className={`cobj__label cobj__label--${o.kind}${o.anchorId ? " cobj__label--attached" : ""}`}>
               {tutor && <span className="badge badge--tutor cobj__badge">Tutor</span>}
               {o.text ? <span className="cobj__text"><MathText text={o.text} /></span> : <span className="cobj__placeholder">{o.kind === "text" ? "Empty note" : ""}</span>}
             </div>
@@ -663,6 +728,19 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, searchTarget,
           <foreignObject x={bounds.x} y={bounds.y - 22} width={52} height={20} pointerEvents="none">
             <span className="badge badge--tutor cobj__badge">Tutor</span>
           </foreignObject>
+        )}
+        {o.sourceMessageId && (
+          <foreignObject x={o.x + 10} y={o.y + o.height - 32} width={Math.max(1, o.width - 20)} height={29}>
+            <button type="button" className="link-btn cobj__backlink" data-reply-link
+              onKeyDown={(event) => event.stopPropagation()} onFocus={(event) => event.stopPropagation()}
+              onClick={() => onOpenReply(o.sourceMessageId!)}>↗ Original exchange</button>
+          </foreignObject>
+        )}
+        {highlighted && (
+          <rect x={bounds.x - 10 / z} y={bounds.y - 10 / z} width={bounds.width + 20 / z}
+            height={bounds.height + 20 / z} rx={6 / z} className="cobj__highlight" strokeWidth={3 / z}>
+            <title>Highlighted by the tutor</title>
+          </rect>
         )}
         {isSelected && o.kind !== "ring" && (
           <rect
@@ -826,6 +904,23 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, searchTarget,
       >
         {Math.round(z * 100)}%
       </button>
+
+      {!readOnly && (follow.mode !== "idle" || selected) && (
+        <div className="canvas__discussion">
+          {follow.mode !== "idle" && (
+            <span className="chip canvas__follow">
+              <span role="status">{follow.mode === "following" ? "Following tutor" : "Tutor follow paused"}</span>
+              <button type="button" className="link-btn" onClick={returnToWork}>Return</button>
+            </span>
+          )}
+          {selected && selected.revision > 0 && (
+            <button type="button" className="btn btn--secondary btn--small"
+              onClick={() => onAsk({
+                kind: "object", objectId: selected.id, revision: selected.revision, preview: objectPreview(selected),
+              })}>Ask about this</button>
+          )}
+        </div>
+      )}
 
       {preview && <PreviewBanner view={historyView} total={steps.length} onReturn={() => history.returnToLive()} />}
 

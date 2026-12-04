@@ -24,6 +24,7 @@ export interface Readiness {
 }
 
 export interface HistoryEntry {
+  selection?: import("./discussion.ts").SelectionAttachment;
   author: "learner" | "tutor";
   text: string;
 }

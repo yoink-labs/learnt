@@ -18,7 +18,8 @@ import type { SCHEMA_VERSION } from "./host.ts";
  *   (width = height = 2 × radius); moving it moves the center. See rings.ts.
  * mark: a learner's candidate position, the center of its box.
  */
-export type ObjectKind = "text" | "rect" | "ellipse" | "arrow" | "pen" | "ring" | "mark";
+export const OBJECT_KINDS = ["text", "rect", "ellipse", "arrow", "pen", "ring", "mark"] as const;
+export type ObjectKind = (typeof OBJECT_KINDS)[number];
 export type EditAuthor = "learner" | "tutor";
 
 /** Keep user-supplied gesture IDs distinct from generated history keys. */
@@ -58,9 +59,11 @@ export interface ObjectProps extends ObjectGeometry {
   anchorId?: string | null;
   fromId?: string | null;
   toId?: string | null;
+  /** Host-owned backlink on a note kept from a tutor reply. */
+  sourceMessageId?: string;
 }
 
-export type ObjectPatch = Partial<ObjectProps>;
+export type ObjectPatch = Partial<Omit<ObjectProps, "sourceMessageId">>;
 
 export interface CanvasObject extends ObjectProps {
   /** Stable for the object's whole life, including after delete and restore. */

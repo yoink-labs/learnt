@@ -55,13 +55,20 @@ export const Equation = memo(function Equation({ latex, display, unclosed = fals
   );
 });
 
-export const MathText = memo(function MathText({ text, provisional = false, copy = false }: {
+export const MathText = memo(function MathText({ text, provisional = false, copy = false, selectableSource = false }: {
   text: string;
   provisional?: boolean;
   copy?: boolean;
+  /** Annotate rendered runs so reply selections resolve to offsets in the stored source. */
+  selectableSource?: boolean;
 }) {
-  return (
-    <>{tokenizeMath(text, provisional).map((token) => token.kind === "text" ? token.text : (
+  const tokens = tokenizeMath(text, provisional);
+  return <>{tokens.map((token, index) => {
+    const previous = tokens[index - 1];
+    const next = tokens[index + 1];
+    const start = token.kind === "text" ? (previous && previous.kind !== "text" ? previous.end : 0) : token.start;
+    const end = token.kind === "text" ? (next && next.kind !== "text" ? next.start : text.length) : token.end;
+    const content = token.kind === "text" ? token.text : (
       <Equation
         key={token.start}
         latex={token.latex}
@@ -69,6 +76,9 @@ export const MathText = memo(function MathText({ text, provisional = false, copy
         unclosed={token.kind === "unclosed"}
         copy={copy && !provisional}
       />
-    ))}</>
-  );
+    );
+    return selectableSource
+      ? <span key={index} data-source-start={start} data-source-end={end} data-source-kind={token.kind}>{content}</span>
+      : content;
+  })}</>;
 });

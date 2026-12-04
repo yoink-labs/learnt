@@ -3,7 +3,7 @@
  * client). Pure functions: snapshot + ordered events + transient deltas →
  * view state.
  */
-import type { LessonEvent, LessonSnapshot, Message, ServerFrame, Turn } from "./host.ts";
+import type { LessonEvent, LessonSnapshot, Message, ServerFrame, Turn, TutorViewEvent } from "./host.ts";
 
 export interface Provisional {
   turnId: string;
@@ -22,6 +22,8 @@ export interface LessonViewState {
   provisional: Record<string, Provisional>;
   /** Set when an event gap was detected; the client should reload the snapshot. */
   needsSnapshot: boolean;
+  tutorFocus?: TutorViewEvent;
+  tutorHighlight?: TutorViewEvent;
 }
 
 export function fromSnapshot(snapshot: LessonSnapshot): LessonViewState {
@@ -58,6 +60,12 @@ export function applyEvent(state: LessonViewState, event: LessonEvent): LessonVi
 
   let next: LessonViewState = { ...state, sequence: event.sequence };
   switch (event.type) {
+    case "canvas.focus":
+      next.tutorFocus = event;
+      break;
+    case "canvas.highlight":
+      next.tutorHighlight = event;
+      break;
     case "lesson.created":
       next = { ...next, title: event.result.lesson.title };
       break;

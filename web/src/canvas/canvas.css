@@ -173,3 +173,9 @@
 .attempt-list__status--partial { color: var(--status-warn-text); }
 .attempt-list__status--incorrect { color: var(--status-diff-text); }
 .canvas__preview-banner--attempt { border-color: var(--mark); }
+
+.canvas__discussion { position: absolute; z-index: 3; top: 54px; left: 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.canvas__follow { display: inline-flex; align-items: center; gap: 10px; border-color: var(--tutor-ink-border); }
+.cobj__highlight { stroke: var(--tutor-ink); fill: none; stroke-dasharray: 6 3; pointer-events: none; }
+.cobj__backlink { font-size: 12px; }
+.cobj__label[data-kept-content] { overflow: auto; }

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { DemoAdapter } from "./demo/index.ts";
 import { DaexAdapter, createDaexClient, sanitizeText } from "./daex/index.ts";
 
-export type { TutorAdapter, TurnSink, TutorCanvasCommand, TutorCanvasOutcome, TutorQuestionCommand, TutorQuestionOutcome } from "./types.ts";
+export type { TutorAdapter, TurnSink, TutorCanvasCommand, TutorCanvasOutcome, TutorQuestionCommand, TutorQuestionOutcome, TutorToolCall, TutorToolOutcome } from "./types.ts";
 export { AdapterError } from "./types.ts";
 export { GPS_FIXTURE, gpsIds, isGpsTopic } from "./demo/index.ts";
 

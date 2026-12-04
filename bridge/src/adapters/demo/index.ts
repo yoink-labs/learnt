@@ -1,5 +1,5 @@
 import { ANSWER_TOLERANCE, ringBox, type CatalogModel, type HistoryEntry, type Point, type Readiness } from "@learnt/protocol";
-import { AdapterError, type TurnSink, type TutorAdapter } from "../types.ts";
+import { AdapterError, type TurnSink, type TutorAdapter, type TutorPrompt } from "../types.ts";
 
 export const DEMO_MODEL = "demo-tutor";
 
@@ -44,7 +44,7 @@ export class DemoAdapter implements TutorAdapter {
     return { threadId, model: DEMO_MODEL };
   }
 
-  send(params: { threadId: string; turnId: string; text: string }, sink: TurnSink): void {
+  send(params: TutorPrompt, sink: TurnSink): void {
     const thread = this.threads.get(params.threadId);
     if (!thread) throw new AdapterError("unknown_thread", `No thread ${params.threadId}`);
     if (this.inflight.has(params.turnId)) throw new AdapterError("duplicate_turn", `Turn ${params.turnId} already running`);
@@ -55,7 +55,16 @@ export class DemoAdapter implements TutorAdapter {
     const entry: Inflight = { threadId: params.threadId, timer: null, sink };
     this.inflight.set(params.turnId, entry);
     if (gps) demoGpsLesson(thread.lessonId, sink);
-    else if (thread.learnerTurns === 0) demoDiagram(thread.lessonId, sink);
+    else if (thread.learnerTurns === 0 && !params.context?.selection) demoDiagram(thread.lessonId, sink);
+    const object = params.context?.selectedObject;
+    if (object && sink.tool) {
+      const label = sink.tool({
+        name: "add_label", actionId: "demo-label",
+        args: { objectId: object.id, expectedRevision: object.revision, text: object.text || "Discussed with the tutor" },
+      });
+      const revision = label.ok ? (label.value as { revision: number }).revision : object.revision;
+      sink.tool({ name: "move_view", actionId: "demo-view", args: { objectId: object.id, expectedRevision: revision } });
+    }
 
     let i = 0;
     const step = () => {

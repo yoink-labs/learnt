@@ -1,0 +1,177 @@
+import { randomBytes } from "node:crypto";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { McpServerConfig } from "@daex-dev/sdk";
+import { LABEL_MAX, OBJECT_KINDS, POINTS_MAX, SIZE_MAX, WORLD_LIMIT } from "@learnt/protocol";
+import type { TutorToolCall, TutorToolOutcome } from "../types.ts";
+
+const coord = { type: "number", minimum: -WORLD_LIMIT, maximum: WORLD_LIMIT };
+const size = { type: "number", exclusiveMinimum: 0, maximum: SIZE_MAX };
+const id = { type: "string", maxLength: 128 };
+const text = { type: "string", maxLength: LABEL_MAX };
+const target = { objectId: id, expectedRevision: { type: "integer", minimum: 1 } };
+const ref = { anyOf: [id, { type: "null" }] };
+
+const shape = (properties: Record<string, unknown>, required: string[] = []) => ({
+  type: "object",
+  properties,
+  required,
+  additionalProperties: false,
+});
+
+const props = {
+  x: coord, y: coord, width: size, height: size, text,
+  anchorId: ref, fromId: ref, toId: ref,
+  points: { type: "array", minItems: 2, maxItems: POINTS_MAX, items: shape({ x: coord, y: coord }, ["x", "y"]) },
+};
+
+const tools = [
+  { name: "read_selection", description: "Read the exact attached object revision or quoted reply passage for this question.", inputSchema: shape({}) },
+  { name: "read_current_objects", description: "Read the current canvas objects and their revisions in this lesson.", inputSchema: shape({}) },
+  {
+    name: "create_object",
+    description: "Create a diagram object in world coordinates. A ring's bounding box must be square, with side length twice its radius. A mark represents the center of its box. For an attached text label, set anchorId and use offsets from the anchor. Arrow and pen points are offsets from the object origin.",
+    inputSchema: shape({
+      objectId: id,
+      object: shape({ kind: { enum: OBJECT_KINDS }, ...props }, ["kind", "x", "y", "width", "height"]),
+    }, ["object"]),
+  },
+  {
+    name: "update_object", description: "Edit an existing object using its current revision.",
+    inputSchema: shape({ ...target, patch: shape(props) }, ["objectId", "expectedRevision", "patch"]),
+  },
+  {
+    name: "add_label", description: "Set the visible label on an object using its current revision. To place a separate tethered label, create an anchored text object.",
+    inputSchema: shape({ ...target, text }, ["objectId", "expectedRevision", "text"]),
+  },
+  { name: "highlight", description: "Highlight an object without moving the learner's view.", inputSchema: shape(target, Object.keys(target)) },
+  { name: "move_view", description: "Guide the learner's canvas view to an object at its current revision.", inputSchema: shape(target, Object.keys(target)) },
+];
+
+export const CLASSROOM_MCP_NAME = "classroom";
+type Handler = (call: TutorToolCall) => TutorToolOutcome;
+const latestVersion = "2025-11-25";
+const supportedVersions = new Set([latestVersion, "2025-06-18", "2025-03-26"]);
+const MAX_BODY = 256 * 1024;
+
+function record(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+/** SDK per-thread Streamable HTTP MCP. Bearers are issued in memory and revoked when the turn settles. */
+export class ClassroomMcp {
+  private readonly grants = new Map<string, Handler | null>();
+  private readonly server = createServer((req, res) => void this.request(req, res).catch(() => {
+    if (!res.headersSent) res.writeHead(500);
+    res.end();
+  }));
+  private listening?: Promise<string>;
+
+  async grant(): Promise<{ servers: Record<string, McpServerConfig>; activate(handler: Handler): void; release(): void }> {
+    this.listening ??= new Promise((resolve, reject) => {
+      this.server.once("error", reject);
+      this.server.listen(0, "127.0.0.1", () => {
+        this.server.unref();
+        const address = this.server.address();
+        if (address && typeof address !== "string") resolve(`http://127.0.0.1:${address.port}/mcp`);
+      });
+    });
+    const url = await this.listening;
+    const token = randomBytes(32).toString("base64url");
+    this.grants.set(token, null);
+    return {
+      servers: { [CLASSROOM_MCP_NAME]: { type: "http", url, headers: { Authorization: `Bearer ${token}` } } },
+      activate: (handler) => { if (this.grants.has(token)) this.grants.set(token, handler); },
+      release: () => this.grants.delete(token),
+    };
+  }
+
+  async close(): Promise<void> {
+    this.grants.clear();
+    await this.listening?.catch(() => {});
+    if (this.server.listening) await new Promise<void>((resolve) => {
+      this.server.close(() => resolve());
+      this.server.closeAllConnections();
+    });
+  }
+
+  private async request(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const address = this.server.address();
+    const host = address && typeof address !== "string" ? `127.0.0.1:${address.port}` : null;
+    const token = req.headers.authorization?.match(/^Bearer ([A-Za-z0-9_-]+)$/i)?.[1];
+    if (req.headers.host !== host || (req.headers.origin && req.headers.origin !== `http://${host}`)) {
+      res.writeHead(403).end();
+      return;
+    }
+    if (req.url !== "/mcp" || !token || !this.grants.has(token)) {
+      res.writeHead(401).end();
+      return;
+    }
+    if (req.method !== "POST") {
+      res.writeHead(405, { Allow: "POST" }).end();
+      return;
+    }
+
+    const chunks: Buffer[] = [];
+    let bytes = 0;
+    for await (const chunk of req) {
+      bytes += chunk.length;
+      if (bytes > MAX_BODY) {
+        res.writeHead(413).end();
+        return;
+      }
+      chunks.push(chunk);
+    }
+    const reply = (body: object) => res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(body));
+    let message: unknown;
+    try {
+      message = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    } catch {
+      reply({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Invalid JSON." } });
+      return;
+    }
+    if (!record(message) || message.jsonrpc !== "2.0" || typeof message.method !== "string") {
+      reply({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request." } });
+      return;
+    }
+    if (message.id === undefined) {
+      res.writeHead(202).end();
+      return;
+    }
+    const requestId = message.id;
+    if (typeof requestId !== "string" && typeof requestId !== "number") {
+      reply({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request ID." } });
+      return;
+    }
+    const params = record(message.params) ? message.params : {};
+    const answer = (result: object) => reply({ jsonrpc: "2.0", id: requestId, result });
+    switch (message.method) {
+      case "initialize":
+        answer({
+          protocolVersion: typeof params.protocolVersion === "string" && supportedVersions.has(params.protocolVersion) ? params.protocolVersion : latestVersion,
+          capabilities: { tools: {} },
+          serverInfo: { name: "learnt-classroom", version: "1.0.0" },
+        });
+        break;
+      case "ping":
+        answer({});
+        break;
+      case "tools/list":
+        answer({ tools });
+        break;
+      case "tools/call": {
+        const handler = this.grants.get(token);
+        const name = params.name;
+        const args = params.arguments ?? {};
+        const outcome = !handler
+          ? { ok: false, code: "turn_ended", message: "No active classroom turn." }
+          : typeof name === "string" && tools.some((tool) => tool.name === name) && record(args)
+            ? handler({ actionId: JSON.stringify(requestId), name, args })
+            : { ok: false, code: "bad_request", message: "Unknown tool or invalid arguments." };
+        answer({ content: [{ type: "text", text: JSON.stringify(outcome) }], ...(!outcome.ok ? { isError: true } : {}) });
+        break;
+      }
+      default:
+        reply({ jsonrpc: "2.0", id: requestId, error: { code: -32601, message: "Unknown method." } });
+    }
+  }
+}
