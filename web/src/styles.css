@@ -250,3 +250,14 @@ h1, h2, h3 { margin: 0; }
 .composer--replying .composer__hint { color: var(--tutor-ink); }
 .stop-square { display: inline-block; width: 8px; height: 8px; background: currentColor; border-radius: 1px; margin-right: 4px; vertical-align: 0; }
 .model-chip .meta { color: var(--text-tertiary); font-weight: 400; }
+
+.msg__actions { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 8px; font-size: 12px; }
+.msg--tutor:focus { outline: 2px solid var(--tutor-ink); outline-offset: 4px; border-radius: 6px; }
+.msg__reference { border-inline-start: 2px solid var(--tutor-ink-border); padding-inline-start: 8px; margin-bottom: 6px; font-size: 12px; }
+.composer__selection {
+  display: flex; align-items: start; justify-content: space-between; gap: 10px;
+  margin: 4px 0 6px; padding: 8px 10px; border-radius: 8px;
+  background: var(--bg-active); font-size: 12px; overflow-wrap: anywhere;
+}
+.composer__preview { margin-top: 3px; color: var(--text-secondary); }
+.composer__selection button { font-size: 17px; line-height: 1; }
