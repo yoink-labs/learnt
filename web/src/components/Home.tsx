@@ -1,11 +1,37 @@
 import { useEffect, useState, type FormEvent } from "react";
-import type { Lesson } from "@learnt/protocol";
+import { visibleObjects, type Lesson } from "@learnt/protocol";
 import { api, newCommandId, relativeTime, titleFromQuestion, type TutorInfo } from "../api.ts";
 import { isSendKey, tutorLabel } from "../chat.ts";
 import { navigate } from "../router.ts";
 import { continueCard, type ContinueCard } from "../resume.ts";
 import { CLIENT_ID } from "../useResume.ts";
 import { ClassroomIcon, HomeIcon } from "./icons.tsx";
+
+import { useCanvas } from "../canvas/useCanvas.ts";
+
+function CanvasThumbnail({ lessonId }: { lessonId: string }) {
+  const { state } = useCanvas(lessonId);
+  const objects = visibleObjects(state);
+  if (!objects.length) return <span className="chip chip--small">Canvas</span>;
+  const x = Math.min(...objects.map(o => o.x)) - 8;
+  const y = Math.min(...objects.map(o => o.y)) - 8;
+  const width = Math.max(...objects.map(o => o.x + o.width)) - x + 8;
+  const height = Math.max(...objects.map(o => o.y + o.height)) - y + 8;
+  return (
+    <svg width="100%" height="120" viewBox={`${x} ${y} ${width} ${height}`}>
+      {objects.map(o => (
+        <g key={o.id} fill="var(--bg-surface)" stroke="currentColor">
+          {o.kind === "ellipse"
+            ? <ellipse cx={o.x + o.width / 2} cy={o.y + o.height / 2} rx={o.width / 2} ry={o.height / 2} />
+            : <rect x={o.x} y={o.y} width={o.width} height={o.height} rx="6" />}
+          <svg x={o.x} y={o.y} width={o.width} height={o.height}>
+            <text x="5" y="18" fill="currentColor" stroke="none">{o.text}</text>
+          </svg>
+        </g>
+      ))}
+    </svg>
+  );
+}
 
 const HOME_DRAFT = "learnt:draft:home";
 
@@ -64,7 +90,7 @@ export function Home({ demo }: { demo: boolean }) {
     try {
       const created = await api.createLesson(titleFromQuestion(text), ids.lesson);
       await api.command(created.lessonId, { commandId: ids.message, kind: "message.send", text });
-      setQuestion("");
+      if (readHomeDraft().trim() === text) setQuestion("");
       setIds({ lesson: newCommandId(), message: newCommandId() });
       navigate(`/lessons/${created.lessonId}`);
     } catch (err) {
@@ -157,7 +183,7 @@ export function Home({ demo }: { demo: boolean }) {
               </div>
               <div className="continue-card">
                 <div className="continue-card__thumb" aria-hidden="true">
-                  <span className="chip chip--small">Canvas · empty</span>
+                  <CanvasThumbnail key={resume.lessonId} lessonId={resume.lessonId} />
                 </div>
                 <div className="continue-card__body">
                   <div>

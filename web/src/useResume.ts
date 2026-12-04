@@ -45,7 +45,12 @@ export function useResume(lessonId: string) {
     timer: null,
   });
 
+  const anchorKey = `learnt:anchor:${lessonId}`;
   useEffect(() => {
+    let cached: { anchor: TranscriptAnchor; at: number } | null = null;
+    try {
+      cached = JSON.parse(sessionStorage.getItem(anchorKey) ?? "null");
+    } catch { /* host copy is still available */ }
     let live = true;
     const a = anchor.current;
     a.saved = null;
@@ -54,11 +59,16 @@ export function useResume(lessonId: string) {
     api.reading(lessonId, CLIENT_ID).then(
       (r) => {
         if (!live) return;
-        a.saved = r.anchor;
-        a.at = Math.max(a.at, r.anchorAt);
-        setRestored({ draft: keeper.restore(r), anchor: r.anchor });
+        // Each open window retains its own reading position, including a scroll
+        // just before a crash. The host supplies the fallback for a new window.
+        a.saved = cached?.anchor ?? r.anchor;
+        if (cached && cached.at > r.anchorAt) {
+          api.saveReading(lessonId, { clientId: CLIENT_ID, anchor: cached.anchor, anchorAt: cached.at }).catch(() => {});
+        }
+        a.at = Math.max(a.at, r.anchorAt, cached?.at ?? 0);
+        setRestored({ draft: keeper.restore(r), anchor: a.saved });
       },
-      () => live && setRestored({ draft: keeper.restore(null), anchor: null }),
+      () => live && setRestored({ draft: keeper.restore(null), anchor: cached?.anchor ?? null }),
     );
     // This visit makes the lesson the one Home offers to Continue.
     api.saveReading(lessonId, { clientId: CLIENT_ID, opened: true }).catch(() => {});
@@ -74,7 +84,6 @@ export function useResume(lessonId: string) {
     const next = a.pending;
     if (!next) return;
     a.pending = null;
-    a.at = Math.max(Date.now(), a.at + 1);
     a.saved = next;
     api.saveReading(lessonId, { clientId: CLIENT_ID, anchor: next, anchorAt: a.at }, { keepalive }).catch(() => {});
   };
@@ -101,6 +110,10 @@ export function useResume(lessonId: string) {
     const a = anchor.current;
     if (sameAnchor(next, a.pending ?? a.saved)) return;
     a.pending = next;
+    a.at = Math.max(Date.now(), a.at + 1);
+    try {
+      sessionStorage.setItem(anchorKey, JSON.stringify({ anchor: next, at: a.at }));
+    } catch { /* host save still runs */ }
     if (a.timer) clearTimeout(a.timer);
     a.timer = setTimeout(() => flushAnchor(false), ANCHOR_DELAY_MS);
   };

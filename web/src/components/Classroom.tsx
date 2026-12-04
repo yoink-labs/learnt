@@ -104,8 +104,20 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
   const { restored, keeper, noteAnchor } = useResume(lessonId);
   /** The saved reading position has been applied; from now on scrolling is recorded. */
   const placed = useRef(false);
-  const draftRef = useRef(draft);
-  draftRef.current = draft;
+  const sendVersions = useRef(new Map<string, number>());
+  useEffect(() => {
+    const sync = (event: StorageEvent) => {
+      if (event.key !== keeper.key) return;
+      const shared = keeper.sharedDraft();
+      if (shared !== undefined) setDraft(shared);
+    };
+    window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
+  }, [keeper]);
+  useEffect(() => {
+    if (connection === "live") void keeper.flush();
+  }, [connection, keeper]);
+
   const typed = useRef(false);
 
   const updateDraft = (text: string) => {
@@ -187,18 +199,23 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
     if (inFlight.current.has(key)) return;
     setSending(true);
     setSendError(null);
+    const draftAt = sendVersions.current.get(key) ?? keeper.revision;
+    sendVersions.current.set(key, draftAt);
     try {
-      const ran = await once(key, (commandId) => api.command(lessonId, { commandId, kind: "message.send", text, clientId: CLIENT_ID }));
+      const ran = await once(key, (commandId) => api.command(lessonId, { commandId, kind: "message.send", text, clientId: CLIENT_ID, draftAt }));
       if (!ran) return;
       setUnsent(null);
-      const remaining = draftRef.current.trim() === text ? "" : draftRef.current;
-      setDraft(remaining);
-      keeper.sent(remaining);
+      sendVersions.current.delete(key);
+      setDraft(keeper.sent(draftAt));
     } catch (err) {
+      if ((err as HttpError).status !== 0) sendVersions.current.delete(key);
       setSendError(errorText(err));
       setUnsent((err as HttpError).status === 0 ? text : null);
     } finally {
-      if (unsent && unsent !== text) ids.current.forget(`send:${unsent}`);
+      if (unsent && unsent !== text) {
+        ids.current.forget(`send:${unsent}`);
+        sendVersions.current.delete(`send:${unsent}`);
+      }
       setSending(false);
     }
   };
@@ -295,6 +312,7 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
           <textarea
             ref={input}
             className="composer__input"
+            disabled={!restored}
             rows={2}
             value={draft}
             placeholder={items.length ? "Ask a follow-up…" : "Ask anything to begin…"}

@@ -101,18 +101,29 @@ describe("drafts", () => {
     expect(keeper(storage).k.restore(null)).toBe("");
   });
 
-  it("sending clears the draft locally and on the host, and drops a pending save of the sent text", async () => {
+  it("preserves a sibling tab's edit made before the send receipt arrives, even on the same clock tick", () => {
+    const sender = keeper();
+    const sibling = keeper(sender.storage);
+    sender.k.change("same words");
+    const submitted = sender.k.revision;
+    sibling.k.change("same words");
+    expect(sibling.k.revision).toBeGreaterThan(submitted);
+    expect(sender.k.sent(submitted)).toBe("same words");
+    expect(sender.k.revision).toBe(sibling.k.revision);
+  });
+
+  it("clears the local draft and drops its pending save on receipt", async () => {
     const t = keeper();
     t.k.change("What about drag?");
     t.tick(10);
-    t.k.sent();
+    t.k.sent(t.k.revision);
     await Promise.resolve();
-    expect(t.saves.map((s) => s.draft)).toEqual([""]);
+    expect(t.saves).toEqual([]);
     await t.fire();
-    expect(t.saves.map((s) => s.draft)).toEqual([""]);
+    expect(t.saves).toEqual([]);
     expect(JSON.parse(t.storage.getItem("learnt:draft:lsn_1")!).text).toBe("");
     // Stamps only move forward, so the clear is newer than the text it replaces.
-    expect(keeper(t.storage).k.restore({ draft: "What about drag?", draftAt: 1000 })).toBe("");
+    expect(keeper(t.storage).k.restore({ draft: "What about drag?", draftAt: 999 })).toBe("");
   });
 });
 

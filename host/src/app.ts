@@ -231,7 +231,6 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
         if (cmd.kind === "message.send") {
           const outcome = store.sendMessage(lessonId, cmd);
           bus.publish(outcome.events); // after commit
-          if (cmd.clientId) reading.clearSentDraft(lessonId, cmd.clientId, cmd.text);
           if (outcome.fresh) turns.startTurn(lessonId, String(outcome.receipt.result.turnId), cmd.text);
           return sendJson(res, 200, outcome.receipt);
         }

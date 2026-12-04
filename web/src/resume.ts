@@ -64,6 +64,7 @@ export class DraftKeeper {
   private readonly setTimer: (fn: () => void, ms: number) => unknown;
   private readonly clearTimer: (handle: unknown) => void;
   private lastAt = 0;
+  private text = "";
 
   constructor(private readonly opts: DraftKeeperOptions) {
     this.now = opts.now ?? Date.now;
@@ -72,13 +73,13 @@ export class DraftKeeper {
     this.clearTimer = opts.clearTimer ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>));
   }
 
-  private get key() {
+  get key() {
     return `learnt:draft:${this.opts.lessonId}`;
   }
 
   /** Strictly increasing, so two changes in the same millisecond still order. */
   private stamp(): number {
-    this.lastAt = Math.max(this.now(), this.lastAt + 1);
+    this.lastAt = Math.max(this.now(), this.lastAt + 1, (this.readLocal()?.at ?? 0) + 1);
     return this.lastAt;
   }
 
@@ -110,6 +111,7 @@ export class DraftKeeper {
     const local = this.readLocal();
     const hostAt = host?.draftAt ?? 0;
     if (local && local.at > hostAt) {
+      this.text = local.text;
       this.lastAt = Math.max(this.lastAt, local.at);
       if (local.text !== (host?.draft ?? "")) {
         this.pending = local;
@@ -119,6 +121,7 @@ export class DraftKeeper {
     }
     this.lastAt = Math.max(this.lastAt, hostAt);
     const text = host?.draft ?? "";
+    this.text = text;
     if (host && (local === null || local.text !== text || local.at !== hostAt)) {
       this.writeLocal({ text, at: hostAt });
     }
@@ -126,6 +129,7 @@ export class DraftKeeper {
   }
 
   change(text: string): void {
+    this.text = text;
     const d = { text, at: this.stamp() };
     this.writeLocal(d);
     this.pending = d;
@@ -136,14 +140,34 @@ export class DraftKeeper {
     }, this.delayMs);
   }
 
-  /** The draft was sent: drop any pending save of it and record an empty draft. */
-  sent(remaining = ""): void {
+  /** Observe a sibling tab's write without echoing it back to the host. */
+  sharedDraft(): string | undefined {
+    const local = this.readLocal();
+    if (!local || local.at < this.lastAt || (local.at === this.lastAt && local.text === this.text)) return;
+    this.text = local.text;
+    this.lastAt = local.at;
+    this.pending = null;
+    return local.text;
+  }
+
+  get revision(): number {
+    return this.lastAt;
+  }
+
+  /** Apply a committed send only to the revision that was actually submitted. */
+  sent(at: number): string {
+    const current = this.readLocal();
+    if (current && current.at > at) {
+      this.sharedDraft();
+      return this.text;
+    }
+    if (this.lastAt > at) return this.text;
+    this.text = "";
     if (this.timer !== null) this.clearTimer(this.timer);
     this.timer = null;
-    const d = { text: remaining, at: this.stamp() };
-    this.writeLocal(d);
-    this.pending = d;
-    void this.flush();
+    this.pending = null;
+    this.writeLocal({ text: "", at });
+    return "";
   }
 
   /** Save now (on a typing pause, when leaving the lesson, or as the page hides). */
@@ -152,9 +176,9 @@ export class DraftKeeper {
     this.timer = null;
     const d = this.pending;
     if (!d) return;
-    this.pending = null;
     try {
       await this.opts.save({ clientId: this.opts.clientId, draft: d.text, draftAt: d.at }, { keepalive: opts.keepalive ?? false });
+      if (this.pending === d) this.pending = null;
     } catch {
       // Host unreachable: the local copy stays newer and is resent on the next restore.
     }

@@ -82,6 +82,21 @@ describe("reading state", () => {
     expect((await reading(host, fresh)).draft).toBe("");
   });
 
+  it("consumes exactly the submitted revision across delayed saves and receipt replay", async () => {
+    const host = await startHost(tempDir());
+    const lesson = await host.createLesson();
+    const path = `/api/v1/lessons/${lesson}/commands`;
+    const cmd = { commandId: cid(), kind: "message.send", clientId: A, text: "same words", draftAt: 500 };
+    await put(host, lesson, { clientId: A, draft: "partial", draftAt: 499 });
+    expect((await host.post(path, cmd)).status).toBe(200);
+    await put(host, lesson, { clientId: A, draft: cmd.text, draftAt: 500 });
+    expect(await reading(host, lesson)).toMatchObject({ draft: "", draftAt: 500 });
+    await put(host, lesson, { clientId: A, draft: cmd.text, draftAt: 501 });
+    expect((await host.post(path, cmd)).status).toBe(200);
+    expect(await reading(host, lesson)).toMatchObject({ draft: cmd.text, draftAt: 501 });
+    expect((await host.snapshot(lesson)).messages.filter(m => m.author === "learner")).toHaveLength(1);
+  });
+
   it("survives a crash: the library as it was on disk mid-session still holds the draft", async () => {
     const dir = tempDir();
     const host = await startHost(dir);
@@ -111,7 +126,12 @@ describe("reading state", () => {
     expect((await put(host, "lsn_missing", { clientId: A, opened: true })).status).toBe(404);
     expect((await host.get(`/api/v1/lessons/lsn_missing/reading?client=${A}`)).status).toBe(404);
     expect((await host.request("PUT", `/api/v1/lessons/${lesson}/reading`, { body: { clientId: A, opened: true } })).status).toBe(403);
+    const path = `/api/v1/lessons/${lesson}/reading`;
+    expect((await host.get(`${path}?client=${A}`, { host: "untrusted.example" })).status).toBe(403);
+    expect((await host.request("PUT", path, { body: { clientId: A, draft: "foreign", draftAt: 2 }, headers: { origin: "https://untrusted.example" } })).status).toBe(403);
     host.cookie = null;
+    expect((await host.get(`${path}?client=${A}`)).status).toBe(401);
+    expect((await put(host, lesson, { clientId: A, opened: true })).status).toBe(401);
     expect((await host.get(`/api/v1/continue?client=${A}`)).status).toBe(401);
   });
 });

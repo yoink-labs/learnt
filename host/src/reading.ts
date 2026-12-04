@@ -106,7 +106,7 @@ export class ReadingStore {
       );
       if (u.draft !== undefined && u.draftAt !== undefined) {
         this.db.run(
-          "UPDATE reading_state SET draft = ?, draft_at = ?, updated_at = ? WHERE client_id = ? AND lesson_id = ? AND draft_at <= ?",
+          "UPDATE reading_state SET draft = ?, draft_at = ?, updated_at = ? WHERE client_id = ? AND lesson_id = ? AND draft_at < ?",
           u.draft,
           u.draftAt,
           now,
@@ -130,37 +130,6 @@ export class ReadingStore {
         this.db.run("UPDATE reading_state SET opened_at = ?, updated_at = ? WHERE client_id = ? AND lesson_id = ?", now, now, u.clientId, lessonId);
       }
       return this.state(lessonId, u.clientId);
-    });
-  }
-
-  /**
-   * A message from this client committed: its saved draft is no longer a draft.
-   * Cleared only if it still holds the sent text, and stamped no older than now,
-   * so a save of that text still in flight can't restore it.
-   */
-  clearSentDraft(lessonId: string, clientId: string, text: string, at = Date.now()): void {
-    this.db.write(() => {
-      const row = this.row(lessonId, clientId);
-      const current = row ? String(row.draft).trim() : "";
-      if (current && current !== text.trim()) return;
-      const now = utcnow();
-      if (!row) {
-        this.db.run(
-          "INSERT INTO reading_state (client_id, lesson_id, draft, draft_at, updated_at) VALUES (?, ?, '', ?, ?)",
-          clientId,
-          lessonId,
-          at,
-          now,
-        );
-        return;
-      }
-      this.db.run(
-        "UPDATE reading_state SET draft = '', draft_at = MAX(draft_at, ?), updated_at = ? WHERE client_id = ? AND lesson_id = ?",
-        at,
-        now,
-        clientId,
-        lessonId,
-      );
     });
   }
 

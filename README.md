@@ -65,7 +65,7 @@ spec/     PRD and design mockups
 | `GET /lessons/{id}/snapshot` | Lesson, turns, messages and `latestSequence`. |
 | `POST /lessons/{id}/commands` | `message.send {commandId, text}` or `turn.cancel {commandId, turnId}`. Returns `{commandId, lessonId, sequence, result}`. |
 | `GET /continue?client=…` | What Home offers to resume for this client: the latest lesson (by last change or this client's last visit), its last learner message and tutor reply, the latest turn status and this client's draft. |
-| `GET /lessons/{id}/reading?client=…`, `PUT /lessons/{id}/reading` | Per-client reading state: `draft`/`draftAt`, transcript `anchor` (`{messageId, offset, atEnd}`)/`anchorAt`, `opened`. Each part keeps the newest write (by the client's `…At` clock). Not a command: no receipt, no event. `message.send` may carry `clientId` to clear that client's draft when the message commits. |
+| `GET /lessons/{id}/reading?client=…`, `PUT /lessons/{id}/reading` | Per-client reading state: `draft`/`draftAt`, transcript `anchor` (`{messageId, offset, atEnd}`)/`anchorAt`, `opened`. Each part keeps the newest write (by the client's `…At` clock). Not a command: no receipt, no event. `message.send` may carry `clientId` and the submitted `draftAt` to consume that draft revision atomically when the message commits. |
 | `WS /events` | Send `{kind:"subscribe", lessonId, afterSequence}`. The host replays later events in order, sends `subscribed`, then streams live events and transient `delta` frames. |
 
 Every API call, and the WebSocket, needs the session cookie, a loopback `Host` and, for writes and WebSocket, a matching `Origin`.

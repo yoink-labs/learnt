@@ -54,7 +54,7 @@ export function str(opts: { min?: number; max?: number; nonBlank?: string } = {}
 
 export function int(opts: { min?: number } = {}): Check {
   return (v, p) => {
-    if (typeof v !== "number" || !Number.isInteger(v)) return `${p}: expected an integer`;
+    if (typeof v !== "number" || !Number.isSafeInteger(v)) return `${p}: expected an integer`;
     if (opts.min !== undefined && v < opts.min) return `${p}: must be ≥ ${opts.min}`;
     return null;
   };
@@ -195,6 +195,7 @@ export const sendMessageCommand = obj({
   text: str({ min: 1, max: MAX_MESSAGE, nonBlank: "Message text must not be blank" }),
   // Optional, outside the payload hash: the sending client's saved draft is cleared on commit.
   clientId: optional(clientId),
+  draftAt: optional(int({ min: 0 })),
 });
 
 export const cancelTurnCommand = obj({ commandId, kind: lit("turn.cancel"), turnId: str() });
