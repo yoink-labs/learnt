@@ -56,9 +56,8 @@ The launcher hands the app a single-use launch token in its environment, or (for
 ## Photos and library backups
 
 Use **Add photo** on the canvas, paste an image while the canvas is focused,
-or drop an image onto the canvas. At phone width, **Camera** opens the browser's
-capture picker. Import accepts still PNG, JPEG and WebP up to 12 MB and 24
-megapixels. Export HEIC as JPEG or PNG before importing. Tagged photos have
+or drop an image onto the canvas. **Camera** opens a live preview on desktop or the capture picker on touch devices. Import accepts still PNG, JPEG and WebP up to 12 MB and 24
+megapixels. The Mac host imports still HEIC photos as JPEG. Tagged photos have
 their metadata removed and orientation applied.
 
 Select the photo and choose **Transcribe**. Select a line to edit its LaTeX,

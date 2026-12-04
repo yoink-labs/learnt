@@ -80,6 +80,9 @@ export function runClassroomTool(
         if (["gestureId", "commandId", "kind"].some((key) => Object.hasOwn(args, key))) {
           throw new InvalidPayload("Unexpected classroom tool argument.");
         }
+        if (call.name === "create_object" && args.object && typeof args.object === "object" && "transcription" in args.object) {
+          throw new InvalidPayload("Use write_transcription for the selected photo.");
+        }
         const edit = canvas.applyObject(lessonId, { ...args, commandId, kind: editKind }, { author: "tutor", turnId });
         value = edit.object;
         events.push(edit.event);

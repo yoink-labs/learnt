@@ -20,6 +20,9 @@ export async function backupLibrary(settings: Pick<Settings, "dataDir">, destina
     await backup(source, targetPath);
     const snapshot = new DatabaseSync(targetPath);
     try {
+      if (snapshot.prepare("PRAGMA foreign_key_check").get()) {
+        throw new Error("Backup contains a missing library reference.");
+      }
       snapshot.exec("DELETE FROM sessions; PRAGMA journal_mode = DELETE");
       // The table is present in photo-aware libraries. Older libraries have no photo refs.
       const column = snapshot.prepare("SELECT 1 FROM pragma_table_xinfo('object_revisions') WHERE name = 'asset_hash'").get();

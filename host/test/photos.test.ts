@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { request } from "node:http";
 import { join } from "node:path";
 import sharp from "sharp";
 import { expect, it } from "vitest";
@@ -41,6 +42,15 @@ it("validates, deduplicates and authenticates content-addressed photo bytes", as
   expect(response.headers.get("x-content-type-options")).toBe("nosniff");
   expect(response.headers.get("cache-control")).toBe("private, no-store");
   expect(Buffer.from(await response.arrayBuffer())).toEqual(png);
+  const assetUrl = host.origin + "/api/v1/assets/" + a.hash;
+  const cookie = "learnt_session=" + host.cookie;
+  const head = await fetch(assetUrl, { method: "HEAD", headers: { cookie } });
+  expect(head.headers.get("content-length")).toBe(String(png.length));
+  expect(await head.text()).toBe("");
+  const ranged = await fetch(assetUrl, { headers: { cookie, range: "bytes=0-7" } });
+  expect(ranged.status).toBe(200);
+  expect(hashImage(Buffer.from(await ranged.arrayBuffer()))).toBe(a.hash);
+  expect((await fetch(assetUrl, { headers: { cookie, origin: "https://other.example" } })).status).toBe(403);
   expect((await fetch(host.origin + "/api/v1/assets/" + a.hash)).status).toBe(401);
   expect((await host.get("/api/v1/assets/" + "0".repeat(64))).status).toBe(404);
   expect((await host.get("/api/v1/assets/..%2Flibrary.sqlite3")).status).toBe(404);
@@ -52,11 +62,41 @@ it("validates, deduplicates and authenticates content-addressed photo bytes", as
   expect((await upload(host, bomb)).status).toBe(415);
   expect((await upload(host, Buffer.alloc(MAX_IMAGE_BYTES + 1))).status).toBe(413);
   expect((await upload(host, png, "image/png", "https://other.example")).status).toBe(403);
+  // Keep the body open. The host must reject as soon as the limit is crossed.
+  const chunkedStatus = await new Promise<number | undefined>((resolve, reject) => {
+    const req = request(host.origin + "/api/v1/assets", { method: "POST", headers: { cookie, origin: host.origin } }, (res) => {
+      res.resume();
+      req.end();
+      resolve(res.statusCode);
+    });
+    req.on("error", reject);
+    req.write(Buffer.alloc(MAX_IMAGE_BYTES));
+    req.write(Buffer.alloc(1));
+  });
+  expect(chunkedStatus).toBe(413);
   const heic = await upload(host, Buffer.from("    ftypheic"), "application/octet-stream");
   expect(heic.status).toBe(415);
   expect(await heic.text()).toContain("Export the HEIC photo");
+  if (process.platform === "darwin") {
+    const heic = readFileSync(new URL("./fixtures/photo.heic", import.meta.url));
+    expect(await save(host, heic)).toMatchObject({ mime: "image/jpeg", width: 80, height: 120 });
+  }
   expect((await save(host, await pixels().webp().toBuffer())).mime).toBe("image/webp");
   expect((await save(host, await pixels().jpeg().toBuffer())).mime).toBe("image/jpeg");
+
+  const animatedPng = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAACGFjVEwAAAACAAAAAPONk3AAAAAaZmNUTAAAAAAAAAACAAAAAgAAAAAAAAAAAAAD6AAAbedekAAAABBJREFUeJxj/M8AAkxgkgEADR0BA4LJcf8AAAAaZmNUTAAAAAEAAAACAAAAAgAAAAAAAAAAAAAD6AAA9pS0RAAAABZmZEFUAAAAAnicY2Rg+M/AwMDEAAYACx8BAyVgX34AAAAASUVORK5CYII=", "base64");
+  expect((await upload(host, animatedPng)).status).toBe(415);
+  expect((await upload(host, png, "image/heic")).status).toBe(200);
+  const profiled = await pixels().withIccProfile("p3").jpeg().toBuffer();
+  expect((await sharp(profiled).metadata()).hasProfile).toBe(true);
+  const jpeg = await pixels().jpeg().toBuffer();
+  const comment = Buffer.from("private camera note");
+  const annotated = Buffer.concat([jpeg.subarray(0, 2), Buffer.from([255, 254, 0, comment.length + 2]), comment, jpeg.subarray(2)]);
+  const stripped = await save(host, annotated);
+  expect(readFileSync(join(dir, "assets", stripped.hash)).includes(comment)).toBe(false);
+  const converted = await save(host, profiled);
+  expect((await sharp(readFileSync(join(dir, "assets", converted.hash))).metadata()).hasProfile).toBe(false);
 
   const tagged = await pixels().withMetadata({ orientation: 6 }).jpeg().toBuffer();
   const clean = await save(host, tagged);
@@ -77,12 +117,20 @@ it("keeps learner corrections searchable after restart and backs up the same sou
   const placed = await host.post(commands, { kind: "object.create", commandId: cid(), objectId: "photo",
     object: { kind: "image", x: 24, y: 50, width: 240, height: 360, assetHash: asset.hash } });
   expect(placed.status, placed.text).toBe(200);
+  const otherLesson = await host.createLesson("Other lesson");
+  const foreignSelection = await host.post("/api/v1/lessons/" + otherLesson + "/commands", {
+    kind: "message.send", commandId: cid(), text: "Transcribe this",
+    selection: { kind: "object", objectId: "photo", revision: 1, intent: "transcribe" },
+  });
+  expect(foreignSelection.status).toBe(404);
   const request = { kind: "message.send", commandId: cid(), text: "Transcribe this handwritten work.",
     selection: { kind: "object", objectId: "photo", revision: 1, intent: "transcribe" } };
   expect((await host.post(commands, request)).status).toBe(200);
   const transcribed = await host.waitSettled(lesson);
   expectValid(lessonSnapshot, transcribed);
   expect(transcribed.turns[0]?.status).toBe("completed");
+  expect(host.host.db.get("SELECT kind FROM command_receipts WHERE lesson_id = ? AND kind = 'tool.write_transcription'", lesson))
+    .toBeDefined();
   const lines = transcribed.objects.filter((o) => o.transcription).sort((a, b) => a.transcription!.line - b.transcription!.line);
   expect(lines.map((line) => line.text)).toEqual(["$$2x+5=17$$", "$$2x=13$$", "$$x=6$$"]);
   const line = lines[1]!;
@@ -112,12 +160,21 @@ it("keeps learner corrections searchable after restart and backs up the same sou
   // A historical canvas still needs the bytes even after the original object is deleted.
   expect((await host.post(commands, { kind: "object.delete", commandId: cid(), objectId: "photo", expectedRevision: 1 })).status).toBe(200);
   expect(() => host.host.db.run("DELETE FROM assets WHERE hash = ?", asset.hash)).toThrow(/FOREIGN KEY/);
+  expect((await host.post(commands, { kind: "canvas.undo", commandId: cid() })).status).toBe(200);
+  expect((await host.snapshot(lesson)).objects.find((o) => o.id === "photo")).toMatchObject({ deleted: false, assetHash: asset.hash });
+  expect((await host.post(commands, { kind: "canvas.redo", commandId: cid() })).status).toBe(200);
   const destination = join(tempDir(), "backup");
-  await backupLibrary(host.host.settings, destination); // run online while the source host holds its writer lock
+  const backup = backupLibrary(host.host.settings, destination);
+  // This commit can land on either side of the SQLite snapshot boundary.
+  const concurrent = host.post(commands, { kind: "object.create", commandId: cid(), objectId: "concurrent",
+    object: { kind: "image", x: 0, y: 0, width: 80, height: 120, assetHash: orphan.hash } });
+  await backup;
+  expect((await concurrent).status).toBe(200);
   expect(readFileSync(join(destination, "assets", asset.hash))).toEqual(png);
-  expect(readdirSync(join(destination, "assets"))).toEqual([asset.hash]);
   const restored = await startHost(destination);
-  expect(restored.host.db.get("SELECT hash FROM assets WHERE hash = ?", orphan.hash)).toBeUndefined();
+  const includesConcurrent = (await restored.snapshot(lesson)).objects.some((o) => o.id === "concurrent");
+  expect(!!restored.host.db.get("SELECT hash FROM assets WHERE hash = ?", orphan.hash)).toBe(includesConcurrent);
+  expect(existsSync(join(destination, "assets", orphan.hash))).toBe(includesConcurrent);
   expect((await restored.snapshot(lesson)).objects.find((o) => o.id === line.id)).toMatchObject({ revision: 2, text: "$$2x=12$$" });
   expect(restored.host.canvas.objectsAt(lesson, placed.json().sequence)).toMatchObject([{ id: "photo", assetHash: asset.hash }]);
 });
@@ -160,5 +217,10 @@ it("prunes orphan assets in empty-photo backups and removes partial backups on m
   rmSync(join(dir, "assets", orphan.hash));
   const broken = join(tempDir(), "broken-backup");
   await expect(backupLibrary(host.host.settings, broken)).rejects.toThrow();
+  expect(existsSync(broken)).toBe(false);
+
+  host.host.db.conn.exec("PRAGMA foreign_keys = OFF");
+  host.host.db.run("DELETE FROM assets WHERE hash = ?", orphan.hash);
+  await expect(backupLibrary(host.host.settings, broken)).rejects.toThrow(/missing library reference/);
   expect(existsSync(broken)).toBe(false);
 });

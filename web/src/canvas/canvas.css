@@ -203,9 +203,8 @@
 .attempt-list__item--superseded .attempt-list__detail { text-decoration: line-through; }
 
 .canvas__photo-tools { position: absolute; top: 13px; right: 76px; z-index: 3; display: flex; gap: 6px; }
-.canvas__camera { display: none; }
+.canvas__photo-tools dialog video { display: block; width: min(640px, 75vw); max-height: 65vh; }
 @media (max-width: 700px) {
-  .canvas__camera { display: inline-flex; }
   .canvas__photo-tools { top: 54px; right: 14px; }
   .canvas__discussion { top: 92px; }
 }

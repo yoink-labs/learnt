@@ -127,6 +127,10 @@ describe("classroom tool receipts", () => {
     const { objectId } = await ok(host, lesson, { kind: "object.create", object: box });
     const { tool } = await hold(host, lesson);
     const call = (name: string, args: Record<string, unknown>) => tool({ name, args, actionId: cid() });
+    expect(call("create_object", { object: { ...box, kind: "text", text: "$$x$$", anchorId: objectId,
+      transcription: { photoRevision: 1, line: 1 } } })).toMatchObject({ ok: false, message: expect.stringContaining("write_transcription") });
+    expect(call("write_transcription", { lines: [{ latex: "x" }] })).toMatchObject({ ok: false });
+    expect(call("read_photo", {})).toMatchObject({ ok: false });
     expect(call("create_object", { object: { ...box, kind: "executable" } })).toMatchObject({ ok: false, code: "bad_request" });
     expect(call("create_object", { object: { ...box, x: 2_000_000 } })).toMatchObject({ ok: false, code: "bad_request" });
     expect(call("create_object", { object: { ...box, kind: "pen" } })).toMatchObject({ ok: false, code: "bad_request" });

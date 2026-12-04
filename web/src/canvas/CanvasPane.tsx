@@ -36,6 +36,7 @@ import {
   type TutorViewEvent,
 } from "@learnt/protocol";
 import { api, assetUrl, HttpError, newCommandId } from "../api.ts";
+import { PhotoCamera } from "./PhotoCamera.tsx";
 import { hasFileDrop, pastedPhotos, photoBox, PHOTO_TYPES, validatePhotoSize } from "./photoImport.ts";
 import { followTutor, pauseFollowing, returnPosition, type TutorFollow } from "./follow.ts";
 import { useCanvas } from "./useCanvas.ts";
@@ -184,6 +185,7 @@ export function CanvasPane({
   }, [saveViewport]);
   const svg = useRef<SVGSVGElement>(null);
   const filePicker = useRef<HTMLInputElement>(null);
+  const [showCamera, setShowCamera] = useState(false);
   const cameraPicker = useRef<HTMLInputElement>(null);
   const importing = useRef(false);
   const [photoStatus, setPhotoStatus] = useState<{ busy: boolean; error?: string } | null>(null);
@@ -1019,7 +1021,14 @@ export function CanvasPane({
             {photoStatus?.busy ? "Adding photo…" : "Add photo"}
           </button>
           <button type="button" className="btn btn--secondary btn--small canvas__camera" disabled={!!photoStatus?.busy}
-            onClick={() => cameraPicker.current?.click()}>Camera</button>
+            onClick={() => {
+              if (window.matchMedia("(pointer: coarse)").matches) cameraPicker.current?.click();
+              else setShowCamera(true);
+            }}>Camera</button>
+          {showCamera && <PhotoCamera onClose={() => setShowCamera(false)} onCapture={(file) => {
+            setShowCamera(false);
+            void importPhotos([file]);
+          }} />}
         </div>
       )}
 
