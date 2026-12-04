@@ -17,6 +17,7 @@ import {
 import type { ImageAsset } from "./assets.ts";
 import { LessonSync } from "./lessonSync.ts";
 import type { EquationMatch, LibraryEquationMatch } from "./math.ts";
+import type { LessonObservations } from "./observations.ts";
 import type { ContinuePreview, ReadingState, ReadingUpdate } from "./reading.ts";
 import type { LessonViewState } from "./reconcile.ts";
 import type { Readiness } from "./tutor.ts";
@@ -106,6 +107,8 @@ export function createHostApi(opts: HostApiOptions = {}) {
     equations: (lessonId: string, query: string) =>
       call<{ matches: EquationMatch[] }>(`/lessons/${encodeURIComponent(lessonId)}/equations?q=${encodeURIComponent(query)}`),
     snapshot: (lessonId: string) => call<LessonSnapshot>(`/lessons/${encodeURIComponent(lessonId)}/snapshot`),
+    /** S12: this lesson's observations and those retrieved for it, with their evidence and exchanges. */
+    observations: (lessonId: string) => call<LessonObservations>(`/lessons/${encodeURIComponent(lessonId)}/observations`),
     command: <R>(lessonId: string, command: LessonCommand) =>
       call<CommandReceipt<R>>(`/lessons/${encodeURIComponent(lessonId)}/commands`, {
         method: "POST",

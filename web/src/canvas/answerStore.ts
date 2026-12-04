@@ -130,13 +130,31 @@ export class AnswerStore {
   }
 
   /** Check my answer. Resolves with the recorded attempt, or null when it couldn't be recorded. */
-  async submit(questionId: string, questionVersion: number, markIds: () => string[], expectedRevisions?: () => Record<string, number>): Promise<Attempt | null> {
+  submit(questionId: string, questionVersion: number, markIds: () => string[], expectedRevisions?: () => Record<string, number>): Promise<Attempt | null> {
+    return this.check(questionId, questionVersion, () => ({ markIds: markIds(), ...(expectedRevisions && { expectedRevisions: expectedRevisions() }) }));
+  }
+
+  /** Check my answer on a typed-answer question (S12): the host reads and grades the text. */
+  submitTyped(questionId: string, questionVersion: number, answer: string): Promise<Attempt | null> {
+    if (!answer.trim()) {
+      this.set({ error: "Type your answer first." });
+      return Promise.resolve(null);
+    }
+    return this.check(questionId, questionVersion, () => ({ answer }), false);
+  }
+
+  private async check(
+    questionId: string,
+    questionVersion: number,
+    body: () => Pick<SubmitAnswerCommand, "markIds" | "answer" | "expectedRevisions">,
+    waitForCanvas = true,
+  ): Promise<Attempt | null> {
     if (this.view.submitting || this.history?.state.preview?.attempt) return null;
     this.set({ submitting: questionId, error: null });
     this.history?.returnToLive();
     try {
-      await this.settled();
-      const command: SubmitAnswerCommand = { commandId: this.transport.newId(), kind: "question.submit", questionId, questionVersion, markIds: markIds(), ...(expectedRevisions && { expectedRevisions: expectedRevisions() }) };
+      if (waitForCanvas) await this.settled();
+      const command: SubmitAnswerCommand = { commandId: this.transport.newId(), kind: "question.submit", questionId, questionVersion, ...body() };
       for (let attempt = 0; ; attempt++) {
         try {
           const receipt = await this.transport.submit(this.lessonId, command);
@@ -168,7 +186,7 @@ export class AnswerStore {
             ? "The tutor changed this question. Read it again, then check your answer."
             : e.status
               ? e.message
-              : "Couldn't check your answer — the host is unreachable. Your marks are kept.",
+              : `Couldn't check your answer — the host is unreachable. Your ${waitForCanvas ? "marks are" : "answer is"} kept.`,
       });
       if (e.code === "question_version_stale") void this.refresh();
       return null;

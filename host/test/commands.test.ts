@@ -217,7 +217,7 @@ describe("commands", () => {
     try {
       expect(db.migrate()).toEqual(MIGRATIONS.map(([name]) => name));
       expect(db.migrate()).toEqual([]);
-      expect(db.schemaVersion()).toBe(MIGRATIONS.length);
+      expect(db.schemaVersion()).toBe(Number(MIGRATIONS.at(-1)![0].slice(0, 4)));
       expect(db.get("PRAGMA foreign_keys")?.foreign_keys).toBe(1);
       expect(() =>
         db.write(() =>

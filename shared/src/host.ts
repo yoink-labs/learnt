@@ -9,6 +9,7 @@
 import type { BridgeErrorBody } from "./tutor.ts";
 import type { CanvasObject, HistoryCommand, ObjectCommand, ObjectEvent } from "./canvas.ts";
 import type { QuestionCommand, QuestionEvent } from "./questions.ts";
+import type { ObservationCommand, ObservationRecordedEvent } from "./observations.ts";
 
 import type { ObjectReference, SelectionAttachment, SelectionReference } from "./discussion.ts";
 
@@ -106,7 +107,7 @@ export interface KeepReplyCommand {
   y: number;
 }
 
-export type LessonCommand = KeepReplyCommand | SendMessageCommand | CancelTurnCommand | RetryTurnCommand | ObjectCommand | HistoryCommand | QuestionCommand;
+export type LessonCommand = KeepReplyCommand | SendMessageCommand | CancelTurnCommand | RetryTurnCommand | ObjectCommand | HistoryCommand | QuestionCommand | ObservationCommand;
 export type LessonCommandKind = LessonCommand["kind"];
 
 export interface CreateLessonRequest {
@@ -161,7 +162,11 @@ export type ApiErrorCode =
   | "question_version_stale"
   | "not_a_mark"
   | "no_more_hints"
-  | "attempt_not_found";
+  | "attempt_not_found"
+  | "observation_not_found"
+  | "observation_superseded"
+  | "evidence_not_found"
+  | "answer_unreadable";
 
 export interface ApiError {
   /** `current` is set for stale_revision / object_deleted / object_not_deleted conflicts. */
@@ -200,7 +205,8 @@ export type LessonEvent =
   | TurnFailedEvent
   | TutorViewEvent
   | ObjectEvent
-  | QuestionEvent;
+  | QuestionEvent
+  | ObservationRecordedEvent;
 
 export type LessonEventType = LessonEvent["type"];
 

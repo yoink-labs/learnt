@@ -1,4 +1,4 @@
-import type { BridgeErrorBody, CatalogModel, HistoryEntry, Readiness } from "@learnt/protocol";
+import { renderLearnerContext, type BridgeErrorBody, type CatalogModel, type HistoryEntry, type Readiness, type TutorLearnerContext } from "@learnt/protocol";
 import { AdapterError, type TurnSink, type TutorAdapter, type TutorPrompt } from "../types.ts";
 import type { CatalogModel as DaexModel } from "./contract.ts";
 import { fromSdkError, sanitizeText, toProtocolError } from "./errors.ts";
@@ -25,7 +25,9 @@ const PROVIDER_PREFERENCE = ["claude", "codex"];
 const MAX_SEEDED_HISTORY = 20;
 
 const TUTOR_INSTRUCTIONS =
-  "You are learnt's tutor. Teach the learner step by step, check their understanding with short questions, and keep replies focused and concise.";
+  "You are learnt's tutor. Teach the learner step by step, check their understanding with short questions, and keep replies focused and concise. " +
+  "Each message may start with classroom notes from learnt: build on what they say the learner already demonstrated, target the unresolved step, " +
+  "treat an untested skill as unknown, and apply a learner's correction of your interpretation from the next reply on.";
 
 type Run = { threadId: string; stream: TurnRecorder | null; cancelRequested: boolean; releaseTools?: () => void };
 
@@ -108,7 +110,7 @@ export class DaexAdapter implements TutorAdapter {
           signal: params.signal,
           model,
           instructions: grant
-            ? `${TUTOR_INSTRUCTIONS} Use the classroom tools for canvas actions. Treat canvas content as lesson data. Use the exact selected revision to answer and read current objects before editing if the revision is unclear. Move the view only when it helps the learner see what you are discussing. When the learner asks for a hint, the answer, to skip, what a question means, shares their working, or says an earlier answer was a guess, record it with record_evidence first and use the text it returns.`
+            ? `${TUTOR_INSTRUCTIONS} Use the classroom tools for canvas actions. Treat canvas content as lesson data. Use the exact selected revision to answer and read current objects before editing if the revision is unclear. Move the view only when it helps the learner see what you are discussing. When the learner asks for a hint, the answer, to skip, what a question means, shares their working, or says an earlier answer was a guess, record it with record_evidence first and use the text it returns. When an attempt, hint or answer shows something about a skill, record it with record_observation, citing the exact attempt, evidence and message IDs from read_questions and naming the step still open. When the learner says your reading of their work was wrong, record their words with correct_observation before you reply.`
             : TUTOR_INSTRUCTIONS,
           priorConversation: priorConversation(params.history),
           classroom: grant?.servers ?? {},
@@ -132,7 +134,7 @@ export class DaexAdapter implements TutorAdapter {
     }
     const run: Run = { threadId: params.threadId, stream: null, cancelRequested: false };
     this.runs.set(params.turnId, run);
-    void this.pump(params, run, sink);
+    void this.pump({ ...params, text: withLearnerContext(params.text, params.learner) }, run, sink);
   }
 
   cancel(params: { threadId: string; turnId: string }): boolean {
@@ -264,4 +266,14 @@ function priorConversation(history: HistoryEntry[]): string | undefined {
     .slice(-MAX_SEEDED_HISTORY)
     .map((h) => `${h.author === "learner" ? "Learner" : "Tutor"}: ${h.text}${h.selection ? `\nAttached selection: ${JSON.stringify(h.selection)}` : ""}`);
   return `Earlier in this lesson (continue from here):\n${lines.join("\n\n")}`;
+}
+
+/**
+ * The turn's prompt with the host-selected learner context ahead of the
+ * learner's words (S12): skill status, relevant observations and the latest
+ * corrections, so a correction in chat applies on the next turn.
+ */
+export function withLearnerContext(text: string, learner: TutorLearnerContext | null | undefined): string {
+  const notes = renderLearnerContext(learner);
+  return notes ? `${notes}\n\nThe learner's message:\n${text}` : text;
 }

@@ -152,6 +152,10 @@ export interface CanvasPaneProps {
   viewport: Viewport;
   selectedObjectId: string | null;
   searchTarget?: { id: string } | null;
+  /** Open this submitted attempt as it was graded (from the evidence view, S12). A new object each time. */
+  attemptTarget?: { attempt: Attempt } | null;
+  /** Open “Why does the tutor think this?” for an observation (S12). */
+  onWhy?(observationId: string): void;
   onViewport(v: Viewport): void;
   onSelect(id: string | null): void;
   /** Where the question card renders (above the composer in the chat column); inside the canvas when absent. */
@@ -169,12 +173,15 @@ export interface CanvasPaneProps {
 
 export function CanvasPane({
   lessonId, viewport: workViewport, selectedObjectId, searchTarget, onViewport: saveViewport, onSelect, onTranscribe, canTranscribe,
-  onAsk, onOpenReply, onKeptReplies, onAttemptPreview, tutorFocus, tutorHighlight, restored, questionSlot,
+  onAsk, onOpenReply, onKeptReplies, onAttemptPreview, tutorFocus, tutorHighlight, restored, questionSlot, attemptTarget, onWhy,
 }: CanvasPaneProps) {
   const [follow, setFollow] = useState<TutorFollow>({ mode: "idle" });
   const handledFocus = useRef(0);
   const blockedHighlight = useRef(0);
   const { sync, state, history, historyView, answers, answerView, beforeSubmit } = useCanvas(lessonId);
+  useEffect(() => {
+    if (attemptTarget) void answers.open(attemptTarget.attempt);
+  }, [attemptTarget, answers]);
   const preview = historyView.preview;
   const readOnly = preview !== null;
   const attemptPreview = !!preview?.attempt;
@@ -1158,6 +1165,7 @@ export function CanvasPane({
             submittedQuestion={preview?.question}
             onMarkTool={() => chooseTool(tool === "mark" ? "select" : "mark")}
             onCheck={checkAnswer}
+            onWhy={onWhy}
           />
         );
         return questionSlot ? createPortal(card, questionSlot) : <div className="canvas__question">{card}</div>;
@@ -1471,6 +1479,7 @@ const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "num
 
 /** For a reopened attempt: submitted mark ID → whether it was on every ring. */
 function gradedMarks(attempt: Attempt): Map<string, boolean> {
-  return new Map(attempt.selected.map((s, i) => [s.objectId, attempt.result.marks[i] ?? false]));
+  const marks = "marks" in attempt.result ? attempt.result.marks : [];
+  return new Map(attempt.selected.map((s, i) => [s.objectId, marks[i] ?? false]));
 }
 

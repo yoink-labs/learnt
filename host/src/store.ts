@@ -111,7 +111,7 @@ function toTurn(row: Row): Turn {
   };
 }
 
-function toMessage(row: Row): Message {
+export function toMessage(row: Row): Message {
   return {
     id: s(row.id),
     lessonId: s(row.lesson_id),

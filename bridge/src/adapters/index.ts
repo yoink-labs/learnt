@@ -6,7 +6,18 @@ import { DaexAdapter, createDaexClient, sanitizeText } from "./daex/index.ts";
 
 export type { TutorAdapter, TurnSink, TutorCanvasCommand, TutorCanvasOutcome, TutorQuestionCommand, TutorQuestionOutcome, TutorToolCall, TutorToolOutcome } from "./types.ts";
 export { AdapterError } from "./types.ts";
-export { evidenceIntent, GPS_FIXTURE, gpsIds, isGpsTopic } from "./demo/index.ts";
+export {
+  DemoAdapter,
+  evidenceIntent,
+  FRACTIONS_FIXTURE,
+  fractionIds,
+  GPS_FIXTURE,
+  GPS_FRESH,
+  gpsFreshIds,
+  gpsIds,
+  isGpsTopic,
+} from "./demo/index.ts";
+export { withLearnerContext } from "./daex/adapter.ts";
 
 export const ADAPTERS = ["demo", "daex"] as const;
 export type AdapterName = (typeof ADAPTERS)[number];

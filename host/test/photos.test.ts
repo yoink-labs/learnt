@@ -189,9 +189,10 @@ it("upgrades a photo preview library that ran 0011 before learner evidence lande
       db.run("INSERT INTO schema_migrations VALUES (11, ?, 'then')", name);
     });
     expect(db.schemaVersion()).toBe(11);
-    expect(db.migrate()).toEqual(["0010_learner_evidence.sql"]);
+    const throughS42 = MIGRATIONS.slice(0, 11);
+    expect(db.migrate(throughS42)).toEqual(["0010_learner_evidence.sql"]);
     expect(db.get("SELECT name FROM pragma_table_info('questions') WHERE name = 'skill_id'")).toBeDefined();
-    expect(db.migrate()).toEqual([]);
+    expect(db.migrate(throughS42)).toEqual([]);
   } finally {
     db.close();
   }

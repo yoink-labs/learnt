@@ -43,7 +43,7 @@ export function historyLines(state: Pick<QuestionState, "attempts" | "evidence">
         id: a.id,
         kind: "attempt" as const,
         title: a.revisionOf ? `Revised answer (attempt ${a.number})` : "First answer",
-        detail: `${STATUS_TEXT[a.result.status]} · ${plural(a.selected.length, "mark")} · ${helpText(a)}`,
+        detail: `${STATUS_TEXT[a.result.status]} · ${a.answer !== null ? `“${a.answer}”` : plural(a.selected.length, "mark")} · ${helpText(a)}`,
         attempt: a,
         fromChat: false,
       },
