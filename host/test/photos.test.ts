@@ -4,6 +4,7 @@ import sharp from "sharp";
 import { expect, it } from "vitest";
 import { MAX_IMAGE_BYTES, type ImageAsset } from "@learnt/protocol";
 import { hashImage } from "../src/assets.ts";
+import { Database, MIGRATIONS } from "../src/db.ts";
 import { backupLibrary } from "../src/backup.ts";
 import { lessonSnapshot } from "../src/protocol.ts";
 import { cid, expectValid, startHost, tempDir, type Running } from "./harness.ts";
@@ -115,4 +116,22 @@ it("keeps learner corrections searchable after restart and backs up the same sou
   expect(restored.host.db.get("SELECT hash FROM assets WHERE hash = ?", orphan.hash)).toBeUndefined();
   expect((await restored.snapshot(lesson)).objects.find((o) => o.id === line.id)).toMatchObject({ revision: 2, text: "$$2x=12$$" });
   expect(restored.host.canvas.objectsAt(lesson, placed.json().sequence)).toMatchObject([{ id: "photo", assetHash: asset.hash }]);
+});
+
+it("upgrades a photo preview library that ran 0011 before learner evidence landed", () => {
+  const db = new Database(":memory:");
+  try {
+    db.migrate(MIGRATIONS.slice(0, 9));
+    const [name, sql] = MIGRATIONS.find(([file]) => file === "0011_image_assets.sql")!;
+    db.write(() => {
+      db.conn.exec(sql);
+      db.run("INSERT INTO schema_migrations VALUES (11, ?, 'then')", name);
+    });
+    expect(db.schemaVersion()).toBe(11);
+    expect(db.migrate()).toEqual(["0010_learner_evidence.sql"]);
+    expect(db.get("SELECT name FROM pragma_table_info('questions') WHERE name = 'skill_id'")).toBeDefined();
+    expect(db.migrate()).toEqual([]);
+  } finally {
+    db.close();
+  }
 });
