@@ -4,7 +4,9 @@ import type {
   CatalogModel,
   HistoryEntry,
   ObjectCommand,
+  Observation,
   OpenQuestionCommand,
+  TutorLearnerContext,
   Question,
   Readiness,
   RecoveryAction,
@@ -31,7 +33,8 @@ export interface TutorToolCall {
 
 export type TutorToolOutcome =
   | { ok: true; value: unknown; image?: Promise<{ data: string; mimeType: string }> }
-  | { ok: false; code: string; message: string; current?: CanvasObject };
+  /** `current`: the latest canvas object on a stale edit, or the current interpretation when a corrected one is corrected again (S12). */
+  | { ok: false; code: string; message: string; current?: CanvasObject | Observation };
 
 export interface TutorPrompt {
   threadId: string;
@@ -39,6 +42,13 @@ export interface TutorPrompt {
   text: string;
   /** Immutable selection plus changes since the last acknowledged turn on this model thread. */
   context?: TutorCanvasContext;
+  /**
+   * What the host retrieved for this turn (S12): the active question, each
+   * skill's status ("unknown" until tested), relevant observations — this
+   * lesson's and, bounded, same-topic ones from other lessons — and the
+   * latest corrections.
+   */
+  learner?: TutorLearnerContext | null;
 }
 
 /** Receives the streamed outcome of one turn. Exactly one terminal call. */

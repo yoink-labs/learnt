@@ -95,6 +95,50 @@ const tools = [
       ["evidence"],
     ),
   },
+  // Observations (S12).
+  {
+    name: "read_learner_context",
+    description:
+      "Read what learnt selected for this turn: the active question, each skill's status (unknown until tested), the relevant observations from this lesson and same-topic earlier lessons, and the learner's latest corrections of your interpretations.",
+    inputSchema: shape({}),
+  },
+  {
+    name: "record_observation",
+    description:
+      "Record what the learner's work shows about one skill, citing the exact evidence: attempt IDs, evidence IDs (hints, reveals, skips…) and message IDs from read_questions or this conversation. Give an interpretation in plain words, a status (unknown, difficulty, with_help, independent) and, if any, the step still unresolved. The learner can open it under “Why does the tutor think this?”.",
+    inputSchema: shape(
+      {
+        topic: { type: "string", pattern: "^[a-z0-9][a-z0-9-]{0,63}$", description: "Subject area, e.g. gps or fractions." },
+        skill: shape({ id: id, label: { type: "string", minLength: 1, maxLength: 200 } }, ["id", "label"]),
+        questionId: id,
+        interpretation: { type: "string", minLength: 1, maxLength: 2000 },
+        status: { enum: ["unknown", "difficulty", "with_help", "independent"] },
+        unresolvedStep: { type: "string", minLength: 1, maxLength: 300 },
+        evidence: {
+          type: "array",
+          minItems: 1,
+          maxItems: 24,
+          items: shape({ kind: { enum: ["attempt", "evidence", "message"] }, id }, ["kind", "id"]),
+        },
+      },
+      ["topic", "skill", "interpretation", "status", "evidence"],
+    ),
+  },
+  {
+    name: "correct_observation",
+    description:
+      "The learner says your interpretation was wrong (e.g. “I understood that, I just misread the radius”). Record their words; it supersedes the observation (the original and its evidence are kept). Optionally give the revised interpretation, status and remaining step.",
+    inputSchema: shape(
+      {
+        observationId: id,
+        said: { type: "string", minLength: 1, maxLength: 4000 },
+        interpretation: { type: "string", minLength: 1, maxLength: 2000 },
+        status: { enum: ["unknown", "difficulty", "with_help", "independent"] },
+        unresolvedStep: { anyOf: [{ type: "string", minLength: 1, maxLength: 300 }, { type: "null" }] },
+      },
+      ["observationId", "said"],
+    ),
+  },
 ];
 
 export const CLASSROOM_MCP_NAME = "classroom";

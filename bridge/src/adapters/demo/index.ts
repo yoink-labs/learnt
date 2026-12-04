@@ -10,8 +10,24 @@ import {
   type LessonSkills,
   type Point,
   type Readiness,
+  type TutorLearnerContext,
 } from "@learnt/protocol";
 import { AdapterError, type TurnSink, type TutorAdapter, type TutorPrompt } from "../types.ts";
+import {
+  demoCorrectObservation,
+  demoFractionsLesson,
+  demoFreshExercise,
+  demoObserve,
+  demoTools,
+  FRACTIONS_REPLY,
+  honourCorrection,
+  isFractionsTopic,
+  isObservationCorrection,
+  recall,
+  wantsFreshExercise,
+} from "./adapt.ts";
+
+export * from "./adapt.ts";
 
 export const DEMO_MODEL = "demo-tutor";
 
@@ -20,6 +36,8 @@ interface DemoThread {
   learnerTurns: number;
   /** The last answered learner question, from the saved history or this thread. */
   previous: string | null;
+  /** Corrections this thread has already built a reply on (S12). */
+  honoured: Set<string>;
 }
 
 interface Inflight {
@@ -52,7 +70,7 @@ export class DemoAdapter implements TutorAdapter {
     const threadId = `demo-thread-${this.nextThread++}`;
     const learnerTurns = params.history.filter((h) => h.author === "tutor").length;
     const answered = params.history.filter((h, i) => h.author === "learner" && params.history[i + 1]?.author === "tutor");
-    this.threads.set(threadId, { lessonId: params.lessonId, learnerTurns, previous: answered.at(-1)?.text ?? null });
+    this.threads.set(threadId, { lessonId: params.lessonId, learnerTurns, previous: answered.at(-1)?.text ?? null, honoured: new Set() });
     return { threadId, model: DEMO_MODEL };
   }
 
@@ -60,16 +78,9 @@ export class DemoAdapter implements TutorAdapter {
     const thread = this.threads.get(params.threadId);
     if (!thread) throw new AdapterError("unknown_thread", `No thread ${params.threadId}`);
     if (this.inflight.has(params.turnId)) throw new AdapterError("duplicate_turn", `Turn ${params.turnId} already running`);
-    // Count only answered turns, so a stopped or failed turn that is retried reads as the same question.
-    // A request about the current question (hint, skip, …) is recorded as evidence first, then answered.
-    const intent = sink.tool ? evidenceIntent(params.text) : null;
-    const assisted = intent ? demoEvidence(intent, params.text, sink, params.turnId) : null;
-    const gps = !assisted && isGpsTopic(params.text);
-    let reply = assisted ?? (gps ? GPS_REPLY : demoReply(params.text, thread.learnerTurns + 1, thread.previous));
+    let reply = this.compose(thread, params, sink);
     const entry: Inflight = { threadId: params.threadId, timer: null, sink };
     this.inflight.set(params.turnId, entry);
-    if (gps) demoGpsLesson(thread.lessonId, sink);
-    else if (!assisted && thread.learnerTurns === 0 && !params.context?.selection) demoDiagram(thread.lessonId, sink);
     const object = params.context?.selectedObject;
     const selection = params.context?.selection;
     if (object?.kind === "image" && selection?.kind === "object" && selection.intent === "transcribe" && sink.tool) {
@@ -107,6 +118,57 @@ export class DemoAdapter implements TutorAdapter {
     };
     entry.timer = setTimeout(step, 0);
   }
+
+  /**
+   * The reply, after the turn's actions are recorded. Order: a correction of
+   * an interpretation; a request for a fresh example; a request about the
+   * current question (hint, skip, …, recorded as evidence first); a new GPS or
+   * fractions lesson; else a teaching reply. Observations are filed after the
+   * turn's own evidence, so a hint asked for now is cited. A correction made
+   * on an earlier turn opens the reply that follows it.
+   */
+  private compose(thread: DemoThread, params: TutorPrompt, sink: TurnSink): string {
+    const { text, turnId } = params;
+    const learner = params.learner ?? null;
+    // Observations, corrections and context go through the same classroom tools a real model calls.
+    const t = demoTools(sink, turnId);
+    const observe = () => demoObserve(t);
+    const ctx = () => t?.ok<TutorLearnerContext>("read_learner_context") ?? learner;
+    if (t && isObservationCorrection(text)) {
+      observe();
+      const corrected = demoCorrectObservation(text, ctx(), t);
+      if (corrected) return corrected; // the next turn opens by building on it
+    }
+    const honour = honourCorrection(learner, thread.honoured);
+    const withHonour = (reply: string) => (honour ? `${honour}\n\n${reply}` : reply);
+    if (sink.question && wantsFreshExercise(text)) {
+      observe();
+      const fresh = demoFreshExercise(thread.lessonId, ctx(), t?.ok<LessonQuestions>("read_questions") ?? null, sink);
+      if (fresh) return withHonour(fresh);
+    }
+    // A request about the current question (hint, skip, …) is recorded as evidence first, then answered.
+    const intent = sink.tool ? evidenceIntent(text) : null;
+    const assisted = intent ? demoEvidence(intent, text, sink, turnId) : null;
+    if (assisted) {
+      observe();
+      return withHonour(assisted);
+    }
+    if (isGpsTopic(text)) {
+      demoGpsLesson(thread.lessonId, sink);
+      const earlier = recall(ctx());
+      return earlier ? `${earlier}\n\n${GPS_REPLY}` : GPS_REPLY;
+    }
+    if (isFractionsTopic(text)) {
+      demoFractionsLesson(thread.lessonId, sink);
+      const earlier = recall(ctx());
+      return [earlier, FRACTIONS_REPLY, "(Demo tutor — deterministic reply, no model was called.)"].filter(Boolean).join("\n\n");
+    }
+    // Count only answered turns, so a stopped or failed turn that is retried reads as the same question.
+    if (thread.learnerTurns === 0 && !params.context?.selection) demoDiagram(thread.lessonId, sink);
+    observe();
+    return withHonour(demoReply(text, thread.learnerTurns + 1, thread.previous));
+  }
+
 
   cancel(params: { threadId: string; turnId: string }): boolean {
     const entry = this.inflight.get(params.turnId);
@@ -373,7 +435,12 @@ export function demoEvidence(intent: EvidenceIntent, text: string, sink: TurnSin
       return [`Skipped ${name}. Nothing is marked wrong — it stays “${SKILL_STATUS_TEXT[status]}” until you try it.`, footer].join("\n\n");
     }
     case "clarification":
-      return [`Good question about ${name}. Each ring is every point at one measured distance from a satellite, so “on a ring” means “exactly that far away”.`, footer].join("\n\n");
+      return [
+        q?.topic === "gps" || !q
+          ? `Good question about ${name}. Each ring is every point at one measured distance from a satellite, so “on a ring” means “exactly that far away”.`
+          : `Good question about ${name}. Take it one step at a time: say what the question gives you, then what it asks for.`,
+        footer,
+      ].join("\n\n");
     case "thought":
       return [`Thanks — I've kept your reasoning with ${name}. Check it against the rings, then mark your answer.`, footer].join("\n\n");
     default:
