@@ -1,0 +1,21 @@
+{
+  "name": "@learnt/bridge",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Model bridge subprocess: typed JSON lines over stdio between the learnt host and a tutor adapter.",
+  "scripts": {
+    "build": "esbuild src/main.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/bridge.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@learnt/protocol": "0.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "esbuild": "^0.24.0",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0"
+  }
+}
