@@ -13,7 +13,13 @@ DERIVED="${LEARNT_MAC_DERIVED_DATA:-$HOME/Library/Developer/Xcode/DerivedData/le
 
 cd "$MAC"
 [ -d node_modules ] || npm ci
-[ -d macos/Pods ] || pod install --project-directory=macos
+if [ ! -d macos/Pods ]; then
+  # Locked Ruby and gems (see Makefile mac-install): Podfile.lock checksums depend on them.
+  RUBY_BIN="$(brew --prefix ruby@3.3 2>/dev/null)/bin"
+  bundle_cmd() { PATH="$RUBY_BIN:$PATH" bundle "$@"; }
+  bundle_cmd install
+  (cd macos && bundle_cmd exec pod install --deployment)
+fi
 
 LOG="$DERIVED/xcodebuild-$CONFIG.log"
 mkdir -p "$(dirname "$LOG")"

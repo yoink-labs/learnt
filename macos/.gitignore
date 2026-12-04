@@ -4,3 +4,5 @@ macos/build/
 *.xcuserstate
 xcuserdata/
 .xcode.env.local
+.bundle/
+vendor/

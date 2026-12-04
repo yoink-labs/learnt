@@ -55,16 +55,17 @@ jobs:
           swiftc macos/macos/LearntMac-macOS/LaunchFile.swift macos/test/main.swift -o "$RUNNER_TEMP/test-launch"
           "$RUNNER_TEMP/test-launch"
 
+      # Ruby and every gem (CocoaPods 1.17.0, json, …) come from macos/.ruby-version and
+      # macos/Gemfile.lock: Podfile.lock's spec checksums depend on them, and --deployment checks them.
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: '3.3'
+          ruby-version-file: macos/.ruby-version
+          bundler-cache: true
+          working-directory: macos
 
       - name: Install locked Pods
         working-directory: macos/macos
-        run: |
-          version=$(awk '$1 == "COCOAPODS:" { print $2 }' Podfile.lock)
-          gem install cocoapods --version "$version" --no-document
-          pod "_${version}_" install --deployment
+        run: bundle exec pod install --deployment
 
       - name: Build learnt.app (Release)
         run: scripts/build-mac.sh Release

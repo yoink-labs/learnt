@@ -44,7 +44,7 @@ Launcher options (pass through `ARGS`, for example `make run ARGS="--no-open"`):
 A minimal React Native for macOS window on the same host: lesson list, a lesson opened from its snapshot and kept live from its event stream, and a composer. It reuses `shared/` (protocol types, reconciliation, the host client and lesson feed). `macos/` is its own npm package, not a workspace, because it pins React 19 for react-native-macos.
 
 ```sh
-make mac-install  # npm deps for macos/ and CocoaPods (brew install cocoapods)
+make mac-install  # npm deps, then CocoaPods from macos/Gemfile.lock on Ruby 3.3 (brew install ruby@3.3)
 make mac          # Release build, JS bundled in (about 5 min clean); output in Xcode DerivedData
 make run-mac      # host + browser + Mac window, both signed in on one library
 ```

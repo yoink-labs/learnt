@@ -35,8 +35,13 @@ run: build ## Production-style: host serves the built UI on http://127.0.0.1:876
 
 MAC_APP ?= $(HOME)/Library/Developer/Xcode/DerivedData/learnt-macos/Build/Products/Release/learnt.app
 
-mac-install: ## Install the Mac client's own npm deps (it pins its own React) and CocoaPods
-	cd macos && npm ci && pod install --project-directory=macos
+# Ruby 3.3 (macos/.ruby-version) with the gems locked in macos/Gemfile.lock: Podfile.lock's checksums depend on them.
+MAC_RUBY_BIN ?= $(shell brew --prefix ruby@3.3 2>/dev/null)/bin
+
+mac-install: ## Install the Mac client's npm deps (it pins its own React), its locked gems and CocoaPods
+	cd macos && npm ci
+	cd macos && PATH="$(MAC_RUBY_BIN):$$PATH" bundle install
+	cd macos/macos && LANG=en_US.UTF-8 PATH="$(MAC_RUBY_BIN):$$PATH" bundle exec pod install --deployment
 
 mac-typecheck: ## Typecheck the Mac client (with the shared code it bundles)
 	cd macos && npx tsc -p tsconfig.json
