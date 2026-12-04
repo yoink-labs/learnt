@@ -23,6 +23,7 @@ import type { HostConnection } from './host';
 import { MAC_CLIENT, useLessonDraft } from './useLessonDraft';
 import { Diagram } from './QuestionBankView';
 import { useLessonFeed } from './useLessonFeed';
+import { StudyTimer, useStudyTimer } from './StudyTimer';
 import { NotebookView } from './NotebookView';
 type LessonStyles = ReturnType<typeof makeStyles>;
 
@@ -144,7 +145,7 @@ function targetMessage(target: SearchLocation | undefined): string | null {
  * `target` (S14): a search result in this lesson. Its message is highlighted and scrolled to; a
  * diagram is shown at the revision found and links to its canvas location.
  */
-export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPreview, colors, scale, reducedMotion }: {
+export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPreview, colors, scale, reducedMotion, settingsOpen }: {
   conn: HostConnection;
   lessonId: string;
   onOpen: (id: string) => void;
@@ -154,6 +155,7 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
   colors: typeof import('./theme').colors;
   scale: number;
   reducedMotion: boolean;
+  settingsOpen: boolean;
 }) {
   const styles = makeStyles(colors, scale);
   const wasLoaded = useRef(false);
@@ -178,6 +180,8 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
   }, [conn, lessonId, state?.sequence, refresh]);
   const [notebook, setNotebook] = useState(target?.kind === 'notebook');
   const [embedded, setEmbedded] = useState(false);
+  const showStudyTimer = !!state && !embedded && !settingsOpen;
+  const studyTimer = useStudyTimer(conn.api, lessonId, showStudyTimer);
   const [request, setRequest] = useState<ClassroomRequest>({ mode: 'canvas', id: 0, draft: '' });
   const forwarded = useRef<{ draft: string; since: number; revision: number } | null>(null);
   const openClassroom = (mode: ClassroomRequest['mode']) => {
@@ -332,7 +336,7 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
   }
 
   return (
-    <View style={styles.root}>
+    <View style={styles.root} onTouchStart={studyTimer.activity} {...{ onKeyDown: studyTimer.activity }}>
       <View style={styles.header}>
         <Text style={styles.title} numberOfLines={1} testID="lesson-title">{state?.title ?? 'Loading…'}</Text>
         <View style={styles.headerActions}>
@@ -363,6 +367,7 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
           <Text style={styles.meta}>{connection === 'live' ? 'Live' : connection === 'connecting' ? 'Connecting' : 'Reconnecting'}</Text>
         </View>
       </View>
+      {showStudyTimer && <StudyTimer {...studyTimer} colors={colors} scale={scale} />}
       <View style={styles.content}>
       <View style={notebook ? styles.workspace : styles.hidden}>
         <NotebookView conn={conn} lessonId={lessonId} pages={state?.notebook ?? []} target={target?.kind === 'notebook' ? target : undefined} />
@@ -399,6 +404,7 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
       )}
       {exploreError && <Text accessibilityRole="alert" style={styles.sendErrorText}>{exploreError}</Text>}
       {draftState.initialAnchor !== undefined && (state || error) && <ScrollView
+        onScrollBeginDrag={studyTimer.activity}
         ref={scroller}
         style={styles.scroll}
         contentContainerStyle={styles.scrollContent}
@@ -514,7 +520,10 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
             value={draft}
             placeholder="Ask a follow-up…"
             placeholderTextColor={colors.tertiary}
-            onChangeText={draftState.change}
+            onChangeText={(value) => {
+              studyTimer.activity();
+              draftState.change(value);
+            }}
             onSubmitEditing={onSend}
             {...submitOnEnter}
           />

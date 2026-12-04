@@ -189,6 +189,7 @@ export function runClassroomTool(
       } else if (questions && call.name === "ask_question") {
         const cmd = parseLessonCommand({ ...args, kind: "question.open", commandId: `q_${commandId}` });
         if (cmd.kind !== "question.open") throw new InvalidPayload("Expected a question.");
+        study?.validateReviewQuestion(lessonId, String(turn.learner_message_id), cmd);
         const opened = questions.openIn(lessonId, cmd, { author: "tutor", turnId });
         value = opened.receipt.result.question;
         events.push(...opened.events);

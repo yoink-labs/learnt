@@ -36,6 +36,7 @@ import {
   parseStudyCommand,
   parseSharedStudy,
   parseSettingsCommand,
+  parseStudyTimeUpdate,
   parseAssessmentCommand,
   parseTutorRouting,
   parseRenameAsset,
@@ -59,6 +60,7 @@ import { OfflinePractice } from "./offlinePractice.ts";
 import { AssessmentStore } from "./assessment.ts";
 import { StudyStore } from "./study.ts";
 import { LibrarySettings } from "./settings.ts";
+import { StudyTimeStore } from "./studyTime.ts";
 import { TurnService } from "./turns.ts";
 import { CoachingService } from "./coaching.ts";
 import type { WorkClock } from "./workPause.ts";
@@ -180,6 +182,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   const notebook = new NotebookStore(store);
   const reading = new ReadingStore(db);
   const library = new LibrarySearch(db);
+  const studyTime = new StudyTimeStore(store);
   // A turn left streaming by a previous process can never finish: mark it interrupted.
   const restarted = store.interruptIncompleteTurns();
   if (restarted.length) console.info(`[learnt] marked ${restarted.length} incomplete turn(s) interrupted after restart`);
@@ -593,7 +596,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
         return sendJson(res, 200, { deleted: true });
       }
     }
-    const lessonRoute = /^\/lessons\/([^/]+)\/(snapshot|commands|reading|equations|explorations|chess-analysis)$/.exec(route);
+    const lessonRoute = /^\/lessons\/([^/]+)\/(snapshot|commands|reading|equations|explorations|chess-analysis|study-time)$/.exec(route);
     if (lessonRoute) {
       const lessonId = decodeURIComponent(lessonRoute[1]!);
       if (lessonRoute[2] === "explorations") {
@@ -610,6 +613,12 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
         const board = canvas.atCurrentRevision(lessonId, objectId, revision);
         if (board.deleted || !board.chess) throw new CommandRejected("not_found", "Chessboard not found in this lesson.", 404);
         return sendJson(res, 200, await chess.analyze(board.chess));
+      }
+      if (lessonRoute[2] === "study-time") {
+        const headers = { "cache-control": "private, no-store" };
+        if (get) return sendJson(res, 200, studyTime.get(lessonId, parseClientId(query.get("client"))), headers);
+        if (method === "PUT") return sendJson(res, 200, studyTime.update(lessonId, parseStudyTimeUpdate(await readJson(req))), headers);
+        return sendError(res, 405, "bad_request", "Method not allowed");
       }
       if (lessonRoute[2] === "reading") {
         if (get) return sendJson(res, 200, reading.get(lessonId, parseClientId(query.get("client"))));

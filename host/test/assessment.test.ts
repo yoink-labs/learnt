@@ -175,10 +175,13 @@ describe("assessment rounds", () => {
     const started = await start(host, { ...draft, goalId, items: [{ ...question, skill: { ...question.skill, id: skillId } }] });
     const submitted = await act(host, started.id, 1, { kind: "submit", answer: [0] });
     expect((await plan()).items[0]?.evidence.status).toBe("unknown");
+    expect((await plan()).reviews).toEqual([]);
     await act(host, started.id, submitted.revision, { kind: "advance" });
     const done = await run(host, started.id);
     expect(done.readiness).toMatchObject({ judgment: "On track", missing: (await plan()).items.slice(1).map(({ title }) => title) });
-    expect((await plan()).items[0]?.evidence).toMatchObject({ status: "independent", assessment: { runId: started.id, index: 0 } });
+    const studied = await plan();
+    expect(studied.items[0]?.evidence).toMatchObject({ status: "independent", assessment: { runId: started.id, index: 0 } });
+    expect(studied.reviews).toEqual([expect.objectContaining({ activityId: studied.items[0]?.id, status: "upcoming" })]);
 
     const second = await start(host, { ...draft, goalId, items: [{ ...question, skill: { ...question.skill, id: secondSkillId } }] });
     const wrong = await act(host, second.id, 1, { kind: "submit", answer: [1] });
