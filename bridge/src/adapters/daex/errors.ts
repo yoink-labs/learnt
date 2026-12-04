@@ -96,7 +96,8 @@ const SDK_CODES: Record<string, TutorErrorCode> = {
   unauthorized: "invalid_request",
   disposed: "disposed",
   sign_in_failed: "provider_auth",
-  rpc_error: "provider_error",
+  rate_limited: "rate_limited",
+  budget_exceeded: "budget_exceeded",
   protocol_error: "provider_error",
   invalid_output: "provider_error",
 };
@@ -130,7 +131,10 @@ export function fromRuntimeErrorEvent(event: Record<string, unknown>, ctx: Conte
       ? (info as { category: string }).category
       : null;
   const code = (category && CATEGORY_CODES[category]) || classifyMessage(message) || "provider_error";
-  return bridgeError(code, message, { ...ctx, upstream: category ?? "error_event" });
+  const error = bridgeError(code, message, { ...ctx, upstream: category ?? "error_event" });
+  const resetAt = (info as { resetAt?: unknown } | null)?.resetAt;
+  if (typeof resetAt === "string" && Number.isFinite(Date.parse(resetAt))) error.payload.resetAt = resetAt;
+  return error;
 }
 
 /**
@@ -141,7 +145,7 @@ export function classifyMessage(message: string): TutorErrorCode | null {
   if (/\bmodel\b[\s\S]{0,80}?\b(not exist|not found|not available|unavailable|no access|not have access|unknown|invalid)/i.test(message)) {
     return "model_unavailable";
   }
-  if (/rate.?limit|usage limit|too many requests|\b429\b/i.test(message)) return "rate_limited";
+  if (/rate.?limit|usage limit|hit your [^\n]{0,30}limit|too many requests|\b429\b/i.test(message)) return "rate_limited";
   if (/not (logged|signed) in|unauthori[sz]ed|authenticat|\b401\b|invalid api key/i.test(message)) return "provider_auth";
   if (/overloaded|\b529\b|\b503\b/i.test(message)) return "provider_busy";
   if (/ECONNRESET|ENOTFOUND|ETIMEDOUT|network/i.test(message)) return "network";
@@ -150,5 +154,8 @@ export function classifyMessage(message: string): TutorErrorCode | null {
 
 /** The protocol's wire shape (`@learnt/protocol` BridgeErrorBody). */
 export function toProtocolError(payload: TutorErrorPayload): BridgeErrorBody {
-  return { code: payload.code, message: payload.message, recoverable: payload.retryable, recovery: payload.recovery };
+  return {
+    code: payload.code, message: payload.message, recoverable: payload.retryable, recovery: payload.recovery,
+    ...(payload.resetAt ? { resetAt: payload.resetAt } : {}),
+  };
 }

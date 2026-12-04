@@ -56,6 +56,7 @@ export async function createDaexClient(config: DaexClientConfig): Promise<SdkCli
   const { createDaexChat } = await import("@daex-dev/sdk");
   const options: CreateDaexChatOptions = {
     home: config.home,
+    onUsageLimit: "ask", // The host owns fallback and retry.
     // S01: the learner's existing subscriptions on this Mac.
     useMachineLogin: true,
     // A missing runtime is a setup error, never a silent download.

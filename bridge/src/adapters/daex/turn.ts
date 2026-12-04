@@ -85,6 +85,18 @@ export class TurnRecorder implements TurnStream {
       this.fail(bridgeError("runtime_disconnected", message, { ...this.ctx(), upstream: "runtime_lost" }).payload);
       return;
     }
+    if (event.type === "session_meta_updated" && this.turnId) {
+      const limit = event.usageLimitResume as { turnId?: string; resetAt?: string | null } | null;
+      if (limit?.turnId === this.turnId) {
+        const error = bridgeError("rate_limited", "The provider reached its usage limit.", this.ctx());
+        if (limit.resetAt && Number.isFinite(Date.parse(limit.resetAt))) error.payload.resetAt = limit.resetAt;
+        this.fail(error.payload);
+        // DAEX can leave the limited conversation paused. Once the host has
+        // the limit, release that turn rather than letting it resume later.
+        void this.opts.thread.interrupt().catch(() => {});
+      }
+      return;
+    }
     if (!eventTurn) return;
     if (this.turnId === null) {
       if (event.type !== "user_message" && !(event.type === "status" && event.turnStatus === "started")) return;
@@ -153,7 +165,8 @@ export class TurnRecorder implements TurnStream {
       });
       return;
     }
-    if (status === "interrupted" || this.cancelRequested) {
+    const limit = this.lastError?.code === "rate_limited" || this.lastError?.code === "budget_exceeded";
+    if (this.cancelRequested || (status === "interrupted" && !limit)) {
       this.finish({ type: "turn.cancelled", turnId: this.turnId, partialText: this.text });
       return;
     }

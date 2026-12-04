@@ -52,6 +52,10 @@ export interface TutorPrompt {
   learner?: TutorLearnerContext | null;
   /** A study action chosen by the learner and attached by the host. */
   study?: StudyTurn;
+  effort?: string | null;
+  advice?: string;
+  /** Successful actions and results already committed before handoff. */
+  checkpoint?: { tool: string; result: unknown }[];
 }
 
 /** Receives the streamed outcome of one turn. Exactly one terminal call. */
@@ -87,9 +91,18 @@ export interface TutorAdapter {
   readonly name: string;
   catalog(): Promise<CatalogModel[]>;
   readiness(): Promise<Readiness>;
-  openThread(params: { lessonId: string; model: string | null; history: HistoryEntry[]; signal?: AbortSignal }): Promise<{
+  openThread(params: {
+    lessonId: string;
+    model: string | null;
+    history: HistoryEntry[];
+    signal?: AbortSignal;
+    /** A new conversation seeded from committed lesson state. */
+    contextId?: string;
+    role?: "classroom" | "consultant";
+  }): Promise<{
     threadId: string;
     model: string;
+    classroom?: boolean;
   }>;
   /** Start a turn. Must return promptly; stream results through `sink`. */
   send(params: TutorPrompt, sink: TurnSink): void;
@@ -105,6 +118,7 @@ export class AdapterError extends Error {
     message: string,
     readonly recoverable = false,
     readonly recovery?: RecoveryAction,
+    readonly resetAt?: string,
   ) {
     super(message);
   }
@@ -112,6 +126,7 @@ export class AdapterError extends Error {
   toBody(): BridgeErrorBody {
     const body: BridgeErrorBody = { code: this.code, message: this.message, recoverable: this.recoverable };
     if (this.recovery) body.recovery = this.recovery;
+    if (this.resetAt) body.resetAt = this.resetAt;
     return body;
   }
 }

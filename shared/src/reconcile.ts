@@ -75,6 +75,10 @@ export function applyEvent(state: LessonViewState, event: LessonEvent): LessonVi
     case "turn.started":
       next = { ...next, turns: { ...next.turns, [event.result.turn.id]: event.result.turn } };
       break;
+    case "turn.routed":
+      next = event.result.resetPreview ? settle(next, event.result.turn)
+        : { ...next, turns: { ...next.turns, [event.result.turn.id]: event.result.turn } };
+      break;
     case "turn.completed":
       // The committed message replaces its streaming preview.
       next = settle(next, event.result.turn);

@@ -19,6 +19,7 @@ import {
   parseCreateLesson,
   parseLessonCommand,
   parseStudyCommand,
+  parseTutorRouting,
   pyStrip,
   SCHEMA_VERSION,
 } from "./protocol.ts";
@@ -227,17 +228,24 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
         demo: settings.adapter === "demo",
       });
     }
+    if (route === "/tutor/routing" && method === "PUT") {
+      const routing = parseTutorRouting(await readJson(req));
+      const models = routing.tutors.length ? await withTimeout(adapter.catalog(), TUTOR_TIMEOUT_MS, "catalog") : [];
+      return sendJson(res, 200, turns.router.save(routing, models) ?? { routing: null, routingVersion: null });
+    }
     if (route === "/tutor" && get) {
+      const config = turns.router.config() ?? { routing: null, routingVersion: null };
       try {
         const readiness = await withTimeout(adapter.readiness(), TUTOR_TIMEOUT_MS, "readiness");
         const models = await withTimeout(adapter.catalog(), TUTOR_TIMEOUT_MS, "catalog");
-        return sendJson(res, 200, { adapter: settings.adapter, readiness, models });
+        return sendJson(res, 200, { adapter: settings.adapter, readiness, models, ...config });
       } catch (err) {
         const detail = err instanceof Error ? err.message : String(err);
         return sendJson(res, 200, {
           adapter: settings.adapter,
           readiness: { ready: false, adapter: settings.adapter, provider: null, detail },
           models: [],
+          ...config,
         });
       }
     }

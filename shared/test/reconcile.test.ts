@@ -112,3 +112,18 @@ describe("reconciliation", () => {
     expect(items.some((i) => i.kind === "status" || i.kind === "provisional")).toBe(false);
   });
 });
+
+it("replays a handoff by clearing the old preview while keeping the learner turn streaming", () => {
+  const handoff = fixture.routing.handoff as LessonEvent;
+  const events = fixture.events.slice(0, 3) as LessonEvent[];
+  let state = fromSnapshot({ ...fixture.snapshot, latestSequence: 0, turns: [], messages: [] } as LessonSnapshot);
+  for (const event of events) state = applyEvent(state, event);
+  const turnId = fixture.routing.handoff.result.turn.id;
+  state = applyDelta(state, { turnId, lessonId: state.lessonId, index: 0, text: "Previous reply" });
+  state = applyEvent(state, handoff);
+  expect(state.turns[turnId]).toMatchObject({ status: "streaming", route: { active: { id: "sonnet" } } });
+  expect(state.provisional[turnId]).toBeUndefined();
+  expect(state.messages).toHaveLength(1);
+  state = applyDelta(state, { turnId, lessonId: state.lessonId, index: 1, text: "Successor reply" });
+  expect(state.provisional[turnId]?.text).toBe("Successor reply");
+});

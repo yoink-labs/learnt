@@ -13,6 +13,7 @@ import {
   serverFrame,
   staleRevisionError,
   viewState,
+  tutorRouting,
 } from "../src/protocol.ts";
 import { expectValid } from "./harness.ts";
 
@@ -29,6 +30,11 @@ describe("shared protocol fixture against host validators", () => {
     for (const event of [...fixture.events, ...fixture.extraEvents]) expectValid(lessonEvent, event);
     expectValid(lessonSnapshot, fixture.snapshot);
     expect(fixture.snapshot.latestSequence).toBe(fixture.events.at(-1)?.sequence);
+  });
+
+  it("model routing and handoff", () => {
+    expectValid(tutorRouting, fixture.routing.config);
+    expectValid(lessonEvent, fixture.routing.handoff);
   });
 
   it("frames", () => {

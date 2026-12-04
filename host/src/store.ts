@@ -21,12 +21,13 @@ import type {
   SendMessageCommand,
   SelectionAttachment,
   Turn,
+  TutorRoute,
 } from "@learnt/protocol";
 import { type Database, type Row, utcnow } from "./db.ts";
 import { resolveSelection, toCanvasObject } from "./canvas.ts";
 import { RECOVERY_ACTIONS, SCHEMA_VERSION } from "./protocol.ts";
 
-export type Receipt = { turnId?: string; commandId: string; lessonId: string; sequence: number; result: Record<string, unknown> };
+export type Receipt = { turnId?: string; attemptId?: string; commandId: string; lessonId: string; sequence: number; result: Record<string, unknown> };
 
 export class CommandRejected extends Error {
   constructor(
@@ -95,7 +96,8 @@ function toLesson(row: Row): Lesson {
 }
 
 function toTurn(row: Row): Turn {
-  const outcome: Pick<Turn, "reason" | "error"> = {};
+  const outcome: Pick<Turn, "reason" | "error" | "route"> = {};
+  if (row.route_json != null) outcome.route = JSON.parse(s(row.route_json)) as TutorRoute;
   if (row.stop_reason != null) outcome.reason = s(row.stop_reason);
   if (row.error_json != null) outcome.error = JSON.parse(s(row.error_json)) as BridgeErrorBody;
   return {
@@ -501,6 +503,27 @@ export class Store {
     return this.db.get("SELECT * FROM turns WHERE id = ? AND status = 'streaming'", turnId);
   }
 
+  consultedAttempt(lessonId: string, attemptId: string): boolean {
+    return !!this.db.get("SELECT 1 FROM turns WHERE lesson_id = ? AND json_extract(route_json, '$.consultedAttemptId') = ?", lessonId, attemptId);
+  }
+
+  routeTurn(
+    turnId: string, route: TutorRoute, resetPreview: boolean,
+    active?: { version: string; contextId: string },
+  ): LessonEvent[] {
+    return this.db.write(() => {
+      const row = this.streamingTurn(turnId);
+      if (!row) return [];
+      const lessonId = s(row.lesson_id);
+      if (active) this.db.run(
+        "INSERT OR REPLACE INTO lesson_tutors (lesson_id, adapter, config_version, context_id, model_id) VALUES (?, ?, ?, ?, ?)",
+        lessonId, this.adapter, active.version, active.contextId, route.active.id,
+      );
+      this.db.run("UPDATE turns SET route_json = ? WHERE id = ?", JSON.stringify(route), turnId);
+      return [this.appendEvent(lessonId, "turn.routed", this.originCommand(lessonId, turnId), { turn: this.turnRow(turnId), resetPreview })];
+    });
+  }
+
   /** Commit the tutor reply. No-op (returns []) when the turn already settled. */
   completeTurn(turnId: string, text: string, model: string | null): LessonEvent[] {
     return this.db.write(() => {
@@ -543,6 +566,7 @@ export class Store {
         message: String(error.message ?? ""),
         recoverable: Boolean(error.recoverable ?? false),
       };
+      if (error.resetAt) body.resetAt = error.resetAt;
       if (error.recovery && (RECOVERY_ACTIONS as readonly string[]).includes(error.recovery)) body.recovery = error.recovery;
       this.db.run(
         "UPDATE turns SET status = 'failed', error_json = ?, completed_at = ? WHERE id = ?",

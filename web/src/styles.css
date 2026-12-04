@@ -302,3 +302,42 @@ h1, h2, h3 { margin: 0; }
 .pill--fresh { margin-left: 0; margin-right: 4px; background: var(--tutor-badge-bg); color: var(--tutor-badge-text); }
 .question-card__typed { display: flex; gap: 8px; align-items: center; }
 .question-answer__input { flex: 1; min-width: 0; font: inherit; padding: 5px 8px; border: 1px solid var(--border-default); border-radius: var(--radius-sm); background: var(--bg-surface); color: var(--text-primary); }
+
+.model-chip {
+  flex: 0 0 auto;
+  max-width: min(44vw, 400px);
+  min-width: 0;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+.model-chip:enabled { cursor: pointer; }
+.model-chip:enabled:hover { background: var(--bg-hover); }
+.model-chip strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-chip__reason { color: var(--text-secondary); font-size: 11px; line-height: 1.15; }
+.msg__model { margin-inline: 8px; font-size: 11px; color: var(--text-secondary); }
+.msg__head .msg__time { white-space: nowrap; }
+.route-notice {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 12px;
+  padding: 8px 12px;
+  border-inline-start: 3px solid var(--tutor-ink-border);
+  background: var(--bg-subtle);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.route-notice > div { display: grid; gap: 3px; }
+.route-notice strong { color: var(--text-primary); }
+.model-routing { width: min(580px, calc(100% - 24px)); }
+.model-routing__options { display: grid; gap: 10px; margin: 12px 16px; border: 1px solid var(--border-default); border-radius: var(--radius-md); }
+.model-routing__options legend { font-weight: 600; }
+.model-routing__options p { margin: 0; }
+.model-routing__row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.model-routing__field { display: grid; gap: 4px; font-size: 12px; color: var(--text-secondary); }
+.model-routing select { background: var(--bg-surface); color: var(--text-primary); border: 1px solid var(--border-default); border-radius: var(--radius-sm); padding: 5px; }
+.model-routing__order { display: flex; gap: 4px; }
+.model-routing__error { padding: 0 16px; }
+@media (max-width: 680px) {
+  .model-chip .meta, .model-chip__reason { display: none; }
+}

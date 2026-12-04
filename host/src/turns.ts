@@ -5,7 +5,7 @@ import type { AssetStore } from "./assets.ts";
  * Deltas are transient: they go to subscribers only. The committed tutor message
  * (turn.completed) replaces the streaming preview on clients.
  */
-import type { BridgeErrorBody, CanvasObject, LessonEvent, TutorCanvasContext, TutorLearnerContext, ObjectCommand, ObjectCommandResult, OpenQuestionCommand, OpenQuestionResult, ServerFrame } from "@learnt/protocol";
+import type { HandoffReason, TutorRoute, BridgeErrorBody, CanvasObject, LessonEvent, TutorCanvasContext, TutorLearnerContext, ObjectCommand, ObjectCommandResult, OpenQuestionCommand, OpenQuestionResult, ServerFrame } from "@learnt/protocol";
 import {
   AdapterError,
   type TurnSink,
@@ -14,6 +14,7 @@ import {
   type TutorCanvasOutcome,
   type TutorQuestionCommand,
   type TutorQuestionOutcome,
+  type TutorPrompt,
   type TutorToolCall,
   type TutorToolOutcome,
 } from "@learnt/bridge";
@@ -23,20 +24,28 @@ import { runClassroomTool } from "./classroomTools.ts";
 import type { QuestionStore } from "./questions.ts";
 import type { ObservationStore } from "./observations.ts";
 import { InvalidPayload } from "./protocol.ts";
-import { CommandRejected, newId } from "./store.ts";
+import { CommandRejected, newId, payloadHash } from "./store.ts";
 import type { EventBus } from "./bus.ts";
 import type { Store } from "./store.ts";
+import { fallbackReason, routedModel, TutorRouter, type RoutingConfig } from "./routing.ts";
 
 interface Live {
   lessonId: string;
-  threadId: string | null;
+  attempt?: { threadId: string; id: string };
+  checkpoint: NonNullable<TutorPrompt["checkpoint"]>;
   abort: AbortController;
   idleTimer?: NodeJS.Timeout;
   index: number;
+  deltaOffset: number;
   text: string;
   chunks: Map<number, string>;
   baseline?: Map<string, number>;
 }
+
+type AttemptOutcome =
+  | { status: "completed"; text: string; model: string }
+  | { status: "cancelled" }
+  | { status: "failed"; error: BridgeErrorBody };
 
 const errorBody = (err: unknown): BridgeErrorBody =>
   err instanceof AdapterError
@@ -71,6 +80,7 @@ function deadline<T>(promise: Promise<T>, ms: number, error: () => Error, signal
 export class TurnService {
   /** lesson ID → adapter thread ID (this process only). */
   private threads = new Map<string, string>();
+  readonly router: TutorRouter;
   private baselines = new Map<string, Map<string, number>>();
   /** turn ID → streaming state. */
   private live = new Map<string, Live>();
@@ -90,7 +100,9 @@ export class TurnService {
     readonly adapter: TutorAdapter,
     private readonly openTimeoutMs = OPEN_TIMEOUT_MS,
     private readonly idleTimeoutMs = 5 * 60_000,
-  ) {}
+  ) {
+    this.router = new TutorRouter(store);
+  }
 
   private settle(turnId: string, events: LessonEvent[]): void {
     const live = this.live.get(turnId);
@@ -100,62 +112,220 @@ export class TurnService {
     this.bus.publish(events);
   }
 
-  private async thread(lessonId: string, turnId: string, signal: AbortSignal): Promise<string> {
-    const cached = this.threads.get(lessonId);
-    if (cached !== undefined) return cached;
-    const opened = await deadline(
-      this.adapter.openThread({ lessonId, model: null, history: this.store.history(lessonId, turnId), signal }),
-      this.openTimeoutMs,
-      () => new AdapterError("tutor_timeout", "The tutor did not open the lesson in time.", true),
-      signal,
-    );
-    // A turn cancelled while opening must not replace a thread a later turn opened meanwhile.
-    if (!this.live.has(turnId)) return String(opened.threadId);
-    const current = this.threads.get(lessonId);
-    if (current !== undefined) return current;
-    this.threads.set(lessonId, String(opened.threadId));
-    return String(opened.threadId);
+  private async open(
+    live: Live,
+    params: Omit<Parameters<TutorAdapter["openThread"]>[0], "lessonId" | "signal">,
+  ) {
+    const opening = new AbortController();
+    try {
+      return await deadline(
+        this.adapter.openThread({ ...params, lessonId: live.lessonId, signal: AbortSignal.any([live.abort.signal, opening.signal]) }),
+        this.openTimeoutMs,
+        () => new AdapterError("tutor_timeout", "The tutor did not open the lesson in time.", true),
+        live.abort.signal,
+      );
+    } catch (error) {
+      opening.abort();
+      throw error;
+    }
   }
 
   /** Register the turn synchronously before starting so an immediate cancel sees it. */
   study?: StudyStore;
 
   startTurn(lessonId: string, turnId: string, text: string): void {
-    this.live.set(turnId, { lessonId, threadId: null, abort: new AbortController(), index: -1, text: "", chunks: new Map() });
-    const task = this.run(lessonId, turnId, text);
+    const live: Live = { lessonId, abort: new AbortController(), index: -1, deltaOffset: 0, text: "", chunks: new Map(), checkpoint: [] };
+    this.live.set(turnId, live);
+    const task = this.run(live, turnId, text);
     this.tasks.add(task);
     void task.finally(() => this.tasks.delete(task));
   }
 
-  private async run(lessonId: string, turnId: string, text: string): Promise<void> {
-    const live = this.live.get(turnId);
-    if (!live) return;
+  private async run(live: Live, turnId: string, text: string): Promise<void> {
     try {
-      const threadId = await this.thread(lessonId, turnId, live.abort.signal);
-      if (this.closed || !this.live.has(turnId)) return; // cancelled while opening
-      live.threadId = threadId;
-      live.idleTimer = setTimeout(() => this.guard(() => {
-        const error = new AdapterError("tutor_timeout", "The tutor stopped responding.", true, "retry");
-        this.settle(turnId, this.store.failTurn(turnId, error.toBody()));
-        this.stopAdapterTurn(threadId, turnId);
-      }), this.idleTimeoutMs).unref();
-      // The sink owns streaming completion. A pending send acknowledgement must
-      // not retain a shutdown task or hide a later rejection.
-      const context = this.canvasContext(live, turnId, threadId);
-      // What the tutor builds on this turn (S12): retrieved after the learner's message committed.
-      const learner = this.learnerContext(lessonId);
-      const study = this.study?.turnContext(lessonId, this.store.learnerMessage(turnId).id);
-      void Promise.resolve(this.adapter.send({ threadId, turnId, text, ...(context ? { context } : {}), learner, study }, this.sinkFor(turnId)))
-        .catch((err: unknown) => this.guard(() => {
-          if (this.live.has(turnId)) this.settle(turnId, this.store.failTurn(turnId, errorBody(err)));
-        }));
-    } catch (err) {
-      if (this.closed || err instanceof Aborted) return;
-      if (!(err instanceof AdapterError)) console.error(`[learnt] turn ${turnId} crashed`, err);
-      else console.warn(`[learnt] turn ${turnId} failed: ${err.message}`);
-      // Never leave a turn streaming because of an adapter or host bug.
-      this.guard(() => this.settle(turnId, this.store.failTurn(turnId, errorBody(err))));
+      const config = this.router.config();
+      const result = config ? await this.route(live, turnId, text, config) : await this.defaultTurn(live, turnId, text);
+      if (live.abort.signal.aborted) return;
+      this.guard(() => {
+        if (result.status === "completed") {
+          const events = this.store.completeTurn(turnId, result.text, result.model);
+          if (events.length && live.attempt && live.baseline) this.baselines.set(live.attempt.threadId, live.baseline);
+          this.settle(turnId, events);
+        } else if (result.status === "failed") {
+          this.settle(turnId, this.store.failTurn(turnId, result.error));
+        } else {
+          this.settle(turnId, this.store.interruptTurn(turnId, "cancelled"));
+        }
+      });
+    } catch (error) {
+      if (live.abort.signal.aborted) return;
+      if (!(error instanceof AdapterError)) console.error(`[learnt] turn ${turnId} crashed`, error);
+      this.guard(() => this.settle(turnId, this.store.failTurn(turnId, errorBody(error))));
     }
+  }
+
+  private async defaultTurn(live: Live, turnId: string, text: string): Promise<AttemptOutcome> {
+    let threadId = this.threads.get(live.lessonId);
+    if (!threadId) {
+      const opened = await this.open(live, { model: null, history: this.store.history(live.lessonId, turnId) });
+      live.abort.signal.throwIfAborted();
+      threadId = opened.threadId;
+      this.threads.set(live.lessonId, threadId);
+    }
+    const context = this.canvasContext(live, turnId, threadId);
+    return this.execute(live, turnId, {
+      threadId, turnId, text, ...(context ? { context } : {}), learner: this.learnerContext(live.lessonId),
+    });
+  }
+
+  private async route(live: Live, turnId: string, text: string, config: RoutingConfig): Promise<AttemptOutcome> {
+    const { routing, routingVersion } = config;
+    const models = await deadline(this.adapter.catalog(), this.openTimeoutMs,
+      () => new AdapterError("tutor_timeout", "The Mac's model catalog did not respond.", true), live.abort.signal);
+    const catalog = new Map(models.map((model) => [model.id, model]));
+    const active = this.router.active(live.lessonId, routingVersion);
+    const preferred = routing.tutors.find((m) => m.modelId === active?.modelId) ?? routing.tutors[0]!;
+    const candidates = [preferred, ...routing.tutors.filter((m) => m !== preferred)];
+    const history = this.store.history(live.lessonId, turnId);
+    let route: TutorRoute = { configVersion: routingVersion, active: routedModel(catalog.get(preferred.modelId), preferred.modelId), switches: [] };
+    let reason: HandoffReason | null = null;
+    let error: BridgeErrorBody = { code: "model_unavailable", message: "No eligible tutor is available.", recoverable: true, recovery: "choose_model" };
+    let advice: string | undefined;
+    let consulted = false;
+    for (const choice of candidates) {
+      live.abort.signal.throwIfAborted();
+      const model = catalog.get(choice.modelId);
+      const coolingDown = this.router.coolingDown(choice.modelId);
+      if (coolingDown || !model?.classroom || (choice.effort !== null && !model.efforts.includes(choice.effort))) {
+        reason ??= coolingDown ? "usage_limit" : "model_unavailable";
+        continue;
+      }
+      const contextId = !reason && active?.modelId === choice.modelId ? active.contextId : newId("context");
+      let result: AttemptOutcome;
+      try {
+        const threadKey = `${live.lessonId}/${contextId}`;
+        let threadId = this.threads.get(threadKey);
+        if (!threadId) {
+          const opened = await this.open(live, { model: choice.modelId, role: "classroom", contextId, history });
+          live.abort.signal.throwIfAborted();
+          if (!opened.classroom || opened.model !== choice.modelId) {
+            throw new AdapterError("model_unavailable", "This model could not open with the required classroom tools.", true, "choose_model");
+          }
+          threadId = opened.threadId;
+          this.threads.set(threadKey, threadId);
+        }
+        const switched = reason !== null;
+        const next = routedModel(model, choice.modelId);
+        route = {
+          ...route, active: next,
+          switches: reason ? [...route.switches, { from: route.active, to: next, reason }] : route.switches,
+        };
+        live.chunks.clear();
+        live.text = "";
+        live.deltaOffset += live.index + 1;
+        live.index = -1;
+        this.bus.publish(this.store.routeTurn(turnId, route, switched, { version: routingVersion, contextId }));
+        const context = this.canvasContext(live, turnId, threadId);
+        const learner = this.learnerContext(live.lessonId);
+        const consultant = routing.consultant;
+        const consultantModel = consultant && catalog.get(consultant.modelId);
+        const difficulty = context?.exercise?.status;
+        if (!consulted && routing.auto && difficulty?.status === "difficulty" && difficulty.attemptId
+          && !this.store.consultedAttempt(live.lessonId, difficulty.attemptId) && consultant && consultantModel
+          && consultant.modelId !== choice.modelId && !this.router.coolingDown(consultant.modelId)
+          && (consultant.effort === null || consultantModel.efforts.includes(consultant.effort))) {
+          consulted = true;
+          // Consultation starts with the current revisions and the pending exercise. It has no edit sink.
+          const exercise = context?.exercise;
+          const criteria = exercise?.question.criteria;
+          const related = new Set([
+            ...(criteria?.kind === "ring_intersection" ? criteria.ringIds : []),
+            ...(exercise?.recentAttempts.flatMap((attempt) => attempt.selected.map((object) => object.objectId)) ?? []),
+          ]);
+          const consultContext = context && {
+            ...context,
+            changes: this.canvas?.objects(live.lessonId).filter((object) => related.has(object.id)) ?? [],
+          };
+          advice = await this.consult(live, turnId, { text, context: consultContext, learner, effort: consultant.effort }, consultant.modelId);
+          live.abort.signal.throwIfAborted();
+          if (advice) {
+            route = { ...route, consultant: routedModel(consultantModel, consultant.modelId), consultedAttemptId: difficulty.attemptId };
+            this.bus.publish(this.store.routeTurn(turnId, route, false));
+          }
+        }
+        const attemptId = switched ? newId("attempt") : turnId;
+        result = await this.execute(live, turnId, {
+          threadId, turnId: attemptId, text, context, learner, effort: choice.effort, advice, checkpoint: live.checkpoint.slice(),
+        });
+      } catch (failure) {
+        if (live.abort.signal.aborted) throw failure;
+        result = { status: "failed", error: errorBody(failure) };
+      }
+      if (live.abort.signal.aborted || result.status !== "failed") return result;
+      const failureReason = fallbackReason(result.error.code, routing);
+      if (failureReason === "usage_limit") this.router.recordLimit(choice.modelId, result.error.resetAt);
+      if (!failureReason) return result;
+      error = result.error;
+      reason = route.active.id === choice.modelId ? failureReason : reason ?? failureReason;
+    }
+    return { status: "failed", error: { ...error, recoverable: true, recovery: "choose_model" } };
+  }
+
+  private async consult(
+    live: Live, turnId: string, prompt: Omit<TutorPrompt, "threadId" | "turnId">, model: string,
+  ): Promise<string | undefined> {
+    try {
+      const contextId = newId("consult");
+      const opened = await this.open(live, { model, role: "consultant", contextId, history: [] });
+      live.abort.signal.throwIfAborted();
+      if (opened.model !== model || opened.classroom) return;
+      const result = await this.execute(live, turnId, { ...prompt, threadId: opened.threadId, turnId: contextId }, true);
+      if (result.status === "completed") return result.text.trim().slice(0, 4_000) || undefined;
+      if (result.status === "failed" && ["rate_limited", "budget_exceeded"].includes(result.error.code)) {
+        this.router.recordLimit(model, result.error.resetAt);
+      }
+    } catch (error) {
+      const body = errorBody(error);
+      if (["rate_limited", "budget_exceeded"].includes(body.code)) this.router.recordLimit(model, body.resetAt);
+    }
+  }
+
+  private execute(live: Live, turnId: string, prompt: TutorPrompt, consultant = false): Promise<AttemptOutcome> {
+    live.abort.signal.throwIfAborted();
+    const attempt = { threadId: prompt.threadId, id: prompt.turnId };
+    live.attempt = attempt;
+    return new Promise((resolve) => {
+      let finished = false;
+      const valid = () => !finished && !live.abort.signal.aborted;
+      const finish = (outcome: AttemptOutcome) => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(live.idleTimer);
+        live.abort.signal.removeEventListener("abort", cancelled);
+        resolve(outcome);
+      };
+      const cancelled = () => finish({ status: "cancelled" });
+      const fail = (error: BridgeErrorBody) => finish({ status: "failed", error });
+      const sink = this.sinkFor(turnId, valid, prompt.turnId);
+      live.abort.signal.addEventListener("abort", cancelled, { once: true });
+      live.idleTimer = setTimeout(() => {
+        fail(new AdapterError("tutor_timeout", "The tutor stopped responding.", true, "retry").toBody());
+        this.stopAdapterTurn(attempt.threadId, attempt.id);
+      }, consultant ? Math.min(this.idleTimeoutMs, 45_000) : this.idleTimeoutMs).unref();
+      try {
+        void Promise.resolve(this.adapter.send(consultant ? prompt : {
+          ...prompt,
+          study: this.study?.turnContext(live.lessonId, this.store.learnerMessage(turnId).id),
+        }, {
+          ...(consultant ? { delta: () => {} } : sink),
+          completed: (text, model) => finish({ status: "completed", text, model }),
+          error: fail,
+          cancelled,
+        })).catch((error: unknown) => fail(errorBody(error)));
+      } catch (error) {
+        fail(errorBody(error));
+      }
+    });
   }
 
   /** The turn is already interrupted in the store; drop live state now and stop the adapter if started. */
@@ -164,7 +334,7 @@ export class TurnService {
     this.live.delete(turnId);
     clearTimeout(live?.idleTimer);
     live?.abort.abort();
-    if (live?.threadId != null) this.stopAdapterTurn(live.threadId, turnId);
+    if (live?.attempt) this.stopAdapterTurn(live.attempt.threadId, live.attempt.id);
   }
 
   private stopAdapterTurn(threadId: string, turnId: string): void {
@@ -175,21 +345,24 @@ export class TurnService {
     }
   }
 
-  /** Adapter output for one turn. Output after the turn settled (or after Stop) is ignored. */
-  sinkFor(turnId: string): TurnSink {
+  /** Ignore callbacks from superseded provider attempts, even while the learner turn is live. */
+  sinkFor(
+    turnId: string, valid = () => this.live.has(turnId), attemptId = turnId,
+  ): Pick<TurnSink, "delta" | "tool" | "canvas" | "question"> {
+    const ended = { ok: false, code: "turn_ended", message: "This tutor attempt has ended." } as const;
+    const counts = new Map<string, number>();
+    const commandId = (command: TutorCanvasCommand | TutorQuestionCommand) => {
+      if (command.commandId) return command.commandId;
+      const digest = payloadHash(turnId, command);
+      const occurrence = (counts.get(digest) ?? 0) + 1;
+      counts.set(digest, occurrence);
+      return `tcmd_${payloadHash(digest, { occurrence })}`;
+    };
     return {
-      delta: (index, text) => this.guard(() => this.onDelta(turnId, index, text)),
-      completed: (text, model) => this.guard(() => {
-        const live = this.live.get(turnId);
-        const events = this.store.completeTurn(turnId, text, model);
-        if (events.length && live?.threadId && live.baseline) this.baselines.set(live.threadId, live.baseline);
-        this.settle(turnId, events);
-      }),
-      cancelled: () => this.guard(() => this.settle(turnId, this.store.interruptTurn(turnId, "cancelled"))),
-      error: (error) => this.guard(() => this.settle(turnId, this.store.failTurn(turnId, error))),
-      tool: (call) => this.classroomTool(turnId, call),
-      canvas: (command) => this.tutorEdit(turnId, command),
-      question: (command) => this.tutorQuestion(turnId, command),
+      delta: (index, text) => this.guard(() => { if (valid()) this.onDelta(turnId, index, text); }),
+      tool: (call) => valid() ? this.classroomTool(turnId, call, attemptId) : ended,
+      canvas: (command) => valid() ? this.tutorEdit(turnId, { ...command, commandId: commandId(command) }) : ended,
+      question: (command) => valid() ? this.tutorQuestion(turnId, { ...command, commandId: commandId(command) }) : ended,
     };
   }
 
@@ -226,11 +399,12 @@ export class TurnService {
     };
   }
 
-  private classroomTool(turnId: string, call: TutorToolCall): TutorToolOutcome {
+  private classroomTool(turnId: string, call: TutorToolCall, attemptId: string): TutorToolOutcome {
     const live = this.live.get(turnId);
     if (this.closed || !live || !this.canvas) return { ok: false, code: "turn_ended", message: "This turn has ended." };
     try {
-      const { result, events } = runClassroomTool(this.canvas, live.lessonId, turnId, call, this.questions, this.observations, this.study);
+      const { result, events } = runClassroomTool(this.canvas, live.lessonId, turnId, call, this.questions, this.observations, attemptId, this.study);
+      if (events.length && result.ok) live.checkpoint.push({ tool: call.name, result: result.value });
       this.bus.publish(events);
       live.idleTimer?.refresh();
       if (call.name === "read_photo" && result.ok && this.assets && this.adapter.name !== "demo") {
@@ -252,9 +426,11 @@ export class TurnService {
     try {
       const cmd = { ...command, commandId: command.commandId ?? newId("tcmd") } as ObjectCommand;
       const outcome = this.canvas.apply(live.lessonId, cmd, { author: "tutor", turnId });
-      this.bus.publish(outcome.events); // after commit
+      const object = (outcome.receipt.result as unknown as ObjectCommandResult).object;
+      if (outcome.events.length) live.checkpoint.push({ tool: command.kind, result: object });
+      this.bus.publish(outcome.events);
       live.idleTimer?.refresh();
-      return { ok: true, object: (outcome.receipt.result as unknown as ObjectCommandResult).object };
+      return { ok: true, object };
     } catch (err) {
       if (err instanceof CommandRejected) return { ok: false, code: err.code, message: err.message };
       if (err instanceof InvalidPayload) return { ok: false, code: "bad_request", message: err.message };
@@ -269,9 +445,11 @@ export class TurnService {
     try {
       const cmd: OpenQuestionCommand = { ...command, kind: "question.open", commandId: command.commandId ?? newId("tcmd") };
       const outcome = this.questions.apply(live.lessonId, cmd, { author: "tutor", turnId });
-      this.bus.publish(outcome.events); // after commit
+      const question = (outcome.receipt.result as unknown as OpenQuestionResult).question;
+      if (outcome.events.length) live.checkpoint.push({ tool: "question.open", result: question });
+      this.bus.publish(outcome.events);
       live.idleTimer?.refresh();
-      return { ok: true, question: (outcome.receipt.result as unknown as OpenQuestionResult).question };
+      return { ok: true, question };
     } catch (err) {
       if (err instanceof CommandRejected) return { ok: false, code: err.code, message: err.message };
       if (err instanceof InvalidPayload) return { ok: false, code: "bad_request", message: err.message };
@@ -306,7 +484,7 @@ export class TurnService {
         kind: "delta",
         lessonId: live.lessonId,
         turnId,
-        index: live.index,
+        index: live.deltaOffset + live.index,
         text: live.text,
       });
     }
@@ -317,7 +495,7 @@ export class TurnService {
     const frames: ServerFrame[] = [];
     for (const [turnId, live] of this.live) {
       if (live.lessonId === lessonId && live.index >= 0) {
-        frames.push({ kind: "delta", lessonId, turnId, index: live.index, text: live.text });
+        frames.push({ kind: "delta", lessonId, turnId, index: live.deltaOffset + live.index, text: live.text });
       }
     }
     return frames;
@@ -329,10 +507,10 @@ export class TurnService {
    */
   async close(): Promise<void> {
     this.closed = true;
-    for (const [turnId, live] of this.live) {
+    for (const live of this.live.values()) {
       clearTimeout(live.idleTimer);
       live.abort.abort();
-      if (live.threadId != null) this.stopAdapterTurn(live.threadId, turnId);
+      if (live.attempt) this.stopAdapterTurn(live.attempt.threadId, live.attempt.id);
     }
     this.live.clear();
     await deadline(Promise.allSettled([...this.tasks]), CLOSE_GRACE_MS, () => new Error("close")).catch(() => {});

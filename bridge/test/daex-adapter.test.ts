@@ -69,13 +69,61 @@ describe("daex adapter in-process", () => {
 
   it("opens one DAEX thread per lesson on the default model when the host passes none", async () => {
     const h = harness();
-    expect(await h.open("L1")).toEqual({ threadId: "learnt-classroom-L1", model: "anthropic/claude-opus-5-5" });
+    expect(await h.open("L1")).toEqual({ threadId: "learnt-classroom-L1", model: "anthropic/claude-opus-5-5", classroom: true });
     expect(h.client.openCalls[0]).toMatchObject({
       key: "learnt-classroom-L1",
       opts: { provider: "claude", permissions: { fallback: "deny" } },
     });
     const h2 = harness({ defaultModel: MODEL });
     expect((await h2.open("L2")).model).toBe(MODEL);
+  });
+
+  it("isolates consultant threads and forwards effort, checkpoint and advice on the SDK send", async () => {
+    const h = harness();
+    try {
+      const consultant = await h.adapter.openThread({ lessonId: "L1", model: MODEL, history: [], role: "consultant", contextId: "advice" });
+      expect(consultant).toMatchObject({ threadId: "learnt-consultant-L1-advice", classroom: false });
+      expect(h.client.openCalls[0]?.opts).toMatchObject({ mcpServers: {}, loadUserMcpServers: false });
+      const successor = await h.adapter.openThread({ lessonId: "L1", model: MODEL, history: [], role: "classroom", contextId: "new-context" });
+      expect(successor).toMatchObject({ threadId: "learnt-classroom-L1-new-context", classroom: true });
+      const thread = h.client.threadsByKey.get(successor.threadId)!;
+      await new Promise<void>((resolve, reject) => {
+        h.adapter.send({
+          threadId: successor.threadId, turnId: "t1", text: "Continue", effort: "low",
+          advice: "Use sixths", checkpoint: [{ tool: "create_object", result: { id: "box" } }],
+        }, { tool: () => ({ ok: true, value: null }), delta() {}, completed: () => resolve(), error: reject, cancelled: () => reject(new Error("Cancelled")) });
+      });
+      expect(thread.efforts).toEqual(["low"]);
+      expect(thread.sent[0]).toContain("Use sixths");
+      expect(thread.sent[0]).toContain('"tool":"create_object"');
+    } finally {
+      await h.adapter.dispose();
+    }
+  });
+
+  it("emits one usage-limit failure with a provider reset even if the SDK repeats its notification", async () => {
+    const h = harness();
+    try {
+      const { threadId } = await h.open();
+      const thread = h.client.threadsByKey.get(threadId)!;
+      const resetAt = "2099-01-01T00:00:00Z";
+      thread.script = (turnId) => {
+        const meta = { type: "session_meta_updated", usageLimitResume: { turnId, resetAt, state: "paused" } };
+        return [
+          { ...meta, usageLimitResume: { turnId: "earlier-turn", resetAt } },
+          meta, meta,
+          { type: "error", turnId, message: "Rate limit", errorInfo: { category: "rate_limit" } },
+          { type: "done", turnId, status: "failed" },
+        ];
+      };
+      const error = vi.fn();
+      h.adapter.send({ threadId, turnId: "t1", text: "Continue" }, { delta() {}, completed() {}, cancelled() {}, error });
+      await vi.waitFor(() => expect(error).toHaveBeenCalledWith(expect.objectContaining({ code: "rate_limited", resetAt })));
+      expect(error).toHaveBeenCalledTimes(1);
+      expect(thread.interrupts).toBe(1);
+    } finally {
+      await h.adapter.dispose();
+    }
   });
 
   it("seeds a new thread with the lesson's history, but not a resumed one", async () => {
