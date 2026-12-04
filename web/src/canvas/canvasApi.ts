@@ -3,8 +3,12 @@ import { clientId as sharedClientId } from "../resume.ts";
 import {
   API_PREFIX,
   type ApiError,
+  type CanvasAtSequence,
+  type CanvasHistory,
   type CanvasObject,
   type CommandReceipt,
+  type HistoryCommand,
+  type HistoryCommandResult,
   type ObjectCommand,
   type ObjectCommandResult,
   type SaveViewStateRequest,
@@ -44,6 +48,11 @@ async function send<T>(url: string, init: RequestInit): Promise<T> {
 export const canvasApi = {
   command: (lessonId: string, command: ObjectCommand) =>
     send<CommandReceipt<ObjectCommandResult>>(`${lessonPath(lessonId)}/commands`, { method: "POST", body: JSON.stringify(command) }),
+  historyCommand: (lessonId: string, command: HistoryCommand) =>
+    send<CommandReceipt<HistoryCommandResult>>(`${lessonPath(lessonId)}/commands`, { method: "POST", body: JSON.stringify(command) }),
+  history: (lessonId: string) => send<CanvasHistory>(`${lessonPath(lessonId)}/history`, { method: "GET" }),
+  canvasAt: (lessonId: string, sequence: number) =>
+    send<CanvasAtSequence>(`${lessonPath(lessonId)}/canvas?atSequence=${sequence}`, { method: "GET" }),
   view: (lessonId: string, clientId: string) =>
     send<{ view: ViewState | null }>(`${lessonPath(lessonId)}/views/${encodeURIComponent(clientId)}`, { method: "GET" }),
   saveView: (lessonId: string, clientId: string, body: SaveViewStateRequest, keepalive = false) =>

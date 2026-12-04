@@ -1,0 +1,210 @@
+/**
+ * Canvas history and Undo/Redo for one lesson, without React, so it is testable:
+ *
+ *  - `history` mirrors GET /history (steps plus the current undo/redo
+ *    targets) and refreshes when the live canvas reaches a newer sequence;
+ *  - scrubbing selects a position 0…n (n = live) and previews the canvas
+ *    after that many steps, read-only, from GET /canvas?atSequence. The live
+ *    canvas keeps syncing underneath; Return to live drops the preview;
+ *  - Undo/Redo send `canvas.undo` / `canvas.redo` naming the step the learner
+ *    sees, after this client's queued edits have been answered, so one press
+ *    reverts exactly the latest finished gesture.
+ */
+import type {
+  CanvasAtSequence,
+  CanvasHistory,
+  CanvasObject,
+  CommandReceipt,
+  HistoryCommand,
+  HistoryCommandResult,
+  HistoryStep,
+} from "@learnt/protocol";
+import { HttpError } from "../api.ts";
+
+export interface HistoryTransport {
+  history(lessonId: string): Promise<CanvasHistory>;
+  canvasAt(lessonId: string, sequence: number): Promise<CanvasAtSequence>;
+  command(lessonId: string, command: HistoryCommand): Promise<CommandReceipt<HistoryCommandResult>>;
+  newId(): string;
+}
+
+export interface Preview {
+  /** Steps applied: 0 = before the first step; always < steps.length. */
+  position: number;
+  sequence: number;
+  /** The step this position ends on (null at position 0). */
+  step: HistoryStep | null;
+  /** null while loading. */
+  objects: CanvasObject[] | null;
+}
+
+export interface HistoryView {
+  history: CanvasHistory | null;
+  preview: Preview | null;
+  busy: boolean;
+  error: string | null;
+}
+
+export class HistoryStore {
+  private view: HistoryView = { history: null, preview: null, busy: false, error: null };
+  private listeners = new Set<(v: HistoryView) => void>();
+  private loading: Promise<void> | null = null;
+  private again = false;
+  private cache = new Map<number, CanvasObject[]>();
+
+  constructor(
+    readonly lessonId: string,
+    private readonly transport: HistoryTransport,
+    /** Wait for this client's queued canvas edits (CanvasSync.idle). */
+    private readonly settled: () => Promise<void> = async () => {},
+    /** Apply committed objects from an undo/redo receipt to the live canvas at once. */
+    private readonly adopt: (objects: CanvasObject[]) => void = () => {},
+  ) {}
+
+  get state(): HistoryView {
+    return this.view;
+  }
+
+  subscribe(fn: (v: HistoryView) => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  private set(patch: Partial<HistoryView>): void {
+    this.view = { ...this.view, ...patch };
+    for (const fn of this.listeners) fn(this.view);
+  }
+
+  get steps(): HistoryStep[] {
+    return this.view.history?.steps ?? [];
+  }
+
+  get canUndo(): boolean {
+    return !!this.view.history?.undo && !this.view.busy;
+  }
+
+  get canRedo(): boolean {
+    return !!this.view.history?.redo && !this.view.busy;
+  }
+
+  /** The scrubber position: steps applied, steps.length when live. */
+  get position(): number {
+    return this.view.preview?.position ?? this.steps.length;
+  }
+
+  // ------------------------------------------------------------ loading
+
+  /** Fetch history; concurrent calls coalesce into one more fetch after the current one. */
+  refresh(): Promise<void> {
+    if (this.loading) {
+      this.again = true;
+      return this.loading;
+    }
+    this.loading = (async () => {
+      do {
+        this.again = false;
+        try {
+          const history = await this.transport.history(this.lessonId);
+          this.set({ history });
+        } catch {
+          /* keep the last history; the next sequence change retries */
+        }
+      } while (this.again);
+    })().finally(() => {
+      this.loading = null;
+    });
+    return this.loading;
+  }
+
+  /** The live canvas reached `sequence`: refresh when history is behind. */
+  noteSequence(sequence: number): void {
+    const known = this.view.history?.latestSequence ?? -1;
+    if (sequence > known) void this.refresh();
+  }
+
+  // ------------------------------------------------------------ scrubbing
+
+  /** Preview the canvas after `position` steps; the last position is live. */
+  async scrubTo(position: number): Promise<void> {
+    const steps = this.steps;
+    const p = Math.max(0, Math.min(steps.length, Math.round(position)));
+    if (p >= steps.length) return this.returnToLive();
+    const step = p === 0 ? null : steps[p - 1]!;
+    const sequence = step ? step.sequence : Math.max(0, steps[0]!.firstSequence - 1);
+    const cached = this.cache.get(sequence) ?? null;
+    this.set({ preview: { position: p, sequence, step, objects: cached }, error: null });
+    if (cached) return;
+    try {
+      const at = await this.transport.canvasAt(this.lessonId, sequence);
+      this.cache.set(sequence, at.objects);
+      // Only if the learner is still looking at this position.
+      if (this.view.preview?.sequence === sequence) this.set({ preview: { ...this.view.preview, objects: at.objects } });
+    } catch {
+      if (this.view.preview?.sequence === sequence) this.set({ preview: null, error: "Couldn't load that version of the canvas." });
+    }
+  }
+
+  scrubBy(delta: number): Promise<void> {
+    return this.scrubTo(this.position + delta);
+  }
+
+  returnToLive(): void {
+    if (this.view.preview) this.set({ preview: null });
+  }
+
+  // ------------------------------------------------------------ undo / redo
+
+  undo(): Promise<boolean> {
+    return this.send("canvas.undo");
+  }
+
+  redo(): Promise<boolean> {
+    return this.send("canvas.redo");
+  }
+
+  private async send(kind: HistoryCommand["kind"]): Promise<boolean> {
+    if (this.view.busy) return false;
+    this.set({ busy: true, error: null, preview: null });
+    try {
+      await this.settled();
+      await this.refresh(); // the gesture that just settled is now the top of the stack
+      const target = kind === "canvas.undo" ? this.view.history?.undo : this.view.history?.redo;
+      if (!target) return false;
+      const command: HistoryCommand = { commandId: this.transport.newId(), kind, expectedGestureId: target.gestureId };
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const receipt = await this.transport.command(this.lessonId, command);
+          this.adopt(receipt.result.objects);
+          break;
+        } catch (err) {
+          const status = err instanceof HttpError ? err.status : 0;
+          if ((status === 0 || status >= 500) && attempt < 2) continue; // same command ID: applied once
+          throw err;
+        }
+      }
+      await this.refresh();
+      return true;
+    } catch (err) {
+      const e = err as HttpError;
+      const what = kind === "canvas.undo" ? "undo" : "redo";
+      this.set({
+        error:
+          e.code === "history_moved"
+            ? `The canvas changed — press ${what === "undo" ? "Undo" : "Redo"} again.`
+            : e.code === "history_conflict"
+              ? `${e.message} Nothing was changed.`
+              : e.status
+                ? e.message
+                : `Couldn't ${what} — the host is unreachable.`,
+      });
+      await this.refresh();
+      return false;
+    } finally {
+      this.set({ busy: false });
+    }
+  }
+
+  clearError(): void {
+    if (this.view.error) this.set({ error: null });
+  }
+}

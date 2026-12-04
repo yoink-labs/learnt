@@ -3,6 +3,7 @@ import type { CanvasState } from "@learnt/protocol";
 import { api, eventsUrl, newCommandId } from "../api.ts";
 import { canvasApi } from "./canvasApi.ts";
 import { CanvasSync, type CanvasTransport } from "./canvasSync.ts";
+import { HistoryStore, type HistoryTransport, type HistoryView } from "./historyStore.ts";
 
 const browserTransport: CanvasTransport = {
   snapshot: (lessonId) => api.snapshot(lessonId),
@@ -27,10 +28,22 @@ const browserTransport: CanvasTransport = {
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
 };
 
-/** The lesson canvas: committed objects, this client's pending edits and kept drafts. */
+const historyTransport: HistoryTransport = {
+  history: (lessonId) => canvasApi.history(lessonId),
+  canvasAt: (lessonId, sequence) => canvasApi.canvasAt(lessonId, sequence),
+  command: (lessonId, command) => canvasApi.historyCommand(lessonId, command),
+  newId: () => newCommandId(),
+};
+
+/** The lesson canvas: committed objects, this client's pending edits and kept drafts, plus its history. */
 export function useCanvas(lessonId: string) {
   const sync = useMemo(() => new CanvasSync(lessonId, browserTransport), [lessonId]);
+  const history = useMemo(
+    () => new HistoryStore(lessonId, historyTransport, () => sync.idle(), (objects) => sync.adopt(objects)),
+    [lessonId, sync],
+  );
   const [state, setState] = useState<CanvasState>(sync.state);
+  const [historyView, setHistoryView] = useState<HistoryView>(history.state);
   const [, setTick] = useState(0);
 
   useEffect(() => {
@@ -38,13 +51,23 @@ export function useCanvas(lessonId: string) {
     const off = sync.subscribe((s) => {
       setState(s);
       setTick((t) => t + 1); // error / lastDeleted live on the sync object
+      history.noteSequence(s.sequence);
     });
     void sync.start();
     return () => {
       off();
       sync.stop();
     };
-  }, [sync]);
+  }, [sync, history]);
 
-  return { sync, state };
+  useEffect(() => {
+    setHistoryView(history.state);
+    const off = history.subscribe(setHistoryView);
+    void history.refresh();
+    return () => {
+      off();
+    };
+  }, [history]);
+
+  return { sync, state, history, historyView };
 }

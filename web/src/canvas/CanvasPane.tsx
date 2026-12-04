@@ -1,34 +1,91 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import {
   centerOn,
   conflictFor,
+  edgePoint,
   LABEL_MAX,
+  layoutObjects,
   panBy,
+  pathToObject,
+  placedBounds,
   screenToWorld,
+  simplifyPath,
   visibleObjects,
   worldToScreen,
   zoomAt,
   type CanvasObject,
   type Conflict,
+  type ObjectGeometry,
   type ObjectKind,
+  type PlacedObject,
   type Point,
   type Viewport,
 } from "@learnt/protocol";
 import { useCanvas } from "./useCanvas.ts";
+import type { HistoryStore, HistoryView } from "./historyStore.ts";
 import "./canvas.css";
 
-const KIND_NAME: Record<ObjectKind, string> = { text: "Note", rect: "Box", ellipse: "Circle" };
-const NEW_SIZE: Record<ObjectKind, { width: number; height: number; text: string }> = {
-  text: { width: 200, height: 56, text: "" },
-  rect: { width: 180, height: 100, text: "" },
-  ellipse: { width: 160, height: 160, text: "" },
+const KIND_NAME: Record<ObjectKind, string> = { text: "Note", rect: "Box", ellipse: "Circle", arrow: "Arrow", pen: "Stroke" };
+const nameOf = (o: CanvasObject) => (o.kind === "text" && o.anchorId ? "Label" : KIND_NAME[o.kind]);
+const NEW_SIZE: Record<"rect" | "ellipse", { width: number; height: number }> = {
+  rect: { width: 180, height: 100 },
+  ellipse: { width: 160, height: 160 },
 };
+const NOTE = { width: 200, height: 56 };
+const LABEL = { width: 180, height: 40 };
 const NUDGE = 10;
 const NUDGE_COMMIT_MS = 450;
 
+export type Tool = "select" | "text" | "pen" | "arrow";
+
+const TOOLS: Array<{ id: Tool; label: string; key: string; hint: string; icon: ReactNode }> = [
+  { id: "select", label: "Select", key: "V", hint: "Select and move", icon: <path d="M5 3l14 9-6.5 1.5L9 20z" /> },
+  { id: "text", label: "Text", key: "T", hint: "Click blank space for a note, or an object to attach a label", icon: <path d="M4 6h16M12 6v13M9 19h6" /> },
+  {
+    id: "pen",
+    label: "Pen",
+    key: "P",
+    hint: "Draw freehand",
+    icon: (
+      <>
+        <path d="M12 20h9" />
+        <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" />
+      </>
+    ),
+  },
+  {
+    id: "arrow",
+    label: "Arrow",
+    key: "A",
+    hint: "Drag between points or objects",
+    icon: (
+      <>
+        <line x1="5" y1="19" x2="19" y2="5" />
+        <polyline points="10 5 19 5 19 14" />
+      </>
+    ),
+  },
+];
+
 type Drag =
   | { kind: "pan"; last: Point; pointerId: number }
-  | { kind: "move"; id: string; start: Point; origin: Point; base: number; moved: boolean; pointerId: number };
+  | { kind: "move"; id: string; start: Point; origin: Point; base: number; moved: boolean; pointerId: number }
+  | { kind: "pen"; points: Point[]; pointerId: number }
+  | { kind: "arrow"; from: Point; to: Point; fromId: string | null; pointerId: number };
+
+/** The label editor: an existing object's label, or a new note / attached label not created yet. */
+interface Editing {
+  id: string | null;
+  kind: ObjectKind;
+  text: string;
+  original: string;
+  base: number;
+  /** World box of the editor when the object isn't on screen (new text). */
+  box: ObjectGeometry;
+  /** New text only: stored position (relative to the anchor for a label). */
+  anchorId?: string | null;
+  stored?: Point;
+}
 
 interface Nudge {
   id: string;
@@ -38,10 +95,13 @@ interface Nudge {
 }
 
 const gesture = () => `gst_${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`;
+const isBoxLike = (o: CanvasObject | undefined) => !!o && !o.anchorId && o.kind !== "arrow" && o.kind !== "pen";
 
 function describe(o: CanvasObject): string {
-  const label = o.text.trim() ? `“${o.text.trim()}”` : "no label";
-  return `${KIND_NAME[o.kind]}, ${label}${o.author === "tutor" ? ", by the tutor" : ""}`;
+  const label = o.text.trim() ? `“${o.text.trim()}”` : o.kind === "arrow" || o.kind === "pen" ? "" : "no label";
+  const parts = [nameOf(o), label, o.createdBy === "tutor" ? "made by the tutor" : ""];
+  if (o.createdBy === "tutor" && o.author === "learner") parts.push("last edited by you");
+  return parts.filter(Boolean).join(", ");
 }
 
 export interface CanvasPaneProps {
@@ -53,12 +113,13 @@ export interface CanvasPaneProps {
 }
 
 export function CanvasPane({ lessonId, viewport, selectedObjectId, onViewport, onSelect }: CanvasPaneProps) {
-  const { sync, state } = useCanvas(lessonId);
+  const { sync, state, history, historyView } = useCanvas(lessonId);
   const svg = useRef<SVGSVGElement>(null);
   const [size, setSize] = useState({ width: 800, height: 600 });
+  const [tool, setTool] = useState<Tool>("select");
   const [drag, setDrag] = useState<Drag | null>(null);
   const [offsets, setOffsets] = useState<Record<string, Point>>({});
-  const [editing, setEditing] = useState<{ id: string; text: string; original: string; base: number; object: CanvasObject } | null>(null);
+  const [editing, setEditing] = useState<Editing | null>(null);
   const nudge = useRef<Nudge | null>(null);
   // Mirrors for handlers that run outside render (timers, blur after unmount).
   const offsetsRef = useRef(offsets);
@@ -68,9 +129,18 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, onViewport, o
   const vp = useRef(viewport);
   vp.current = viewport;
 
-  const objects = visibleObjects(state);
-  const byId = new Map(objects.map((o) => [o.id, o]));
-  const selected = selectedObjectId ? (byId.get(selectedObjectId) ?? null) : null;
+  const preview = historyView.preview;
+  const readOnly = preview !== null;
+  const live = visibleObjects(state);
+  const source = preview ? (preview.objects ?? []) : live;
+  const rawById = new Map(source.map((o) => [o.id, o]));
+  const placed = layoutObjects(
+    readOnly ? source : source.map((o) => (offsets[o.id] ? { ...o, x: o.x + offsets[o.id]!.x, y: o.y + offsets[o.id]!.y } : o)),
+  );
+  // Labels draw over what they label.
+  const ordered = [...placed.filter((o) => !o.anchorId), ...placed.filter((o) => o.anchorId)];
+  const byId = new Map(placed.map((o) => [o.id, o]));
+  const selected = selectedObjectId && !readOnly ? (byId.get(selectedObjectId) ?? null) : null;
   const conflicts = Object.values(state.conflicts);
   const deleted = sync.lastDeleted ? state.objects[sync.lastDeleted] : undefined;
 
@@ -104,9 +174,13 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, onViewport, o
     return { x: e.clientX - rect.left, y: e.clientY - rect.top };
   };
 
-  const at = (o: CanvasObject): CanvasObject => {
-    const off = offsets[o.id];
-    return off ? { ...o, x: o.x + off.x, y: o.y + off.y } : o;
+  /** The topmost object under a client point (pointer capture hides it from e.target). */
+  const objectAt = (e: { clientX: number; clientY: number }): PlacedObject | undefined => {
+    for (const el of document.elementsFromPoint(e.clientX, e.clientY)) {
+      const id = (el as Element).closest?.("[data-object-id]")?.getAttribute("data-object-id");
+      if (id && byId.has(id)) return byId.get(id);
+    }
+    return undefined;
   };
 
   // ------------------------------------------------------------ edits
@@ -126,37 +200,82 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, onViewport, o
 
   useEffect(() => flushNudge, [flushNudge]);
 
-  const create = (kind: ObjectKind) => {
+  // Scrubbing is read-only: drop in-progress gestures when a preview opens.
+  useEffect(() => {
+    if (!readOnly) return;
     flushNudge();
-    const { width, height, text } = NEW_SIZE[kind];
-    const center = screenToWorld(viewport, { x: size.width / 2, y: size.height / 2 });
-    const id = sync.create(kind, { x: Math.round(center.x - width / 2), y: Math.round(center.y - height / 2), width, height }, text);
-    onSelect(id);
-    const object = visibleObjects(sync.state).find((o) => o.id === id)!;
-    setEditing({ id, text, original: text, base: 1, object });
-  };
-
-  const startEditing = (o: CanvasObject) => {
-    flushNudge();
-    setEditing({ id: o.id, text: o.text, original: o.text, base: sync.baseRevision(o.id), object: o });
-  };
-
-  const commitEditing = (returnFocus = false) => {
-    const editing = editingRef.current;
-    if (!editing) return;
-    editingRef.current = null; // once, even if blur follows
-    // A label edit is based on the revision that was showing when editing began.
-    if (editing.text !== editing.original) sync.update(editing.id, { text: editing.text }, { baseRevision: editing.base });
+    setDrag(null);
     setEditing(null);
-    if (returnFocus) svg.current?.querySelector<SVGGElement>(`[data-object-id="${CSS.escape(editing.id)}"]`)?.focus();
+  }, [readOnly, flushNudge]);
+
+  const addShape = (kind: "rect" | "ellipse") => {
+    flushNudge();
+    history.returnToLive();
+    const { width, height } = NEW_SIZE[kind];
+    const center = screenToWorld(viewport, { x: size.width / 2, y: size.height / 2 });
+    const box = { x: Math.round(center.x - width / 2), y: Math.round(center.y - height / 2), width, height };
+    const id = sync.create(kind, box, "", {}, gesture());
+    onSelect(id);
+    setEditing({ id, kind, text: "", original: "", base: 1, box });
+  };
+
+  /** Open the editor for new text at a world point: a label when it lands on a box-like object, else a free note. */
+  const startNewText = (w: Point, target: PlacedObject | undefined) => {
+    const anchor = isBoxLike(target) ? target! : undefined;
+    const dims = anchor ? LABEL : NOTE;
+    const box = { x: Math.round(w.x), y: Math.round(w.y - (anchor ? dims.height / 2 : 0)), ...dims };
+    const stored = anchor ? { x: box.x - anchor.x, y: box.y - anchor.y } : { x: box.x, y: box.y };
+    setEditing({ id: null, kind: "text", text: "", original: "", base: 0, box, anchorId: anchor?.id ?? null, stored });
+  };
+
+  /** Attach a label to the selected object, just above its top-right. */
+  const labelSelected = () => {
+    if (!selected || !isBoxLike(selected)) return;
+    flushNudge();
+    const box = { x: Math.round(selected.x + selected.width * 0.55), y: Math.round(selected.y - LABEL.height - 8), ...LABEL };
+    setEditing({ id: null, kind: "text", text: "", original: "", base: 0, box, anchorId: selected.id, stored: { x: box.x - selected.x, y: box.y - selected.y } });
+  };
+
+  const startEditing = (o: PlacedObject) => {
+    if (readOnly || o.kind === "arrow" || o.kind === "pen") return;
+    flushNudge();
+    setEditing({ id: o.id, kind: o.kind, text: o.text, original: o.text, base: sync.baseRevision(o.id), box: placedBounds(o) });
+  };
+
+  /** One completed text edit = one history step. */
+  const commitEditing = (returnFocus = false) => {
+    const ed = editingRef.current;
+    if (!ed) return;
+    editingRef.current = null; // once, even if blur follows
+    setEditing(null);
+    let id = ed.id;
+    if (id === null) {
+      if (ed.text.trim()) {
+        id = sync.create("text", { ...ed.stored!, width: ed.box.width, height: ed.box.height }, ed.text, ed.anchorId ? { anchorId: ed.anchorId } : {}, gesture());
+        onSelect(id);
+        setTool("select");
+      }
+    } else if (ed.text !== ed.original) {
+      // A label edit is based on the revision that was showing when editing began.
+      sync.update(id, { text: ed.text }, { baseRevision: ed.base, gestureId: gesture() });
+    }
+    if (returnFocus && id) requestAnimationFrame(() => svg.current?.querySelector<SVGGElement>(`[data-object-id="${CSS.escape(id!)}"]`)?.focus());
+    else if (returnFocus) svg.current?.focus();
   };
 
   const remove = (id: string) => {
     flushNudge();
     setEditing(null);
-    sync.delete(id);
+    sync.delete(id, { gestureId: gesture() });
     onSelect(null);
     svg.current?.focus();
+  };
+
+  const chooseTool = (t: Tool) => {
+    if (readOnly) history.returnToLive();
+    commitEditing();
+    flushNudge();
+    setTool(t);
   };
 
   // ------------------------------------------------------------ pointer
@@ -167,17 +286,33 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, onViewport, o
     flushNudge();
     const target = (e.target as Element).closest<SVGGElement>("[data-object-id]");
     const o = target ? byId.get(target.dataset.objectId!) : undefined;
-    (target ?? e.currentTarget).setPointerCapture(e.pointerId);
-    if (o) {
+    const w = screenToWorld(viewport, local(e));
+    e.preventDefault();
+    if (!readOnly && tool === "text") {
+      startNewText(w, o);
+      return;
+    }
+    e.currentTarget.setPointerCapture(e.pointerId);
+    if (!readOnly && tool === "pen") {
+      onSelect(null);
+      setDrag({ kind: "pen", points: [w], pointerId: e.pointerId });
+      return;
+    }
+    if (!readOnly && tool === "arrow") {
+      onSelect(null);
+      setDrag({ kind: "arrow", from: w, to: w, fromId: isBoxLike(o) ? o!.id : null, pointerId: e.pointerId });
+      return;
+    }
+    const raw = o ? rawById.get(o.id) : undefined;
+    if (o && raw && !readOnly) {
       onSelect(o.id);
       target!.focus({ preventScroll: true });
-      setDrag({ kind: "move", id: o.id, start: screenToWorld(viewport, local(e)), origin: { x: o.x, y: o.y }, base: sync.baseRevision(o.id), moved: false, pointerId: e.pointerId });
+      setDrag({ kind: "move", id: o.id, start: w, origin: { x: raw.x, y: raw.y }, base: sync.baseRevision(o.id), moved: false, pointerId: e.pointerId });
     } else {
-      onSelect(null);
+      if (!readOnly) onSelect(null);
       e.currentTarget.focus({ preventScroll: true });
       setDrag({ kind: "pan", last: local(e), pointerId: e.pointerId });
     }
-    e.preventDefault();
   };
 
   const onPointerMove = (e: PointerEvent<SVGSVGElement>) => {
@@ -189,6 +324,15 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, onViewport, o
       return;
     }
     const w = screenToWorld(viewport, p);
+    if (drag.kind === "pen") {
+      const last = drag.points.at(-1)!;
+      if (Math.hypot(w.x - last.x, w.y - last.y) * viewport.zoom >= 1.5) setDrag({ ...drag, points: [...drag.points, w] });
+      return;
+    }
+    if (drag.kind === "arrow") {
+      setDrag({ ...drag, to: w });
+      return;
+    }
     const dx = Math.round(w.x - drag.start.x);
     const dy = Math.round(w.y - drag.start.y);
     if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 2) return;
@@ -198,20 +342,61 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, onViewport, o
 
   const onPointerUp = (e: PointerEvent<SVGSVGElement>) => {
     if (!drag || e.pointerId !== drag.pointerId) return;
+    const cancelled = e.type === "pointercancel";
     if (drag.kind === "move" && drag.moved) {
       const off = offsets[drag.id];
-      if (e.type !== "pointercancel" && off && (off.x || off.y)) {
+      // One drag = one gesture = one history step.
+      if (!cancelled && off && (off.x || off.y)) {
         sync.update(drag.id, { x: drag.origin.x + off.x, y: drag.origin.y + off.y }, { gestureId: gesture(), baseRevision: drag.base });
       }
       setOffsets(({ [drag.id]: _done, ...rest }) => rest);
+    } else if (drag.kind === "pen" && !cancelled) {
+      const pts = drag.points.length > 1 ? drag.points : [drag.points[0]!, { x: drag.points[0]!.x + 1, y: drag.points[0]!.y + 1 }];
+      const simple = simplifyPath(pts, 1.2 / viewport.zoom);
+      const { points, ...box } = pathToObject(simple.length > 1 ? simple : pts);
+      sync.create("pen", box, "", { points }, gesture());
+    } else if (drag.kind === "arrow" && !cancelled) {
+      const end = objectAt(e);
+      const toId = isBoxLike(end) && end!.id !== drag.fromId ? end!.id : null;
+      const long = Math.hypot(drag.to.x - drag.from.x, drag.to.y - drag.from.y) * viewport.zoom >= 8;
+      if (long || toId) {
+        const { points, ...box } = pathToObject([drag.from, drag.to]);
+        const id = sync.create("arrow", box, "", { points, ...(drag.fromId ? { fromId: drag.fromId } : {}), ...(toId ? { toId } : {}) }, gesture());
+        onSelect(id);
+      }
     }
     setDrag(null);
   };
 
   // ------------------------------------------------------------ keyboard
 
+  /** Shortcuts for the whole pane (tools, undo); typing in the label editor keeps its own. */
+  const onPaneKeyDown = (e: KeyboardEvent<HTMLElement>) => {
+    const typing = (e.target as HTMLElement).closest("textarea, input");
+    const mod = e.metaKey || e.ctrlKey;
+    if (typing && !(e.target as HTMLElement).matches("input[type=range]")) return;
+    if (mod && (e.key === "z" || e.key === "Z")) {
+      e.preventDefault();
+      if (editing) commitEditing();
+      flushNudge();
+      void (e.shiftKey ? history.redo() : history.undo());
+      return;
+    }
+    if (mod && (e.key === "y" || e.key === "Y")) {
+      e.preventDefault();
+      flushNudge();
+      void history.redo();
+      return;
+    }
+    if (readOnly && e.key === "Escape") {
+      e.preventDefault();
+      history.returnToLive();
+      svg.current?.focus();
+    }
+  };
+
   const onKeyDown = (e: KeyboardEvent<SVGSVGElement>) => {
-    if (editing) return;
+    if (editing || e.metaKey || e.ctrlKey) return;
     const arrows: Record<string, Point> = { ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 }, ArrowUp: { x: 0, y: -1 }, ArrowDown: { x: 0, y: 1 } };
     const dir = arrows[e.key];
     if (dir) {
@@ -233,7 +418,17 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, onViewport, o
       });
       return;
     }
-    if (selected && (e.key === "Enter" || e.key === "F2")) {
+    const key = e.key.toLowerCase();
+    const shortcut = TOOLS.find((t) => t.key.toLowerCase() === key);
+    if (shortcut && !e.altKey) {
+      e.preventDefault();
+      chooseTool(shortcut.id);
+    } else if (readOnly) {
+      return;
+    } else if (selected && key === "l") {
+      e.preventDefault();
+      labelSelected();
+    } else if (selected && (e.key === "Enter" || e.key === "F2")) {
       e.preventDefault();
       startEditing(selected);
     } else if (selected && (e.key === "Delete" || e.key === "Backspace")) {
@@ -241,7 +436,8 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, onViewport, o
       remove(selected.id);
     } else if (e.key === "Escape") {
       flushNudge();
-      onSelect(null);
+      if (tool !== "select") setTool("select");
+      else onSelect(null);
       svg.current?.focus();
     } else if (e.key === "+" || e.key === "=") {
       onViewport(zoomAt(viewport, 1.2, { x: size.width / 2, y: size.height / 2 }));
@@ -255,24 +451,35 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, onViewport, o
   // ------------------------------------------------------------ render
 
   const z = viewport.zoom;
-  const editingObject = editing ? (byId.get(editing.id) ?? editing.object) : null;
-  const editorBox = editingObject ? worldToScreen(viewport, at(editingObject)) : null;
+  const editingObject = editing?.id ? byId.get(editing.id) : undefined;
+  const editorWorld = editingObject ? placedBounds(editingObject) : (editing?.box ?? null);
+  const editorBox = editorWorld ? worldToScreen(viewport, editorWorld) : null;
+  const steps = history.steps;
 
   return (
-    <section className="canvas canvas--live" aria-label="Canvas">
+    <section
+      className={`canvas canvas--live canvas--tool-${tool}${readOnly ? " canvas--preview" : ""}`}
+      aria-label="Canvas"
+      onKeyDown={onPaneKeyDown}
+    >
       <svg
         ref={svg}
         className={`canvas__svg${drag?.kind === "pan" ? " canvas__svg--panning" : ""}`}
         tabIndex={0}
         role="application"
         aria-roledescription="canvas"
-        aria-label="Lesson canvas. Drag or scroll to pan, pinch or Ctrl-scroll to zoom. Tab to an object; arrow keys move it, Enter edits its label, Delete removes it."
+        aria-label={
+          readOnly
+            ? "Canvas history preview, read-only. Escape returns to the live canvas."
+            : "Lesson canvas. Tools: V select, T text, P pen, A arrow. Drag or scroll to pan, pinch or Ctrl-scroll to zoom. Tab to an object; arrow keys move it, Enter edits its label, L attaches a label, Delete removes it. Cmd-Z undoes one step."
+        }
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
         onKeyDown={onKeyDown}
         onDoubleClick={(e) => {
+          if (tool !== "select") return;
           const target = (e.target as Element).closest<SVGGElement>("[data-object-id]");
           const o = target ? byId.get(target.dataset.objectId!) : undefined;
           if (o) startEditing(o);
@@ -282,57 +489,92 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, onViewport, o
           <pattern id={`dots-${lessonId}`} width={20} height={20} patternUnits="userSpaceOnUse">
             <circle cx={1} cy={1} r={1.1 / z} className="canvas__dot" />
           </pattern>
+          <marker id={`head-${lessonId}`} viewBox="0 0 10 10" refX={9} refY={5} markerWidth={8} markerHeight={8} orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" className="cobj__head" />
+          </marker>
+          <marker id={`head-tutor-${lessonId}`} viewBox="0 0 10 10" refX={9} refY={5} markerWidth={8} markerHeight={8} orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" className="cobj__head cobj__head--tutor" />
+          </marker>
         </defs>
         <g transform={`scale(${z}) translate(${-viewport.x} ${-viewport.y})`}>
           {z >= 0.35 && (
             <rect x={viewport.x} y={viewport.y} width={size.width / z} height={size.height / z} fill={`url(#dots-${lessonId})`} pointerEvents="none" />
           )}
-          {objects.map((raw) => {
-            const o = at(raw);
-            const isSelected = o.id === selectedObjectId;
+          {ordered.map((o) => {
+            const isSelected = o.id === selected?.id;
+            const tutor = o.createdBy === "tutor";
             const cls = [
               "cobj",
               `cobj--${o.kind}`,
-              o.author === "tutor" ? "cobj--tutor" : "",
+              o.anchorId ? "cobj--label" : "",
+              tutor ? "cobj--tutor" : "",
               isSelected ? "cobj--selected" : "",
               offsets[o.id] ? "cobj--moving" : "",
-              conflictFor(state, o.id) ? "cobj--conflict" : "",
+              !readOnly && conflictFor(state, o.id) ? "cobj--conflict" : "",
             ].join(" ");
+            const bounds = placedBounds(o);
+            const anchor = o.anchorId ? byId.get(o.anchorId) : undefined;
             return (
               <g
                 key={o.id}
                 className={cls}
                 data-object-id={o.id}
-                tabIndex={0}
-                role="button"
-                aria-pressed={isSelected}
+                data-author={o.createdBy}
+                tabIndex={readOnly ? -1 : 0}
+                role={readOnly ? "img" : "button"}
+                aria-pressed={readOnly ? undefined : isSelected}
                 aria-label={describe(o)}
                 onFocus={() => {
-                  if (selectedObjectId !== o.id) {
+                  if (!readOnly && selectedObjectId !== o.id) {
                     flushNudge();
                     onSelect(o.id);
                   }
                 }}
               >
+                {anchor && <Tether label={o} anchor={anchor} />}
                 {o.kind === "rect" && <rect x={o.x} y={o.y} width={o.width} height={o.height} rx={10} className="cobj__shape" />}
                 {o.kind === "ellipse" && (
                   <ellipse cx={o.x + o.width / 2} cy={o.y + o.height / 2} rx={o.width / 2} ry={o.height / 2} className="cobj__shape" />
                 )}
-                {o.kind === "text" && <rect x={o.x} y={o.y} width={o.width} height={o.height} rx={6} className="cobj__note" />}
-                {editing?.id !== o.id && (
+                {o.kind === "text" && (
+                  <>
+                    <rect x={o.x} y={o.y} width={o.width} height={o.height} rx={6} className="cobj__note" />
+                    {tutor && <line x1={o.x + 1.5} y1={o.y + 4} x2={o.x + 1.5} y2={o.y + o.height - 4} className="cobj__margin" />}
+                  </>
+                )}
+                {o.kind === "pen" && <Stroke o={o} />}
+                {o.kind === "arrow" && o.ends && (
+                  <>
+                    <line x1={o.ends[0].x} y1={o.ends[0].y} x2={o.ends[1].x} y2={o.ends[1].y} className="cobj__hit" />
+                    <line
+                      x1={o.ends[0].x}
+                      y1={o.ends[0].y}
+                      x2={o.ends[1].x}
+                      y2={o.ends[1].y}
+                      className="cobj__line"
+                      markerEnd={`url(#${tutor ? "head-tutor" : "head"}-${lessonId})`}
+                    />
+                  </>
+                )}
+                {(o.kind === "text" || o.kind === "rect" || o.kind === "ellipse") && editing?.id !== o.id && (
                   <foreignObject x={o.x} y={o.y} width={o.width} height={o.height} pointerEvents="none">
-                    <div className={`cobj__label cobj__label--${o.kind}`}>
-                      {o.author === "tutor" && <span className="badge badge--tutor cobj__badge">Tutor</span>}
+                    <div className={`cobj__label cobj__label--${o.kind}${o.anchorId ? " cobj__label--attached" : ""}`}>
+                      {tutor && <span className="badge badge--tutor cobj__badge">Tutor</span>}
                       {o.text || <span className="cobj__placeholder">{o.kind === "text" ? "Empty note" : ""}</span>}
                     </div>
                   </foreignObject>
                 )}
+                {(o.kind === "pen" || o.kind === "arrow") && tutor && (
+                  <foreignObject x={bounds.x} y={bounds.y - 22} width={52} height={20} pointerEvents="none">
+                    <span className="badge badge--tutor cobj__badge">Tutor</span>
+                  </foreignObject>
+                )}
                 {isSelected && (
                   <rect
-                    x={o.x - 5 / z}
-                    y={o.y - 5 / z}
-                    width={o.width + 10 / z}
-                    height={o.height + 10 / z}
+                    x={bounds.x - 5 / z}
+                    y={bounds.y - 5 / z}
+                    width={bounds.width + 10 / z}
+                    height={bounds.height + 10 / z}
                     rx={4 / z}
                     className="cobj__selection"
                     strokeWidth={1.5 / z}
@@ -342,21 +584,28 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, onViewport, o
               </g>
             );
           })}
+          {drag?.kind === "pen" && (
+            <polyline points={drag.points.map((p) => `${p.x},${p.y}`).join(" ")} className="cobj__stroke cobj__stroke--draft" />
+          )}
+          {drag?.kind === "arrow" && (
+            <line x1={drag.from.x} y1={drag.from.y} x2={drag.to.x} y2={drag.to.y} className="cobj__line cobj__line--draft" markerEnd={`url(#head-${lessonId})`} />
+          )}
         </g>
       </svg>
 
-      {editing && editingObject && editorBox && (
+      {editing && editorBox && editorWorld && (
         <textarea
-          className={`canvas__editor canvas__editor--${editingObject.kind}`}
-          aria-label={`Label for ${KIND_NAME[editingObject.kind].toLowerCase()}`}
+          className={`canvas__editor canvas__editor--${editing.kind}`}
+          aria-label={editing.id ? `Label for ${KIND_NAME[editing.kind].toLowerCase()}` : editing.anchorId ? "New label" : "New note"}
+          placeholder={editing.id ? "" : editing.anchorId ? "Label…" : "Type a note…"}
           maxLength={LABEL_MAX}
           autoFocus
           value={editing.text}
           style={{
             left: editorBox.x,
             top: editorBox.y,
-            width: Math.max(80, editingObject.width * z),
-            height: Math.max(32, editingObject.height * z),
+            width: Math.max(80, editorWorld.width * z),
+            height: Math.max(32, editorWorld.height * z),
             fontSize: `${14 * z}px`,
           }}
           onChange={(e) => {
@@ -382,8 +631,10 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, onViewport, o
       <div className="canvas__chip chip">
         <strong>Canvas</strong>
         <span className="meta">
-          · {objects.length === 0 ? "empty" : `${objects.length} object${objects.length === 1 ? "" : "s"}`}
-          {selected && ` · ${KIND_NAME[selected.kind]} rev ${selected.revision || "…"}`}
+          {readOnly
+            ? ` · earlier version, ${placed.length} object${placed.length === 1 ? "" : "s"}`
+            : ` · ${live.length === 0 ? "empty" : `${live.length} object${live.length === 1 ? "" : "s"}`}`}
+          {selected && ` · ${nameOf(selected)} rev ${selected.revision || "…"}`}
         </span>
       </div>
       <button
@@ -392,16 +643,18 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, onViewport, o
         title="Reset zoom to 100% (0)"
         onClick={() => {
           const reset = zoomAt(viewport, 1 / viewport.zoom, { x: size.width / 2, y: size.height / 2 });
-          onViewport(selected ? centerOn(reset, selected, size) : reset);
+          onViewport(selected ? centerOn(reset, placedBounds(selected), size) : reset);
         }}
       >
         {Math.round(z * 100)}%
       </button>
 
-      {objects.length === 0 && state.sequence > 0 && (
+      {preview && <PreviewBanner view={historyView} total={steps.length} onReturn={() => history.returnToLive()} />}
+
+      {!readOnly && live.length === 0 && state.sequence > 0 && !editing && (
         <div className="canvas__empty">
           <p>Nothing on the canvas yet.</p>
-          <p className="meta">Add a note or a shape from the toolbar. It stays here when you come back.</p>
+          <p className="meta">Pick Text and click to write, or draw with Pen and Arrow. It stays here when you come back.</p>
         </div>
       )}
 
@@ -418,41 +671,176 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, onViewport, o
             }}
           />
         ))}
-        {deleted?.deleted && (
+        {deleted?.deleted && historyView.history?.undo?.objectIds.includes(deleted.id) && (
           <div className="canvas-notice" role="status">
-            <span>Deleted {KIND_NAME[deleted.kind].toLowerCase()}{deleted.text ? ` “${deleted.text}”` : ""}.</span>
-            <button type="button" className="link-btn" onClick={() => sync.restore(deleted.id)}>
+            <span>
+              Deleted {nameOf(deleted).toLowerCase()}
+              {deleted.text ? ` “${deleted.text}”` : ""}.
+            </span>
+            <button type="button" className="link-btn" onClick={() => void history.undo()}>
               Undo
             </button>
           </div>
         )}
-        {sync.error && (
+        {(sync.error || historyView.error) && (
           <div className="canvas-notice canvas-notice--error" role="alert">
-            {sync.error}
+            {sync.error ?? historyView.error}
+            {historyView.error && (
+              <button type="button" className="link-btn" onClick={() => history.clearError()}>
+                Dismiss
+              </button>
+            )}
           </div>
         )}
       </div>
 
       <div className="canvas__toolbar" role="toolbar" aria-label="Canvas tools">
-        <button type="button" className="tool" onClick={() => create("text")} title="Add a note">
-          <span aria-hidden="true">T</span> Text
-        </button>
-        <button type="button" className="tool" onClick={() => create("rect")} title="Add a box">
+        {TOOLS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            className={`tool${tool === t.id && !readOnly ? " tool--active" : ""}`}
+            aria-pressed={tool === t.id && !readOnly}
+            aria-keyshortcuts={t.key}
+            title={`${t.label} (${t.key}) — ${t.hint}`}
+            onClick={() => chooseTool(t.id)}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true" className="tool__icon">
+              {t.icon}
+            </svg>
+            {t.label}
+          </button>
+        ))}
+        <span className="tool-sep" aria-hidden="true" />
+        <button type="button" className="tool" onClick={() => addShape("rect")} title="Add a box" disabled={readOnly}>
           <span aria-hidden="true">▭</span> Box
         </button>
-        <button type="button" className="tool" onClick={() => create("ellipse")} title="Add a circle">
+        <button type="button" className="tool" onClick={() => addShape("ellipse")} title="Add a circle" disabled={readOnly}>
           <span aria-hidden="true">◯</span> Circle
         </button>
         <span className="tool-sep" aria-hidden="true" />
-        <button type="button" className="tool" disabled={!selected} onClick={() => selected && remove(selected.id)} title="Delete the selected object (Delete)">
-          Delete
-        </button>
+        <UndoButtons history={history} view={historyView} />
       </div>
+
+      <HistoryScrubber history={history} view={historyView} />
 
       <div className="sr-only" aria-live="polite">
         {selected ? `Selected ${describe(selected)}, revision ${selected.revision}.` : ""}
       </div>
     </section>
+  );
+}
+
+function Stroke({ o }: { o: PlacedObject }) {
+  const pts = (o.points ?? []).map((p) => `${o.x + p.x},${o.y + p.y}`).join(" ");
+  return (
+    <>
+      <polyline points={pts} className="cobj__hit" />
+      <polyline points={pts} className="cobj__stroke" />
+    </>
+  );
+}
+
+/** A faint line from a label to the object it is attached to. */
+function Tether({ label, anchor }: { label: PlacedObject; anchor: PlacedObject }) {
+  const lc = { x: label.x + label.width / 2, y: label.y + label.height / 2 };
+  const a = edgePoint(anchor, lc);
+  const b = edgePoint({ ...label, kind: "rect" }, { x: anchor.x + anchor.width / 2, y: anchor.y + anchor.height / 2 });
+  if (Math.hypot(a.x - b.x, a.y - b.y) < 6) return null;
+  return <line x1={b.x} y1={b.y} x2={a.x} y2={a.y} className="cobj__tether" />;
+}
+
+function UndoButtons({ history, view }: { history: HistoryStore; view: HistoryView }) {
+  const undo = view.history?.undo;
+  const redo = view.history?.redo;
+  return (
+    <>
+      <button
+        type="button"
+        className="tool"
+        disabled={!undo || view.busy}
+        aria-keyshortcuts="Meta+Z Control+Z"
+        title={undo ? `Undo: ${undo.summary} (⌘Z)` : "Nothing to undo"}
+        onClick={() => void history.undo()}
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true" className="tool__icon">
+          <path d="M3 10h11a5 5 0 1 1 0 10H9" />
+          <polyline points="7 6 3 10 7 14" />
+        </svg>
+        Undo
+      </button>
+      <button
+        type="button"
+        className="tool"
+        disabled={!redo || view.busy}
+        aria-keyshortcuts="Meta+Shift+Z Control+Y"
+        title={redo ? `Redo: ${redo.summary} (⇧⌘Z)` : "Nothing to redo"}
+        onClick={() => void history.redo()}
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true" className="tool__icon">
+          <path d="M21 10H10a5 5 0 1 0 0 10h5" />
+          <polyline points="17 6 21 10 17 14" />
+        </svg>
+        Redo
+      </button>
+    </>
+  );
+}
+
+function stepText(view: HistoryView, total: number): string {
+  const p = view.preview;
+  if (!p) return total ? `Live, after ${total} step${total === 1 ? "" : "s"}` : "No history yet";
+  if (!p.step) return `Step 0 of ${total}: before any changes`;
+  return `Step ${p.position} of ${total}: ${p.step.summary}${p.step.author === "tutor" ? " (tutor)" : ""}`;
+}
+
+function HistoryScrubber({ history, view }: { history: HistoryStore; view: HistoryView }) {
+  const total = history.steps.length;
+  const position = history.position;
+  return (
+    <div className={`history-pill${view.preview ? " history-pill--preview" : ""}`} role="group" aria-label="Canvas history">
+      <label htmlFor="canvas-history-range">History</label>
+      <input
+        id="canvas-history-range"
+        type="range"
+        className="history-range"
+        min={0}
+        max={Math.max(total, 1)}
+        step={1}
+        value={total ? position : 1}
+        disabled={total === 0}
+        aria-valuetext={stepText(view, total)}
+        title={stepText(view, total)}
+        onChange={(e) => void history.scrubTo(Number(e.target.value))}
+      />
+      <span className="history-pill__pos" aria-hidden="true">
+        {view.preview ? `${position} / ${total}` : "Live"}
+      </span>
+    </div>
+  );
+}
+
+function PreviewBanner({ view, total, onReturn }: { view: HistoryView; total: number; onReturn(): void }) {
+  const p = view.preview!;
+  return (
+    <div className="canvas__preview-banner" role="status" data-testid="history-preview">
+      <span className="canvas__preview-kicker">Viewing history</span>
+      <span>
+        Step {p.position} of {total}
+        {p.step ? (
+          <>
+            {" · "}
+            {p.step.author === "tutor" && <span className="badge badge--tutor">Tutor</span>} {p.step.summary}
+          </>
+        ) : (
+          " · before any changes"
+        )}
+        {p.objects === null && " · loading…"}
+      </span>
+      <button type="button" className="btn btn--primary btn--small" onClick={onReturn}>
+        Return to live
+      </button>
+    </div>
   );
 }
 
@@ -470,7 +858,7 @@ function ConflictNotice({ conflict, onReapply, onDiscard, onShow }: { conflict: 
       <div>
         <strong>{current.deleted ? "Deleted in another window." : "Changed in another window."}</strong>{" "}
         <button type="button" className="link-btn" onClick={onShow}>
-          This {KIND_NAME[current.kind].toLowerCase()}
+          This {nameOf(current).toLowerCase()}
         </button>{" "}
         {current.deleted ? `was deleted at revision ${current.revision}` : `is now revision ${current.revision}`}
         {current.text ? ` (“${current.text}”)` : ""}. Your {what} wasn't applied and is kept here.
