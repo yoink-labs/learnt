@@ -1,0 +1,213 @@
+/**
+ * The question card: the lesson's questions as steps, the current prompt, Mark
+ * candidates and Check my answer (S10), plus the learner's actions and history
+ * on the question (S11): Hint (progressive, recorded before it is shown), Show
+ * answer, Skip, Ask about the question and Share my thinking, with the first
+ * answer, revisions and help used listed in plain language.
+ */
+import { useState } from "react";
+import type { Attempt, EvidenceInput, Question } from "@learnt/protocol";
+import { MathText } from "../math/MathText.tsx";
+import { currentQuestion, STATUS_TEXT, type AnswerStore, type AnswerView } from "./answerStore.ts";
+import { historyLines, statusLine } from "./evidenceText.ts";
+
+const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+
+export interface QuestionCardProps {
+  view: AnswerView;
+  answers: Pick<AnswerStore, "select" | "record" | "editDraft" | "open" | "clearError">;
+  markCount: number;
+  marking: boolean;
+  viewing: Attempt | null;
+  submittedQuestion?: Question;
+  onMarkTool(): void;
+  onCheck(): void;
+}
+
+export function QuestionCard({ view, answers, markCount, marking, viewing, submittedQuestion, onMarkTool, onCheck }: QuestionCardProps) {
+  const [confirmReveal, setConfirmReveal] = useState<string | null>(null);
+  const state = viewing ? view.questions.find((q) => q.question.id === viewing.questionId) : currentQuestion(view);
+  if (!state) return null;
+  if (viewing && !submittedQuestion) return null;
+  const question = submittedQuestion ?? state.question;
+  const { attempts } = state;
+  const evidence = state.evidence.filter((e) => e.questionVersion === question.version);
+  const last = viewing ?? attempts.filter((a) => a.questionVersion === question.version).at(-1);
+  const hintsSeen = evidence.filter((e) => e.kind === "hint");
+  const latestHint = hintsSeen.at(-1);
+  const revealed = [...evidence].reverse().find((e) => e.kind === "reveal");
+  const skipped = evidence.some((e) => e.kind === "skip");
+  const lines = historyLines(state);
+  const draft = state.draft?.text ?? "";
+  const busy = !!view.recording || !!view.submitting || !!viewing;
+  const record = (input: EvidenceInput) => void answers.record(question.id, input);
+  const steps = view.questions.length > 1 && !viewing;
+  const stepIndex = view.questions.findIndex((q) => q.question.id === question.id);
+
+  return (
+    <section className="question-card" aria-label="Question" data-testid="question-card">
+      {steps && (
+        <ol className="question-steps" aria-label="Questions in this lesson">
+          {view.questions.map((q, i) => (
+            <li key={q.question.id}>
+              <button
+                type="button"
+                className={`question-step question-step--${q.evidence.some((e) => e.questionVersion === q.question.version && e.kind === "skip") && q.status.status === "unknown" ? "skipped" : q.status.status}`}
+                aria-current={q.question.id === question.id ? "step" : undefined}
+                onClick={() => answers.select(q.question.id)}
+                title={q.question.skill.label}
+                data-testid="question-step"
+              >
+                <span className="question-step__n">{i + 1}</span>
+                <span className="question-step__status">{statusLine(q)}</span>
+              </button>
+            </li>
+          ))}
+        </ol>
+      )}
+      <div className="question-card__head">
+        <span className="question-tag">
+          <span className="question-tag__dot" aria-hidden="true" />
+          {steps ? `Question ${stepIndex + 1} of ${view.questions.length}` : last ? `Question · ${attempts.length} attempt${attempts.length === 1 ? "" : "s"}` : "Pending question"} · diagram
+          {question.version > 1 ? ` · v${question.version}` : ""}
+        </span>
+        <span className="meta">
+          {markCount} candidate mark{markCount === 1 ? "" : "s"}
+        </span>
+      </div>
+      <p className="question-card__skill" data-testid="question-status">
+        <span>{question.skill.label}</span> · <strong>{statusLine(state)}</strong>
+      </p>
+      <p className="question-card__prompt">
+        <MathText text={question.prompt} />
+      </p>
+      {latestHint && !viewing && (
+        <div className="question-help" role="status" data-testid="hint-shown">
+          <strong>
+            Hint {latestHint.level} of {question.hintCount}.
+          </strong>{" "}
+          <MathText text={latestHint.text} />
+        </div>
+      )}
+      {revealed && !viewing && (
+        <div className="question-help question-help--reveal" role="status" data-testid="answer-shown">
+          <strong>Answer.</strong> <MathText text={revealed.text} />
+        </div>
+      )}
+      {last && (
+        <div className={`question-result question-result--${last.result.status}`} role="status" data-testid="answer-result">
+          <strong>{STATUS_TEXT[last.result.status]}.</strong> <MathText text={last.result.feedback} />
+        </div>
+      )}
+      {view.error && (
+        <div className="question-card__error" role="alert">
+          {view.error}
+          <button type="button" className="link-btn" onClick={() => answers.clearError()}>
+            Dismiss
+          </button>
+        </div>
+      )}
+      <div className="question-card__foot">
+        <button type="button" className="btn btn--secondary btn--small" disabled={!!viewing} aria-pressed={marking} aria-keyshortcuts="M" onClick={onMarkTool}>
+          {marking ? "Marking — click the canvas" : "Mark candidates"}
+        </button>
+        <button type="button" className="btn btn--primary btn--small" disabled={!!view.submitting || !!viewing} onClick={onCheck} data-testid="check-answer">
+          {view.submitting ? "Checking…" : "Check my answer"}
+        </button>
+      </div>
+      {!viewing && (
+        <div className="question-actions" role="group" aria-label="Help with this question">
+          <button
+            type="button"
+            className="btn btn--secondary btn--small"
+            disabled={busy || hintsSeen.length >= question.hintCount}
+            onClick={() => record({ kind: "hint" })}
+            data-testid="ask-hint"
+          >
+            {view.recording === "hint"
+              ? "Getting a hint…"
+              : hintsSeen.length >= question.hintCount
+                ? "No more hints"
+                : hintsSeen.length
+                  ? `Another hint (${hintsSeen.length + 1} of ${question.hintCount})`
+                  : "Hint"}
+          </button>
+          {confirmReveal === question.id ? (
+            <span className="question-actions__confirm">
+              Show the answer? Your attempts stay as they are.
+              <button type="button" className="link-btn" disabled={busy} onClick={() => (setConfirmReveal(null), record({ kind: "reveal" }))} data-testid="confirm-reveal">
+                Show it
+              </button>
+              <button type="button" className="link-btn" onClick={() => setConfirmReveal(null)}>
+                Not yet
+              </button>
+            </span>
+          ) : (
+            <button type="button" className="btn btn--secondary btn--small" disabled={busy} onClick={() => setConfirmReveal(question.id)} data-testid="show-answer">
+              Show answer
+            </button>
+          )}
+          <button type="button" className="btn btn--secondary btn--small" disabled={busy || skipped} onClick={() => record({ kind: "skip" })} data-testid="skip-question">
+            {skipped ? "Skipped" : "Skip"}
+          </button>
+        </div>
+      )}
+      {!viewing && (
+        <div className="question-say">
+          <label className="sr-only" htmlFor={`say-${question.id}`}>
+            Ask about this question or share your thinking
+          </label>
+          <textarea
+            id={`say-${question.id}`}
+            className="question-say__input"
+            disabled={view.recording === "thought" || view.recording === "clarification"}
+            maxLength={4000}
+            rows={1}
+            placeholder="Ask about this question, or share your thinking…"
+            value={draft}
+            onChange={(e) => answers.editDraft(question.id, e.target.value)}
+            data-testid="question-say"
+          />
+          <button type="button" className="link-btn" disabled={busy || !draft.trim()} onClick={() => record({ kind: "clarification", text: draft })}>
+            Ask
+          </button>
+          <button type="button" className="link-btn" disabled={busy || !draft.trim()} onClick={() => record({ kind: "thought", text: draft })}>
+            Share my thinking
+          </button>
+        </div>
+      )}
+      {lines.length > 0 && (
+        <ol className="attempt-list" aria-label="Your history on this question" data-testid="question-history">
+          {lines.map((line) => (
+            <li key={line.id} className={`attempt-list__item attempt-list__item--${line.kind}${line.superseded ? " attempt-list__item--superseded" : ""}`}>
+              <span className="attempt-list__title">{line.title}</span>
+              {line.attempt ? (
+                <>
+                  <span className={`attempt-list__status attempt-list__status--${line.attempt.result.status}`}>{STATUS_TEXT[line.attempt.result.status]}</span>
+                  <span className="meta">
+                    {line.detail.split(" · ").slice(1).join(" · ")} · {clock(line.attempt.submittedAt)}
+                  </span>
+                  <button
+                    type="button"
+                    className="link-btn"
+                    aria-pressed={viewing?.id === line.attempt.id}
+                    aria-label={`Open attempt ${line.attempt.number} as submitted`}
+                    onClick={() => void answers.open(line.attempt!)}
+                  >
+                    {viewing?.id === line.attempt.id ? "Viewing" : "Open"}
+                  </button>
+                </>
+              ) : (
+                <span className="attempt-list__detail">
+                  <MathText text={line.detail} />
+                  {line.fromChat && <span className="meta"> · from chat</span>}
+                  {line.superseded && <span className="meta"> · replaced by a later correction</span>}
+                </span>
+              )}
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  );
+}

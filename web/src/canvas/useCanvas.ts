@@ -40,6 +40,8 @@ const historyTransport: HistoryTransport = {
 const answerTransport: AnswerTransport = {
   questions: (lessonId) => canvasApi.questions(lessonId),
   submit: (lessonId, command) => canvasApi.submitAnswer(lessonId, command),
+  record: (lessonId, command) => canvasApi.recordEvidence(lessonId, command),
+  saveDraft: (lessonId, questionId, text) => canvasApi.saveQuestionDraft(lessonId, questionId, text),
   newId: () => newCommandId(),
 };
 

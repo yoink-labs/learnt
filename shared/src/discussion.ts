@@ -1,6 +1,6 @@
 import type { CanvasObject } from "./canvas.ts";
 
-import type { Question, Attempt } from "./questions.ts";
+import type { Attempt, Evidence, Question, QuestionSkill, SkillStatus, StatusBasis } from "./questions.ts";
 
 export interface ObjectReference {
   objectId: string;
@@ -30,7 +30,19 @@ export function objectPreview(object: CanvasObject): string {
 }
 
 export interface TutorCanvasContext {
-  exercise?: { question: Question; recentAttempts: Pick<Attempt, "id" | "number" | "selected" | "result" | "questionVersion">[] };
+  /**
+   * The question the learner is on, with its recent submissions. S11 adds the
+   * help seen before each submission, the question's other evidence (hints,
+   * reveals, skips, clarifications, corrections), its status and every skill's
+   * status ("unknown" until tested). Optional fields: older hosts omit them.
+   */
+  exercise?: {
+    question: Question;
+    recentAttempts: (Pick<Attempt, "id" | "number" | "selected" | "result" | "questionVersion"> & Partial<Pick<Attempt, "assistance" | "revisionOf">>)[];
+    evidence?: Evidence[];
+    status?: StatusBasis;
+    skills?: { skill: QuestionSkill; status: SkillStatus; questionIds: string[] }[];
+  };
   selection: SelectionAttachment | null;
   selectedObject: CanvasObject | null;
   passage?: string;

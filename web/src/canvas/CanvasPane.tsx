@@ -36,7 +36,8 @@ import {
 import { followTutor, pauseFollowing, returnPosition, type TutorFollow } from "./follow.ts";
 import { useCanvas } from "./useCanvas.ts";
 import { KeyboardDrag, nudgeFor } from "./keyboardDrag.ts";
-import { STATUS_TEXT, type AnswerStore, type AnswerView } from "./answerStore.ts";
+import { QuestionCard } from "./QuestionCard.tsx";
+import { STATUS_TEXT } from "./answerStore.ts";
 import type { HistoryStore, HistoryView } from "./historyStore.ts";
 import { EquationEditor } from "../math/EquationEditor.tsx";
 import { MathText } from "../math/MathText.tsx";
@@ -1318,95 +1319,10 @@ function MarkShape({ o, name, grade }: { o: PlacedObject; name: string; grade: b
   );
 }
 
+const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+
 /** For a reopened attempt: submitted mark ID → whether it was on every ring. */
 function gradedMarks(attempt: Attempt): Map<string, boolean> {
   return new Map(attempt.selected.map((s, i) => [s.objectId, attempt.result.marks[i] ?? false]));
 }
 
-const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-
-/** The pending question: prompt, Mark tool, Check my answer, the latest feedback and every attempt (reopenable). */
-function QuestionCard({
-  view,
-  answers,
-  markCount,
-  marking,
-  viewing,
-  submittedQuestion,
-  onMarkTool,
-  onCheck,
-}: {
-  view: AnswerView;
-  answers: AnswerStore;
-  markCount: number;
-  marking: boolean;
-  viewing: Attempt | null;
-  submittedQuestion?: AnswerView["questions"][number]["question"];
-  onMarkTool(): void;
-  onCheck(): void;
-}) {
-  const state = viewing ? view.questions.find((q) => q.question.id === viewing.questionId) : view.questions.at(-1);
-  if (!state) return null;
-  if (viewing && !submittedQuestion) return null;
-  const question = submittedQuestion ?? state.question;
-  const { attempts } = state;
-  const last = viewing ?? attempts.at(-1);
-  return (
-    <section className="question-card" aria-label="Question" data-testid="question-card">
-      <div className="question-card__head">
-        <span className="question-tag">
-          <span className="question-tag__dot" aria-hidden="true" />
-          {last ? `Question · ${attempts.length} attempt${attempts.length === 1 ? "" : "s"}` : "Pending question"} · diagram
-          {question.version > 1 ? ` · v${question.version}` : ""}
-        </span>
-        <span className="meta">
-          {markCount} candidate mark{markCount === 1 ? "" : "s"}
-        </span>
-      </div>
-      <p className="question-card__prompt"><MathText text={question.prompt} /></p>
-      {last && (
-        <div className={`question-result question-result--${last.result.status}`} role="status" data-testid="answer-result">
-          <strong>{STATUS_TEXT[last.result.status]}.</strong> <MathText text={last.result.feedback} />
-        </div>
-      )}
-      {view.error && (
-        <div className="question-card__error" role="alert">
-          {view.error}
-          <button type="button" className="link-btn" onClick={() => answers.clearError()}>
-            Dismiss
-          </button>
-        </div>
-      )}
-      <div className="question-card__foot">
-        <button type="button" className="btn btn--secondary btn--small" disabled={!!viewing} aria-pressed={marking} aria-keyshortcuts="M" onClick={onMarkTool}>
-          {marking ? "Marking — click the canvas" : "Mark candidates"}
-        </button>
-        <button type="button" className="btn btn--primary btn--small" disabled={!!view.submitting || !!viewing} onClick={onCheck} data-testid="check-answer">
-          {view.submitting ? "Checking…" : "Check my answer"}
-        </button>
-      </div>
-      {attempts.length > 0 && (
-        <ol className="attempt-list" aria-label="Your attempts">
-          {attempts.map((a) => (
-            <li key={a.id} className="attempt-list__item">
-              <span>Attempt {a.number}</span>
-              <span className={`attempt-list__status attempt-list__status--${a.result.status}`}>{STATUS_TEXT[a.result.status]}</span>
-              <span className="meta">
-                {a.selected.length} mark{a.selected.length === 1 ? "" : "s"} · {clock(a.submittedAt)}
-              </span>
-              <button
-                type="button"
-                className="link-btn"
-                aria-pressed={viewing?.id === a.id}
-                aria-label={`Open attempt ${a.number} as submitted`}
-                onClick={() => void answers.open(a)}
-              >
-                {viewing?.id === a.id ? "Viewing" : "Open"}
-              </button>
-            </li>
-          ))}
-        </ol>
-      )}
-    </section>
-  );
-}

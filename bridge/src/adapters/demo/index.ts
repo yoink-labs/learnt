@@ -1,4 +1,16 @@
-import { ANSWER_TOLERANCE, ringBox, type CatalogModel, type HistoryEntry, type Point, type Readiness } from "@learnt/protocol";
+import {
+  ANSWER_TOLERANCE,
+  ringBox,
+  SKILL_STATUS_TEXT,
+  type CatalogModel,
+  type Evidence,
+  type EvidenceInput,
+  type HistoryEntry,
+  type LessonQuestions,
+  type LessonSkills,
+  type Point,
+  type Readiness,
+} from "@learnt/protocol";
 import { AdapterError, type TurnSink, type TutorAdapter, type TutorPrompt } from "../types.ts";
 
 export const DEMO_MODEL = "demo-tutor";
@@ -49,13 +61,16 @@ export class DemoAdapter implements TutorAdapter {
     if (!thread) throw new AdapterError("unknown_thread", `No thread ${params.threadId}`);
     if (this.inflight.has(params.turnId)) throw new AdapterError("duplicate_turn", `Turn ${params.turnId} already running`);
     // Count only answered turns, so a stopped or failed turn that is retried reads as the same question.
-    const gps = isGpsTopic(params.text);
-    const reply = gps ? GPS_REPLY : demoReply(params.text, thread.learnerTurns + 1, thread.previous);
+    // A request about the current question (hint, skip, …) is recorded as evidence first, then answered.
+    const intent = sink.tool ? evidenceIntent(params.text) : null;
+    const assisted = intent ? demoEvidence(intent, params.text, sink, params.turnId) : null;
+    const gps = !assisted && isGpsTopic(params.text);
+    const reply = assisted ?? (gps ? GPS_REPLY : demoReply(params.text, thread.learnerTurns + 1, thread.previous));
     const chunks = chunk(reply);
     const entry: Inflight = { threadId: params.threadId, timer: null, sink };
     this.inflight.set(params.turnId, entry);
     if (gps) demoGpsLesson(thread.lessonId, sink);
-    else if (thread.learnerTurns === 0 && !params.context?.selection) demoDiagram(thread.lessonId, sink);
+    else if (!assisted && thread.learnerTurns === 0 && !params.context?.selection) demoDiagram(thread.lessonId, sink);
     const object = params.context?.selectedObject;
     if (object && sink.tool) {
       const label = sink.tool({
@@ -142,6 +157,48 @@ export const GPS_FIXTURE = {
   prompt:
     "Each ring is every point at the measured distance from one satellite: 15,000 km from A, 12,500 km from B and 10,000 km from C. " +
     "Mark every position where the receiver could be, then Check my answer. Drag a satellite to experiment — Undo puts it back.",
+  /**
+   * The lesson's steps (S11). Step 1 (two rings) can be solved on its own; the
+   * receiver question needs the third ring and is where a hint helps; the bonus
+   * is optional — skipping it leaves its skill untested.
+   */
+  steps: [
+    {
+      key: "ab",
+      rings: ["a", "b"],
+      skill: { id: "gps.two-rings", label: "Where two distance rings cross" },
+      prompt:
+        "Step 1 — a receiver 15,000 km from satellite A and 12,500 km from B lies on both rings. " +
+        "Mark every point where rings A and B cross, then Check my answer.",
+      hints: [
+        "A point on both rings is the right distance from A and from B at the same time — look where the two circles cross.",
+        "Two overlapping circles cross at exactly two points. Mark both.",
+      ],
+    },
+    {
+      key: "receiver",
+      rings: ["a", "b", "c"],
+      skill: { id: "gps.third-ring", label: "Using a third ring to pick one position" },
+      hints: [
+        "Of the two places where rings A and B cross, only one is also 10,000 km from satellite C.",
+        "Follow ring C: it passes through just one of your two crossings. Remove the mark that isn't on it.",
+      ],
+      solution:
+        "Only one point is on all three rings: the receiver, near (300, 260) — 15,000 km from A, 12,500 km from B and 10,000 km from C. " +
+        "The other A–B crossing is not on ring C, so it is ruled out.",
+    },
+    {
+      key: "bc",
+      rings: ["b", "c"],
+      skill: { id: "gps.touching-rings", label: "When two rings touch at one point" },
+      prompt:
+        "Bonus — two rings can also just touch. Drag satellite C until rings B and C touch at a single point, mark that point, then Check my answer. (Skip this if you like.)",
+      hints: [
+        "Rings touch when the distance between their centers equals the sum of their radii (12,500 km + 10,000 km).",
+        "Drag C straight away from B until the two circles meet at one point, then mark it.",
+      ],
+    },
+  ],
 } as const;
 
 const KM_PER_UNIT = 100;
@@ -152,7 +209,10 @@ export function gpsIds(lessonId: string) {
   return {
     ring: (key: string) => id(`ring-${key}`),
     label: (key: string) => id(`label-${key}`),
+    /** The receiver question (S10's question; step 2 of the lesson). */
     question: id("question"),
+    /** A step's question: "ab" (step 1), "receiver" (= question), "bc" (bonus). */
+    step: (key: string) => (key === "receiver" ? id("question") : id(`question-${key}`)),
   };
 }
 
@@ -185,17 +245,22 @@ export function demoGpsLesson(lessonId: string, sink: TurnSink): void {
       },
     });
   }
-  sink.question?.({
-    questionId: ids.question,
-    prompt: GPS_FIXTURE.prompt,
-    criteria: { kind: "ring_intersection", ringIds: GPS_FIXTURE.rings.map((r) => ids.ring(r.key)), tolerance: GPS_FIXTURE.tolerance },
-  });
+  for (const step of GPS_FIXTURE.steps) {
+    sink.question?.({
+      questionId: ids.step(step.key),
+      prompt: "prompt" in step ? step.prompt : GPS_FIXTURE.prompt,
+      criteria: { kind: "ring_intersection", ringIds: step.rings.map((k) => ids.ring(k)), tolerance: GPS_FIXTURE.tolerance },
+      skill: { ...step.skill },
+      hints: [...step.hints],
+      ...("solution" in step && { solution: step.solution }),
+    });
+  }
 }
 
 export const GPS_REPLY = [
   "A GPS receiver measures how long each satellite's signal took to arrive. Time × the speed of light gives a distance, and every point at that distance from the satellite forms a ring around it.",
   "I've drawn three rings on the canvas. Two rings usually cross at two points, so two satellites leave two candidates; the third ring picks one of them.",
-  "Drag a satellite to see the crossings move, mark where the receiver could be, then press Check my answer.",
+  "Work through the steps on the question card: first where rings A and B cross, then where the receiver is. Drag a satellite to see the crossings move. Ask for a hint whenever you want one — I'll note that you used it.",
   "(Demo tutor — deterministic reply, no model was called.)",
 ].join("\n\n");
 
@@ -230,4 +295,78 @@ export function chunk(text: string): string[] {
   const out: string[] = [];
   for (let i = 0; i < tokens.length; i += 3) out.push(tokens.slice(i, i + 3).join(""));
   return out;
+}
+
+// ---------------------------------------------------------------- learner evidence in chat (S11)
+
+export type EvidenceIntent = EvidenceInput["kind"];
+
+/** What a chat message asks of the current question, if anything. Deterministic keyword rules (the demo has no model). */
+export function evidenceIntent(text: string): EvidenceIntent | null {
+  const t = text.trim();
+  // Act on a request, not a mention (e.g. "don't show me the answer").
+  const request = t.toLowerCase().replace(/^(?:please\s+)?(?:(?:can|could|would|will) you\s+)?(?:please\s+)?/, "");
+  if (/^(?:show|tell|give|reveal)(?: me)? (?:the |an? )?(?:answer|solution)\b/.test(request)) return "reveal";
+  if (/^(?:(?:can|could|may) i (?:have|get) |i (?:need|want|would like) |(?:give me|offer) )?(?:another |an? |the next )?(?:hint|clue|nudge)\b/.test(request)) return "hint";
+  if (/^(?:(?:let['’]s|can we|i want to) )?skip\b/.test(request)) return "skip";
+  if (/\b(i (just )?guessed|lucky guess|was a guess|by luck)\b/i.test(t)) return "correction";
+  if (/^(i think|i reckon|my working|because|so if)\b/i.test(t)) return "thought";
+  if (/\b(what does|what do you mean|what is meant|what's meant|mean by|confused about)\b/i.test(t)) return "clarification";
+  return null;
+}
+
+/**
+ * Record what the learner asked for, then say it. Returns the reply, or null
+ * when nothing applies (no question yet), so the turn falls back to teaching.
+ */
+export function demoEvidence(intent: EvidenceIntent, text: string, sink: TurnSink, turnId = "turn"): string | null {
+  // Same lesson-scoped, validated, receipt-backed tools a real model calls (S09 classroom tools).
+  let calls = 0;
+  const tool = <T>(name: string, args: Record<string, unknown> = {}): T | null => {
+    const out = sink.tool!({ name, actionId: `demo-${turnId}-${name}-${calls++}`, args });
+    return out.ok ? (out.value as T) : null;
+  };
+  const failure = (name: string, args: Record<string, unknown>) => sink.tool!({ name, actionId: `demo-${turnId}-${name}-${calls++}`, args });
+  const lesson = tool<LessonQuestions>("read_questions");
+  const footer = "(Demo tutor — deterministic reply, no model was called.)";
+  let evidence: EvidenceInput;
+  if (intent === "correction") {
+    // "I guessed that": re-read the most recent attempt as not yet demonstrated, keeping the attempt itself.
+    const latest = lesson?.questions.flatMap((q) => q.attempts).sort((a, b) => a.sequence - b.sequence).at(-1);
+    if (!latest) return null;
+    const out = tool<Evidence>("record_evidence", { questionId: latest.questionId, evidence: { kind: "correction", attemptId: latest.id, text, interpretation: "difficulty" } });
+    if (!out) return null;
+    return [
+      `Thanks for telling me. Your answer stays on record exactly as you submitted it, but I'll treat attempt ${latest.number} as something to practise rather than as solved.`,
+      footer,
+    ].join("\n\n");
+  }
+  if (intent === "hint") evidence = { kind: "hint" };
+  else if (intent === "reveal") evidence = { kind: "reveal" };
+  else if (intent === "skip") evidence = { kind: "skip", reason: text };
+  else evidence = { kind: intent, text };
+  const out = failure("record_evidence", { evidence });
+  if (!out.ok) {
+    if (out.code === "no_more_hints") return [out.message, footer].join("\n\n");
+    return null;
+  }
+  const e = out.value as Evidence;
+  const q = lesson?.questions.find((x) => x.question.id === e.questionId)?.question;
+  const name = q ? `“${q.skill.label}”` : "this question";
+  switch (e.kind) {
+    case "hint":
+      return [`Hint ${e.level}${q ? ` of ${q.hintCount}` : ""} for ${name}: ${e.text}`, "I've noted that you used it — the answer you give next counts as solved with help.", footer].join("\n\n");
+    case "reveal":
+      return [`Here is the answer to ${name}: ${e.text}`, "Your earlier attempts are kept. If you answer it now, I'll count it as practice with the answer shown.", footer].join("\n\n");
+    case "skip": {
+      const status = tool<LessonSkills>("read_skills")?.skills.find((s) => s.skill.id === q?.skill.id)?.status ?? "unknown";
+      return [`Skipped ${name}. Nothing is marked wrong — it stays “${SKILL_STATUS_TEXT[status]}” until you try it.`, footer].join("\n\n");
+    }
+    case "clarification":
+      return [`Good question about ${name}. Each ring is every point at one measured distance from a satellite, so “on a ring” means “exactly that far away”.`, footer].join("\n\n");
+    case "thought":
+      return [`Thanks — I've kept your reasoning with ${name}. Check it against the rings, then mark your answer.`, footer].join("\n\n");
+    default:
+      return null;
+  }
 }

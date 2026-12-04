@@ -6,7 +6,7 @@ import { DaexAdapter, createDaexClient, sanitizeText } from "./daex/index.ts";
 
 export type { TutorAdapter, TurnSink, TutorCanvasCommand, TutorCanvasOutcome, TutorQuestionCommand, TutorQuestionOutcome, TutorToolCall, TutorToolOutcome } from "./types.ts";
 export { AdapterError } from "./types.ts";
-export { GPS_FIXTURE, gpsIds, isGpsTopic } from "./demo/index.ts";
+export { evidenceIntent, GPS_FIXTURE, gpsIds, isGpsTopic } from "./demo/index.ts";
 
 export const ADAPTERS = ["demo", "daex"] as const;
 export type AdapterName = (typeof ADAPTERS)[number];

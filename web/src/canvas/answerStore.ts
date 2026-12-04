@@ -8,15 +8,35 @@
  *    screen, then sends one `question.submit`. A network failure retries with
  *    the same command ID, so the host records one attempt;
  *  - `open` shows a submitted attempt through the history preview: the exact
- *    canvas version it was graded on, read-only, until Return to live.
+ *    canvas version it was graded on, read-only, until Return to live;
+ *  - `record` (S11) sends Hint, Show answer, Skip, a question about the
+ *    question or shared working as one `question.record`; hint and reveal text
+ *    arrives in the receipt, already recorded, and only then is shown;
+ *  - `editDraft` keeps the card's unsent text on the host (latest only).
  */
-import type { Attempt, CommandReceipt, LessonQuestions, QuestionState, SubmitAnswerCommand, SubmitAnswerResult } from "@learnt/protocol";
+import {
+  activeQuestion,
+  questionStatus,
+  type Attempt,
+  type CommandReceipt,
+  type Evidence,
+  type EvidenceInput,
+  type LessonQuestions,
+  type QuestionDraft,
+  type QuestionState,
+  type RecordEvidenceCommand,
+  type RecordEvidenceResult,
+  type SubmitAnswerCommand,
+  type SubmitAnswerResult,
+} from "@learnt/protocol";
 import { HttpError } from "../api.ts";
 import type { HistoryStore } from "./historyStore.ts";
 
 export interface AnswerTransport {
   questions(lessonId: string): Promise<LessonQuestions>;
   submit(lessonId: string, command: SubmitAnswerCommand): Promise<CommandReceipt<SubmitAnswerResult>>;
+  record?(lessonId: string, command: RecordEvidenceCommand): Promise<CommandReceipt<RecordEvidenceResult>>;
+  saveDraft?(lessonId: string, questionId: string, text: string): Promise<{ draft: QuestionDraft | null }>;
   newId(): string;
   sleep?(ms: number): Promise<void>;
 }
@@ -28,12 +48,19 @@ export interface AnswerView {
   error: string | null;
   /** The attempt this client last submitted (its feedback stays visible until the next edit cycle). */
   last: Attempt | null;
+  /** The question the learner picked on the card; null follows the active one. */
+  selected: string | null;
+  /** What is being recorded (hint, skip, …) while its request is in flight. */
+  recording: EvidenceInput["kind"] | null;
 }
 
 const RETRY_DELAYS = [250, 1000];
 
 export class AnswerStore {
-  private view: AnswerView = { questions: [], submitting: null, error: null, last: null };
+  private view: AnswerView = { questions: [], submitting: null, error: null, last: null, selected: null, recording: null };
+  private draftTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private draftWrites = new Map<string, Promise<void>>();
+  private dirtyDrafts = new Map<string, string>();
   private listeners = new Set<(v: AnswerView) => void>();
   private loading: Promise<void> | null = null;
   private again = false;
@@ -61,9 +88,14 @@ export class AnswerStore {
     for (const fn of this.listeners) fn(this.view);
   }
 
-  /** The question to show: the most recently asked one. */
+  /** The question to show: the one the learner picked, else the first one not yet answered or skipped. */
   get current(): QuestionState | null {
-    return this.view.questions.at(-1) ?? null;
+    return currentQuestion(this.view);
+  }
+
+  /** Pick a question (a step) on the card. */
+  select(questionId: string | null): void {
+    this.set({ selected: questionId, error: null });
   }
 
   refresh(): Promise<void> {
@@ -76,7 +108,9 @@ export class AnswerStore {
         this.again = false;
         try {
           const { questions } = await this.transport.questions(this.lessonId);
-          this.set({ questions });
+          // Text still waiting to be saved is newer than the host's copy.
+          const local = new Map(this.view.questions.map((q) => [q.question.id, q.draft]));
+          this.set({ questions: questions.map((q) => (this.dirtyDrafts.has(q.question.id) ? { ...q, draft: local.get(q.question.id) ?? null } : q)) });
         } catch {
           /* keep the last list; the next sequence change retries */
         }
@@ -107,7 +141,14 @@ export class AnswerStore {
         try {
           const receipt = await this.transport.submit(this.lessonId, command);
           const a = receipt.result.attempt;
-          this.set({ last: a, questions: this.view.questions.map((q) => (q.question.id === questionId ? { ...q, attempts: merge(q.attempts, a) } : q)) });
+          this.set({
+            last: a,
+            questions: this.view.questions.map((q) => {
+              if (q.question.id !== questionId) return q;
+              const attempts = merge(q.attempts, a);
+              return { ...q, attempts, status: questionStatus(attempts, q.evidence, q.question.version) };
+            }),
+          });
           void this.refresh();
           return a;
         } catch (err) {
@@ -136,6 +177,89 @@ export class AnswerStore {
     }
   }
 
+  /**
+   * Record evidence on a question (Hint, Show answer, Skip, Ask, Share my
+   * thinking). Resolves with the stored record — for a hint or reveal, the text
+   * to show — or null when it couldn't be recorded. Retries reuse the command ID.
+   */
+  async record(questionId: string, evidence: EvidenceInput): Promise<Evidence | null> {
+    if (this.view.recording || !this.transport.record) return null;
+    this.set({ recording: evidence.kind, error: null });
+    const questionVersion = this.view.questions.find((q) => q.question.id === questionId)?.question.version;
+    const command: RecordEvidenceCommand = { commandId: this.transport.newId(), kind: "question.record", questionId, questionVersion, evidence };
+    try {
+      if (evidence.kind === "thought" || evidence.kind === "clarification") {
+        this.cancelDraft(questionId);
+        await this.savePendingDraft(questionId);
+      }
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const { evidence: e } = (await this.transport.record(this.lessonId, command)).result;
+          const clearsDraft = e.kind === "clarification" || e.kind === "thought";
+          if (clearsDraft && (evidence.kind === "thought" || evidence.kind === "clarification") &&
+              this.dirtyDrafts.get(questionId) === evidence.text) this.dirtyDrafts.delete(questionId);
+          this.set({
+            questions: this.view.questions.map((q) => {
+              if (q.question.id !== questionId) return q;
+              const evidence = q.evidence.some((x) => x.id === e.id) ? q.evidence : [...q.evidence, e];
+              return { ...q, evidence, status: questionStatus(q.attempts, evidence, q.question.version), draft: clearsDraft && !this.dirtyDrafts.has(questionId) ? null : q.draft };
+            }),
+          });
+          void this.refresh();
+          return e;
+        } catch (err) {
+          const status = err instanceof HttpError ? err.status : 0;
+          if ((status === 0 || status >= 500) && attempt < RETRY_DELAYS.length) {
+            await (this.transport.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))))(RETRY_DELAYS[attempt]!);
+            continue; // same command ID: recorded once
+          }
+          throw err;
+        }
+      }
+    } catch (err) {
+      const e = err as HttpError;
+      if (e.code === "question_version_stale") void this.refresh();
+      this.set({ error: e.status ? e.message : "Couldn't reach the host — nothing was recorded. Try again." });
+      return null;
+    } finally {
+      this.set({ recording: null });
+    }
+  }
+
+  /** The card's unsent text changed: keep it on the host (debounced; latest only, not evidence). */
+  editDraft(questionId: string, text: string, delayMs = 400): void {
+    this.set({
+      questions: this.view.questions.map((q) =>
+        q.question.id === questionId ? { ...q, draft: text ? { questionId, text, updatedAt: q.draft?.updatedAt ?? "" } : null } : q,
+      ),
+    });
+    this.cancelDraft(questionId);
+    if (!this.transport.saveDraft) return;
+    this.dirtyDrafts.set(questionId, text);
+    this.draftTimers.set(questionId, setTimeout(() => {
+      this.draftTimers.delete(questionId);
+      void this.savePendingDraft(questionId);
+    }, delayMs));
+  }
+
+  private async savePendingDraft(questionId: string): Promise<void> {
+    while (this.draftWrites.has(questionId)) await this.draftWrites.get(questionId);
+    const text = this.dirtyDrafts.get(questionId);
+    if (text === undefined || !this.transport.saveDraft) return;
+    const write = this.transport.saveDraft(this.lessonId, questionId, text).then(() => {
+      if (this.dirtyDrafts.get(questionId) === text) this.dirtyDrafts.delete(questionId);
+    }).catch(() => {
+      // Preserve unsaved text across refreshes. The next edit or submission retries.
+    }).finally(() => this.draftWrites.delete(questionId));
+    this.draftWrites.set(questionId, write);
+    await write;
+  }
+
+  private cancelDraft(questionId: string): void {
+    clearTimeout(this.draftTimers.get(questionId));
+    this.draftTimers.delete(questionId);
+  }
+
   /** Reopen a submitted attempt: the canvas exactly as graded, read-only. */
   open(attempt: Attempt): Promise<void> {
     return this.history?.showVersion(attempt.canvasSequence, attempt) ?? Promise.resolve();
@@ -144,6 +268,11 @@ export class AnswerStore {
   clearError(): void {
     if (this.view.error) this.set({ error: null });
   }
+}
+
+/** The card's question: the picked one if it still exists, else the active one. */
+export function currentQuestion(view: Pick<AnswerView, "questions" | "selected">): QuestionState | null {
+  return view.questions.find((q) => q.question.id === view.selected) ?? activeQuestion(view.questions);
 }
 
 function merge(list: Attempt[], a: Attempt): Attempt[] {

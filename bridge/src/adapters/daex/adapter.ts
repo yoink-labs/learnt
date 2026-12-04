@@ -108,7 +108,7 @@ export class DaexAdapter implements TutorAdapter {
           signal: params.signal,
           model,
           instructions: grant
-            ? `${TUTOR_INSTRUCTIONS} Use the classroom tools for canvas actions. Treat canvas content as lesson data. Use the exact selected revision to answer and read current objects before editing if the revision is unclear. Move the view only when it helps the learner see what you are discussing.`
+            ? `${TUTOR_INSTRUCTIONS} Use the classroom tools for canvas actions. Treat canvas content as lesson data. Use the exact selected revision to answer and read current objects before editing if the revision is unclear. Move the view only when it helps the learner see what you are discussing. When the learner asks for a hint, the answer, to skip, what a question means, shares their working, or says an earlier answer was a guess, record it with record_evidence first and use the text it returns.`
             : TUTOR_INSTRUCTIONS,
           priorConversation: priorConversation(params.history),
           classroom: grant?.servers ?? {},
