@@ -10,17 +10,17 @@ This is the pilot foundation:
 
 - **S02 · Start the local classroom**: done. The launcher binds `127.0.0.1`, exchanges a short-lived bootstrap link for an HTTP-only session cookie, checks Host and Origin, and serves the UI and API from one origin.
 - **S03 · Persist a lesson**: done. SQLite library with migrations, command receipts, sequenced events, snapshot, commands and the replaying event stream.
-- **S01 · Connect a real tutor**: done. `--adapter daex` runs the tutor on this Mac's own provider sign-ins (Claude, Codex, …) through the DAEX SDK (`@daex-dev/sdk` 0.8.2, pinned): catalog, readiness, streamed replies, cancel, and typed recoverable errors. See [`bridge/src/adapters/daex/README.md`](bridge/src/adapters/daex/README.md). The deterministic **demo** adapter stays the default.
+- **S01 · Connect a real tutor**: done. `--adapter daex` runs the tutor on this Mac's own provider sign-ins (Claude, Codex, …) through the DAEX SDK (`@daex-dev/sdk` 0.8.2, pinned), inside the host process: catalog, readiness, streamed replies, cancel, and typed recoverable errors. See [`bridge/src/adapters/daex/README.md`](bridge/src/adapters/daex/README.md). The deterministic **demo** adapter stays the default.
 - **S04 · Chat in the browser**: thin. Send, streamed preview replaced by the committed reply, Stop, and Retry with the same command ID all work against the demo adapter. Retrying an interrupted turn and real-provider turns come later.
 
 ## Quick start
 
-Requirements: Node 22 or newer, and [uv](https://docs.astral.sh/uv/getting-started/installation/), which downloads Python 3.12 on its own.
+Requirements: Node 26 (the current LTS). The host uses Node's built-in SQLite (`node:sqlite`).
 
 ```sh
-make install      # npm workspaces + host virtualenv (host/.venv)
+make install      # npm workspaces
 make dev          # dev: host + Vite with hot reload, demo tutor, library in ./.learnt-data
-make run          # prod: build the UI and bridge, then the host serves everything on :8765
+make run          # prod: build the UI and host bundle, then the host serves everything on :8765
 ```
 
 On start, the host prints a one-time sign-in link and opens it in your browser. The link expires after two minutes and works once. After that the session cookie keeps you signed in, across host restarts too, for 30 days. To get a fresh link, restart the host.
@@ -40,16 +40,15 @@ Launcher options (pass through `ARGS`, for example `make run ARGS="--no-open"`):
 ## Checks
 
 ```sh
-make check        # typecheck + build + vitest + pytest (what CI runs)
-make test-py      # host only
-make test-js      # protocol, reconciliation, bridge, web helpers
+make check        # typecheck + vitest + production build (what CI runs; same as `npm run check`)
+make test         # vitest only: protocol, reconciliation, adapters, host, web helpers
 ```
 
 ## Layout
 
 ```
-host/     Python 3.12 · FastAPI · SQLite: launcher, auth, library, API, event stream, bridge supervisor
-bridge/   Node + TypeScript: model bridge subprocess (JSON lines over stdio), demo adapter, S01 seam
+host/     TypeScript on Node 26 · node:http + ws · node:sqlite: launcher, auth, library, API, event stream, in-process tutor
+bridge/   TypeScript: tutor adapters the host imports in-process (demo, S01 seam for DAEX SDK)
 web/      TypeScript · React · Vite: Home and Classroom
 shared/   @learnt/protocol: TypeScript protocol types, reconciliation, shared JSON fixture
 spec/     PRD and design mockups
@@ -75,14 +74,14 @@ Every API call, and the WebSocket, needs the session cookie, a loopback `Host` a
 - **Ordered events.** Each lesson has a monotonic sequence with no gaps. Clients subscribe from their snapshot's sequence and ignore sequences they already applied (`shared/src/reconcile.ts`).
 - **Streaming is provisional.** Token deltas are never stored. The committed `turn.completed` message replaces the preview. Stop marks the turn interrupted at once and the host ignores any later output from it. A turn still streaming when the host stops is marked interrupted on the next start, and the learner's message is kept.
 
-### Bridge protocol
+### Tutor adapters
 
-The host starts `node bridge/dist/bridge.mjs --adapter <name>` and exchanges newline-delimited JSON. The host sends `request` messages (`catalog`, `readiness`, `thread.open`, `thread.send`, `thread.cancel`). The bridge answers each with a `response`, and emits `ready`, `turn.delta`, `turn.completed`, `turn.cancelled` and `turn.error` events. Errors carry `code`, `message`, `recoverable` and an optional `recovery` hint (`retry`, `choose_model`, `sign_in`, `install`, `wait_for_turn`, `none`). The types live in `shared/src/bridge.ts`, with a Python mirror in `host/learnt_host/protocol.py`. Adapters implement `TutorAdapter` in `bridge/src/adapters/types.ts`.
+The host loads one adapter in-process by name (`--adapter`) and drives it through `TutorAdapter` in `bridge/src/adapters/types.ts`: `catalog`, `readiness`, `openThread`, `send` (streaming through a `TurnSink`: `delta`, `completed`, `cancelled`, `error`), `cancel` and, on shutdown, `dispose`. There is no separate bridge process. Errors carry `code`, `message`, `recoverable` and an optional `recovery` hint (`retry`, `choose_model`, `sign_in`, `install`, `wait_for_turn`, `none`), which the host stores on `turn.failed`. An adapter that can't load leaves the host running and reports the tutor as unavailable; its turns fail with `tutor_unavailable`.
 
 ### Protocol fixture
 
-`shared/fixtures/protocol.json` holds one example of every command, event, frame and bridge message. Vitest (`shared/test`) and pytest (`host/tests/test_protocol_fixture.py`) both validate it, so the TypeScript and Python models can't drift apart silently.
+`shared/fixtures/protocol.json` holds one example of every command, event and frame. The shared types (`shared/test`) and the host's runtime validators (`host/test/protocol-fixture.test.ts`) both check it, and the iOS app's Codable models will be validated against it too, so no side can drift apart silently.
 
 ## Not yet
 
-React Native macOS, canvas objects and editing, goals, search, iOS, and persisting view state (split, draft, scroll) on the host. The split currently lives in `localStorage`.
+React Native macOS, canvas objects and editing, goals, search, the native Swift iOS app, and persisting view state (split, draft, scroll) on the host. The split currently lives in `localStorage`.

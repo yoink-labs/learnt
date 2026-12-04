@@ -14,27 +14,17 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 26
           cache: npm
 
-      - uses: astral-sh/setup-uv@v5
-        with:
-          enable-cache: true
-          cache-dependency-glob: host/uv.lock
-
       - name: Install
-        run: |
-          npm ci
-          cd host && uv sync --locked
+        run: npm ci
 
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Build (bridge bundle + web)
-        run: npm run build
-
-      - name: Unit tests (vitest)
+      - name: Tests (vitest, includes the host with real adapters in-process)
         run: npm test
 
-      - name: Host tests (pytest, includes real-bridge integration)
-        run: cd host && uv run pytest
+      - name: Build (host bundle + web)
+        run: npm run build
