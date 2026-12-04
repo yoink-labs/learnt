@@ -22,9 +22,36 @@ export interface RingIntersectionCriteria {
   tolerance: number;
 }
 
-export type AnswerCriteria = RingIntersectionCriteria;
+/**
+ * Grade a typed number or fraction (S12): "11/12", "0.9167", "1 1/2" or
+ * `\frac{11}{12}` all parse. Correct when within `tolerance` of `value`.
+ */
+export interface NumericCriteria {
+  kind: "numeric";
+  value: number;
+  tolerance: number;
+  /** Shown beside the answer box ("km/h"). */
+  unit?: string;
+}
 
-export type QuestionKind = "diagram_selection";
+export type AnswerCriteria = RingIntersectionCriteria | NumericCriteria;
+
+/** diagram_selection: mark positions on the canvas. numeric: type a number or fraction (S12). */
+export type QuestionKind = "diagram_selection" | "numeric";
+
+/**
+ * A fresh exercise (S12): a new question aimed at the step an observation
+ * left unresolved. It has its own ID, versions and attempts; the question it
+ * practises keeps its own.
+ */
+export interface ExerciseTarget {
+  /** The observation (or the correction that replaced it) that named the step. */
+  observationId: string;
+  /** The unresolved step, in words. */
+  step: string;
+  /** The question whose step this practises, when there is one. */
+  freshFor: string | null;
+}
 
 /** The skill a question tests. Questions that share an `id` share one skill status. */
 export interface QuestionSkill {
@@ -48,6 +75,28 @@ export interface Question {
   skill: QuestionSkill;
   /** How many progressive hints exist. Their text stays on the host until each is requested. */
   hintCount: number;
+  /** The subject area observations are filed under ("gps", "fractions"), so later lessons on it can find them (S12). */
+  topic: string | null;
+  /** Set on a fresh exercise: the unresolved step it targets (S12). */
+  target: ExerciseTarget | null;
+}
+
+/** A typed answer's grade (numeric questions). The expected value stays on the host. */
+export interface NumericAnswerResult {
+  kind: "numeric";
+  status: "correct" | "incorrect";
+  correct: boolean;
+  /** The submitted text, trimmed. */
+  given: string;
+  /** What it was read as. */
+  value: number;
+  feedback: string;
+}
+
+export type AnswerResult = RingAnswerResult | NumericAnswerResult;
+
+export function isNumericResult(r: AnswerResult): r is NumericAnswerResult {
+  return (r as NumericAnswerResult).kind === "numeric";
 }
 
 /** A mark as submitted: its object, the revision it was at and its position. */
@@ -60,7 +109,7 @@ export interface SelectedPosition {
 
 /** Help the learner had already seen when submitting: feedback on earlier attempts, and hints, reveals and clarifications. */
 export type AssistanceSeen =
-  | { kind: "feedback"; attemptId: string; status: RingAnswerResult["status"] }
+  | { kind: "feedback"; attemptId: string; status: AnswerResult["status"] }
   | { kind: "hint"; evidenceId: string; level: number }
   | { kind: "reveal"; evidenceId: string }
   | { kind: "clarification"; evidenceId: string };
@@ -78,7 +127,9 @@ export interface Attempt {
   /** Revision of every live object at canvasSequence (the exact diagram revision). */
   objectRevisions: Record<string, number>;
   assistance: AssistanceSeen[];
-  result: RingAnswerResult;
+  result: AnswerResult;
+  /** The typed answer (numeric questions); null for a diagram selection. */
+  answer: string | null;
   submittedAt: string;
   /** A revision: the attempt this one follows (the earlier attempt is kept as it was). Null for the first answer. */
   revisionOf: string | null;
@@ -218,6 +269,10 @@ export interface OpenQuestionCommand {
   hints?: string[];
   /** Shown on Reveal. Defaults to the computed positions. */
   solution?: string;
+  /** Where observations on it are filed. Defaults to the skill ID's prefix ("gps" for "gps.two-rings"). */
+  topic?: string;
+  /** A fresh exercise: the unresolved step it targets. The host checks the observation is one this lesson can see. */
+  target?: { observationId: string; step: string; freshFor?: string };
 }
 
 /** Check my answer: submit these candidate marks for this question version. */
@@ -226,8 +281,10 @@ export interface SubmitAnswerCommand {
   kind: "question.submit";
   questionId: string;
   questionVersion: number;
-  /** The mark objects the learner is submitting (each must be a live mark in this lesson). */
-  markIds: string[];
+  /** Diagram questions: the mark objects the learner is submitting (each must be a live mark in this lesson). */
+  markIds?: string[];
+  /** Numeric questions: the typed answer. */
+  answer?: string;
   /** Reject if any live object differs from the canvas the learner reviewed. */
   expectedRevisions?: Record<string, number>;
 }
@@ -323,10 +380,51 @@ export function strongest(a: StatusBasis, b: StatusBasis): StatusBasis {
 }
 
 /**
- * The question the learner is on: the first one asked that is neither answered
- * correctly nor skipped; the latest one when all are settled. The card opens on
- * it, and a hint asked for in chat applies to it.
+ * The question the learner is on: the latest open fresh exercise (S12 — the
+ * tutor just offered it), else the first one asked that is neither answered
+ * correctly nor skipped; the latest one when all are settled. The card opens
+ * on it, and a hint asked for in chat applies to it.
  */
-export function activeQuestion<T extends Pick<QuestionState, "question" | "attempts" | "evidence">>(states: readonly T[]): T | null {
-  return states.find((q) => !q.attempts.some((a) => a.questionVersion === q.question.version && a.result.correct) && !q.evidence.some((e) => e.questionVersion === q.question.version && e.kind === "skip")) ?? states.at(-1) ?? null;
+export function activeQuestion<T extends Pick<QuestionState, "attempts" | "evidence"> & { question: Pick<Question, "version"> & Partial<Pick<Question, "target">> }>(
+  states: readonly T[],
+): T | null {
+  const open = (q: T) =>
+    !q.attempts.some((a) => a.questionVersion === q.question.version && a.result.correct) &&
+    !q.evidence.some((e) => e.questionVersion === q.question.version && e.kind === "skip");
+  // A fresh exercise (S12) is the newest thing the tutor offered: it comes first while open.
+  return [...states].reverse().find((q) => q.question.target && open(q)) ?? states.find(open) ?? states.at(-1) ?? null;
+}
+
+// ---------------------------------------------------------------- numeric answers (S12)
+
+/** Read a typed number: integers, decimals, "a/b", "a b/c" and \frac{a}{b}, ignoring a trailing unit. Null when it isn't one. */
+export function parseNumberAnswer(text: string): number | null {
+  let t = text.trim().replace(/^\$+|\$+$/g, "").replace(/\\[dt]?frac\s*\{\s*(-?\d+)\s*\}\s*\{\s*(\d+)\s*\}/g, "$1/$2").replace(/,/g, "");
+  t = t.replace(/\s*[a-zA-Z/]*[a-zA-Z][a-zA-Z/]*\s*$/, "").trim(); // "75 km/h" → "75"
+  let m = /^(-?)(\d+)\s+(\d+)\s*\/\s*(\d+)$/.exec(t);
+  if (m) {
+    const den = Number(m[4]);
+    if (!den) return null;
+    const v = Number(m[2]) + Number(m[3]) / den;
+    return m[1] ? -v : v;
+  }
+  m = /^(-?\d+(?:\.\d+)?)\s*\/\s*(-?\d+(?:\.\d+)?)$/.exec(t);
+  if (m) {
+    const den = Number(m[2]);
+    return den ? Number(m[1]) / den : null;
+  }
+  return /^-?(\d+(\.\d*)?|\.\d+)$/.test(t) ? Number(t) : null;
+}
+
+/** Grade a typed answer. Throws nothing: an unreadable answer is the caller's to reject. */
+export function gradeNumericAnswer(criteria: NumericCriteria, given: string, value: number): NumericAnswerResult {
+  const correct = Math.abs(value - criteria.value) <= criteria.tolerance + 1e-9;
+  return {
+    kind: "numeric",
+    status: correct ? "correct" : "incorrect",
+    correct,
+    given: given.trim(),
+    value,
+    feedback: correct ? `Right — ${given.trim()} is correct.` : `Not yet — ${given.trim()} isn't it. Check each step and try again.`,
+  };
 }

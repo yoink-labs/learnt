@@ -5,7 +5,7 @@ import type { AssetStore } from "./assets.ts";
  * Deltas are transient: they go to subscribers only. The committed tutor message
  * (turn.completed) replaces the streaming preview on clients.
  */
-import type { BridgeErrorBody, CanvasObject, LessonEvent, TutorCanvasContext, ObjectCommand, ObjectCommandResult, OpenQuestionCommand, OpenQuestionResult, ServerFrame } from "@learnt/protocol";
+import type { BridgeErrorBody, CanvasObject, LessonEvent, TutorCanvasContext, TutorLearnerContext, ObjectCommand, ObjectCommandResult, OpenQuestionCommand, OpenQuestionResult, ServerFrame } from "@learnt/protocol";
 import {
   AdapterError,
   type TurnSink,
@@ -20,6 +20,7 @@ import {
 import { resolveSelection, type CanvasStore } from "./canvas.ts";
 import { runClassroomTool } from "./classroomTools.ts";
 import type { QuestionStore } from "./questions.ts";
+import type { ObservationStore } from "./observations.ts";
 import { InvalidPayload } from "./protocol.ts";
 import { CommandRejected, newId } from "./store.ts";
 import type { EventBus } from "./bus.ts";
@@ -79,6 +80,8 @@ export class TurnService {
   assets: AssetStore | null = null;
   /** Set by the host so tutor turns can ask structured questions. */
   questions: QuestionStore | null = null;
+  /** Set by the host so turns get the learner context and can record observations (S12). */
+  observations: ObservationStore | null = null;
 
   constructor(
     private readonly store: Store,
@@ -136,7 +139,9 @@ export class TurnService {
       // The sink owns streaming completion. A pending send acknowledgement must
       // not retain a shutdown task or hide a later rejection.
       const context = this.canvasContext(live, turnId, threadId);
-      void Promise.resolve(this.adapter.send({ threadId, turnId, text, ...(context ? { context } : {}) }, this.sinkFor(turnId)))
+      // What the tutor builds on this turn (S12): retrieved after the learner's message committed.
+      const learner = this.learnerContext(lessonId);
+      void Promise.resolve(this.adapter.send({ threadId, turnId, text, ...(context ? { context } : {}), learner }, this.sinkFor(turnId)))
         .catch((err: unknown) => this.guard(() => {
           if (this.live.has(turnId)) this.settle(turnId, this.store.failTurn(turnId, errorBody(err)));
         }));
@@ -184,6 +189,17 @@ export class TurnService {
     };
   }
 
+  /** The learner context for a turn (S12); null (and logged) if it can't be read, so a turn never fails on it. */
+  learnerContext(lessonId: string): TutorLearnerContext | null {
+    if (!this.observations) return null;
+    try {
+      return this.observations.context(lessonId);
+    } catch (err) {
+      console.error(`[learnt] learner context for ${lessonId} failed`, err);
+      return null;
+    }
+  }
+
   private canvasContext(live: Live, turnId: string, threadId: string): TutorCanvasContext | undefined {
     if (!this.canvas) return;
     const selection = this.store.learnerMessage(turnId).selection;
@@ -210,7 +226,7 @@ export class TurnService {
     const live = this.live.get(turnId);
     if (this.closed || !live || !this.canvas) return { ok: false, code: "turn_ended", message: "This turn has ended." };
     try {
-      const { result, events } = runClassroomTool(this.canvas, live.lessonId, turnId, call, this.questions);
+      const { result, events } = runClassroomTool(this.canvas, live.lessonId, turnId, call, this.questions, this.observations);
       this.bus.publish(events);
       live.idleTimer?.refresh();
       if (call.name === "read_photo" && result.ok && this.assets && this.adapter.name !== "demo") {

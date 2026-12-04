@@ -350,7 +350,18 @@ export const answerCriteria = union("kind", {
     },
     tolerance: num({ gt: 0, max: 10_000 }),
   }),
+  numeric: obj({
+    kind: lit("numeric"),
+    value: num({ min: -1e12, max: 1e12 }),
+    tolerance: num({ min: 0, max: 1e9 }),
+    unit: optional(str({ min: 1, max: 40, nonBlank: "The unit must not be blank" })),
+  }),
 });
+
+/** A topic key: lowercase letters, digits and hyphens ("gps", "fractions"). */
+export const topicCheck = pattern(/^[a-z0-9][a-z0-9-]{0,63}$/, "a topic (lowercase letters, digits and -; up to 64)");
+export const STEP_MAX = 300;
+const stepText = str({ min: 1, max: STEP_MAX, nonBlank: "The step must not be blank" });
 
 const revisionMap: Check = (v, p) => {
   if (!isObject(v)) return `${p}: expected an object`;
@@ -389,6 +400,8 @@ export const questionCommands = {
       return err ?? ((v as unknown[]).length > HINTS_MAX ? `${p}: at most ${HINTS_MAX} hints` : null);
     }),
     solution: optional(str({ min: 1, max: QUESTION_PROMPT_MAX, nonBlank: "The solution must not be blank" })),
+    topic: optional(topicCheck),
+    target: optional(obj({ observationId: objectIdCheck, step: stepText, freshFor: optional(objectIdCheck) })),
   }),
   "question.record": obj({
     commandId,
@@ -403,12 +416,13 @@ export const questionCommands = {
     questionId: questionIdCheck,
     questionVersion: int({ min: 1 }),
     expectedRevisions: optional(revisionMap),
-    markIds: (v, p) => {
+    answer: optional(str({ max: 200 })),
+    markIds: optional((v, p) => {
       const err = arr(objectIdCheck)(v, p);
       if (err) return err;
       const n = (v as unknown[]).length;
       return n > MARKS_MAX ? `${p}: at most ${MARKS_MAX} marks` : new Set(v as string[]).size !== n ? `${p}: marks must be distinct` : null;
-    },
+    }),
   }),
 } satisfies Record<string, Check>;
 
@@ -416,7 +430,7 @@ export const question = obj({
   id: str(),
   lessonId: str(),
   version: int({ min: 1 }),
-  kind: lit("diagram_selection"),
+  kind: lit("diagram_selection", "numeric"),
   prompt: str(),
   criteria: answerCriteria,
   author,
@@ -424,6 +438,8 @@ export const question = obj({
   createdAt: str(),
   skill: obj({ id: str(), label: str() }),
   hintCount: int({ min: 0 }),
+  topic: nullable(str()),
+  target: nullable(obj({ observationId: str(), step: str(), freshFor: nullable(str()) })),
 });
 
 const answerStatus = lit("correct", "partial", "incorrect");
@@ -445,17 +461,21 @@ export const attempt = obj({
       clarification: obj({ kind: lit("clarification"), evidenceId: str() }),
     }),
   ),
-  result: obj({
-    status: answerStatus,
-    correct: bool,
-    expected: arr(point),
-    found: int({ min: 0 }),
-    extra: int({ min: 0 }),
-    marks: arr(bool),
-    tolerance: num({ gt: 0 }),
-    feedback: str(),
-  }),
+  result: (v, p) =>
+    isObject(v) && v.kind === "numeric"
+      ? obj({ kind: lit("numeric"), status: lit("correct", "incorrect"), correct: bool, given: str(), value: num(), feedback: str() })(v, p)
+      : obj({
+          status: answerStatus,
+          correct: bool,
+          expected: arr(point),
+          found: int({ min: 0 }),
+          extra: int({ min: 0 }),
+          marks: arr(bool),
+          tolerance: num({ gt: 0 }),
+          feedback: str(),
+        })(v, p),
   submittedAt: str(),
+  answer: nullable(str()),
   revisionOf: nullable(str()),
   sequence: int({ min: 1 }),
 });
@@ -520,6 +540,99 @@ export const lessonSkills = obj({
   ),
 });
 
+// ---------------------------------------------------------------- observations (S12)
+
+export const INTERPRETATION_MAX = 2_000;
+export const OBSERVATION_EVIDENCE_MAX = 24;
+const evidenceRef = union("kind", {
+  attempt: obj({ kind: lit("attempt"), id: objectIdCheck }),
+  evidence: obj({ kind: lit("evidence"), id: objectIdCheck }),
+  message: obj({ kind: lit("message"), id: objectIdCheck }),
+});
+const interpretationText = str({ min: 1, max: INTERPRETATION_MAX, nonBlank: "Say what the evidence shows" });
+
+const observationArgs = {
+    topic: topicCheck,
+    skill: questionSkill,
+    questionId: optional(questionIdCheck),
+    interpretation: interpretationText,
+    status: skillStatus,
+    unresolvedStep: optional(stepText),
+    evidence: ((v, p) => {
+      const err = arr(evidenceRef)(v, p);
+      if (err) return err;
+      const n = (v as unknown[]).length;
+      return n < 1 ? `${p}: cite at least one piece of evidence` : n > OBSERVATION_EVIDENCE_MAX ? `${p}: at most ${OBSERVATION_EVIDENCE_MAX} items` : null;
+    }) as Check,
+};
+const correctionArgs = {
+    observationId: objectIdCheck,
+    said: str({ min: 1, max: EVIDENCE_TEXT_MAX, nonBlank: "Say what the tutor got wrong" }),
+    interpretation: optional(interpretationText),
+    status: optional(skillStatus),
+    unresolvedStep: optional(nullable(stepText)),
+};
+
+export const observationCommands = {
+  "observation.record": obj({ commandId, kind: lit("observation.record"), ...observationArgs }),
+  "observation.correct": obj({ commandId, kind: lit("observation.correct"), ...correctionArgs }),
+} satisfies Record<string, Check>;
+
+/** Classroom tool arguments (S12): the command bodies without commandId and kind. */
+export const parseTutorObservation = (v: unknown) =>
+  parse<import("./observations.ts").ObservationInput>(obj(observationArgs), v, "args");
+export const parseTutorCorrection = (v: unknown) =>
+  parse<import("./observations.ts").CorrectionInput>(obj(correctionArgs), v, "args");
+
+export const observation = obj({
+  id: str(),
+  lessonId: str(),
+  kind: lit("observation", "correction"),
+  topic: str(),
+  skill: obj({ id: str(), label: str() }),
+  questionId: nullable(str()),
+  interpretation: str(),
+  status: skillStatus,
+  unresolvedStep: nullable(str()),
+  evidence: arr(union("kind", {
+    attempt: obj({ kind: lit("attempt"), id: str() }),
+    evidence: obj({ kind: lit("evidence"), id: str() }),
+    message: obj({ kind: lit("message"), id: str() }),
+  })),
+  said: nullable(str()),
+  author,
+  turnId: nullable(str()),
+  messageId: nullable(str()),
+  supersedes: nullable(str()),
+  sequence: int({ min: 1 }),
+  createdAt: str(),
+});
+
+export const lessonObservations = obj({
+  lessonId: str(),
+  topics: arr(str()),
+  observations: arr(
+    obj({
+      current: observation,
+      history: arr(observation),
+      local: bool,
+      lessonTitle: str(),
+      evidence: arr(
+        obj({
+          ref: obj({ kind: lit("attempt", "evidence", "message"), id: str() }),
+          lessonId: str(),
+          summary: str(),
+          attempt: optional(attempt),
+          evidence: optional(evidence),
+          message: optional(message),
+        }),
+      ),
+      exchanges: arr(obj({ turnId: str(), learner: nullable(message), tutor: nullable(message) })),
+      exercises: arr(obj({ questionId: str(), turnId: nullable(str()), prompt: str() })),
+    }),
+  ),
+});
+
 export const QUESTION_DRAFT_MAX = EVIDENCE_TEXT_MAX;
 export const saveDraftRequest = obj({ text: str({ max: QUESTION_DRAFT_MAX }) });
 
@@ -531,6 +644,7 @@ export const lessonCommand = union("kind", {
   ...objectCommands,
   ...historyCommands,
   ...questionCommands,
+  ...observationCommands,
 });
 
 export const createLessonRequest = obj({
@@ -569,6 +683,7 @@ export const lessonEvent = union("type", {
   "question.opened": event("question.opened", obj({ question })),
   "attempt.submitted": event("attempt.submitted", obj({ attempt })),
   "evidence.recorded": event("evidence.recorded", obj({ evidence })),
+  "observation.recorded": event("observation.recorded", obj({ observation })),
 });
 
 // ---------------------------------------------------------------- websocket frames

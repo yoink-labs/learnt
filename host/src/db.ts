@@ -13,6 +13,7 @@ import discussion0009 from "./migrations/0009_discussion.sql";
 import annotations0006 from "./migrations/0006_annotations.sql";
 import ringsQuestions0008 from "./migrations/0008_rings_questions.sql";
 import learnerEvidence0010 from "./migrations/0010_learner_evidence.sql";
+import observations0012 from "./migrations/0012_observations.sql";
 
 /** Migrations in order. Add new files here; names are `NNNN_snake_case.sql`, numbered without gaps. */
 export const MIGRATIONS: ReadonlyArray<readonly [name: string, sql: string]> = [
@@ -27,7 +28,15 @@ export const MIGRATIONS: ReadonlyArray<readonly [name: string, sql: string]> = [
   ["0009_discussion.sql", discussion0009],
   ["0010_learner_evidence.sql", learnerEvidence0010],
   ["0011_image_assets.sql", imageAssets0011],
+  ["0012_observations.sql", observations0012],
 ];
+
+/**
+ * A migration that rebuilds a table other tables reference starts with this
+ * line. Foreign keys are switched off around its transaction (SQLite ignores
+ * the pragma inside one) and the whole library is checked before continuing.
+ */
+const FOREIGN_KEYS_OFF = "-- learnt:foreign-keys-off";
 
 // Loaded with require: Vite 5 (vitest) predates node:sqlite and can't resolve a static import of it.
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
@@ -121,10 +130,20 @@ export class Database {
       const previous = recorded.get(version);
       if (previous === name) continue;
       if (previous !== undefined) throw new Error(`Migration ${version} is recorded as ${previous}, expected ${name}`);
-      this.transaction("BEGIN IMMEDIATE", () => {
-        this.conn.exec(sql);
-        this.run("INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)", version, name, utcnow());
-      });
+      const rebuild = sql.startsWith(FOREIGN_KEYS_OFF);
+      if (rebuild) this.conn.exec("PRAGMA foreign_keys = OFF");
+      try {
+        this.transaction("BEGIN IMMEDIATE", () => {
+          this.conn.exec(sql);
+          if (rebuild) {
+            const fk = this.all("PRAGMA foreign_key_check");
+            if (fk.length) throw new Error(`Foreign key check failed in ${name}: ${JSON.stringify(fk.slice(0, 3))}`);
+          }
+          this.run("INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)", version, name, utcnow());
+        });
+      } finally {
+        if (rebuild) this.conn.exec("PRAGMA foreign_keys = ON");
+      }
       applied.push(name);
     }
     const fk = this.all("PRAGMA foreign_key_check");
