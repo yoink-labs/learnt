@@ -48,7 +48,7 @@ import { STATUS_TEXT } from "./answerStore.ts";
 import type { HistoryStore, HistoryView } from "./historyStore.ts";
 import { EquationEditor } from "../math/EquationEditor.tsx";
 import { MathText } from "../math/MathText.tsx";
-import { delimit, equationAt } from "../math/source.ts";
+import { delimit, equationAt } from "@learnt/protocol";
 import { jumpNotice } from "../search/jump.ts";
 import "./canvas.css";
 

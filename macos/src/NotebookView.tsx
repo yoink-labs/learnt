@@ -6,6 +6,8 @@ import {
 } from '@learnt/protocol';
 import type { HostConnection } from './host';
 import { colors } from './theme';
+import { EquationTools, type Selection } from './math/EquationTools';
+import { MathText } from './math/MathText';
 
 interface Draft {
   pageId: string;
@@ -22,6 +24,8 @@ export function NotebookView({ conn, lessonId, pages, target }: {
   const [selected, setSelected] = useState<string | null>(target?.pageId ?? null);
   const scroller = useRef<ScrollView>(null);
   const landed = useRef(false);
+  const input = useRef<TextInput>(null);
+  const selection = useRef<Selection | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -35,6 +39,7 @@ export function NotebookView({ conn, lessonId, pages, target }: {
   const draftPageMissing = !!draft && !pages.some((entry) => entry.id === draft.pageId);
 
   const startDraft = (edit: Draft) => {
+    selection.current = null;
     setSelected(edit.pageId);
     setDraft(edit);
   };
@@ -90,14 +95,18 @@ export function NotebookView({ conn, lessonId, pages, target }: {
         {page && <Text style={styles.title}>{page.title}</Text>}
         {draft && (editing || draftPageMissing) && (
           <View style={styles.passage}>
-            <TextInput autoFocus multiline accessibilityLabel="Notebook passage" style={styles.input}
+            <TextInput ref={input} autoFocus multiline accessibilityLabel="Notebook passage" style={styles.input}
               maxLength={NOTEBOOK_PASSAGE_LIMIT} value={draft.text}
+              onSelectionChange={({ nativeEvent }) => { selection.current = nativeEvent.selection; }}
               onChangeText={(text) => setDraft({ ...draft, text })} />
+            <EquationTools key={draft.id} text={draft.text} selection={selection} limit={NOTEBOOK_PASSAGE_LIMIT}
+              previewStyle={styles.body} disabled={busy || draftPageMissing}
+              onChange={(text) => setDraft({ ...draft, text })} onClose={() => input.current?.focus()} />
             {draftPageMissing && <Text style={styles.secondary}>The page is unavailable. Your draft is still here.</Text>}
             {changed && (
               <>
                 <Text style={styles.secondary}>A newer revision is saved.</Text>
-                <Text selectable style={styles.body}>{currentText ?? 'The passage was removed.'}</Text>
+                <MathText style={styles.body} text={currentText ?? 'The passage was removed.'} />
                 <Pressable onPress={() => setDraft({ ...draft, base: currentText })} accessibilityRole="button">
                   <Text style={styles.link}>Keep my draft</Text>
                 </Pressable>
@@ -128,7 +137,7 @@ export function NotebookView({ conn, lessonId, pages, target }: {
                   {entry.kind === 'passage' ? (
                     <>
                       {(entry.createdBy === 'tutor' || entry.author === 'tutor') && <Text style={styles.tutor}>{entry.author === 'learner' ? 'Tutor · Edited by you' : 'Tutor'}</Text>}
-                      <Text selectable style={styles.body}>{entry.text}</Text>
+                      <MathText style={styles.body} text={entry.text} />
                       <Pressable disabled={!!draft} accessibilityRole="button" onPress={() =>
                         startDraft({ pageId: page.id, id: entry.id, base: entry.text, text: entry.text })}>
                         <Text style={styles.link}>Edit passage</Text>
@@ -183,9 +192,9 @@ function TutorEdit({ conn, lessonId, page, busy, undo }: {
           {!changes && !failure && <Text style={styles.secondary}>Loading the previous revision…</Text>}
           {changes && <Text style={styles.secondary}>{before ? `Undo restores revision ${before.revision} as a new revision.` : 'Undo removes this page.'}</Text>}
           {before && before.title !== page.title && <Text style={styles.secondary}>Renamed from “{before.title}”.</Text>}
-          {changes?.changed.map((block) => <Text key={block.id} selectable style={styles.body}>
-            {block.kind === 'passage' ? block.text : `Canvas placement · ${block.objectIds.length} objects`}
-          </Text>)}
+          {changes?.changed.map((block) => block.kind === 'passage'
+            ? <MathText key={block.id} style={styles.body} text={block.text} />
+            : <Text key={block.id} style={styles.body}>Canvas placement · {block.objectIds.length} objects</Text>)}
           {changes?.reordered && <Text style={styles.secondary}>Reordered the passages or placements.</Text>}
           {!!changes?.removed.length && <Text style={styles.secondary}>Removed blocks are saved in the prior revision.</Text>}
         </View>

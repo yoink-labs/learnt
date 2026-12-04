@@ -25,7 +25,7 @@ import { useViewState } from "../canvas/useViewState.ts";
 import { EquationEditor } from "../math/EquationEditor.tsx";
 import { EquationSearch } from "../math/EquationSearch.tsx";
 import { MathText } from "../math/MathText.tsx";
-import { delimit, equationAt, mathAnswer } from "../math/source.ts";
+import { delimit, equationAt, mathAnswer } from "@learnt/protocol";
 import { WorkPane } from "../coaching/WorkPane.tsx";
 import { EvidencePanel } from "../evidence/EvidencePanel.tsx";
 import { LessonConnections, type ConnectionSeed } from "../concepts/Concepts.tsx";
