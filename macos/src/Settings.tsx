@@ -4,6 +4,7 @@ import {
   ANNOTATION_INKS, chooseDefaultTutor, consultantChoices, DEFAULT_APPEARANCE, editableRouting, handoffLabel, HttpError, moveFallback,
   newCommandId, withConsultants, SET_BY_LABEL, TEXT_SIZES, type DeviceAppearance, type SettingsSnapshot, type SetBy, type TutorRouting, type SettingsEdit,
 } from '@learnt/protocol';
+import { LearningSettingsView } from './LearningSettings';
 import { PromptSettings } from './PromptSettings';
 import type { HostConnection } from './host';
 import type { colors } from './theme';
@@ -13,12 +14,13 @@ interface Props {
   appearance: DeviceAppearance;
   change: (patch: Partial<DeviceAppearance>) => void;
   colors: typeof colors;
+  open: (lesson: string, message?: string, goal?: boolean) => void;
 }
 
 const lastSeenByHost = new Map<string, { snapshot: SettingsSnapshot; at: string }>();
 
-export function Settings({ conn, appearance, change, colors: palette }: Props) {
-  const [section, setSection] = useState<'models' | 'appearance' | 'prompts'>('models');
+export function Settings({ conn, appearance, change, colors: palette, open }: Props) {
+  const [section, setSection] = useState<'models' | 'appearance' | 'prompts' | 'learning' | 'study-time'>('models');
   const [search, setSearch] = useState('');
   const [cache, setCache] = useState(() => conn ? lastSeenByHost.get(conn.hostUrl) : undefined);
   const [offline, setOffline] = useState(!conn);
@@ -60,13 +62,13 @@ export function Settings({ conn, appearance, change, colors: palette }: Props) {
 
   const snapshot = cache?.snapshot;
   const locked = offline || saving || signedOut;
-  const save = async (edit: SettingsEdit, expectedSequence = snapshot?.sequence): Promise<boolean> => {
-    if (!conn || expectedSequence === undefined || locked || pending.current) return false;
+  const updateHost = async (action: () => Promise<unknown>): Promise<boolean> => {
+    if (!conn || locked || pending.current) return false;
     pending.current = true;
     setSaving(true);
     setError('');
     try {
-      await conn.api.settingsCommand({ ...edit, commandId: newCommandId(), expectedSequence });
+      await action();
       await refresh();
       return true;
     } catch (failure) {
@@ -79,6 +81,12 @@ export function Settings({ conn, appearance, change, colors: palette }: Props) {
     }
   };
 
+  const save = (edit: SettingsEdit, expectedSequence = snapshot?.sequence) => {
+    if (!conn || expectedSequence === undefined) return Promise.resolve(false);
+    return updateHost(() => conn.api.settingsCommand({ ...edit, commandId: newCommandId(), expectedSequence }));
+  };
+  const correct = (id: string, expectedRevision: number, minutes: number) => conn ?
+    updateHost(() => conn.api.updateStudyTime(id, { kind: 'correct', client: newCommandId(), expectedRevision, minutes })) : Promise.resolve(false);
   const update = (routing: TutorRouting) => save({ kind: 'routing.set', routing });
 
   const Button = ({ label, act, disabled = false, active = false }: { label: string; act: () => void; disabled?: boolean; active?: boolean }) =>
@@ -100,6 +108,8 @@ export function Settings({ conn, appearance, change, colors: palette }: Props) {
   const query = search.trim().toLowerCase();
   const showModels = 'models default tutor auto routing reasoning effort fallback triggers consultant provider background connections recent routes'.includes(query);
   const showPrompts = 'prompts teaching focus import export'.includes(query);
+  const showLearning = query.split(/\s+/).every((word) => 'learning tutoring topic pace observation evidence coaching preferences goals'.includes(word));
+  const showTime = query.split(/\s+/).every((word) => 'study time tracking idle focus targets reminders minutes correction review intervals'.includes(word));
   const showAppearance = 'appearance accessibility text size theme dark light annotation reduced motion keyboard'.includes(query);
 
   return <View style={styles.root}>
@@ -116,11 +126,20 @@ export function Settings({ conn, appearance, change, colors: palette }: Props) {
       {showAppearance && <Button label="Appearance" active={section === 'appearance'} act={() => { setSection('appearance'); setSearch(''); }} />}
       {showPrompts && <Button label={offline ? 'Prompts · Locked' : 'Prompts'} active={section === 'prompts'}
         act={() => { setSection('prompts'); setSearch(''); }} />}
-      {!showModels && !showAppearance && !showPrompts && <Text style={styles.meta}>No settings match.</Text>}
+      {showLearning && <Button label={offline ? 'Learning · Locked' : 'Learning'} active={section === 'learning'}
+        act={() => { setSection('learning'); setSearch(''); }} />}
+      {showTime && <Button label={offline ? 'Study time · Locked' : 'Study time'} active={section === 'study-time'}
+        act={() => { setSection('study-time'); setSearch(''); }} />}
+      {!showModels && !showAppearance && !showPrompts && !showLearning && !showTime && <Text style={styles.meta}>No settings match.</Text>}
     </View>
     <ScrollView contentContainerStyle={styles.content}>
-      <Text style={styles.heading}>{section === 'models' ? 'Models & routing' : section === 'prompts' ? 'Prompts' : 'Appearance & accessibility'}</Text>
-      {section === 'prompts' ? <>
+      <Text style={styles.heading}>{section === 'models' ? 'Models & routing' : section === 'prompts' ? 'Prompts' : section === 'learning' ? 'Learning & tutoring' : section === 'study-time' ? 'Study time' : 'Appearance & accessibility'}</Text>
+      {section === 'learning' || section === 'study-time' ? <>
+        {error !== '' && <Text style={styles.error} accessibilityRole="alert">{error}</Text>}
+        {snapshot ? <LearningSettingsView key={section} snapshot={snapshot} section={section} save={save} correct={correct}
+          locked={locked} open={open} palette={palette} scale={TEXT_SIZES[appearance.textSize]} /> :
+          <Text style={styles.meta}>{offline ? 'No host settings were cached.' : 'Loading settings…'}</Text>}
+      </> : section === 'prompts' ? <>
         {error !== '' && <Text style={styles.error} accessibilityRole="alert">{error}</Text>}
         {snapshot && <PromptSettings conn={conn} snapshot={snapshot} colors={palette} scale={TEXT_SIZES[appearance.textSize]} locked={locked} save={save} />}
       </> : section === 'appearance' ? <>

@@ -216,6 +216,7 @@ export function demoObserve(t: DemoTools | null): number {
       questionId: q.question.id,
       interpretation: read.interpretation,
       status: q.status.status,
+      pace: q.status.status === "independent" ? "faster" : "step-by-step",
       ...(read.unresolved && { unresolvedStep: read.unresolved }),
       evidence,
     });

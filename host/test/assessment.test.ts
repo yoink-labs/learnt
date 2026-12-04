@@ -186,7 +186,17 @@ describe("assessment rounds", () => {
     const second = await start(host, { ...draft, goalId, items: [{ ...question, skill: { ...question.skill, id: secondSkillId } }] });
     const wrong = await act(host, second.id, 1, { kind: "submit", answer: [1] });
     await act(host, second.id, wrong.revision, { kind: "advance" });
-    expect((await run(host, second.id)).readiness).toMatchObject({ judgment: "Needs more practice" });
+    const beforeDelete = await run(host, second.id);
+    expect(beforeDelete.readiness).toMatchObject({ judgment: "Needs more practice" });
+
+    const settings = (await host.get("/api/v1/settings")).json();
+    const deleted = await host.post("/api/v1/settings/commands", {
+      commandId: cid(), expectedSequence: settings.sequence, kind: "learning.goal_delete", id: goalId,
+      revision: (await plan()).revision,
+    });
+    expect(deleted.status, deleted.text).toBe(200);
+    expect(await run(host, second.id)).toEqual(beforeDelete);
+    expect((await command(host, { kind: "save", questionnaire: { ...draft, goalId } })).status).toBe(404);
   });
 
   it("allows the tutor to save a questionnaire with a redelivery-safe receipt", async () => {

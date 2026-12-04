@@ -1,4 +1,6 @@
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { Database, MIGRATIONS } from "../src/db.ts";
 import { StudyTimeStore } from "../src/studyTime.ts";
 import { startHost, tempDir } from "./harness.ts";
 
@@ -53,6 +55,29 @@ describe("study time", () => {
     expect(h.host.db.get("SELECT previous_ms FROM study_time_corrections")).toEqual({ previous_ms: 4_000 });
     now = 5_000;
     expect(time.update(lesson, { client: "owner", kind: "pulse" })).toMatchObject({ activeMs: 61_000, recording: true });
+  });
+
+  it("upgrades undated 0030 time and keeps corrections and totals consistent", async () => {
+    const dir = tempDir();
+    const db = new Database(join(dir, "library.sqlite3"));
+    db.migrate(MIGRATIONS.filter(([name]) => !name.startsWith("0033")));
+    db.run("INSERT INTO lessons (id, title, created_at, updated_at) VALUES ('old', 'Earlier lesson', '2026-10-12', '2026-10-12')");
+    db.run("INSERT INTO study_time VALUES ('old', 720000, 1, 1)");
+    db.run("INSERT INTO study_time_corrections VALUES ('old', 1, 480000, 720000, '2026-10-12')");
+    db.close();
+    const host = await startHost(dir);
+    expect((await host.get("/api/v1/settings")).json().learning.time).toEqual([expect.objectContaining({
+      lessonId: "old", activeMs: 720_000, days: [{ day: null, activeMs: 720_000 }],
+    })]);
+    const time = new StudyTimeStore(host.host.store);
+    time.update("old", { kind: "correct", client: "settings", minutes: 8, expectedRevision: 1 });
+    expect((await host.get("/api/v1/settings")).json().learning.time[0]).toMatchObject({
+      activeMs: 480_000, revision: 2, days: [{ day: null, activeMs: 480_000 }],
+    });
+    expect(host.host.db.all("SELECT previous_ms, corrected_ms FROM study_time_corrections ORDER BY revision")).toEqual([
+      { previous_ms: 480_000, corrected_ms: 720_000 },
+      { previous_ms: 720_000, corrected_ms: 480_000 },
+    ]);
   });
 
   it("validates and authorizes the study-time endpoint", async () => {

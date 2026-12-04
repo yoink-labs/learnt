@@ -307,6 +307,72 @@ describe("study plans", () => {
     expect((await h.post(commands, { commandId: cid(), kind: "study.start", goalId: goal.id })).status).toBe(409);
   });
 
+  it("keeps practice, explorations, retries and saved cards accessible after deleting their goal", async () => {
+    const tutor = new DemoAdapter(0);
+    const h = await startHost(tempDir(), { tutor });
+    const goal = await ready(h);
+    const lesson = await start(h, goal.id, "retries");
+    const started = await h.waitSettled(lesson);
+    const path = `/api/v1/lessons/${lesson}`;
+    const question = (await h.get(path + "/questions")).json().questions[0].question;
+    const submitted = await h.post(path + "/commands", {
+      commandId: cid(), kind: "question.submit", questionId: question.id, questionVersion: question.version, answer: "999",
+    });
+    expect(submitted.status, submitted.text).toBe(200);
+    const attempt = submitted.json().result.attempt;
+    expect(attempt.result.correct).toBe(false);
+    const saved = await h.post(path + "/commands", { commandId: cid(), kind: "card.save", questionId: question.id });
+    expect(saved.status, saved.text).toBe(200);
+    const cardId = saved.json().result.card.id;
+    const branch = await h.post(path + "/explorations", {
+      commandId: cid(), kind: "exploration.start", messageId: started.messages.at(-1)!.id,
+    });
+    expect(branch.status, branch.text).toBe(200);
+    const branchId = branch.json().result.lessonId;
+    expect((await h.get(path + "/explorations")).json().pending).toMatchObject({ goalId: goal.id, activityId: "retries" });
+
+    const send = vi.spyOn(tutor, "send");
+    send.mockImplementationOnce((_prompt, sink) => sink.cancelled());
+    const interrupted = await start(h, goal.id, "paging");
+    const stopped = (await h.waitSettled(interrupted)).turns[0]!;
+    expect(stopped.status).toBe("interrupted");
+
+    const settings = (await h.get("/api/v1/settings")).json();
+    const deleted = await h.post("/api/v1/settings/commands", {
+      commandId: cid(), expectedSequence: settings.sequence, kind: "learning.goal_delete", id: goal.id,
+      revision: (await plan(h, goal.id)).revision,
+    });
+    expect(deleted.status, deleted.text).toBe(200);
+    expect((await h.get(study)).json()).toEqual({ active: null, goals: [] });
+    expect((await h.get(`${study}/${goal.id}`)).status).toBe(404);
+    expect((await h.post(commands, { commandId: cid(), kind: "study.start", goalId: goal.id })).status).toBe(404);
+    const learning = (await h.get("/api/v1/settings")).json().learning;
+    expect(learning.goals).toEqual([]);
+    expect(learning.time).toContainEqual(expect.objectContaining({ lessonId: lesson, goalId: null }));
+
+    expect((await h.get(path + "/explorations")).json()).toMatchObject({ pending: null, branches: [{ lessonId: branchId }] });
+    const explored = await h.get(`/api/v1/lessons/${branchId}/explorations`);
+    expect(explored.status, explored.text).toBe(200);
+    expect(explored.json()).toMatchObject({ pending: null, origin: { parentId: lesson } });
+    const browsed = await h.get(path + "/questions");
+    expect(browsed.status, browsed.text).toBe(200);
+    expect(browsed.json().questions[0].attempts).toEqual([attempt]);
+
+    const retry = await h.post(`/api/v1/lessons/${interrupted}/commands`, {
+      commandId: cid(), kind: "turn.retry", turnId: stopped.id,
+    });
+    expect(retry.status, retry.text).toBe(200);
+    expect((await h.waitSettled(interrupted)).turns.at(-1)?.status).toBe("completed");
+    expect(send.mock.calls.at(-1)?.[0].study).toMatchObject({ kind: "practice", activity: { id: "paging" } });
+
+    const picked = await h.get(`/api/v1/practice?goalId=${goal.id}`);
+    expect(picked.status, picked.text).toBe(409);
+    expect(picked.json().error.code).toBe("goal_archived");
+    const offline = await h.get("/api/v1/practice?goal=retries");
+    expect(offline.status, offline.text).toBe(200);
+    expect(offline.json().cards).toContainEqual(expect.objectContaining({ cardId }));
+  });
+
   it("authorizes reads and writes and allows a native bearer to view the plan and start the diagnostic", async () => {
     const h = await startHost(tempDir(), { tutor: new DemoAdapter(0), signedIn: false });
     expect((await h.get(study)).status).toBe(401);

@@ -111,7 +111,7 @@ export class OfflinePractice {
   private get db() { return this.store.db; }
 
   choices(rawGoal: string | null, goalId: string | null): { goal: string; cards: PracticeChoice[] } {
-    const plan = goalId ? this.study.plan(id(goalId)) : null;
+    const plan = goalId ? this.study.plan(id(goalId), { includeDeleted: true }) : null;
     if (plan?.archivedAt) throw new CommandRejected("goal_archived", "Choose an active goal.", 409);
     const goal = plan?.title ?? string(rawGoal, 200).trim();
     const terms = [...new Set(goal.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [])];

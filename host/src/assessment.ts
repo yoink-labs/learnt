@@ -188,7 +188,7 @@ export class AssessmentStore {
         };
       }),
       skills: finished ? skillEvidence(definition, progress) : [],
-      readiness: finished && definition.goalId ? assessmentReadiness(this.study.plan(definition.goalId)) : null,
+      readiness: finished && definition.goalId ? assessmentReadiness(this.study.plan(definition.goalId, { includeDeleted: true })) : null,
     };
   }
 
@@ -265,7 +265,10 @@ export class AssessmentStore {
     if (existingId && !latest) missing("Questionnaire not found.");
     if (expectedVersion !== (latest ?? undefined)) conflict("The questionnaire changed. Reload before saving a new version.");
     const { items, title, objective, format, goalId } = questionnaire;
-    if (goalId && !this.db.get("SELECT 1 FROM study_goals WHERE lesson_id = ?", goalId)) missing("Study goal not found.");
+    if (goalId && goalId !== prior?.goalId &&
+        !this.db.get("SELECT 1 FROM study_goals WHERE lesson_id = ? AND deleted_at IS NULL", goalId)) {
+      missing("Study goal not found.");
+    }
     const version = Number(latest ?? 0) + 1;
     const definition: Definition = { id, version, title: title.trim(), objective: objective.trim(), format, goalId, items: items.map((item) => this.freeze(item, prior)) };
     this.db.run("INSERT INTO assessment_versions VALUES (?, ?, ?, ?)", id, version, goalId, JSON.stringify(definition));

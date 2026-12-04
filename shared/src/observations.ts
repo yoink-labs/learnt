@@ -16,6 +16,8 @@
  */
 import type { SCHEMA_VERSION, Message } from "./host.ts";
 import type { Attempt, Evidence, QuestionSkill, SkillStatus } from "./questions.ts";
+import type { TopicPace } from "./learningSettings.ts";
+import { PACE_LABEL } from "./learningSettings.ts";
 import type { PracticeRequest } from "./bank.ts";
 
 /** One piece of evidence an observation rests on. */
@@ -37,6 +39,7 @@ export interface Observation {
   questionId: string | null;
   /** In plain language: what the evidence shows. */
   interpretation: string;
+  pace?: TopicPace;
   status: SkillStatus;
   /** The step still to settle, if any. A fresh exercise targets it. */
   unresolvedStep: string | null;
@@ -69,6 +72,7 @@ export interface RecordObservationCommand {
   skill: QuestionSkill;
   questionId?: string;
   interpretation: string;
+  pace?: TopicPace;
   status: SkillStatus;
   unresolvedStep?: string;
   evidence: EvidenceRef[];
@@ -135,6 +139,7 @@ export interface SupportingExchange {
 
 /** An observation as the learner sees it: the current interpretation, what it replaced, its evidence and the exchanges behind it. */
 export interface ObservationView {
+  settingsEdited?: boolean;
   /** The current interpretation (the latest correction, or the observation itself). */
   current: Observation;
   /** Earlier interpretations it replaced, oldest first. Kept, never edited. */
@@ -161,6 +166,7 @@ export interface LessonObservations {
 export const CONTEXT_LIMITS = { local: 8, crossLesson: 4, corrections: 3 } as const;
 
 export interface ContextObservation {
+  settingsEdited?: boolean;
   id: string;
   lessonId: string;
   local: boolean;
@@ -213,6 +219,9 @@ export interface TutorLearnerContext {
   skills: Array<{ skill: QuestionSkill; status: SkillStatus }>;
   observations: ContextObservation[];
   corrections: ContextCorrection[];
+  pace?: { topic: string; value: TopicPace }[];
+  resetTopics?: string[];
+  studyMinutes?: number;
   /** Set on a Practice turn (S13): the saved card the learner wants a fresh question for. */
   practice?: PracticeRequest | null;
 }
@@ -228,6 +237,9 @@ const STATUS_WORDS: Record<SkillStatus, string> = {
 export function renderLearnerContext(ctx: TutorLearnerContext | null | undefined): string {
   if (!ctx) return "";
   const lines: string[] = [];
+  for (const pace of ctx.pace ?? []) lines.push(`Teaching pace for ${pace.topic}: ${PACE_LABEL[pace.value]}.`);
+  for (const topic of ctx.resetTopics ?? []) lines.push(`The learner reset teaching assumptions for ${topic}. Start with unknown pace and use fresh evidence for new observations.`);
+  if (ctx.studyMinutes !== undefined) lines.push(`Recorded study for this lesson: ${ctx.studyMinutes} minutes (time spent).`);
   if (ctx.activeQuestion) {
     const q = ctx.activeQuestion;
     lines.push(`Active question (${q.skill.label}): ${q.prompt}`);
@@ -244,7 +256,7 @@ export function renderLearnerContext(ctx: TutorLearnerContext | null | undefined
   if (ctx.observations.length) {
     lines.push("Observations:");
     for (const o of ctx.observations) {
-      const where = o.local ? "this lesson" : `earlier lesson “${o.lessonTitle}”`;
+      const where = o.settingsEdited ? "learner-edited" : o.local ? "this lesson" : `earlier lesson “${o.lessonTitle}”`;
       lines.push(`  - [${where}] ${o.skill.label} — ${STATUS_WORDS[o.status]}: ${o.interpretation}${o.unresolvedStep ? ` Unresolved step: ${o.unresolvedStep}.` : ""}`);
       if (o.evidence.length) lines.push(`    evidence: ${o.evidence.join("; ")}`);
     }

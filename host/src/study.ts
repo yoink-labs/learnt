@@ -51,15 +51,17 @@ export class StudyStore {
 
   private get db() { return this.store.db; }
 
-  private goal(id: string): Goal {
-    const row = this.db.get("SELECT * FROM study_goals WHERE lesson_id = ?", id);
+  private goal(id: string, includeDeleted = false): Goal {
+    const row = this.db.get(
+      "SELECT * FROM study_goals WHERE lesson_id = ? AND (deleted_at IS NULL OR ?)", id, Number(includeDeleted),
+    );
     if (!row) throw new CommandRejected("not_found", "Goal not found.", 404);
     return goalFromRow(row);
   }
 
   library(): StudyLibrary {
     return this.db.read(() => {
-      const goals = this.db.all("SELECT * FROM study_goals ORDER BY rowid DESC").map(goalFromRow);
+      const goals = this.db.all("SELECT * FROM study_goals WHERE deleted_at IS NULL ORDER BY rowid DESC").map(goalFromRow);
       const active = goals.find((goal) => !goal.archivedAt);
       return {
         goals: goals.map(({ id, title, deadline, archivedAt }) => ({ id, title, deadline, archivedAt })),
@@ -68,8 +70,8 @@ export class StudyStore {
     });
   }
 
-  plan(id: string): StudyPlan {
-    return this.db.read(() => this.planIn(this.goal(id)));
+  plan(id: string, { includeDeleted = false } = {}): StudyPlan {
+    return this.db.read(() => this.planIn(this.goal(id, includeDeleted)));
   }
 
   private planIn(goal: Goal): StudyPlan {
@@ -138,7 +140,10 @@ export class StudyStore {
 
   /** Called inside the exploration read transaction for the original practice lesson. */
   pendingSlotIn(lessonId: string): RevisedSlot | null {
-    const linked = this.db.get("SELECT goal_id, activity_id FROM study_sessions WHERE lesson_id = ?", lessonId);
+    const linked = this.db.get(
+      `SELECT s.goal_id, s.activity_id FROM study_sessions s JOIN study_goals g ON g.lesson_id = s.goal_id
+         WHERE s.lesson_id = ? AND g.deleted_at IS NULL AND g.archived_at IS NULL`, lessonId,
+    );
     if (!linked || linked.activity_id === DIAGNOSTIC) return null;
     const plan = this.planIn(this.goal(String(linked.goal_id)));
     return this.revisedSlot(plan, String(linked.activity_id));
@@ -180,9 +185,9 @@ export class StudyStore {
     });
   }
 
-  /** Only the host-designated learner message (and its retries) carries these instructions. */
+  /** A retry of a designated practice or review message keeps its original instructions after goal deletion. */
   turnContext(lessonId: string, messageId: string): StudyTurn | undefined {
-    const research = this.db.get("SELECT * FROM study_goals WHERE lesson_id = ? AND research_message_id = ?", lessonId, messageId);
+    const research = this.db.get("SELECT * FROM study_goals WHERE lesson_id = ? AND deleted_at IS NULL AND research_message_id = ?", lessonId, messageId);
     if (research) {
       const goal = goalFromRow(research);
       if (!goal.archivedAt && !goal.proposal) return { kind: "research", target: goal.target };
@@ -192,7 +197,7 @@ export class StudyStore {
          JOIN study_reviews r USING (lesson_id) WHERE t.lesson_id = ? AND t.message_id = ?`, lessonId, messageId,
     );
     if (review) {
-      const goal = this.goal(String(review.goal_id));
+      const goal = this.goal(String(review.goal_id), true);
       const activity = goal.proposal!.activities.find(({ skillId }) => skillId === review.skill_id)!;
       const exercise = Number(review.exercise);
       return { kind: "review", target: goal.target, activity, step: Number(review.step), exercise,
@@ -202,7 +207,7 @@ export class StudyStore {
       "SELECT goal_id, activity_id FROM study_sessions WHERE lesson_id = ? AND first_message_id = ?", lessonId, messageId,
     );
     if (!session) return;
-    const goal = this.goal(String(session.goal_id));
+    const goal = this.goal(String(session.goal_id), true);
     if (session.activity_id === DIAGNOSTIC) return { kind: "diagnostic", target: goal.target, activities: goal.proposal!.activities };
     const activity = goal.proposal!.activities.find(({ id }) => id === session.activity_id)!;
     return { kind: "practice", target: goal.target, activity };

@@ -12,11 +12,12 @@ const HOME_DRAFT = 'learnt.draft.home';
 interface Props {
   session: Session;
   onOpen: (lessonId: string) => void;
+  onSettings: () => void;
   onRevoked: () => void;
   onUnpair: (message: string | null) => void;
 }
 
-export function HomeScreen({ session, onOpen, onRevoked, onUnpair }: Props) {
+export function HomeScreen({ session, onOpen, onSettings, onRevoked, onUnpair }: Props) {
   const { conn, clientId, demo, tutor } = session;
   const [lessons, setLessons] = useState<Lesson[] | null>(null);
   const [resume, setResume] = useState<ContinueCard | null>(null);
@@ -91,6 +92,9 @@ export function HomeScreen({ session, onOpen, onRevoked, onUnpair }: Props) {
       }>
       <View style={styles.top}>
         <Text style={styles.brand} accessibilityRole="header">learnt</Text>
+        <Pressable accessibilityRole="button" onPress={onSettings}>
+          <Text style={styles.pairedLabel}>Settings</Text>
+        </Pressable>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Paired Mac"
@@ -192,6 +196,7 @@ export function HomeScreen({ session, onOpen, onRevoked, onUnpair }: Props) {
 const styles = StyleSheet.create({
   content: { padding: 20, gap: 14 },
   top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  pairedLabel: { color: colors.tutorInk, fontSize: 13 },
   brand: { fontSize: 34, fontWeight: '700', color: colors.text },
   settings: { fontSize: 24, color: colors.secondary, padding: 6 },
   heading: { fontSize: 22, fontWeight: '600', color: colors.text },

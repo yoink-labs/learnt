@@ -76,14 +76,14 @@ export function useSettings() {
   }, [refresh]);
 
   const [saving, setSaving] = useState(false);
-  const save = async (edit: SettingsEdit, expectedSequence = cached?.snapshot.sequence) => {
-    if (connection !== "online" || pending.current || expectedSequence === undefined) {
+  const update = async <T,>(action: () => Promise<T>) => {
+    if (connection !== "online" || pending.current) {
       throw new Error("Wait for the host before saving this edit.");
     }
     pending.current = true;
     setSaving(true);
     try {
-      const receipt = await api.settingsCommand({ ...edit, commandId: newCommandId(), expectedSequence });
+      const receipt = await action();
       await refresh();
       return receipt;
     } catch (error) {
@@ -94,7 +94,14 @@ export function useSettings() {
       setSaving(false);
     }
   };
-  return { snapshot: cached?.snapshot, lastSeen: cached?.at, connection, refreshing, refresh, saving, save, clearSession };
+  const save = (edit: SettingsEdit, expectedSequence = cached?.snapshot.sequence) =>
+    update(() => {
+      if (expectedSequence === undefined) throw new Error("Wait for the host before saving this edit.");
+      return api.settingsCommand({ ...edit, commandId: newCommandId(), expectedSequence });
+    });
+  const correctTime = (lessonId: string, expectedRevision: number, minutes: number) =>
+    update(() => api.updateStudyTime(lessonId, { kind: "correct", minutes, expectedRevision, client: newCommandId() }));
+  return { correctTime, snapshot: cached?.snapshot, lastSeen: cached?.at, connection, refreshing, refresh, saving, save, clearSession };
 }
 
 export type SaveSetting = ReturnType<typeof useSettings>["save"];

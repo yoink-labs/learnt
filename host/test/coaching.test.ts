@@ -97,6 +97,59 @@ function coach(sink: TurnSink, kind: string, quote: string, extra: Record<string
   return sink.tool!({ name: "coach_work", actionId, args: { kind, quote, issue: "loop-boundary", message: "What happens at the boundary?", ...extra } });
 }
 
+async function preference(host: Running, key: "watchAlong" | "hardPauses" | "tutorEdits", value: boolean | "ask-first") {
+  const snapshot = (await host.get("/api/v1/settings")).json();
+  const result = await host.post("/api/v1/settings/commands", {
+    commandId: cid(), expectedSequence: snapshot.sequence, kind: "learning.preference", key, value,
+  });
+  expect(result.status, result.text).toBe(200);
+}
+
+describe("Library coaching preferences", () => {
+  it("stops Watch along and releases a hard pause with the learner's draft intact", async () => {
+    const { host, id, clock, snapshot, edit } = await work();
+    await preference(host, "watchAlong", false);
+    await edit(code);
+    await clock.advance();
+    expect((await snapshot()).coaching?.note).toBeNull();
+
+    await preference(host, "watchAlong", true);
+    await edit(code.replace("log", "logger.log"));
+    await clock.advance();
+    const nudge = (await snapshot()).coaching!.note!;
+    expect(nudge.kind).toBe("nudge");
+    await ok(host, id, { kind: "coaching.keep_going", noteId: nudge.id });
+    const pausedDraft = (await edit(revisedCode)).result.draft;
+    await clock.advance();
+    expect((await snapshot()).coaching?.note?.kind).toBe("pause");
+
+    await preference(host, "hardPauses", false);
+    expect((await snapshot()).coaching?.note).toBeNull();
+    expect((await snapshot()).objects).toContainEqual(pausedDraft);
+    await edit(code);
+    await clock.advance();
+    const next = (await snapshot()).coaching?.note;
+    expect(next?.kind).toBe("nudge");
+    await ok(host, id, { kind: "coaching.keep_going", noteId: next!.id });
+    await edit(revisedCode);
+    await clock.advance();
+    expect((await snapshot()).coaching?.note?.kind).not.toBe("pause");
+  });
+
+  it("keeps incidental learner text unchanged with Ask first and supplies the preference to the classroom tutor", async () => {
+    const { host, id, clock, snapshot, edit } = await work({ mode: "writing", objective: "Organize a paragraph" });
+    await preference(host, "tutorEdits", "ask-first");
+    const unedited = (await edit("Teh garden has three raised beds.")).result.draft;
+    await clock.advance();
+    expect((await snapshot()).coaching?.edit).toBeNull();
+    expect((await snapshot()).objects).toContainEqual(unedited);
+    const instructions = await host.get(`/api/v1/settings/instructions?lesson=${id}`);
+    expect(instructions.json().parts).toContainEqual(expect.objectContaining({
+      source: "learning preferences", setBy: "learner", text: "Ask for permission before changing the learner’s canvas.",
+    }));
+  });
+});
+
 describe("Independent work", () => {
   it("uses the demo tutor after the latest quiet interval, anchors the actual line, and replays it to either client", async () => {
     const { host, id, clock, snapshot, edit, draftId } = await work();

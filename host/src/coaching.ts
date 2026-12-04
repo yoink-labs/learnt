@@ -5,6 +5,7 @@ import {
 } from "@learnt/protocol";
 import type { EventBus } from "./bus.ts";
 import { LEARNER, resolveSelection, type CanvasStore } from "./canvas.ts";
+import { learningPreferences } from "./learningPreferences.ts";
 import { utcnow } from "./db.ts";
 import type { ObservationStore } from "./observations.ts";
 import type { QuestionStore } from "./questions.ts";
@@ -246,9 +247,26 @@ export class CoachingService {
     }, actor, true);
   }
 
+  /** Release active notes in the Settings transaction, preserving the draft and per-lesson choices. */
+  releaseDisabledNotesIn(commandId: string): LessonEvent[] {
+    const prefs = learningPreferences(this.store.db).values;
+    if (prefs.watchAlong && prefs.hardPauses) return [];
+    const rows = this.store.db.all(`SELECT lesson_id FROM coaching_sessions
+      WHERE json_extract(state_json, '$.note.kind') IS NOT NULL
+        AND (? = 0 OR json_extract(state_json, '$.note.kind') = 'pause')`, Number(prefs.watchAlong));
+    return rows.map(({ lesson_id }) => {
+      const lessonId = String(lesson_id);
+      const session = this.session(lessonId)!;
+      session.state.note = null;
+      session.memory.deferred = null;
+      return this.changed(lessonId, commandId, session);
+    });
+  }
+
   private async review(lessonId: string, revision: number): Promise<void> {
+    const prefs = learningPreferences(this.store.db).values;
     const session = this.session(lessonId);
-    if (!session || !session.state.watching || session.state.note) return;
+    if (!session || !session.state.watching || session.state.note || !prefs.watchAlong) return;
     const draft = this.canvas.current(lessonId, session.state.objectId);
     if (draft.revision !== revision) return;
     const run: Review = { id: newId("watch"), abort: new AbortController(), cancelTimeout: () => {} };
@@ -271,7 +289,7 @@ export class CoachingService {
       run.threadId = threadId;
       const coaching: CoachingReview = {
         mode: session.state.mode, objective: session.state.objective, draft,
-        allowPause: session.state.allowPause, deferred: session.memory.deferred?.note ?? null,
+        allowPause: prefs.hardPauses && session.state.allowPause, deferred: session.memory.deferred?.note ?? null,
         replies: session.memory.replies, undoneIssues: session.memory.undoneIssues, dismissedIssues: session.memory.dismissedIssues,
       };
       await this.adapter.send({
@@ -340,7 +358,10 @@ export class CoachingService {
 
   private decide(lessonId: string, session: Session, draft: CanvasObject, decision: CoachingDecision, anchor: WorkAnchor, turnId: string, commandId: string): LessonEvent[] {
     const { state, memory } = session;
+    const prefs = learningPreferences(this.store.db).values;
+    if (!prefs.watchAlong) throw new CommandRejected("coaching_disabled", "Watch along is off in Learning settings.", 409);
     if (decision.kind === "edit") {
+      if (prefs.tutorEdits === "ask-first") throw new CommandRejected("coaching_edit_requires_permission", "Ask before editing the learner’s work.", 409);
       const replacement = decision.replacement;
       const insideWord = /[\p{L}\p{M}\p{N}_]$/u.test(draft.text.slice(0, anchor.start))
         || /^[\p{L}\p{M}\p{N}_]/u.test(draft.text.slice(anchor.end));
@@ -370,7 +391,7 @@ export class CoachingService {
     }
     if (decision.kind === "pause") {
       const deferred = memory.deferred;
-      if (!state.allowPause || !deferred || decision.issue !== deferred.note.issue || draft.revision <= deferred.revision) {
+      if (!prefs.hardPauses || !state.allowPause || !deferred || decision.issue !== deferred.note.issue || draft.revision <= deferred.revision) {
         throw new CommandRejected("fresh_work_required", "A hard pause requires fresh work on the same issue after Keep going.", 409);
       }
       const baseline = this.version(lessonId, draft.id, deferred.revision);

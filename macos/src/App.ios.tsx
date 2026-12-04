@@ -4,7 +4,7 @@
  */
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, SafeAreaView, StyleSheet, Text, View } from 'react-native';
-import { parsePairingLink, type PairedHost, type PairingLink, type TutorInfo } from '@learnt/protocol';
+import { DEFAULT_APPEARANCE, parseDeviceAppearance, parsePairingLink, type PairedHost, type PairingLink, type TutorInfo } from '@learnt/protocol';
 import type { HostConnection } from './host';
 import { check, clearPaired, connection, loadPaired, phoneClientId } from './phone/connection';
 import { PairScreen } from './phone/PairScreen';
@@ -12,6 +12,8 @@ import { HomeScreen } from './phone/HomeScreen';
 import { LessonScreen } from './phone/LessonScreen';
 import { syncPracticeInBackground } from './practiceStorage';
 import { PracticeView } from './PracticeView';
+import { Settings } from './Settings';
+import { getJson, setJson } from './phone/store';
 import { colors } from './theme';
 
 export interface Session {
@@ -33,6 +35,17 @@ export default function App() {
   const [link, setLink] = useState<PairingLink | null>(null);
   const [practice, setPractice] = useState(false);
   const [lessonId, setLessonId] = useState<string | null>(null);
+  const [messageId, setMessageId] = useState<string>();
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [appearance, setAppearance] = useState(DEFAULT_APPEARANCE);
+  const openLesson = (id: string, message?: string) => {
+    setLessonId(id);
+    setMessageId(message);
+    setSettingsOpen(false);
+  };
+  useEffect(() => { void getJson<unknown>('learnt.appearance').then((saved) => {
+    if (saved) setAppearance(parseDeviceAppearance(saved));
+  }).catch(() => {}); }, []);
 
   const connect = useCallback(async (paired: PairedHost | null) => {
     if (!paired) return setPhase({ kind: 'unpaired', message: null });
@@ -64,12 +77,14 @@ export default function App() {
   const revoked = useCallback(() => {
     void clearPaired();
     setLessonId(null);
+    setSettingsOpen(false);
     setPhase({ kind: 'unpaired', message: "This phone's pairing was revoked on the Mac. Pair it again to continue." });
   }, []);
 
   const unpair = useCallback((message: string | null) => {
     void clearPaired();
     setLessonId(null);
+    setSettingsOpen(false);
     setPhase({ kind: 'unpaired', message });
   }, []);
 
@@ -103,6 +118,7 @@ export default function App() {
         onPaired={(paired) => {
           setLink(null);
           setLessonId(null);
+          setSettingsOpen(false);
           setPhase({ kind: 'starting' });
           void connect(paired);
         }}
@@ -111,10 +127,20 @@ export default function App() {
     );
   } else if (phase.kind === 'unreachable') {
     body = <>{practiceEntry}<Unreachable message={phase.message} onRetry={() => connect(phase.paired)} onUnpair={() => unpair(null)} /></>;
+  } else if (settingsOpen) {
+    body = <>
+      <Pressable accessibilityRole="button" onPress={() => setSettingsOpen(false)}><Text style={styles.link}>‹ Home</Text></Pressable>
+      <Settings conn={phase.session.conn} appearance={appearance} colors={colors} open={openLesson} change={(patch) => {
+        const next = { ...appearance, ...patch };
+        setAppearance(next);
+        void setJson('learnt.appearance', next).catch(() => {});
+      }} />
+    </>;
   } else if (lessonId) {
-    body = <LessonScreen session={phase.session} lessonId={lessonId} onBack={() => setLessonId(null)} onRevoked={revoked} />;
+    body = <LessonScreen key={lessonId + (messageId ?? '')} session={phase.session} lessonId={lessonId} messageId={messageId}
+      onBack={() => setLessonId(null)} onRevoked={revoked} />;
   } else {
-    body = <>{practiceEntry}<HomeScreen session={phase.session} onOpen={setLessonId} onRevoked={revoked} onUnpair={unpair} /></>;
+    body = <>{practiceEntry}<HomeScreen session={phase.session} onOpen={openLesson} onSettings={() => setSettingsOpen(true)} onRevoked={revoked} onUnpair={unpair} /></>;
   }
   return <SafeAreaView style={styles.root}>{body}</SafeAreaView>;
 }

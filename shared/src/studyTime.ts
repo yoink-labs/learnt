@@ -1,3 +1,4 @@
+import type { StudyTargetProgress } from "./learningSettings.ts";
 import { errorText } from "./chat.ts";
 import { newCommandId, type HostApi } from "./client.ts";
 
@@ -15,11 +16,15 @@ export interface StudyTime {
   manualPaused: boolean;
   recording: boolean;
   revision: number;
+  targetProgress?: StudyTargetProgress;
+  tracking?: boolean;
+  idleSeconds?: number;
+  focusLossSeconds?: number;
 }
 
 export type StudyClockView = {
   time: StudyTime | null;
-  status: "loading" | "active" | "paused" | "idle" | "unfocused" | "other" | "disconnected";
+  status: "loading" | "active" | "paused" | "idle" | "unfocused" | "other" | "disconnected" | "disabled";
   error: string | null;
   busy: boolean;
 };
@@ -32,6 +37,7 @@ export function studyDuration(activeMs: number): string {
 /** The platform supplies actual focus and input events. The host clocks and persists each interval. */
 export class StudyClock {
   private readonly client = newCommandId();
+  private focusTimer: ReturnType<typeof setTimeout> | undefined;
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly timer: ReturnType<typeof setInterval>;
   private tail = Promise.resolve();
@@ -61,6 +67,7 @@ export class StudyClock {
     if (this.disposed) return;
     const status = this.disconnected ? "disconnected"
       : !this.time ? "loading"
+      : this.time.tracking === false ? "disabled"
       : this.time.manualPaused ? "paused"
       : !this.focused ? "unfocused"
       : this.idle ? "idle"
@@ -75,7 +82,12 @@ export class StudyClock {
     const result = this.tail.then(async () => {
       try {
         if (!this.disposed || kind === "stop" || kind === "correct" || kind === "pause" || kind === "resume") {
+          const idleSeconds = this.time?.idleSeconds;
           this.time = await this.api.updateStudyTime(this.lessonId, { ...action, client: this.client });
+          if (idleSeconds !== this.time.idleSeconds && this.focused && !this.disposed) {
+            if (this.idleTimer !== undefined) clearTimeout(this.idleTimer);
+            this.checkIdle();
+          }
         }
         this.disconnected = false;
         if (kind === "correct") this.error = null;
@@ -105,13 +117,15 @@ export class StudyClock {
   }
 
   private tick() {
-    if (!this.focused || this.idle || this.pending || Date.now() - this.lastInput >= STUDY_IDLE_MS) return;
+    if ((!this.focused && this.focusTimer === undefined) || this.idle || this.pending || Date.now() - this.lastInput >= this.idleMs) return;
     if (this.disconnected) this.error = null;
     this.send("pulse");
   }
 
+  private get idleMs() { return this.time?.idleSeconds === undefined ? STUDY_IDLE_MS : this.time.idleSeconds * 1000; }
+
   private checkIdle() {
-    const remaining = STUDY_IDLE_MS - (Date.now() - this.lastInput);
+    const remaining = this.idleMs - (Date.now() - this.lastInput);
     if (remaining > 0) {
       this.idleTimer = setTimeout(() => this.checkIdle(), remaining);
     } else {
@@ -124,12 +138,21 @@ export class StudyClock {
     if (this.disposed || this.focused === focused) return;
     this.focused = focused;
     if (this.idleTimer !== undefined) clearTimeout(this.idleTimer);
+    if (this.focusTimer !== undefined) clearTimeout(this.focusTimer);
+    this.focusTimer = undefined;
     if (focused) {
       this.lastInput = Date.now();
       this.idle = false;
       this.checkIdle();
     }
-    this.send(focused ? "pulse" : "stop");
+    const grace = (this.time?.focusLossSeconds ?? 0) * 1000;
+    if (!focused && grace && !this.idle) {
+      this.focusTimer = setTimeout(() => {
+        this.focusTimer = undefined;
+        this.send("stop");
+      }, grace);
+      this.publish();
+    } else this.send(focused ? "pulse" : "stop");
   }
 
   activity() {
@@ -163,6 +186,7 @@ export class StudyClock {
   close() {
     this.disposed = true;
     clearInterval(this.timer);
+    if (this.focusTimer !== undefined) clearTimeout(this.focusTimer);
     if (this.idleTimer !== undefined) clearTimeout(this.idleTimer);
     this.enqueue({ kind: "stop" });
   }
@@ -176,4 +200,5 @@ export const STUDY_CLOCK_LABEL = {
   unfocused: "Out of focus",
   other: "Study timer active in another window",
   disconnected: "Study timer disconnected",
+  disabled: "Time tracking is off",
 } satisfies Record<StudyClockView["status"], string>;

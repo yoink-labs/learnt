@@ -46,6 +46,7 @@ import {
   type Turn,
 } from '@learnt/protocol';
 import type { Session } from '../App.ios';
+import { StudyTimer, useStudyTimer } from '../StudyTimer';
 import { useLessonFeed } from '../useLessonFeed';
 import { getJson, setJson } from './store';
 import { colors } from '../theme';
@@ -61,11 +62,12 @@ const AT_END_PX = 40;
 interface Props {
   session: Session;
   lessonId: string;
+  messageId?: string;
   onBack: () => void;
   onRevoked: () => void;
 }
 
-export function LessonScreen({ session, lessonId, onBack, onRevoked }: Props) {
+export function LessonScreen({ session, lessonId, messageId, onBack, onRevoked }: Props) {
   const { conn, clientId, demo, tutor } = session;
   const { state, error, connection } = useLessonFeed(conn, lessonId, SIGNED_OUT);
   const [draft, setDraftState] = useState('');
@@ -85,8 +87,9 @@ export function LessonScreen({ session, lessonId, onBack, onRevoked }: Props) {
   const pinPositions = useRef(new Map<string, Point>());
   const intents = useRef(new Intents());
   const drafts = useDrafts(session, lessonId, setDraftState);
-  const reading = useReading(session, lessonId, state !== null);
+  const reading = useReading(session, lessonId, state !== null, messageId);
   const questions = useQuestions(conn, lessonId, state?.sequence, onRevoked);
+  const timer = useStudyTimer(conn.api, lessonId, state !== null && error !== SIGNED_OUT);
 
   useEffect(() => {
     if (error === SIGNED_OUT) onRevoked();
@@ -103,6 +106,7 @@ export function LessonScreen({ session, lessonId, onBack, onRevoked }: Props) {
 
   const setDraft = (text: string) => {
     setSelectionOverride(undefined);
+    timer.activity();
     setDraftState(text);
     drafts.change(text);
   };
@@ -194,7 +198,7 @@ export function LessonScreen({ session, lessonId, onBack, onRevoked }: Props) {
   };
 
   return (
-    <KeyboardAvoidingView behavior="padding" style={styles.root} keyboardVerticalOffset={0}>
+    <KeyboardAvoidingView onTouchStart={timer.activity} behavior="padding" style={styles.root} keyboardVerticalOffset={0}>
       <View style={styles.header}>
         <Pressable onPress={back} accessibilityRole="button" accessibilityLabel="Back" testID="back" hitSlop={12}>
           <Text style={styles.back}>‹</Text>
@@ -207,6 +211,7 @@ export function LessonScreen({ session, lessonId, onBack, onRevoked }: Props) {
           </Text>
         </View>
       </View>
+      {state && <StudyTimer {...timer} colors={colors} scale={1} />}
       {connection === 'reconnecting' && (
         <Text style={styles.banner} testID="reconnecting">Reconnecting to learnt… your draft is kept.</Text>
       )}
@@ -228,6 +233,7 @@ export function LessonScreen({ session, lessonId, onBack, onRevoked }: Props) {
             onContentSizeChange={reading.onContentSize}
             onLayout={reading.onViewport}
             onScroll={reading.onScroll}
+            onScrollBeginDrag={timer.activity}
             scrollEventThrottle={100}
             keyboardDismissMode="interactive">
             {error && error !== SIGNED_OUT && <Text style={styles.failed}>{error}</Text>}
@@ -449,7 +455,7 @@ function useDrafts({ conn, clientId }: Session, lessonId: string, show: (text: s
 // ---------------------------------------------------------------- reading position (per phone and lesson)
 
 /** Save the top visible message (and whether the learner follows the end) after a scroll pause; restore it on open. */
-function useReading({ conn, clientId }: Session, lessonId: string, loaded: boolean) {
+function useReading({ conn, clientId }: Session, lessonId: string, loaded: boolean, messageId?: string) {
   const scroller = useRef<ScrollView>(null);
   const loadedRef = useRef(loaded);
   loadedRef.current = loaded;
@@ -463,6 +469,11 @@ function useReading({ conn, clientId }: Session, lessonId: string, loaded: boole
   const lastSaved = useRef<string>('');
 
   useEffect(() => {
+    if (messageId) {
+      restore.current = { messageId, offset: 0, atEnd: false };
+      tryRestore();
+      return;
+    }
     let cancelled = false;
     conn.api.reading(lessonId, clientId).then(
       (r) => {
@@ -479,7 +490,7 @@ function useReading({ conn, clientId }: Session, lessonId: string, loaded: boole
     return () => {
       cancelled = true;
     };
-  }, [conn, clientId, lessonId]);
+  }, [conn, clientId, lessonId, messageId]);
 
   const anchor = (): TranscriptAnchor => {
     const v = viewport.current;
