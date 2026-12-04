@@ -261,3 +261,44 @@ h1, h2, h3 { margin: 0; }
 }
 .composer__preview { margin-top: 3px; color: var(--text-secondary); }
 .composer__selection button { font-size: 17px; line-height: 1; }
+/* ---------------------------------------------------------------- Why does the tutor think this? (S12) */
+.msg__why { margin-top: 4px; font-size: 12px; }
+.msg--flash .msg__bubble, .msg--flash .msg__text { outline: 2px solid var(--tutor-ink-border); outline-offset: 3px; border-radius: var(--radius-sm); }
+.evidence-panel {
+  position: fixed; top: 52px; right: 12px; bottom: 12px; z-index: 40;
+  width: min(440px, calc(100vw - 24px)); overflow-y: auto;
+  background: var(--bg-surface); border: 1px solid var(--border-default); border-radius: var(--radius-lg);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14); padding: 14px 16px 18px;
+  display: flex; flex-direction: column; gap: 10px;
+}
+.evidence-panel__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.evidence-panel__head h2 { font-size: 15px; margin: 0; }
+.evidence-panel__intro { margin: 0; }
+.evidence-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.evidence-card { border: 1px solid var(--border-hairline); border-radius: var(--radius-md); padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.evidence-card > * { margin: 0; }
+.evidence-card section { width: 100%; }
+.evidence-card h3 { font-size: 12px; font-weight: 600; color: var(--text-secondary); margin: 6px 0 4px; text-transform: none; }
+.evidence-card__head { display: flex; width: 100%; align-items: baseline; justify-content: space-between; gap: 8px; }
+.evidence-card__step { font-size: 13px; margin: 4px 0 0; }
+.status-pill { font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px; white-space: nowrap; background: var(--bg-subtle); color: var(--text-secondary); }
+.status-pill--independent { background: #e8f7ee; color: #166534; }
+.status-pill--with_help { background: var(--tutor-badge-bg); color: var(--tutor-badge-text); }
+.status-pill--difficulty { background: var(--status-diff-bg); color: var(--status-diff-text); }
+.evidence-revisions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.evidence-revisions__who { font-weight: 600; }
+.evidence-revisions__item--replaced { color: var(--text-tertiary); text-decoration: line-through; text-decoration-color: var(--text-tertiary); }
+.evidence-revisions__item--replaced .meta { text-decoration: none; display: inline-block; }
+.evidence-items { margin: 0; padding-left: 18px; font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
+.evidence-items .link-btn { margin-left: 6px; font-size: 12px; }
+.evidence-exchange { display: flex; flex-direction: column; gap: 6px; border-left: 2px solid var(--border-default); padding-left: 10px; margin-bottom: 6px; }
+.evidence-exchange__who { font-size: 11px; color: var(--text-tertiary); display: flex; gap: 6px; align-items: baseline; }
+.evidence-exchange__msg--tutor .evidence-exchange__who { color: var(--tutor-ink); }
+.evidence-exchange__text { font-size: 13px; white-space: pre-wrap; }
+.evidence-correct { width: 100%; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.evidence-correct textarea, .evidence-correct select { font: inherit; padding: 6px 8px; border: 1px solid var(--border-default); border-radius: var(--radius-sm); background: var(--bg-surface); color: var(--text-primary); }
+.evidence-correct__actions { display: flex; gap: 10px; align-items: center; }
+.question-card__target { font-size: 12px; margin: 2px 0 6px; color: var(--text-secondary); }
+.pill--fresh { margin-left: 0; margin-right: 4px; background: var(--tutor-badge-bg); color: var(--tutor-badge-text); }
+.question-card__typed { display: flex; gap: 8px; align-items: center; }
+.question-answer__input { flex: 1; min-width: 0; font: inherit; padding: 5px 8px; border: 1px solid var(--border-default); border-radius: var(--radius-sm); background: var(--bg-surface); color: var(--text-primary); }

@@ -1,6 +1,6 @@
 import type { LessonTarget } from "../router.ts";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { activeTurn, retryableTurn, timeline, tokenizeMath, type TimelineItem, type Turn, type SelectionAttachment, type ObjectCommandResult, type Viewport } from "@learnt/protocol";
+import { activeTurn, retryableTurn, timeline, tokenizeMath, type TimelineItem, type Turn, type SelectionAttachment, type ObjectCommandResult, type Viewport, type Attempt, type LessonObservations, type Message, type SkillStatus } from "@learnt/protocol";
 import { api, type HttpError, type TutorInfo } from "../api.ts";
 import { composerHint, composerMode, errorText, Intents, isSendKey, turnNotice, tutorLabel } from "../chat.ts";
 import { useLesson } from "../useLesson.ts";
@@ -15,6 +15,8 @@ import { EquationEditor } from "../math/EquationEditor.tsx";
 import { EquationSearch } from "../math/EquationSearch.tsx";
 import { MathText } from "../math/MathText.tsx";
 import { delimit, equationAt, mathAnswer } from "../math/source.ts";
+import { EvidencePanel } from "../evidence/EvidencePanel.tsx";
+import { whyByTurn } from "../evidence/whyText.ts";
 
 const MESSAGE_LIMIT = 20_000;
 
@@ -48,13 +50,15 @@ function TurnStatus({ turn, retryable, retry, onRetry }: { turn: Turn; retryable
   );
 }
 
-function Item({ item, model, onAsk, onKeep, kept, attemptPreview }: {
+function Item({ item, model, onAsk, onKeep, kept, attemptPreview, why }: {
   item: TimelineItem;
   model: (turnId: string) => string | null;
   onAsk(attachment: SelectionAttachment): void;
   onKeep(messageId: string): void;
   kept: boolean;
   attemptPreview: boolean;
+  /** S12: opens “Why does the tutor think this?” for a reply that rests on observations. */
+  why?: (turnId: string) => (() => void) | null;
 }) {
   const replyText = useRef<HTMLDivElement>(null);
   const [passage, setPassage] = useState<SelectionAttachment | null>(null);
@@ -102,6 +106,14 @@ function Item({ item, model, onAsk, onKeep, kept, attemptPreview }: {
             {kept ? "Kept on canvas" : "Keep this on the canvas"}
           </button>
           {passage && <button type="button" className="link-btn" onMouseDown={(e) => e.preventDefault()} onClick={() => onAsk(passage)}>Ask about this</button>}
+          {(() => {
+            const open = why?.(m.turnId);
+            return open ? (
+              <button type="button" className="link-btn" onClick={open} data-testid="why-link">
+                Why does the tutor think this?
+              </button>
+            ) : null;
+          })()}
         </div>
       </div>
     );
@@ -149,6 +161,11 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
   const [retry, setRetry] = useState<RetryState>({ busy: false, error: null });
   const [tutor, setTutor] = useState<TutorInfo | null>(null);
   const intents = useRef(new Intents());
+  /** “Why does the tutor think this?” (S12): open with a focus (observation IDs) or everything (null). */
+  const [why, setWhy] = useState<{ focus: string[] | null } | null>(null);
+  const [observations, setObservations] = useState<LessonObservations | null>(null);
+  const [observationsError, setObservationsError] = useState<string | null>(null);
+  const [attemptTarget, setAttemptTarget] = useState<{ attempt: Attempt } | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const pinned = useRef(true);
@@ -217,6 +234,49 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
   useEffect(() => {
     document.title = state ? `${state.title} · learnt` : "learnt";
   }, [state?.title]);
+
+  // Observations change with the lesson's committed events: refresh on each new sequence.
+  const sequence = state?.sequence ?? 0;
+  const loadObservations = () =>
+    api.observations(lessonId).then(
+      (data) => {
+        setObservations(data);
+        setObservationsError(null);
+      },
+      (err: unknown) => setObservationsError(errorText(err)),
+    );
+  useEffect(() => {
+    void loadObservations();
+  }, [lessonId, sequence]);
+  const whyTurns = whyByTurn(observations);
+  const whyFor = (turnId: string) => {
+    const ids = whyTurns.get(turnId);
+    return ids ? () => setWhy({ focus: ids }) : null;
+  };
+
+  const showMessage = (message: Message) => {
+    setPane("chat");
+    requestAnimationFrame(() => {
+      const el = scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(message.id)}"]`);
+      if (!el) return;
+      pinned.current = false;
+      el.scrollIntoView({ block: "center" });
+      el.focus({ preventScroll: true });
+      el.classList.add("msg--flash");
+      setTimeout(() => el.classList.remove("msg--flash"), 1600);
+    });
+  };
+
+  const correctObservation = async (observationId: string, said: string, status: SkillStatus): Promise<string | null> => {
+    try {
+      await once(`correct:${observationId}:${said}`, (commandId) => api.command(lessonId, { commandId, kind: "observation.correct", observationId, said, status }));
+      await loadObservations();
+      return null;
+    } catch (err) {
+      return errorText(err);
+    }
+  };
+
 
   // Show the configured provider and model before the first live turn.
   useEffect(() => {
@@ -428,7 +488,7 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
             />
           ) : (
             <Item key={item.kind === "message" ? item.message.id : `provisional-${item.turnId}`} item={item} model={modelOf}
-              onKeep={keepReply} onAsk={askAbout} attemptPreview={attemptPreview} kept={item.kind === "message" && kept.has(item.message.id)} />
+              onKeep={keepReply} onAsk={askAbout} attemptPreview={attemptPreview} kept={item.kind === "message" && kept.has(item.message.id)} why={whyFor} />
           ),
         )}
       </div>
@@ -512,6 +572,8 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
       onViewport={view.setViewport}
       onSelect={view.setSelected}
       searchTarget={canvasTarget}
+      attemptTarget={attemptTarget}
+      onWhy={(id) => setWhy({ focus: [id] })}
       questionSlot={questionSlot}
       onAsk={askAbout}
       onTranscribe={(photo) => void transcribe(photo)}
@@ -559,6 +621,10 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
             onClick={() => setPane(pane === "chat" ? "canvas" : "chat")}>{pane === "chat" ? "Canvas" : "Chat"}</button>
           <button type="button" className="btn btn--secondary btn--small classroom__find"
             onClick={() => setSearching(true)}>Find equation</button>
+          <button type="button" className="btn btn--secondary btn--small" aria-pressed={why !== null} title="Why does the tutor think this?"
+            onClick={() => setWhy(why ? null : { focus: null })} data-testid="open-evidence">
+            Evidence{observations?.observations.length ? ` · ${observations.observations.length}` : ""}
+          </button>
           <div
             className="model-chip"
             data-testid="model-chip"
@@ -585,6 +651,22 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
           });
         }}
       />}
+      {why && (
+        <EvidencePanel
+          data={observations}
+          focus={why.focus}
+          error={observationsError}
+          onClose={() => setWhy(null)}
+          onShowAll={() => setWhy({ focus: null })}
+          onShowMessage={showMessage}
+          onOpenAttempt={(attempt) => {
+            setWhy(null);
+            setPane("canvas");
+            setAttemptTarget({ attempt });
+          }}
+          onCorrect={correctObservation}
+        />
+      )}
       {searching && <EquationSearch lessonId={lessonId} onClose={() => setSearching(false)} onSelect={showMatch} />}
     </div>
   );

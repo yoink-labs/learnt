@@ -15,17 +15,21 @@ const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "num
 
 export interface QuestionCardProps {
   view: AnswerView;
-  answers: Pick<AnswerStore, "select" | "record" | "editDraft" | "open" | "clearError">;
+  answers: Pick<AnswerStore, "select" | "record" | "editDraft" | "open" | "clearError"> & Partial<Pick<AnswerStore, "submitTyped">>;
   markCount: number;
   marking: boolean;
   viewing: Attempt | null;
   submittedQuestion?: Question;
   onMarkTool(): void;
   onCheck(): void;
+  /** Open “Why does the tutor think this?” on an observation (S12). */
+  onWhy?(observationId: string): void;
 }
 
-export function QuestionCard({ view, answers, markCount, marking, viewing, submittedQuestion, onMarkTool, onCheck }: QuestionCardProps) {
+export function QuestionCard({ view, answers, markCount, marking, viewing, submittedQuestion, onMarkTool, onCheck, onWhy }: QuestionCardProps) {
   const [confirmReveal, setConfirmReveal] = useState<string | null>(null);
+  /** Typed answers being written, per question (S12). */
+  const [typed, setTyped] = useState<Record<string, string>>({});
   const state = viewing ? view.questions.find((q) => q.question.id === viewing.questionId) : currentQuestion(view);
   if (!state) return null;
   if (viewing && !submittedQuestion) return null;
@@ -43,6 +47,13 @@ export function QuestionCard({ view, answers, markCount, marking, viewing, submi
   const record = (input: EvidenceInput) => void answers.record(question.id, input);
   const steps = view.questions.length > 1 && !viewing;
   const stepIndex = view.questions.findIndex((q) => q.question.id === question.id);
+  const numeric = question.kind === "numeric";
+  const typedAnswer = typed[question.id] ?? "";
+  const checkTyped = () => {
+    void answers.submitTyped?.(question.id, question.version, typedAnswer).then((a) => {
+      if (a) setTyped((t) => ({ ...t, [question.id]: "" }));
+    });
+  };
 
   return (
     <section className="question-card" aria-label="Question" data-testid="question-card">
@@ -68,13 +79,29 @@ export function QuestionCard({ view, answers, markCount, marking, viewing, submi
       <div className="question-card__head">
         <span className="question-tag">
           <span className="question-tag__dot" aria-hidden="true" />
-          {steps ? `Question ${stepIndex + 1} of ${view.questions.length}` : last ? `Question · ${attempts.length} attempt${attempts.length === 1 ? "" : "s"}` : "Pending question"} · diagram
+          {steps ? `Question ${stepIndex + 1} of ${view.questions.length}` : last ? `Question · ${attempts.length} attempt${attempts.length === 1 ? "" : "s"}` : "Pending question"} ·{" "}
+          {numeric ? "typed answer" : "diagram"}
           {question.version > 1 ? ` · v${question.version}` : ""}
         </span>
-        <span className="meta">
-          {markCount} candidate mark{markCount === 1 ? "" : "s"}
-        </span>
+        {!numeric && (
+          <span className="meta">
+            {markCount} candidate mark{markCount === 1 ? "" : "s"}
+          </span>
+        )}
       </div>
+      {question.target && (
+        <p className="question-card__target" data-testid="fresh-exercise">
+          <span className="pill pill--fresh">Fresh example</span> Aimed at: <strong>{question.target.step}</strong>
+          {onWhy && (
+            <>
+              {" · "}
+              <button type="button" className="link-btn" onClick={() => onWhy(question.target!.observationId)} data-testid="why-fresh">
+                Why does the tutor think this?
+              </button>
+            </>
+          )}
+        </p>
+      )}
       <p className="question-card__skill" data-testid="question-status">
         <span>{question.skill.label}</span> · <strong>{statusLine(state)}</strong>
       </p>
@@ -107,14 +134,43 @@ export function QuestionCard({ view, answers, markCount, marking, viewing, submi
           </button>
         </div>
       )}
-      <div className="question-card__foot">
-        <button type="button" className="btn btn--secondary btn--small" disabled={!!viewing} aria-pressed={marking} aria-keyshortcuts="M" onClick={onMarkTool}>
-          {marking ? "Marking — click the canvas" : "Mark candidates"}
-        </button>
-        <button type="button" className="btn btn--primary btn--small" disabled={!!view.submitting || !!viewing} onClick={onCheck} data-testid="check-answer">
-          {view.submitting ? "Checking…" : "Check my answer"}
-        </button>
-      </div>
+      {numeric ? (
+        <form
+          className="question-card__foot question-card__typed"
+          onSubmit={(e) => {
+            e.preventDefault();
+            checkTyped();
+          }}
+        >
+          <label className="sr-only" htmlFor={`answer-${question.id}`}>
+            Your answer
+          </label>
+          <input
+            id={`answer-${question.id}`}
+            className="question-answer__input"
+            inputMode="decimal"
+            autoComplete="off"
+            placeholder="Your answer, e.g. 3/4"
+            value={typedAnswer}
+            disabled={!!viewing}
+            onChange={(e) => setTyped((t) => ({ ...t, [question.id]: e.target.value }))}
+            data-testid="typed-answer"
+          />
+          {question.criteria.kind === "numeric" && question.criteria.unit && <span className="meta">{question.criteria.unit}</span>}
+          <button type="submit" className="btn btn--primary btn--small" disabled={!!view.submitting || !!viewing || !typedAnswer.trim()} data-testid="check-answer">
+            {view.submitting ? "Checking…" : "Check my answer"}
+          </button>
+        </form>
+      ) : (
+        <div className="question-card__foot">
+          <button type="button" className="btn btn--secondary btn--small" disabled={!!viewing} aria-pressed={marking} aria-keyshortcuts="M" onClick={onMarkTool}>
+            {marking ? "Marking — click the canvas" : "Mark candidates"}
+          </button>
+          <button type="button" className="btn btn--primary btn--small" disabled={!!view.submitting || !!viewing} onClick={onCheck} data-testid="check-answer">
+            {view.submitting ? "Checking…" : "Check my answer"}
+          </button>
+        </div>
+      )}
       {!viewing && (
         <div className="question-actions" role="group" aria-label="Help with this question">
           <button

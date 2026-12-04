@@ -32,6 +32,8 @@ const question = (id: string, skill: string, prompt = `Prompt ${id}`): QuestionS
     createdAt: "2026-12-04T10:00:00Z",
     skill: { id: skill, label: `Skill ${skill}` },
     hintCount: 2,
+    topic: null,
+    target: null,
   },
   attempts: [],
   evidence: [],
@@ -66,6 +68,7 @@ const attempt = (questionId: string, number: number, sequence: number, status: A
   result: { status, correct: status === "correct", expected: [], found: 1, extra: 0, marks: [true], tolerance: 12, feedback: status === "correct" ? "Correct." : "Partly." },
   submittedAt: "2026-12-04T10:00:00Z",
   revisionOf: number > 1 ? `att_${number - 1}` : null,
+  answer: null,
   sequence,
 });
 
