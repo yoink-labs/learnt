@@ -28,10 +28,16 @@ export function fitStudy(
   start: string,
   deadline: string,
   availability: readonly number[],
+  completed: readonly { date: string | null; minutes: number }[] = [],
 ): Record<string, string | null> {
   const first = calendarDay(start);
   const last = calendarDay(deadline);
   const used = new Map<number, number>();
+  for (const item of completed) {
+    if (!item.date) continue;
+    const day = calendarDay(item.date);
+    used.set(day, (used.get(day) ?? 0) + item.minutes);
+  }
   const largestDay = Math.max(...availability);
   return Object.fromEntries(activities.map(({ id, minutes }) => {
     if (minutes > largestDay) return [id, null];

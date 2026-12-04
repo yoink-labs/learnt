@@ -162,6 +162,11 @@ describe("study plans", () => {
     const updated = await plan(h, goal.id);
     expect(updated.items[0]).toMatchObject({ completed: true, lessonId: practice, evidence: { status: "independent" } });
     expect(dueStudyItems(updated).map(({ id }) => id)).toEqual(["paging"]);
+    const refit = await h.post(commands, { kind: "study.edit", commandId: cid(), goalId: goal.id,
+      expectedRevision: updated.revision, timing: { deadline: goal.deadline, timezone: goal.timezone,
+        availability: Array(7).fill(updated.items[0]!.minutes) } });
+    expect(refit.status).toBe(200);
+    expect((await plan(h, goal.id)).items.map((item) => item.date)).toEqual([goal.today, null, null, null]);
     const early = await start(h, goal.id, "integration");
     await h.waitSettled(early);
     expect((await plan(h, goal.id)).items.at(-1)).toMatchObject({ date: null, lessonId: early, completed: false });

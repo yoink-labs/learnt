@@ -8,6 +8,10 @@ describe("parseRoute", () => {
     expect(parseRoute("#/study/lsn%201")).toEqual({ name: "study", goalId: "lsn 1" });
   });
 
+  it.each(["#/study/%", "#/lessons/%C0"])("recovers from malformed URL encoding in %s", (hash) => {
+    expect(parseRoute(hash)).toEqual({ name: "home" });
+  });
+
   it("parses lesson attempt targets", () => {
     expect(parseRoute("#/lessons/lsn_1?attempt=att_1")).toEqual({
       name: "lesson",

@@ -178,7 +178,8 @@ export class StudyStore {
           const plan = this.planIn(goal);
           const dates = {
             ...goal.dates,
-            ...this.fit(target, plan.items.filter((item) => !item.completed)),
+            ...fitStudy(plan.items.filter((item) => !item.completed), studyDate(target.timezone), target.deadline,
+              target.availability, plan.items.filter((item) => item.completed)),
           };
           this.db.run("UPDATE study_goals SET target_json = ?, dates_json = ?, revision = revision + 1 WHERE lesson_id = ?",
             JSON.stringify(target), JSON.stringify(dates), goal.id);

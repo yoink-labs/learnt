@@ -15,13 +15,14 @@ export function StudyPlanView({ conn, plan, onOpen }: {
 
   if (!plan) return <Text style={styles.placeholder}>Create a study goal in the browser to see it here.</Text>;
 
-  const startDiagnostic = () => {
-    if (plan.diagnosticLessonId) return onOpen(plan.diagnosticLessonId);
-    if (intents.current.busy(plan.id)) return;
+  const start = (lessonId: string | null, activityId?: string) => {
+    if (lessonId) return onOpen(lessonId);
+    const intent = JSON.stringify([plan.id, activityId]);
+    if (intents.current.busy(intent)) return;
     setBusy(true);
     setError(null);
-    void intents.current.once(plan.id, async (commandId) => {
-      const receipt = await conn.api.studyCommand({ kind: 'study.start', goalId: plan.id, commandId });
+    void intents.current.once(intent, async (commandId) => {
+      const receipt = await conn.api.studyCommand({ kind: 'study.start', goalId: plan.id, activityId, commandId });
       if (receipt.result.sessionLessonId) onOpen(receipt.result.sessionLessonId);
     }).catch((err: unknown) => setError(errorText(err))).finally(() => setBusy(false));
   };
@@ -52,10 +53,13 @@ export function StudyPlanView({ conn, plan, onOpen }: {
               <Text style={styles.meta}>
                 {item.completed ? 'Completed' : item.date ?? 'Beyond capacity'} · {item.minutes} min · {SKILL_STATUS_TEXT[item.evidence.status]}
               </Text>
+              <Pressable accessibilityRole="button" disabled={busy} onPress={() => start(item.lessonId, item.id)}>
+                <Text style={styles.link}>{item.lessonId ? 'Open lesson' : 'Practice'}</Text>
+              </Pressable>
             </View>
           ))}
         </View>
-        <Pressable accessibilityRole="button" testID="study-diagnostic" onPress={startDiagnostic} disabled={busy}
+        <Pressable accessibilityRole="button" testID="study-diagnostic" onPress={() => start(plan.diagnosticLessonId)} disabled={busy}
           style={[styles.button, busy && styles.busy]}>
           <Text style={styles.buttonText}>{plan.diagnosticLessonId ? 'Open diagnostic' : busy ? 'Starting…' : 'Start diagnostic'}</Text>
         </Pressable>
