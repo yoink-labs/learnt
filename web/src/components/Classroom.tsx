@@ -122,13 +122,14 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
     };
   }, []);
 
-  /** Run one learner intent at most once at a time, under a stable command ID. */
-  const once = async (key: string, run: (commandId: string) => Promise<unknown>) => {
-    if (inFlight.current.has(key)) return;
+  /** Run one learner intent at most once at a time, under a stable command ID. Returns false if already in flight. */
+  const once = async (key: string, run: (commandId: string) => Promise<unknown>): Promise<boolean> => {
+    if (inFlight.current.has(key)) return false;
     inFlight.current.add(key);
     try {
       await run(ids.current.for(key));
       ids.current.forget(key);
+      return true;
     } catch (err) {
       // A rejection is final: the next attempt is a new intent. A network failure may have
       // reached the host, so the next attempt reuses the ID and the host applies it once.
@@ -140,10 +141,13 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
   };
 
   const send = async (text: string) => {
+    const key = `send:${text}`;
+    if (inFlight.current.has(key)) return;
     setSending(true);
     setSendError(null);
     try {
-      await once(`send:${text}`, (commandId) => api.command(lessonId, { commandId, kind: "message.send", text }));
+      const ran = await once(key, (commandId) => api.command(lessonId, { commandId, kind: "message.send", text }));
+      if (!ran) return;
       setUnsent(null);
       setDraft((d) => (d.trim() === text ? "" : d));
     } catch (err) {
@@ -169,9 +173,13 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
   };
 
   const onRetry = (turn: Turn) => {
+    const key = `retry:${turn.id}`;
+    if (inFlight.current.has(key)) return;
     setRetry({ busy: true, error: null });
-    once(`retry:${turn.id}`, (commandId) => api.command(lessonId, { commandId, kind: "turn.retry", turnId: turn.id }))
-      .then(() => setRetry({ busy: false, error: null }))
+    once(key, (commandId) => api.command(lessonId, { commandId, kind: "turn.retry", turnId: turn.id }))
+      .then((ran) => {
+        if (ran) setRetry({ busy: false, error: null });
+      })
       .catch((err: unknown) => setRetry({ busy: false, error: errorText(err) }));
   };
 

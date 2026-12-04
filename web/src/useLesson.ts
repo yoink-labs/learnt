@@ -26,6 +26,7 @@ export function useLesson(lessonId: string) {
 
     const later = (fn: () => void) => {
       if (closed) return;
+      if (timer) clearTimeout(timer);
       timer = setTimeout(fn, Math.min(5000, 250 * 2 ** attempt++));
     };
 
