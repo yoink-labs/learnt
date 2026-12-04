@@ -5,7 +5,7 @@
  * (rings as circles, marks with how they were graded).
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Image, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
   bankTopics,
   cardBadge,
@@ -40,7 +40,7 @@ const TONE: Record<ReturnType<typeof cardBadge>['tone'], { bg: string; fg: strin
 };
 
 /** The frozen diagram with views: rings and marks scaled into `width`. S14 search previews outline `focusId`. */
-export function Diagram({ objects, attempt, width, maxHeight = 320, focusId, testID = 'frozen-diagram', points = [], onMark }: {
+export function Diagram({ objects, attempt, width, maxHeight = 320, focusId, testID = 'frozen-diagram', points = [], onMark, imageSource }: {
   objects: CanvasObject[];
   attempt: Attempt | null;
   width: number;
@@ -48,6 +48,7 @@ export function Diagram({ objects, attempt, width, maxHeight = 320, focusId, tes
   focusId?: string;
   testID?: string;
   points?: readonly import('@learnt/protocol').Point[]; onMark?: (point: import('@learnt/protocol').Point) => void;
+  imageSource?: HostConnection['imageSource'];
 }) {
   const placed = layoutObjects(objects.filter((o) => !o.deleted));
   const box = diagramBounds(placed);
@@ -90,6 +91,10 @@ export function Diagram({ objects, attempt, width, maxHeight = 320, focusId, tes
             </Text>
           );
         }
+        if (o.kind === 'image' && o.assetHash && imageSource) {
+          return <Image key={o.id} source={imageSource(o.assetHash)} resizeMode="contain" accessibilityLabel="Saved diagram image"
+            style={{ position: 'absolute', ...p, width: o.width * fit, height: o.height * fit }} />;
+        }
         return <View key={o.id} style={[styles.box, { ...p, width: o.width * fit, height: o.height * fit }, focus]} />;
       })}
       {points.map(({ x, y }, index) => <Text pointerEvents="none" key={index} style={{ position: 'absolute',
@@ -102,7 +107,10 @@ export function Diagram({ objects, attempt, width, maxHeight = 320, focusId, tes
   );
 }
 
-function Detail({ data, onOpenExchange, onOpenDiagram, onPractice, practicing, error }: { onOpenExchange(): void; onOpenDiagram(): void; data: CardRevisit; onPractice(): void; practicing: boolean; error: string | null }) {
+function Detail({ data, onOpenExchange, onOpenDiagram, onPractice, practicing, error, imageSource }: {
+  onOpenExchange(): void; onOpenDiagram(): void; data: CardRevisit; onPractice(): void; practicing: boolean;
+  error: string | null; imageSource: HostConnection['imageSource'];
+}) {
   const { card, question, firstAttempt, correction, practice } = data;
   const attempts = practice.reduce((k, p) => k + p.attempts.length, 0);
   return (
@@ -125,11 +133,11 @@ function Detail({ data, onOpenExchange, onOpenDiagram, onPractice, practicing, e
       <Text style={styles.label}>
         ORIGINAL DIAGRAM (FROZEN AS ASKED, VERSION {data.canvasSequence})
       </Text>
-      {data.objects.some((o) => !o.deleted && !['ring', 'ellipse', 'mark', 'text', 'rect'].includes(o.kind)) ? (
+      {data.objects.some((o) => !o.deleted && !['ring', 'ellipse', 'mark', 'text', 'rect', 'image'].includes(o.kind)) ? (
         <Pressable accessibilityRole="link" onPress={onOpenDiagram}>
           <Text style={styles.secondaryText}>View complete frozen diagram in browser</Text>
         </Pressable>
-      ) : <Diagram objects={data.objects} attempt={firstAttempt} width={560} />}
+      ) : <Diagram objects={data.objects} attempt={firstAttempt} width={560} imageSource={imageSource} />}
 
       <Text style={styles.label}>FIRST ANSWER (PRESERVED)</Text>
       <View style={styles.answer} testID="first-answer">
@@ -264,7 +272,7 @@ export function QuestionBankView({ conn, onOpenLesson, cardId }: { conn: HostCon
       </View>
       <View style={styles.flex}>
         {revisit && selected && revisit.card.id === selected.card.id ? (
-          <Detail data={revisit} onOpenDiagram={() => {
+          <Detail data={revisit} imageSource={conn.imageSource} onOpenDiagram={() => {
             Linking.openURL(`${conn.hostUrl}/#/bank/${encodeURIComponent(revisit.card.id)}`).catch((err: Error) => setError(err.message));
           }} onOpenExchange={() => {
             const message = revisit.exchange.messageId;

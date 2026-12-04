@@ -15,7 +15,7 @@ final class PackagedHost {
   private var running = false
   private let readQueue = DispatchQueue(label: "learnt.packaged-host")
 
-  func start(resources: URL, release: String, completion: @escaping (Reply?) -> Void) {
+  func start(resources: URL, release: String, dataDir: String? = nil, completion: @escaping (Reply?) -> Void) {
     process.executableURL = resources.deletingLastPathComponent()
       .appendingPathComponent("Helpers/node")
     process.currentDirectoryURL = resources
@@ -29,6 +29,7 @@ final class PackagedHost {
     if let index = args.firstIndex(of: "--data-dir"), args.indices.contains(index + 1) {
       environment["LEARNT_DATA_DIR"] = args[index + 1]
     }
+    if let dataDir { environment["LEARNT_DATA_DIR"] = dataDir }
     process.environment = environment
     process.standardInput = input
     process.standardOutput = output
