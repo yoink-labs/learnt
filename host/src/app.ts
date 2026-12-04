@@ -4,11 +4,12 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Duplex } from "node:stream";
-import type { ServerFrame } from "@learnt/protocol";
+import { isObjectCommand, type ServerFrame } from "@learnt/protocol";
 import type { TutorAdapter } from "@learnt/bridge";
 import { WebSocketServer, type WebSocket } from "ws";
 import { AuthManager, HostOriginGuard, loopbackHosts, SESSION_COOKIE, sessionCookie } from "./auth.ts";
 import { EventBus, type Subscriber } from "./bus.ts";
+import { CanvasStore, canvasRoute, LEARNER } from "./canvas.ts";
 import { dbPath, type Settings } from "./config.ts";
 import { Database, lockLibrary } from "./db.ts";
 import {
@@ -86,6 +87,7 @@ export interface Host {
   settings: Settings;
   db: Database;
   store: Store;
+  canvas: CanvasStore;
   auth: AuthManager;
   bus: EventBus;
   turns: TurnService;
@@ -117,6 +119,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   const db = new Database(dbPath(settings));
   db.migrate();
   const store = new Store(db, settings.adapter);
+  const canvas = new CanvasStore(store);
   // A turn left streaming by a previous process can never finish: mark it interrupted.
   const restarted = store.interruptIncompleteTurns();
   if (restarted.length) console.info(`[learnt] marked ${restarted.length} incomplete turn(s) interrupted after restart`);
@@ -156,7 +159,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
 
   // ------------------------------------------------------------ API
 
-  async function api(req: IncomingMessage, res: ServerResponse, method: string, path: string): Promise<void> {
+  async function api(req: IncomingMessage, res: ServerResponse, method: string, path: string, query: URLSearchParams): Promise<void> {
     requireSession(req);
     const route = path.slice(API.length);
     const get = method === "GET" || method === "HEAD";
@@ -198,6 +201,8 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
         return sendJson(res, outcome.fresh ? 201 : 200, outcome.receipt);
       }
     }
+    const canvasResult = await canvasRoute(canvas, method, route, query, () => readJson(req));
+    if (canvasResult) return sendJson(res, canvasResult.status, canvasResult.body);
     const lessonRoute = /^\/lessons\/([^/]+)\/(snapshot|commands)$/.exec(route);
     if (lessonRoute) {
       const lessonId = decodeURIComponent(lessonRoute[1]!);
@@ -206,6 +211,12 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       }
       if (lessonRoute[2] === "commands" && method === "POST") {
         const cmd = parseLessonCommand(await readJson(req));
+        if (isObjectCommand(cmd)) {
+          // The author is the caller: an HTTP session is the learner.
+          const outcome = canvas.apply(lessonId, cmd, LEARNER);
+          bus.publish(outcome.events); // after commit
+          return sendJson(res, 200, outcome.receipt);
+        }
         if (cmd.kind === "message.send") {
           const outcome = store.sendMessage(lessonId, cmd);
           bus.publish(outcome.events); // after commit
@@ -298,12 +309,14 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     const path = url.pathname;
     try {
       if (path === "/auth/bootstrap" && method === "GET") return bootstrap(res, url);
-      if (path === API || path.startsWith(`${API}/`)) return await api(req, res, method, path);
+      if (path === API || path.startsWith(`${API}/`)) return await api(req, res, method, path, url.searchParams);
       if (path.startsWith("/api/")) return sendError(res, 404, "not_found", "No such endpoint");
       if (method === "GET" || method === "HEAD") return web(res, path);
       return sendError(res, 404, "not_found", "Not found");
     } catch (err) {
-      if (err instanceof CommandRejected) return sendError(res, err.status, err.code, err.message);
+      if (err instanceof CommandRejected) {
+        return sendJson(res, err.status, { error: { code: err.code, message: err.message, ...err.details } });
+      }
       if (err instanceof InvalidPayload) return sendError(res, 400, "bad_request", err.message);
       if (err instanceof URIError) return sendError(res, 400, "bad_request", "Malformed path");
       console.error(`[learnt] ${method} ${path} failed`, err);
@@ -408,6 +421,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     settings,
     db,
     store,
+    canvas,
     auth,
     bus,
     turns,

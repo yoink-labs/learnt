@@ -8,7 +8,10 @@ import {
   lessonCommand,
   lessonEvent,
   lessonSnapshot,
+  saveViewStateRequest,
   serverFrame,
+  staleRevisionError,
+  viewState,
 } from "../src/protocol.ts";
 import { expectValid } from "./harness.ts";
 
@@ -31,5 +34,16 @@ describe("shared protocol fixture against host validators", () => {
     for (const frame of fixture.clientFrames) expectValid(clientFrame, frame);
     for (const frame of fixture.serverFrames) expectValid(serverFrame, frame);
     expect(clientFrame({ kind: "subscribe", lessonId: "l", afterSequence: -1 }, "f")).toMatch(/≥ 0/);
+  });
+
+  it("canvas commands, receipts, events, conflicts and view state", () => {
+    for (const command of fixture.canvas.commands) expectValid(lessonCommand, command);
+    for (const receipt of fixture.canvas.receipts) expectValid(commandReceipt, receipt);
+    for (const event of fixture.canvas.events) expectValid(lessonEvent, event);
+    expectValid(staleRevisionError, fixture.canvas.staleRevision);
+    expectValid(saveViewStateRequest, fixture.canvas.saveViewState);
+    expectValid(viewState, fixture.canvas.viewState);
+    // The author is never part of a command.
+    expect(lessonCommand({ ...fixture.canvas.commands[1], author: "tutor" }, "c")).toMatch(/unexpected field/);
   });
 });
