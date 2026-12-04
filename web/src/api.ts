@@ -2,11 +2,14 @@ import {
   API_PREFIX,
   type ApiError,
   type CommandReceipt,
+  type ContinuePreview,
   type CreateLessonResult,
   type Lesson,
   type LessonCommand,
   type LessonSnapshot,
   type Readiness,
+  type ReadingState,
+  type ReadingUpdate,
   type SessionInfo,
 } from "@learnt/protocol";
 
@@ -61,6 +64,16 @@ export const api = {
     call<CommandReceipt<CreateLessonResult>>("/lessons", {
       method: "POST",
       body: JSON.stringify({ commandId, title }),
+    }),
+  continuePreview: (client: string) => call<ContinuePreview>(`/continue?client=${encodeURIComponent(client)}`),
+  reading: (lessonId: string, client: string) =>
+    call<ReadingState>(`/lessons/${encodeURIComponent(lessonId)}/reading?client=${encodeURIComponent(client)}`),
+  /** keepalive lets the save finish while the tab closes. */
+  saveReading: (lessonId: string, update: ReadingUpdate, opts: { keepalive?: boolean } = {}) =>
+    call<ReadingState>(`/lessons/${encodeURIComponent(lessonId)}/reading`, {
+      method: "PUT",
+      body: JSON.stringify(update),
+      keepalive: opts.keepalive ?? false,
     }),
   snapshot: (lessonId: string) => call<LessonSnapshot>(`/lessons/${encodeURIComponent(lessonId)}/snapshot`),
   command: <R>(lessonId: string, command: LessonCommand) =>

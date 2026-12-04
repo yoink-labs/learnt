@@ -3,6 +3,8 @@ import { activeTurn, retryableTurn, timeline, type TimelineItem, type Turn } fro
 import { api, HttpError, type TutorInfo } from "../api.ts";
 import { CommandIds, composerHint, composerMode, isSendKey, turnNotice, tutorLabel } from "../chat.ts";
 import { useLesson } from "../useLesson.ts";
+import { anchorScrollTop, captureAnchor, type MessageTop } from "../resume.ts";
+import { CLIENT_ID, useResume } from "../useResume.ts";
 import { ClassroomIcon, HomeIcon, NotebookIcon } from "./icons.tsx";
 import { SplitPane } from "./SplitPane.tsx";
 import { CanvasPane } from "../canvas/CanvasPane.tsx";
@@ -42,7 +44,7 @@ function Item({ item, model }: { item: TimelineItem; model: (turnId: string) => 
   if (item.kind === "message") {
     const m = item.message;
     return m.author === "learner" ? (
-      <div className="msg msg--learner" data-testid="learner-message">
+      <div className="msg msg--learner" data-testid="learner-message" data-message-id={m.id}>
         <div className="msg__head">
           <span className="msg__who">You</span>
           <span className="msg__time">{time(m.createdAt)}</span>
@@ -50,7 +52,7 @@ function Item({ item, model }: { item: TimelineItem; model: (turnId: string) => 
         <div className="msg__bubble">{m.text}</div>
       </div>
     ) : (
-      <div className="msg msg--tutor" data-testid="tutor-message">
+      <div className="msg msg--tutor" data-testid="tutor-message" data-message-id={m.id}>
         <div className="msg__head">
           <span className="badge badge--tutor">Tutor</span>
           <span className="msg__time" title={model(m.turnId) ?? undefined}>
@@ -99,6 +101,33 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
   const scroller = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const pinned = useRef(true);
+  const { restored, keeper, noteAnchor } = useResume(lessonId);
+  /** The saved reading position has been applied; from now on scrolling is recorded. */
+  const placed = useRef(false);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const typed = useRef(false);
+
+  const updateDraft = (text: string) => {
+    typed.current = true;
+    setDraft(text);
+    keeper.change(text);
+  };
+
+  // Recover the saved draft, unless the learner already started typing in this view.
+  useEffect(() => {
+    if (restored && !typed.current) setDraft(restored.draft);
+  }, [restored]);
+
+  const messageTops = (): MessageTop[] => {
+    const el = scroller.current;
+    if (!el) return [];
+    const base = el.getBoundingClientRect().top - el.scrollTop;
+    return Array.from(el.querySelectorAll<HTMLElement>("[data-message-id]"), (m) => ({
+      id: m.dataset.messageId!,
+      top: m.getBoundingClientRect().top - base,
+    }));
+  };
 
   const items = state ? timeline(state) : [];
   const streaming = state ? activeTurn(state) : null;
@@ -107,9 +136,18 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
   const lastItem = items.at(-1);
   const scrollKey = `${items.length}:${lastItem?.kind === "provisional" ? lastItem.text.length : 0}:${lastItem?.kind}`;
 
+  // Reopen at the saved reading position once both the lesson and its saved position are here.
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (el && pinned.current) el.scrollTop = el.scrollHeight;
+    if (placed.current || !el || !state || !restored) return;
+    el.scrollTop = anchorScrollTop(restored.anchor, el, messageTops());
+    pinned.current = !restored.anchor || restored.anchor.atEnd;
+    placed.current = true;
+  }, [state !== null, restored]);
+
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (el && placed.current && pinned.current) el.scrollTop = el.scrollHeight;
   }, [scrollKey]);
 
   useEffect(() => {
@@ -149,10 +187,12 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
     setSending(true);
     setSendError(null);
     try {
-      const ran = await once(key, (commandId) => api.command(lessonId, { commandId, kind: "message.send", text }));
+      const ran = await once(key, (commandId) => api.command(lessonId, { commandId, kind: "message.send", text, clientId: CLIENT_ID }));
       if (!ran) return;
       setUnsent(null);
-      setDraft((d) => (d.trim() === text ? "" : d));
+      const remaining = draftRef.current.trim() === text ? "" : draftRef.current;
+      setDraft(remaining);
+      keeper.sent(remaining);
     } catch (err) {
       setSendError(errorText(err));
       setUnsent((err as HttpError).status === 0 ? text : null);
@@ -208,6 +248,7 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
         onScroll={(e) => {
           const el = e.currentTarget;
           pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+          if (placed.current) noteAnchor(captureAnchor(el, messageTops()));
         }}
       >
         {error && <div className="turn-status turn-status--failed">{error}</div>}
@@ -253,7 +294,7 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
             value={draft}
             placeholder={items.length ? "Ask a follow-up…" : "Ask anything to begin…"}
             aria-label="Message"
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={(e) => updateDraft(e.target.value)}
             onKeyDown={(e) => {
               if (isSendKey({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode })) onSend(e);
             }}

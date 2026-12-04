@@ -3,11 +3,38 @@ import type { Lesson } from "@learnt/protocol";
 import { api, newCommandId, relativeTime, titleFromQuestion, type TutorInfo } from "../api.ts";
 import { isSendKey, tutorLabel } from "../chat.ts";
 import { navigate } from "../router.ts";
+import { continueCard, type ContinueCard } from "../resume.ts";
+import { CLIENT_ID } from "../useResume.ts";
 import { ClassroomIcon, HomeIcon } from "./icons.tsx";
+
+const HOME_DRAFT = "learnt:draft:home";
+
+function readHomeDraft(): string {
+  try {
+    return localStorage.getItem(HOME_DRAFT) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function writeHomeDraft(text: string): void {
+  try {
+    if (text) localStorage.setItem(HOME_DRAFT, text);
+    else localStorage.removeItem(HOME_DRAFT);
+  } catch {
+    // Not fatal: the question just won't survive a closed tab.
+  }
+}
 
 export function Home({ demo }: { demo: boolean }) {
   const [lessons, setLessons] = useState<Lesson[] | null>(null);
-  const [question, setQuestion] = useState("");
+  const [resume, setResume] = useState<ContinueCard | null>(null);
+  // A question typed here survives a closed tab too (it has no lesson yet, so it stays in this browser).
+  const [question, setQuestionState] = useState(readHomeDraft);
+  const setQuestion = (text: string) => {
+    setQuestionState(text);
+    writeHomeDraft(text);
+  };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Stable IDs per attempt so a retried start never creates two lessons or two messages.
@@ -25,6 +52,7 @@ export function Home({ demo }: { demo: boolean }) {
       .lessons()
       .then((r) => setLessons(r.lessons))
       .catch((e: Error) => setError(e.message));
+    api.continuePreview(CLIENT_ID).then((p) => setResume(continueCard(p)), () => {});
   }, []);
 
   const start = async (e?: FormEvent) => {
@@ -36,6 +64,7 @@ export function Home({ demo }: { demo: boolean }) {
     try {
       const created = await api.createLesson(titleFromQuestion(text), ids.lesson);
       await api.command(created.lessonId, { commandId: ids.message, kind: "message.send", text });
+      setQuestion("");
       setIds({ lesson: newCommandId(), message: newCommandId() });
       navigate(`/lessons/${created.lessonId}`);
     } catch (err) {
@@ -119,22 +148,46 @@ export function Home({ demo }: { demo: boolean }) {
             </div>
           </form>
 
-          {latest && (
-            <section className="section">
+          {resume && (
+            <section className="section" data-testid="continue">
               <div className="section__head">
                 <h2 className="section__title">Continue</h2>
+                <span className="meta">Reopens where you were reading, with your unsent draft</span>
               </div>
               <div className="continue-card">
                 <div className="continue-card__thumb" aria-hidden="true">
                   <span className="chip chip--small">Canvas · empty</span>
                 </div>
                 <div className="continue-card__body">
-                  <div className="meta">
-                    {demo ? "Demo lesson" : "Curiosity lesson"} · Last activity {relativeTime(latest.updatedAt)}
+                  <div>
+                    <div className="meta">
+                      {demo ? "Demo lesson" : "Curiosity lesson"}
+                      {resume.lastActivityAt && <> · Last activity {relativeTime(resume.lastActivityAt)}</>}
+                    </div>
+                    <h3 className="continue-card__title">{resume.title}</h3>
+                    {resume.asked && (
+                      <p className="continue-card__exchange" data-testid="continue-exchange">
+                        <span className="continue-card__who">You asked</span> “{resume.asked}”
+                        {resume.answer && (
+                          <>
+                            <br />
+                            <span className="continue-card__who">Tutor</span> {resume.answer}
+                          </>
+                        )}
+                      </p>
+                    )}
                   </div>
-                  <h3 className="continue-card__title">{latest.title}</h3>
-                  <div className="continue-card__actions">
-                    <button className="btn btn--primary" onClick={() => navigate(`/lessons/${latest.id}`)}>
+                  <div className="continue-card__foot">
+                    <span className="meta continue-card__state">
+                      {resume.draft ? (
+                        <span data-testid="continue-draft">
+                          <span className="dot dot--accent" aria-hidden="true" /> Unsent draft: “{resume.draft}”
+                        </span>
+                      ) : (
+                        resume.note
+                      )}
+                    </span>
+                    <button className="btn btn--primary" data-testid="continue-button" onClick={() => navigate(`/lessons/${resume.lessonId}`)}>
                       Continue
                     </button>
                   </div>
@@ -143,7 +196,7 @@ export function Home({ demo }: { demo: boolean }) {
             </section>
           )}
 
-          {lessons && lessons.length > 1 && (
+          {lessons && lessons.length > 0 && (
             <section className="section">
               <div className="section__head">
                 <h2 className="section__title">Lessons</h2>
