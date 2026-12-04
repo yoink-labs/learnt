@@ -6,7 +6,7 @@ export type Route = { name: "home" } | { name: "study"; goalId?: string; creatin
 
 export function parseRoute(hash: string): Route {
   const study = /^#\/study(?:\/([^/?#]+))?$/.exec(hash);
-  if (study) return study[1] === "new" ? { name: "study", creating: true } : { name: "study", goalId: study[1] };
+  if (study) return study[1] === "new" ? { name: "study", creating: true } : { name: "study", goalId: study[1] ? decodeURIComponent(study[1]) : undefined };
   const m = /^#\/lessons\/([^/?#]+)/.exec(hash);
   if (!m?.[1]) return { name: "home" };
   const query = new URLSearchParams(hash.split("?")[1]);

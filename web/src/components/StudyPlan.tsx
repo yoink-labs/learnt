@@ -182,7 +182,7 @@ export function HomeStudy() {
 
 export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: string; creating?: boolean }) {
   const { library, plan, error, reload } = useStudy(goalId);
-  const [editing, setEditing] = useState<StudyPlan | null>(null);
+  const [editing, setEditing] = useState(false);
   const action = useStudyAction();
   const active = !plan?.archivedAt;
   const ready = plan?.proposal;
@@ -240,11 +240,11 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                 <p className="meta">Target {dateLabel(plan.deadline)} · {plan.timezone}{!active && " · Archived"}</p>
               </div>
               <div className="study-actions">
-                {active && !editing && <button className="btn btn--secondary btn--small" onClick={() => setEditing(plan)}>Edit availability</button>}
+                {active && !editing && <button className="btn btn--secondary btn--small" onClick={() => setEditing(true)}>Edit availability</button>}
                 {active && <button className="btn btn--secondary btn--small" disabled={action.busy} onClick={() => {
                   void action.run({ kind: "study.archive", goalId: plan.id, expectedRevision: plan.revision }).then((result) => {
                     if (result) {
-                      setEditing(null);
+                      setEditing(false);
                       if (!goalId) navigate(`/study/${plan.id}`);
                       else reload();
                     } else reload();
@@ -252,11 +252,11 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                 }}>Archive goal</button>}
               </div>
             </div>
-            {editing && active && <StudyForm existing={editing} busy={action.busy} onCancel={() => setEditing(null)}
+            {editing && active && <StudyForm existing={plan} busy={action.busy} onCancel={() => setEditing(false)}
               onSave={({ deadline, timezone, availability }) => {
                 const timing: StudyTiming = { deadline, timezone, availability };
-                void action.run({ kind: "study.edit", goalId: plan.id, expectedRevision: editing.revision, timing }).then((result) => {
-                  if (result) setEditing(null);
+                void action.run({ kind: "study.edit", goalId: plan.id, expectedRevision: plan.revision, timing }).then((result) => {
+                  if (result) setEditing(false);
                   reload();
                 });
               }} />}
@@ -303,7 +303,7 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
               {!!overflow.length && <section className="study-panel study-overflow" aria-label="Beyond capacity">
                 <div className="study-overflow__header">
                   <div><h2>Beyond capacity</h2><p>These sessions need {overflow.reduce((sum, item) => sum + item.minutes, 0)} min and have no slot before the deadline.</p></div>
-                  {active && <button className="btn btn--secondary btn--small" onClick={() => setEditing(plan)}>Change deadline or study time</button>}
+                  {active && <button className="btn btn--secondary btn--small" onClick={() => setEditing(true)}>Change deadline or study time</button>}
                 </div>
                 {overflow.map((item) => <div className="study-row" key={item.id}>
                   <div><strong>{item.title}</strong><div className="meta">{item.minutes} min</div></div>
