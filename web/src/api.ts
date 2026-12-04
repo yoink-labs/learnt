@@ -6,6 +6,7 @@ import {
   type Lesson,
   type LessonCommand,
   type LessonSnapshot,
+  type Readiness,
   type SessionInfo,
 } from "@learnt/protocol";
 
@@ -39,14 +40,17 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
+export interface TutorInfo {
+  adapter: string;
+  readiness: Readiness;
+  models: { id: string; label: string; provider: string; demo: boolean }[];
+}
+
 export const newCommandId = (): string => `cmd_${crypto.randomUUID()}`;
 
 export const api = {
   session: () => call<SessionInfo>("/session"),
-  tutor: () =>
-    call<{ adapter: string; readiness: { ready: boolean; detail: string | null }; models: { id: string; label: string; demo: boolean }[] }>(
-      "/tutor",
-    ),
+  tutor: () => call<TutorInfo>("/tutor"),
   lessons: () => call<{ lessons: Lesson[] }>("/lessons"),
   createLesson: (title: string, commandId = newCommandId()) =>
     call<CommandReceipt<CreateLessonResult>>("/lessons", {

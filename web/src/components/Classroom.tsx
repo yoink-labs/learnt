@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { activeTurn, timeline, type TimelineItem } from "@learnt/protocol";
-import { api, HttpError, newCommandId } from "../api.ts";
+import { activeTurn, retryableTurn, timeline, type TimelineItem, type Turn } from "@learnt/protocol";
+import { api, HttpError, type TutorInfo } from "../api.ts";
+import { CommandIds, composerHint, composerMode, isSendKey, turnNotice, tutorLabel } from "../chat.ts";
 import { useLesson } from "../useLesson.ts";
 import { ClassroomIcon, HomeIcon, NotebookIcon } from "./icons.tsx";
 import { SplitPane } from "./SplitPane.tsx";
@@ -9,11 +10,37 @@ function time(iso: string) {
   return new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
 
-function Item({ item }: { item: TimelineItem }) {
+interface RetryState {
+  busy: boolean;
+  error: string | null;
+}
+
+function TurnStatus({ turn, retryable, retry, onRetry }: { turn: Turn; retryable: boolean; retry: RetryState; onRetry: () => void }) {
+  const notice = turnNotice(turn);
+  return (
+    <div className={`turn-status turn-status--${notice.tone}`} role="status" data-testid="turn-status" data-reason={turn.reason ?? turn.error?.code ?? ""}>
+      <div className="turn-status__title">{notice.title}</div>
+      <div className="turn-status__detail">
+        {notice.detail && <span>{notice.detail} </span>}
+        <span>Your message is saved.</span>
+      </div>
+      {retryable && (
+        <div className="turn-status__actions">
+          <button type="button" className="btn btn--secondary btn--small" disabled={retry.busy} onClick={onRetry} data-testid="retry">
+            {retry.busy ? "Retrying…" : "Retry"}
+          </button>
+          {retry.error && <span className="turn-status__error" role="alert">{retry.error}</span>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Item({ item, model }: { item: TimelineItem; model: (turnId: string) => string | null }) {
   if (item.kind === "message") {
     const m = item.message;
     return m.author === "learner" ? (
-      <div className="msg msg--learner">
+      <div className="msg msg--learner" data-testid="learner-message">
         <div className="msg__head">
           <span className="msg__who">You</span>
           <span className="msg__time">{time(m.createdAt)}</span>
@@ -24,7 +51,9 @@ function Item({ item }: { item: TimelineItem }) {
       <div className="msg msg--tutor" data-testid="tutor-message">
         <div className="msg__head">
           <span className="badge badge--tutor">Tutor</span>
-          <span className="msg__time">{time(m.createdAt)}</span>
+          <span className="msg__time" title={model(m.turnId) ?? undefined}>
+            {time(m.createdAt)}
+          </span>
         </div>
         <div className="msg__text">{m.text}</div>
       </div>
@@ -32,7 +61,7 @@ function Item({ item }: { item: TimelineItem }) {
   }
   if (item.kind === "provisional") {
     return (
-      <div className="msg msg--tutor msg--provisional" aria-live="polite" data-testid="provisional">
+      <div className="msg msg--tutor msg--provisional" data-testid="provisional" aria-busy="true">
         <div className="msg__head">
           <span className="badge badge--tutor">Tutor</span>
           <span className="msg__time">Replying…</span>
@@ -44,32 +73,36 @@ function Item({ item }: { item: TimelineItem }) {
       </div>
     );
   }
-  const failed = item.turn.status === "failed";
-  return (
-    <div className={`turn-status${failed ? " turn-status--failed" : ""}`} role="status">
-      {failed ? "The tutor couldn't reply to this message." : "Interrupted — the tutor stopped before finishing."}
-    </div>
-  );
+  return null; // status items render through TurnStatus
 }
 
-interface Pending {
-  commandId: string;
-  text: string;
+function errorText(err: unknown): string {
+  const e = err as HttpError;
+  if (e.code === "network") return "Couldn't reach learnt. Nothing was lost.";
+  return e.message || "Something went wrong.";
 }
 
 export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean }) {
   const { state, error, connection } = useLesson(lessonId);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
-  const [pending, setPending] = useState<Pending | null>(null);
+  /** Text whose send failed on the network: Retry resends it with the same command ID. */
+  const [unsent, setUnsent] = useState<string | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [retry, setRetry] = useState<RetryState>({ busy: false, error: null });
+  const [tutor, setTutor] = useState<TutorInfo | null>(null);
+  const ids = useRef(new CommandIds());
+  const inFlight = useRef(new Set<string>());
   const scroller = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
   const pinned = useRef(true);
 
   const items = state ? timeline(state) : [];
   const streaming = state ? activeTurn(state) : null;
-  const lastText = items.at(-1);
-  const scrollKey = `${items.length}:${lastText?.kind === "provisional" ? lastText.text.length : 0}`;
+  const retryable = state ? retryableTurn(state) : null;
+  const mode = composerMode({ sending, streaming: streaming !== null });
+  const lastItem = items.at(-1);
+  const scrollKey = `${items.length}:${lastItem?.kind === "provisional" ? lastItem.text.length : 0}:${lastItem?.kind}`;
 
   useLayoutEffect(() => {
     const el = scroller.current;
@@ -80,20 +113,42 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
     document.title = state ? `${state.title} · learnt` : "learnt";
   }, [state?.title]);
 
-  /** Send (or retry with the same command ID, so the host applies it once). */
-  const submit = async (p: Pending) => {
-    if (sending) return;
+  // Show the configured provider and model before the first live turn.
+  useEffect(() => {
+    let live = true;
+    api.tutor().then((t) => live && setTutor(t), () => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  /** Run one learner intent at most once at a time, under a stable command ID. */
+  const once = async (key: string, run: (commandId: string) => Promise<unknown>) => {
+    if (inFlight.current.has(key)) return;
+    inFlight.current.add(key);
+    try {
+      await run(ids.current.for(key));
+      ids.current.forget(key);
+    } catch (err) {
+      // A rejection is final: the next attempt is a new intent. A network failure may have
+      // reached the host, so the next attempt reuses the ID and the host applies it once.
+      if ((err as HttpError).status !== 0) ids.current.forget(key);
+      throw err;
+    } finally {
+      inFlight.current.delete(key);
+    }
+  };
+
+  const send = async (text: string) => {
     setSending(true);
-    setPending(p);
     setSendError(null);
     try {
-      await api.command(lessonId, { commandId: p.commandId, kind: "message.send", text: p.text });
-      setPending(null);
-      setDraft((d) => (d.trim() === p.text ? "" : d));
+      await once(`send:${text}`, (commandId) => api.command(lessonId, { commandId, kind: "message.send", text }));
+      setUnsent(null);
+      setDraft((d) => (d.trim() === text ? "" : d));
     } catch (err) {
-      const e = err as HttpError;
-      setSendError(e.code === "turn_in_progress" ? "The tutor is still replying. Stop it or wait." : e.message);
-      if (e.status >= 400 && e.status < 500) setPending(null); // rejected: keep the draft, new ID next time
+      setSendError(errorText(err));
+      setUnsent((err as HttpError).status === 0 ? text : null);
     } finally {
       setSending(false);
     }
@@ -102,23 +157,42 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
   const onSend = (e?: FormEvent) => {
     e?.preventDefault();
     const text = draft.trim();
-    if (!text || sending || streaming) return;
-    const cmdId = pending && pending.text === text ? pending.commandId : newCommandId();
-    void submit({ commandId: cmdId, text });
+    if (!text || mode !== "ready") return;
+    void send(text);
   };
 
   const onStop = () => {
     if (!streaming) return;
-    api
-      .command(lessonId, { commandId: newCommandId(), kind: "turn.cancel", turnId: streaming.id })
-      .catch((err: Error) => setSendError(err.message));
+    once(`stop:${streaming.id}`, (commandId) => api.command(lessonId, { commandId, kind: "turn.cancel", turnId: streaming.id })).catch(
+      (err: unknown) => setSendError(errorText(err)),
+    );
+  };
+
+  const onRetry = (turn: Turn) => {
+    setRetry({ busy: true, error: null });
+    once(`retry:${turn.id}`, (commandId) => api.command(lessonId, { commandId, kind: "turn.retry", turnId: turn.id }))
+      .then(() => setRetry({ busy: false, error: null }))
+      .catch((err: unknown) => setRetry({ busy: false, error: errorText(err) }));
+  };
+
+  const label = tutorLabel(tutor ? { demo, model: tutor.readiness.model, provider: tutor.readiness.provider } : demo ? { demo } : null);
+  const notReady = tutor && !tutor.readiness.ready;
+  const modelOf = (turnId: string) => {
+    const t = state?.turns[turnId];
+    return t?.model ? `Answered by ${t.model}` : null;
   };
 
   const chat = (
     <section className="chat" aria-label="Conversation">
+      {connection === "reconnecting" && (
+        <div className="chat__banner" role="status" data-testid="reconnecting">
+          Connection to learnt lost — reconnecting. Replies keep going on your Mac and appear when it's back.
+        </div>
+      )}
       <div
         className="chat__scroll"
         ref={scroller}
+        aria-live="polite"
         onScroll={(e) => {
           const el = e.currentTarget;
           pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
@@ -126,57 +200,79 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
       >
         {error && <div className="turn-status turn-status--failed">{error}</div>}
         {!state && !error && <div className="empty">Loading lesson…</div>}
-        {state && items.length === 0 && <div className="empty">Ask anything to begin.</div>}
-        {items.map((item) => (
-          <Item key={item.kind === "message" ? item.message.id : `${item.kind}-${item.kind === "status" ? item.turn.id : item.turnId}`} item={item} />
-        ))}
-      </div>
-      <form className="composer" onSubmit={onSend}>
-        <textarea
-          className="composer__input"
-          rows={2}
-          value={draft}
-          placeholder="Ask a follow-up…"
-          aria-label="Message"
-          onChange={(e) => {
-            const val = e.target.value;
-            setDraft(val);
-            if (pending && val.trim() !== pending.text) setPending(null);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) onSend(e);
-          }}
-        />
-        <div className="composer__bar">
-          <span className="composer__hint" role={sendError ? "alert" : undefined}>
-            {sendError ? (
-              <>
-                {sendError}
-                {pending && !sending && (
-                  <button type="button" className="link-btn" onClick={() => void submit(pending)}>
-                    Retry
-                  </button>
-                )}
-              </>
-            ) : connection === "reconnecting" ? (
-              "Reconnecting…"
-            ) : streaming ? (
-              "Tutor is replying"
-            ) : (
-              "Enter to send · Shift+Enter for a new line"
-            )}
-          </span>
-          {streaming ? (
-            <button type="button" className="btn btn--secondary btn--small" onClick={onStop}>
-              Stop
-            </button>
+        {state && items.length === 0 && (
+          <div className="tutor-intro" data-testid="tutor-intro">
+            <div>
+              Your tutor is <strong>{label}</strong>
+              {tutor?.readiness.provider && !demo ? <> via {tutor.readiness.provider} on this Mac</> : null}.
+            </div>
+            <div className="meta">
+              {demo
+                ? "Demo replies are written locally; no model is called."
+                : "Your questions and this lesson's conversation are sent to it. Nothing from other lessons, and no files or keys."}
+            </div>
+          </div>
+        )}
+        {notReady && (
+          <div className="turn-status turn-status--failed" role="alert">
+            The tutor isn't ready: {tutor.readiness.detail ?? "unknown reason"}. Your draft stays here.
+          </div>
+        )}
+        {items.map((item) =>
+          item.kind === "status" ? (
+            <TurnStatus
+              key={`status-${item.turn.id}`}
+              turn={item.turn}
+              retryable={retryable?.id === item.turn.id}
+              retry={retry}
+              onRetry={() => onRetry(item.turn)}
+            />
           ) : (
-            <button type="submit" className="btn btn--primary btn--small" disabled={!draft.trim() || sending}>
-              Send
-            </button>
-          )}
-        </div>
-      </form>
+            <Item key={item.kind === "message" ? item.message.id : `provisional-${item.turnId}`} item={item} model={modelOf} />
+          ),
+        )}
+      </div>
+      <div className="composer-wrap">
+        <form className={`composer composer--${mode}`} onSubmit={onSend} data-testid="composer" data-mode={mode}>
+          <textarea
+            ref={input}
+            className="composer__input"
+            rows={2}
+            value={draft}
+            placeholder={items.length ? "Ask a follow-up…" : "Ask anything to begin…"}
+            aria-label="Message"
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (isSendKey({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode })) onSend(e);
+            }}
+          />
+          <div className="composer__bar">
+            <span className="composer__hint" role={sendError ? "alert" : undefined}>
+              {sendError ? (
+                <span className="composer__error">
+                  {sendError}
+                  {unsent && mode === "ready" && (
+                    <button type="button" className="link-btn" onClick={() => void send(unsent)}>
+                      Retry
+                    </button>
+                  )}
+                </span>
+              ) : (
+                composerHint(mode, connection)
+              )}
+            </span>
+            {streaming ? (
+              <button type="button" className="btn btn--secondary btn--small" onClick={onStop} data-testid="stop">
+                <span className="stop-square" aria-hidden="true" /> Stop
+              </button>
+            ) : (
+              <button type="submit" className="btn btn--primary btn--small" disabled={!draft.trim() || mode !== "ready"} data-testid="send">
+                {mode === "sending" ? "Sending…" : "Send"}
+              </button>
+            )}
+          </div>
+        </form>
+      </div>
     </section>
   );
 
@@ -224,15 +320,14 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
               <NotebookIcon /> Notebook
             </span>
           </div>
-          <div className="model-chip" title={connection === "live" ? "Connected to the host" : "Connecting to the host"}>
-            <span className={`status-dot${connection === "live" ? "" : " status-dot--off"}`} />
-            {demo ? (
-              <>
-                Demo tutor <span className="pill pill--demo">Demo</span>
-              </>
-            ) : (
-              "Tutor"
-            )}
+          <div
+            className="model-chip"
+            data-testid="model-chip"
+            title={[connection === "live" ? "Connected to learnt" : "Connecting to learnt", tutor?.readiness.detail].filter(Boolean).join(" · ")}
+          >
+            <span className={`status-dot${connection === "live" && !notReady ? "" : " status-dot--off"}`} />
+            <strong>{label}</strong>
+            {demo ? <span className="pill pill--demo">Demo</span> : tutor?.readiness.provider ? <span className="meta">· {tutor.readiness.provider}</span> : null}
           </div>
         </header>
         <SplitPane storageKey={`learnt:split:${lessonId}`} left={chat} right={canvas} />

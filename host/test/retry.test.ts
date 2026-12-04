@@ -234,7 +234,7 @@ describe("turn outcome on the snapshot", () => {
       db.migrate([MIGRATIONS[0]!]);
       db.write(() => {
         db.run("INSERT INTO lessons (id, title, created_at, updated_at, last_sequence) VALUES ('l', 't', 'x', 'x', 2)");
-        for (const [id, status] of [["a", "interrupted"], ["b", "failed"]]) {
+        for (const [id, status] of [["a", "interrupted"], ["b", "failed"]] as const) {
           db.run("INSERT INTO turns (id, lesson_id, status, learner_message_id, adapter, created_at) VALUES (?, 'l', ?, 'm', 'demo', 'x')", id, status);
         }
         db.run(

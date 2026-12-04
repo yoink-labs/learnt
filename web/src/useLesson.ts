@@ -1,83 +1,96 @@
 import { useEffect, useRef, useState } from "react";
-import { applyFrame, fromSnapshot, type LessonViewState, type ServerFrame } from "@learnt/protocol";
+import type { LessonViewState, ServerFrame } from "@learnt/protocol";
 import { api, eventsUrl } from "./api.ts";
+import { LessonSync } from "./lessonSync.ts";
 
 export type Connection = "connecting" | "live" | "reconnecting";
 
 /**
- * Snapshot + event stream for one lesson. Subscribes from the snapshot's
- * sequence, applies replayed and live events in order, and reloads the
- * snapshot if a gap or reset is reported.
+ * Snapshot + event stream for one lesson (see LessonSync). On a dropped socket
+ * it reconnects with backoff and resubscribes from the last applied sequence;
+ * on a gap or reset it reloads the snapshot first.
  */
 export function useLesson(lessonId: string) {
   const [state, setState] = useState<LessonViewState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [connection, setConnection] = useState<Connection>("connecting");
-  const stateRef = useRef<LessonViewState | null>(null);
-  const [epoch, setEpoch] = useState(0);
+  const sync = useRef(new LessonSync(lessonId));
 
   useEffect(() => {
+    sync.current = new LessonSync(lessonId);
+    const lesson = sync.current;
     let closed = false;
     let ws: WebSocket | null = null;
-    let retry: ReturnType<typeof setTimeout> | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
     let attempt = 0;
+
+    const later = (fn: () => void) => {
+      if (closed) return;
+      timer = setTimeout(fn, Math.min(5000, 250 * 2 ** attempt++));
+    };
+
+    const load = () => {
+      api
+        .snapshot(lessonId)
+        .then((snap) => {
+          if (closed) return;
+          setState(lesson.load(snap));
+          setError(null);
+          connect();
+        })
+        .catch((err: Error & { status?: number }) => {
+          if (closed) return;
+          if (err.status === 404 || err.status === 401) return setError(err.message);
+          setConnection("reconnecting");
+          later(load);
+        });
+    };
 
     const connect = () => {
       if (closed) return;
-      ws = new WebSocket(eventsUrl());
-      ws.onopen = () => {
-        attempt = 0;
-        ws?.send(JSON.stringify({ kind: "subscribe", lessonId, afterSequence: stateRef.current?.sequence ?? 0 }));
-      };
-      ws.onmessage = (msg) => {
-        if (closed) return;
+      const socket = new WebSocket(eventsUrl());
+      ws = socket;
+      socket.onopen = () => socket.send(JSON.stringify(lesson.subscribeFrame()));
+      socket.onmessage = (msg) => {
+        if (closed || ws !== socket) return;
         let frame: ServerFrame;
         try {
           frame = JSON.parse(String(msg.data)) as ServerFrame;
         } catch {
           return;
         }
-        if (frame.kind === "subscribed") setConnection("live");
-        const prev = stateRef.current;
-        if (!prev) return;
-        const next = applyFrame(prev, frame);
-        stateRef.current = next;
-        setState(next);
-        if (next.needsSnapshot) {
-          closed = true;
-          ws?.close();
-          setEpoch((e) => e + 1);
+        if (frame.kind === "subscribed") {
+          attempt = 0;
+          setConnection("live");
+        }
+        const out = lesson.receive(frame);
+        if (out.changed && out.state) setState(out.state);
+        if (out.reload) {
+          ws = null;
+          socket.close();
+          load();
         }
       };
-      ws.onclose = (ev) => {
-        if (closed) return;
+      socket.onclose = (ev) => {
+        if (closed || ws !== socket) return;
+        ws = null;
         if (ev.code === 4401) {
           setError("Session expired — reopen learnt from its launcher.");
           return;
         }
         setConnection("reconnecting");
-        retry = setTimeout(connect, Math.min(5000, 250 * 2 ** attempt++));
+        later(connect);
       };
     };
 
-    api
-      .snapshot(lessonId)
-      .then((snap) => {
-        if (closed) return;
-        const initial = fromSnapshot(snap);
-        stateRef.current = initial;
-        setState(initial);
-        setError(null);
-        connect();
-      })
-      .catch((err: Error) => !closed && setError(err.message));
-
+    setConnection("connecting");
+    load();
     return () => {
       closed = true;
-      if (retry) clearTimeout(retry);
+      if (timer) clearTimeout(timer);
       ws?.close();
     };
-  }, [lessonId, epoch]);
+  }, [lessonId]);
 
   return { state, error, connection };
 }
