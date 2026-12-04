@@ -1,5 +1,7 @@
 import type { CanvasObject } from "./canvas.ts";
 
+import type { Question, Attempt } from "./questions.ts";
+
 export interface ObjectReference {
   objectId: string;
   revision: number;
@@ -28,6 +30,7 @@ export function objectPreview(object: CanvasObject): string {
 }
 
 export interface TutorCanvasContext {
+  exercise?: { question: Question; recentAttempts: Pick<Attempt, "id" | "number" | "selected" | "result" | "questionVersion">[] };
   selection: SelectionAttachment | null;
   selectedObject: CanvasObject | null;
   passage?: string;

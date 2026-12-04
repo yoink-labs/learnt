@@ -253,7 +253,6 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
       keepPositions.current.delete(messageId);
       view.setSelected(receipt.result.objectId);
       setPane("canvas");
-      setKept((saved) => new Set(saved).add(messageId));
     }).catch((error) => {
       if ((error as HttpError).status !== 0) keepPositions.current.delete(messageId);
       setKeepError(errorText(error));
@@ -491,6 +490,7 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
       questionSlot={questionSlot}
       onAsk={askAbout}
       onOpenReply={openReply}
+      onKeptReplies={setKept}
       onAttemptPreview={setAttemptPreview}
       tutorFocus={state?.tutorFocus}
       tutorHighlight={state?.tutorHighlight}

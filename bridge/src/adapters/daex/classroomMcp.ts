@@ -66,7 +66,7 @@ export class ClassroomMcp {
   }));
   private listening?: Promise<string>;
 
-  async grant(handler: Handler | null): Promise<{ servers: Record<string, McpServerConfig>; release(): void }> {
+  async grant(): Promise<{ servers: Record<string, McpServerConfig>; activate(handler: Handler): void; release(): void }> {
     this.listening ??= new Promise((resolve, reject) => {
       this.server.once("error", reject);
       this.server.listen(0, "127.0.0.1", () => {
@@ -77,9 +77,10 @@ export class ClassroomMcp {
     });
     const url = await this.listening;
     const token = randomBytes(32).toString("base64url");
-    this.grants.set(token, handler);
+    this.grants.set(token, null);
     return {
       servers: { [CLASSROOM_MCP_NAME]: { type: "http", url, headers: { Authorization: `Bearer ${token}` } } },
+      activate: (handler) => { if (this.grants.has(token)) this.grants.set(token, handler); },
       release: () => this.grants.delete(token),
     };
   }

@@ -93,6 +93,29 @@ describe("daex adapter in-process", () => {
     expect(resumed.instructions.text).not.toContain("Earlier in this lesson");
   });
 
+  it("refuses to start a classroom turn with incomplete SDK isolation", async () => {
+    const h = harness();
+    try {
+      const { threadId } = await h.open();
+      const thread = h.client.threadsByKey.get(threadId)!;
+      thread.mcpCapability = { ...thread.mcpCapability!, strictRequested: false };
+      const error = await new Promise((resolve) => {
+        h.adapter.send({ threadId, turnId: "t1", text: "Hello" }, {
+          tool: () => ({ ok: true, value: null }), delta() {}, completed() {}, cancelled() {}, error: resolve,
+        });
+      });
+      expect(error).toMatchObject({ code: "model_unavailable" });
+      h.client.nextThread = () => thread;
+      thread.mcpCapability = { ...thread.mcpCapability!, strictRequested: true };
+      thread.permissionCapability = { level: "best-effort", mechanism: "fake", residual: "unfiltered reads" };
+      expect(await h.call("thread.open", { lessonId: "L1", model: MODEL, history: [] }))
+        .toMatchObject({ ok: false, error: { code: "model_unavailable" } });
+      expect(thread.sent).toHaveLength(0);
+    } finally {
+      await h.adapter.dispose();
+    }
+  });
+
   it("advertises lesson tools through SDK MCP and binds calls to the active turn", async () => {
     const h = harness();
     try {

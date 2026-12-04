@@ -159,11 +159,19 @@ describe("classroom tool receipts", () => {
       questionId: "gps", prompt: "Where do the rings meet?",
       criteria: { kind: "ring_intersection", ringIds: ["r1", "r2"], tolerance: 5 },
     })).toMatchObject({ ok: true });
+    for (const objectId of ["r1", "p1"]) {
+      expect(call("update_object", { objectId, expectedRevision: 1, patch: { x: 200 } }))
+        .toMatchObject({ ok: false, code: "forbidden" });
+    }
+    expect(call("create_object", { objectId: "extra", object: mark })).toMatchObject({ ok: false, code: "forbidden" });
     host.fake.release(turnId);
     const { attempt } = await ok(host, lesson, { kind: "question.submit", questionId: "gps", questionVersion: 1, markIds: ["p1"] });
     const url = `/api/v1/lessons/${lesson}/attempts/${attempt.id}`;
     const original = (await host.get(url)).json();
     const followup = await hold(host, lesson, { selection: { kind: "object", objectId: "r1", revision: 1 } });
+    expect(host.fake.held.get(followup.turnId)).toMatchObject({ context: { exercise: {
+      question: { id: "gps", version: 1 }, recentAttempts: [{ id: attempt.id, questionVersion: 1 }],
+    } } });
     for (const objectId of ["r1", "p1"]) {
       expect(followup.tool({ name: "add_label", args: { objectId, expectedRevision: 1, text: "Explore" }, actionId: cid() }))
         .toMatchObject({ ok: true, value: { id: objectId, text: "Explore", revision: 2 } });
@@ -188,18 +196,25 @@ describe("classroom tool receipts", () => {
     expect(tool({ ...create, args: { object: { ...box, text: "different" } } })).toMatchObject({ code: "command_id_reused" });
     if (!made.ok) throw new Error(made.message);
     const objectId = (made.value as { id: string }).id;
+    const second = tool({ ...create, actionId: "another-create" });
+    expect(second.ok).toBe(true);
+    expect(second).not.toEqual(made);
     const focus = { name: "move_view", actionId: "focus", args: { objectId, expectedRevision: 1 } };
     expect(tool(focus)).toMatchObject({ ok: true });
     expect(tool(focus)).toMatchObject({ ok: true });
     const events = host.host.store.eventsAfter(lesson, 0).filter((e) => e.type === "canvas.focus");
     expect(events).toHaveLength(1);
     expectValid(lessonEvent, events[0]);
-    expect(Number(host.host.db.get("SELECT count(*) AS n FROM command_receipts WHERE kind GLOB 'tool.*'")?.n)).toBe(2);
+    expect(Number(host.host.db.get("SELECT count(*) AS n FROM command_receipts WHERE kind GLOB 'tool.*'")?.n)).toBe(3);
     await ok(host, lesson, { kind: "turn.cancel", turnId });
     expect(tool(focus)).toMatchObject({ code: "turn_ended" });
     const retry = await ok(host, lesson, { kind: "turn.retry", turnId });
     await vi.waitFor(() => expect(host.fake.sinks.has(retry.turnId)).toBe(true));
     expect(host.fake.sinks.get(retry.turnId)!.tool!({ ...create, actionId: "new-transport-id" })).toEqual(made);
-    expect((await host.snapshot(lesson)).objects).toHaveLength(1);
+    const retryTool = host.fake.sinks.get(retry.turnId)!.tool!;
+    expect(retryTool({ ...create, actionId: "another-retried-create" })).toEqual(second);
+    expect(retryTool({ ...focus, actionId: "retried-focus" })).toMatchObject({ ok: true });
+    expect(host.host.store.eventsAfter(lesson, 0).filter((e) => e.type === "canvas.focus")).toHaveLength(1);
+    expect((await host.snapshot(lesson)).objects).toHaveLength(2);
   });
 });

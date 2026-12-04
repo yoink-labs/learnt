@@ -268,6 +268,7 @@ export class CanvasStore {
     }
     const { kind, text = "", ...rest } = cmd.object;
     const state: State = { ...props({ ...rest, text, sourceMessageId }), kind, deleted: false };
+    if (actor.author === "tutor" && kind === "mark") this.checkGradedGeometry(lessonId, kind, id);
     this.checkShape(lessonId, id, state);
     const now = utcnow();
     this.db.run(
@@ -309,7 +310,24 @@ export class CanvasStore {
         next = { ...base, deleted: false };
         break;
     }
+    if (actor.author === "tutor" && (base.deleted !== next.deleted || base.x !== next.x || base.y !== next.y
+      || base.width !== next.width || base.height !== next.height)) {
+      this.checkGradedGeometry(lessonId, current.kind, current.id);
+    }
     return this.put(lessonId, current, op, next, this.infoFor(cmd, actor), actor);
+  }
+
+  private checkGradedGeometry(lessonId: string, kind: ObjectKind, id: string): void {
+    if (kind !== "ring" && kind !== "mark") return;
+    // Every mark participates in every GPS submission. Only rings named by a
+    // submittable question version affect that question's grading.
+    const graded = this.db.get(
+      `SELECT 1 FROM questions q WHERE q.lesson_id = ?
+       AND q.version = (SELECT MAX(version) FROM questions WHERE id = q.id)
+       AND (? = 'mark' OR EXISTS (SELECT 1 FROM json_each(q.criteria_json, '$.ringIds') WHERE value = ?))
+       LIMIT 1`, lessonId, kind, id,
+    );
+    if (graded) throw new CommandRejected("forbidden", "Only the learner can change this question's graded geometry.", 403);
   }
 
   atCurrentRevision(lessonId: string, objectId: string, expectedRevision: number): CanvasObject {

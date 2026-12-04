@@ -128,7 +128,7 @@ export class DaexSession implements DaexSessionApi {
         cwd: this.opts.cwd,
         permissions: options.classroom ? {
           fallback: "deny",
-          autoApproveMcpServers: [CLASSROOM_MCP_NAME],
+          autoApproveMcpServers: Object.hasOwn(options.classroom, CLASSROOM_MCP_NAME) ? [CLASSROOM_MCP_NAME] : [],
           deniedTools: ["Read", "Glob", "Grep", "LS", "Bash", "Write", "Edit", "NotebookEdit", "Web*", "Agent", "Task"],
         } : { fallback: "deny" },
         ...(options.classroom && {
@@ -139,6 +139,10 @@ export class DaexSession implements DaexSessionApi {
         }),
         ...(text ? { instructions: { mode: "append", text } } : {}),
       });
+      if (options.classroom && (!thread.mcpCapability?.strictRequested || thread.mcpCapability.level !== "enforced"
+        || thread.permissionCapability?.level !== "enforced")) {
+        throw bridgeError("model_unavailable", "Choose a model that enforces classroom tool isolation.", { provider });
+      }
       const entry: OpenThread = {
         thread,
         provider: thread.model?.provider ?? provider,
@@ -158,7 +162,10 @@ export class DaexSession implements DaexSessionApi {
     const entry = this.entry(key);
     this.beginUpdate(key);
     try {
-      await entry.thread.updateMcpServers(servers);
+      const report = await entry.thread.updateMcpServers(servers);
+      if (!report?.strictRequested || report.level !== "enforced" || entry.thread.permissionCapability?.level !== "enforced") {
+        throw bridgeError("model_unavailable", "The provider could not isolate this classroom turn.", entry);
+      }
     } finally {
       this.updating.delete(key);
     }

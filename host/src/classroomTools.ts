@@ -26,7 +26,8 @@ export function runClassroomTool(
     const args = call.args;
     // A retried learner message can run on a new provider turn. An identical
     // edit reuses the original command receipt even when the transport ID changes.
-    const actionScope = editKind ? String(turn.learner_message_id) : turnId;
+    const publishesEvent = editKind || call.name === "highlight" || call.name === "move_view";
+    const actionScope = publishesEvent ? String(turn.learner_message_id) : turnId;
     const digest = payloadHash(`tool:${lessonId}:${actionScope}`, { name: call.name, args });
     const commandId = `tool_${payloadHash(turnId, { actionId: call.actionId })}`;
     const previous = store.existingReceipt(commandId, digest);
@@ -34,13 +35,23 @@ export function runClassroomTool(
     if (turn.status !== "streaming") throw new CommandRejected("turn_ended", "This turn has ended.", 409);
 
     const kind = `tool.${call.name}`;
-    const committedEdit = editKind && db.get(
-      "SELECT receipt_json FROM command_receipts WHERE kind GLOB 'tool.*' AND kind = ? AND payload_hash = ? AND json_extract(receipt_json, '$.result.ok') = 1 LIMIT 1",
-      kind, digest,
+    const committedEdit = publishesEvent && db.get(
+      `SELECT prior.receipt_json FROM command_receipts prior
+       WHERE prior.kind GLOB 'tool.*' AND prior.kind = ? AND prior.payload_hash = ?
+         AND json_extract(prior.receipt_json, '$.result.ok') = 1
+         AND NOT EXISTS (
+           SELECT 1 FROM command_receipts used
+           WHERE used.kind GLOB 'tool.*' AND used.kind = prior.kind AND used.payload_hash = prior.payload_hash
+             AND json_extract(used.receipt_json, '$.turnId') = ?
+             AND json_extract(used.receipt_json, '$.sequence') = json_extract(prior.receipt_json, '$.sequence')
+             AND json_extract(used.receipt_json, '$.result.ok') = 1
+         )
+       ORDER BY json_extract(prior.receipt_json, '$.sequence') LIMIT 1`,
+      kind, digest, turnId,
     );
     if (committedEdit) {
       const original = JSON.parse(String(committedEdit.receipt_json));
-      const receipt = { ...original, commandId };
+      const receipt = { ...original, commandId, turnId };
       store.saveReceipt(commandId, lessonId, kind, digest, receipt);
       return { result: receipt.result as TutorToolOutcome, events: [] };
     }
@@ -51,6 +62,9 @@ export function runClassroomTool(
     try {
       let value: unknown;
       if (editKind) {
+        if (["gestureId", "commandId", "kind"].some((key) => Object.hasOwn(args, key))) {
+          throw new InvalidPayload("Unexpected classroom tool argument.");
+        }
         const edit = canvas.applyObject(lessonId, { ...args, commandId, kind: editKind }, { author: "tutor", turnId });
         value = edit.object;
         events.push(edit.event);
@@ -85,7 +99,7 @@ export function runClassroomTool(
     // Remember rejected calls for redelivery on this turn. An explicit user
     // retry can try the same edit again if the earlier edit never committed.
     store.saveReceipt(commandId, lessonId, kind, digest, {
-      commandId, lessonId, sequence: Number(store.lessonRow(lessonId).last_sequence), result,
+      turnId, commandId, lessonId, sequence: Number(store.lessonRow(lessonId).last_sequence), result,
     });
     return { result, events };
   });

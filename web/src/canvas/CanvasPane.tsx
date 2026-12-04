@@ -151,6 +151,7 @@ export interface CanvasPaneProps {
   questionSlot?: HTMLElement | null;
   onAsk(attachment: SelectionAttachment): void;
   onOpenReply(messageId: string): void;
+  onKeptReplies(ids: Set<string>): void;
   onAttemptPreview(active: boolean): void;
   tutorFocus?: TutorViewEvent;
   tutorHighlight?: TutorViewEvent;
@@ -159,7 +160,7 @@ export interface CanvasPaneProps {
 
 export function CanvasPane({
   lessonId, viewport: workViewport, selectedObjectId, searchTarget, onViewport: saveViewport, onSelect,
-  onAsk, onOpenReply, onAttemptPreview, tutorFocus, tutorHighlight, restored, questionSlot,
+  onAsk, onOpenReply, onKeptReplies, onAttemptPreview, tutorFocus, tutorHighlight, restored, questionSlot,
 }: CanvasPaneProps) {
   const [follow, setFollow] = useState<TutorFollow>({ mode: "idle" });
   const handledFocus = useRef(0);
@@ -189,6 +190,14 @@ export function CanvasPane({
   editingRef.current = editing;
   const vp = useRef(viewport);
   vp.current = viewport;
+
+  useEffect(() => {
+    const ids = new Set<string>();
+    for (const object of Object.values(state.objects)) {
+      if (!object.deleted && object.sourceMessageId) ids.add(object.sourceMessageId);
+    }
+    onKeptReplies(ids);
+  }, [state.objects, onKeptReplies]);
 
   const live = visibleObjects(state);
   const source = preview ? (preview.objects ?? []) : live;

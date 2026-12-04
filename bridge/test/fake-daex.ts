@@ -71,11 +71,13 @@ export class FakeThread implements SdkThreadLike {
     });
   }
 
+  mcpCapability: SdkThreadLike["mcpCapability"] = { level: "enforced", mechanism: "fake", residual: null, delivered: true, strictRequested: true };
+  permissionCapability: SdkThreadLike["permissionCapability"] = { level: "enforced", mechanism: "fake", residual: null };
   mcpServers?: Parameters<SdkThreadLike["updateMcpServers"]>[0];
 
   async updateMcpServers(servers: NonNullable<FakeThread["mcpServers"]>) {
     this.mcpServers = servers;
-    return null;
+    return this.mcpCapability;
   }
 
   async setModel(modelId: string): Promise<never> {

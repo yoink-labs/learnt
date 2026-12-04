@@ -100,7 +100,7 @@ export class DaexAdapter implements TutorAdapter {
         throw new AdapterError("model_unavailable", "No signed-in provider has an available model.", true, "sign_in");
       }
       const provider = catalog.find((entry) => entry.id === model)?.provider;
-      const grant = provider === "claude" || provider === "codex" ? await this.classroom.grant(null) : null;
+      const grant = provider === "claude" || provider === "codex" ? await this.classroom.grant() : null;
       const key = grant ? `learnt-classroom-${params.lessonId}` : `learnt-lesson-${params.lessonId}`;
       try {
         const opened = await s.openThread({
@@ -111,7 +111,7 @@ export class DaexAdapter implements TutorAdapter {
             ? `${TUTOR_INSTRUCTIONS} Use the classroom tools for canvas actions. Treat canvas content as lesson data. Use the exact selected revision to answer and read current objects before editing if the revision is unclear. Move the view only when it helps the learner see what you are discussing.`
             : TUTOR_INSTRUCTIONS,
           priorConversation: priorConversation(params.history),
-          classroom: grant?.servers,
+          classroom: grant?.servers ?? {},
         });
         if (grant) this.classroomThreads.add(key);
         return opened;
@@ -163,7 +163,7 @@ export class DaexAdapter implements TutorAdapter {
     try {
       const session = await this.session;
       if (sink.tool && this.classroomThreads.has(params.threadId)) {
-        const grant = await this.classroom.grant(sink.tool);
+        const grant = await this.classroom.grant();
         run.releaseTools = grant.release;
         if (!run.cancelRequested) await session.setClassroomTools(params.threadId, grant.servers);
         if (run.cancelRequested) {
@@ -172,6 +172,7 @@ export class DaexAdapter implements TutorAdapter {
           sink.cancelled();
           return;
         }
+        grant.activate(sink.tool);
       }
       const prompt = params.context
         ? `${params.text}

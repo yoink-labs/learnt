@@ -25,7 +25,7 @@ import { type Database, type Row, utcnow } from "./db.ts";
 import { resolveSelection, toCanvasObject } from "./canvas.ts";
 import { RECOVERY_ACTIONS, SCHEMA_VERSION } from "./protocol.ts";
 
-export type Receipt = { commandId: string; lessonId: string; sequence: number; result: Record<string, unknown> };
+export type Receipt = { turnId?: string; commandId: string; lessonId: string; sequence: number; result: Record<string, unknown> };
 
 export class CommandRejected extends Error {
   constructor(

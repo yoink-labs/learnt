@@ -103,6 +103,20 @@ export class QuestionStore {
     });
   }
 
+  /** The latest exercise and its recent submissions for this lesson's tutor. */
+  tutorExercise(lessonId: string) {
+    const row = this.db.get("SELECT * FROM questions WHERE lesson_id = ? ORDER BY sequence DESC LIMIT 1", lessonId);
+    if (!row) return;
+    const question = toQuestion(row);
+    const recentAttempts = this.db.all(
+      "SELECT * FROM attempts WHERE lesson_id = ? AND question_id = ? ORDER BY number DESC LIMIT 3", lessonId, question.id,
+    ).reverse().map((r) => {
+      const { id, number, selected, result, questionVersion } = toAttempt(r);
+      return { id, number, selected, result, questionVersion };
+    });
+    return { question, recentAttempts };
+  }
+
   /** One attempt with the canvas exactly as it was submitted. */
   attempt(lessonId: string, attemptId: string): { attempt: Attempt; question: Question; objects: CanvasObject[] } {
     const { attempt, question } = this.db.read(() => {
