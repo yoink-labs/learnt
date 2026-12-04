@@ -58,7 +58,7 @@ const ev = (questionId: string, sequence: number, e: Partial<Evidence> & Pick<Ev
     ...e,
   }) as Evidence;
 
-const attempt = (questionId: string, number: number, sequence: number, status: Attempt["result"]["status"], assistance: Attempt["assistance"] = []): Attempt => ({
+const attempt = (questionId: string, number: number, sequence: number, status: Exclude<Attempt["result"]["status"], "ungraded">, assistance: Attempt["assistance"] = []): Attempt => ({
   id: `att_${number}`,
   lessonId: L,
   questionId,

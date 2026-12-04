@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { errorText, type AssetReference, type LessonAsset } from "@learnt/protocol";
 import { api, assetUrl, HttpError } from "../api.ts";
+import { MathText } from "../math/MathText.tsx";
 
 export const attachmentTitle = ({ name, page }: { name: string; page?: number }) => page ? `${name} · page ${page}` : name;
 const assetKey = ({ hash, page }: LessonAsset) => `${hash}:${page ?? 0}`;
@@ -111,12 +112,14 @@ export function AssetsPanel({ lessonId, title, sequence, onClose, onReference, o
         <h4>Referenced by ({asset.references.length})</h4>
         {asset.references.length > 0 ? <ul className="asset-references">
           {asset.references.map((ref) => <li key={ref.kind + ref.id}>
-            <button className="link-btn" type="button" onClick={() => onReference(ref)}>{ref.label} <span aria-hidden="true">↗</span></button>
+            <button className="link-btn" type="button" onClick={() => onReference(ref)}><MathText text={ref.label} /> <span aria-hidden="true">↗</span></button>
           </li>)}
         </ul> : <p className="meta">No references in this lesson.</p>}
         {confirm && assetKey(confirm) === assetKey(asset) ? <div className="asset-warning" role="alert">
           <strong>Delete this referenced asset?</strong>
-          <p>{confirm.references.map((reference) => reference.label).join(" · ")}</p>
+          <ul>
+            {confirm.references.map((reference) => <li key={reference.kind + reference.id}><MathText text={reference.label} /></li>)}
+          </ul>
           <p>The file will leave this lesson’s Assets list. Existing references keep their copy.</p>
           <div className="asset-inspector__actions">
             <button className="btn btn--secondary btn--small" type="button" disabled={deleting} onClick={() => setConfirm(null)}>Cancel</button>

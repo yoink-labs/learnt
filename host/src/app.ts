@@ -747,11 +747,12 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
         }
         if (cmd.kind === "message.send") {
           const noteId = cmd.coachingNoteId;
+          const photoAnswer = cmd.photoAnswer;
           const outcome = db.write(() => {
             const sent = store.sendMessageIn(lessonId, cmd, noteId
               ? () => coaching.prepareReply(lessonId, noteId, cmd.commandId)
-              : undefined);
-            if (sent.fresh && !noteId && !cmd.purpose && !cmd.selection) {
+              : undefined, photoAnswer ? (message) => questions.submitPhotoIn(message, photoAnswer, cmd.commandId) : undefined);
+            if (sent.fresh && !noteId && !cmd.purpose && !cmd.selection && !photoAnswer) {
               librarySettings.changeGuidanceIn(lessonId, String(sent.receipt.result.messageId), cmd.text);
             }
             return sent;

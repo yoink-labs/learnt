@@ -319,4 +319,5 @@ export const STATUS_TEXT: Record<Attempt["result"]["status"], string> = {
   correct: "Correct",
   partial: "Partly right",
   incorrect: "Not yet",
+  ungraded: "Submitted for review",
 };

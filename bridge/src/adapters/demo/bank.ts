@@ -28,7 +28,7 @@ export const BANK_NOTES: Record<string, string> = {
 export function worthRevisiting(q: QuestionState): string | null {
   if (q.question.practiceOf) return null;
   const first = q.attempts[0];
-  if (!first) return null;
+  if (!first || first.result.status === "ungraded") return null;
   if (!first.result.correct) return "Your first answer wasn't right — worth another look.";
   const helped = first.assistance.some((a) => a.kind === "hint" || a.kind === "reveal");
   return helped ? "You solved it after a hint — worth trying again on your own." : null;

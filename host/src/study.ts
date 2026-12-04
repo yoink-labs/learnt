@@ -103,12 +103,13 @@ export class StudyStore {
       let evidence: StudyItem["evidence"] = { status: "unknown", lessonId: null, attemptId: null };
       for (const question of [...diagnostic, ...practice]) {
         if (question.question.skill.id !== activity.skillId) continue;
+        const firstGraded = question.attempts.find((attempt) => attempt.result.status !== "ungraded");
         for (const attempt of question.attempts) {
           if (attempt.questionVersion !== question.question.version) continue;
           const candidate = questionStatus([attempt], question.evidence);
-          if (candidate.status === "independent") {
+          if (candidate.status === "independent" && attempt.result.status !== "ungraded") {
             if (!attempt.result.correct) candidate.status = "difficulty";
-            else if (attempt.number > 1 || attempt.assistance.some(({ kind }) => kind !== "clarification")) candidate.status = "with_help";
+            else if (attempt.id !== firstGraded?.id || attempt.assistance.some(({ kind }) => kind !== "clarification")) candidate.status = "with_help";
           }
           if (strongest({ ...evidence, correctionId: null }, candidate) === candidate) {
             evidence = { status: candidate.status, lessonId: attempt.lessonId, attemptId: candidate.attemptId };

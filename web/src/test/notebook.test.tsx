@@ -31,6 +31,7 @@ vi.mock("../canvas/useViewState.ts", () => ({
 vi.mock("../canvas/useCanvas.ts", () => ({
   useCanvas: () => ({
     state: mocks.working.state, historyView: { preview: null },
+    answerView: { questions: [] },
     history: { showVersion: mocks.history, returnToLive: () => {} }, sync: { idle: async () => {}, adopt: mocks.adopt },
   }),
 }));

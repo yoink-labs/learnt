@@ -207,6 +207,7 @@ export function filterBank(cards: readonly BankEntry[], query: string, topic: st
 /** The first answer, in words: the typed answer, or the marks placed. */
 export function firstAnswerText(attempt: Attempt | null): string {
   if (!attempt) return "Not answered yet.";
+  if ("attachments" in attempt.result) return attempt.result.attachments.map(({ name, page }) => page ? `${name} (page ${page})` : name).join(", ");
   if (attempt.answer !== null) return attempt.answer;
   return `${plural(attempt.selected.length, "mark")} placed: ${attempt.selected.map((s) => `(${Math.round(s.x)}, ${Math.round(s.y)})`).join(", ")}`;
 }

@@ -58,6 +58,7 @@
 .asset-references li + li { margin-top: 5px; }
 .asset-warning { width: 100%; background: var(--danger-bg, #e55a451a); border: 1px solid #bd503c80; border-radius: 8px; padding: 12px; }
 .asset-warning p { margin: 5px 0 10px; font-size: 12px; }
+.asset-warning ul { margin: 6px 0 10px; padding-inline-start: 18px; font-size: 12px; }
 .asset-delete { color: var(--danger, #aa322b); }
 @media (max-width: 700px) {
   .composer__bar { gap: 6px; }
@@ -69,3 +70,6 @@
   .asset-inspector { border: 0; border-top: 1px solid var(--border-default); }
   .pdf-picker__controls label { margin-left: 0; }
 }
+.composer-photo-target { align-items: center; }
+.composer-photo-target span { flex: none; }
+.composer-photo-target select { min-width: 0; color: var(--text-primary); background: var(--bg-surface); }

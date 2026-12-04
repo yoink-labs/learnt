@@ -1,11 +1,11 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { createHostApi, HttpError, type Attachment, type LessonAsset } from "@learnt/protocol";
+import { createHostApi, HttpError, type Attachment, type LessonAsset, type SendMessageResult } from "@learnt/protocol";
 import sharp from "sharp";
 import { expect, it, vi } from "vitest";
 import { backupLibrary } from "../src/backup.ts";
 import { Database, MIGRATIONS } from "../src/db.ts";
-import { lessonSnapshot } from "../src/protocol.ts";
+import { lessonEvent, lessonQuestions, lessonSnapshot } from "../src/protocol.ts";
 import { cid, expectValid, startHost, tempDir, type Running } from "./harness.ts";
 
 async function upload(host: Running, color = "#aabbbb") {
@@ -22,6 +22,21 @@ async function upload(host: Running, color = "#aabbbb") {
 
 const files = (lesson: string) => `/api/v1/lessons/${lesson}/assets`;
 const commands = (lesson: string) => `/api/v1/lessons/${lesson}/commands`;
+const send = (host: Running, lesson: string, command: Record<string, unknown>) =>
+  host.post(commands(lesson), { commandId: cid(), ...command });
+
+async function openQuestions(host: Running, lesson: string, questions: { id: string; prompt: string }[], text = "Ask me a question") {
+  host.fake.auto = false;
+  const turnId = (await host.send(lesson, text)).json().result.turnId;
+  await vi.waitFor(() => expect(host.fake.sinks.has(turnId)).toBe(true));
+  for (const { id, prompt } of questions) {
+    expect(host.fake.sinks.get(turnId)!.question!({
+      questionId: id, prompt, criteria: { kind: "numeric", value: 2, tolerance: 0 },
+    })).toMatchObject({ ok: true });
+  }
+  host.fake.release(turnId);
+  await host.waitSettled(lesson);
+}
 const native = async (host: Running) => {
   const launch = host.host.auth.issueBootstrap("native");
   const response = await host.request("POST", "/api/v1/auth/native", { headers: { authorization: "Bearer " + launch } });
@@ -121,6 +136,141 @@ it("tracks chat and canvas references, guards deletion and retains the bytes for
   expect((await host.post(commands(other), { commandId: cid(), kind: "object.delete", objectId: "worksheet", expectedRevision: 1 })).status).toBe(200);
   expect((await host.get(files(other))).json().assets[0]).toMatchObject({ ...attachment, references: [{ kind: "history", id: "worksheet" }] });
   expect(host.host.db.get("SELECT COUNT(*) AS n FROM assets")?.n).toBe(1);
+});
+
+it("commits a question photo once, keeps its ungraded evidence and supplies the exact question to the tutor", async () => {
+  const dir = tempDir();
+  let host = await startHost(dir);
+  const lesson = await host.createLesson();
+  const other = await host.createLesson();
+  const path = `/api/v1/lessons/${lesson}`;
+  const { hash } = await upload(host);
+  const attachment: Attachment = { hash, source: "phone", name: "My work.jpg" };
+  await openQuestions(host, lesson, [{ id: "first", prompt: "One plus one?" }, { id: "chosen", prompt: "Four halves?" }]);
+  await openQuestions(host, lesson, [{ id: "chosen", prompt: "Six thirds?" }]);
+  const initial = await host.snapshot(lesson);
+  const photoAnswer = { questionId: "chosen", questionVersion: 2 };
+  const command = { kind: "message.send" as const, commandId: cid(), text: "", attachments: [attachment], photoAnswer };
+  expect((await send(host, lesson, { ...command, attachments: undefined })).status).toBe(400);
+  expect((await send(host, other, command)).status).toBe(404);
+  expect((await send(host, lesson, { ...command, photoAnswer: { ...photoAnswer, questionVersion: 1 } })).json().error.code)
+    .toBe("question_version_stale");
+  expect((await send(host, lesson, { ...command, attachments: [{ ...attachment, hash: "f".repeat(64) }] })).status).toBe(404);
+  expect(await host.snapshot(lesson)).toEqual(initial);
+  expect((await host.get(files(lesson))).json().assets).toEqual([]);
+  expect((await host.get(files(other))).json().assets).toEqual([]);
+
+  host.fake.auto = true;
+  const response = await send(host, lesson, command);
+  expect(response.status, response.text).toBe(200);
+  const { attempt, messageId, turnId } = response.json().result as SendMessageResult;
+  expect(attempt).toMatchObject({
+    ...photoAnswer, number: 1, answer: null, selected: [], assistance: [],
+    result: { kind: "photo", status: "ungraded", correct: false, messageId, attachments: [attachment] },
+  });
+  await host.waitSettled(lesson);
+  expect(host.fake.calls.find(([kind, args]) => kind === "thread.send" && args.turnId === turnId)?.[1]).toMatchObject({
+    context: { exercise: { question: { id: "chosen", version: 2 }, recentAttempts: [expect.objectContaining({ id: attempt!.id })] } },
+  });
+  const questions = (await host.get(path + "/questions")).json();
+  expectValid(lessonQuestions, questions);
+  expect(questions.questions[0].attempts).toEqual([]);
+  expect(questions.questions[1]).toMatchObject({
+    attempts: [attempt], status: { status: "unknown", attemptId: null, correctionId: null },
+  });
+  expect((await host.get(path + "/skills")).json().skills).toEqual(
+    expect.arrayContaining([expect.objectContaining({ skill: expect.objectContaining({ id: "chosen" }), status: "unknown" })]),
+  );
+  host.host.observations.apply(lesson, {
+    kind: "observation.record", commandId: cid(), topic: "fractions", skill: { id: "chosen", label: "Six thirds?" },
+    questionId: "chosen", interpretation: "Written working received.", status: "unknown", evidence: [{ kind: "attempt", id: attempt!.id }],
+  }, { author: "tutor", turnId });
+  const observations = (await host.get(path + "/observations")).json();
+  expect(observations.observations[0].evidence[0].summary).toContain("photo submission: ungraded");
+  const saved = await send(host, lesson, { kind: "card.save", questionId: "chosen" });
+  expect(saved.status, saved.text).toBe(200);
+  const cardId = saved.json().result.card.id;
+  expect((await host.get(path + "/cards/" + cardId)).json().firstAttempt).toEqual(attempt);
+  expect((await host.get(files(lesson))).json().assets[0].references).toMatchObject([
+    { kind: "message", id: messageId }, { kind: "attempt", id: attempt!.id }, { kind: "card", id: cardId },
+  ]);
+  const socket = await host.connect();
+  const frames = await socket.subscribe(lesson, initial.latestSequence);
+  const submitted = frames.flatMap((frame) => frame.kind === "event" && frame.event.type === "attempt.submitted" ? [frame.event] : []);
+  expect(submitted).toHaveLength(1);
+  expectValid(lessonEvent, submitted[0]);
+  expect(submitted[0]!.result.attempt).toEqual(attempt);
+  await socket.close();
+
+  const plainCommand = { kind: "message.send", commandId: cid(), text: "", attachments: [attachment] };
+  const plainReceipt = (await send(host, lesson, plainCommand)).json();
+  await host.waitSettled(lesson);
+  expect(plainReceipt.result.attempt).toBeUndefined();
+  const old = await send(host, lesson, { kind: "question.submit", questionId: "first", questionVersion: 1, answer: "2" });
+  expect(old.json().result.attempt.result).toMatchObject({ kind: "numeric", status: "correct" });
+
+  await host.stop();
+  host = await startHost(dir);
+  expect((await send(host, lesson, command)).json()).toEqual(response.json());
+  expect((await send(host, lesson, plainCommand)).json()).toEqual(plainReceipt);
+  expect(host.fake.count("thread.send")).toBe(0);
+  expect((await host.get(path + "/attempts/" + attempt!.id)).json().attempt).toEqual(attempt);
+  const revised = await send(host, lesson, { kind: "question.submit", ...photoAnswer, answer: "2" });
+  expect(revised.json().result.attempt).toMatchObject({
+    revisionOf: attempt!.id, number: 2, result: { status: "correct" }, assistance: [],
+  });
+  const { confirmation } = (await host.get(files(lesson))).json().assets[0];
+  const removed = await host.request("DELETE", files(lesson) + "/" + hash + "?confirmation=" + confirmation, {
+    headers: { origin: host.origin },
+  });
+  expect(removed.status).toBe(200);
+  const backup = join(tempDir(), "backup");
+  await backupLibrary(host.host.settings, backup);
+  const restored = await startHost(backup);
+  expect((await restored.get(path + "/attempts/" + attempt!.id)).json().attempt).toEqual(attempt);
+  expect((await restored.get("/api/v1/assets/" + hash)).status).toBe(200);
+});
+
+it("warns about notebook and saved card uses by PDF page and preserves their originals after archive", async () => {
+  const host = await startHost(tempDir());
+  const lesson = await host.createLesson();
+  const path = `/api/v1/lessons/${lesson}`;
+  const { hash } = await upload(host);
+  const attachments = [2, 4].map((page) => ({ hash, page, name: "Worksheet.pdf", source: "web" }));
+  expect((await send(host, lesson, { kind: "message.send", text: "Worksheet", attachments })).status).toBe(200);
+  await host.waitSettled(lesson);
+  const place = await send(host, lesson, { kind: "asset.place", hash, page: 2, x: 0, y: 0 });
+  expect(place.status, place.text).toBe(200);
+  const { objectId } = place.json().result;
+  const usage = async (page: number) => ((await host.get(files(lesson))).json().assets as LessonAsset[]).find((item) => item.page === page)!;
+  const remove = (confirmation?: string) => host.request("DELETE", files(lesson) + "/" + hash + "?page=2" +
+    (confirmation ? "&confirmation=" + confirmation : ""), { headers: { origin: host.origin } });
+  const before = await usage(2);
+  const page = await send(host, lesson, { kind: "notebook.compose", pageId: "notes", title: "Worked examples",
+    blocks: [{ id: "diagram", kind: "diagram", objectIds: [objectId] }] });
+  expect(page.status, page.text).toBe(200);
+  const notebookUse = await usage(2);
+  expect(notebookUse.references).toContainEqual({ kind: "notebook", id: "notes", label: "Notebook · Worked examples" });
+  expect((await remove(before.confirmation)).status).toBe(409);
+  await openQuestions(host, lesson, [{ id: "frozen", prompt: "Read the worksheet" }]);
+  const card = await send(host, lesson, { kind: "card.save", questionId: "frozen" });
+  expect(card.status, card.text).toBe(200);
+  const cardId = card.json().result.card.id;
+  expect((await usage(2)).references).toContainEqual({ kind: "card", id: cardId, label: "Saved card · Read the worksheet" });
+  expect((await remove(notebookUse.confirmation)).status).toBe(409);
+  expect((await usage(4)).references).toMatchObject([{ kind: "message" }]);
+
+  const deleted = await send(host, lesson, { kind: "object.delete", objectId, expectedRevision: 1 });
+  expect(deleted.status, deleted.text).toBe(200);
+  const after = await usage(2);
+  expect(after.references.map(({ kind }) => kind)).toEqual(["message", "history", "notebook", "card"]);
+  expect((await remove()).status).toBe(409);
+  expect((await remove(before.confirmation)).status).toBe(409);
+  expect((await remove(after.confirmation)).status).toBe(200);
+  expect((await host.get(files(lesson))).json().assets).toMatchObject([{ page: 4, hash }]);
+  expect((await host.get(path + "/cards/" + cardId)).json().objects).toMatchObject([{ id: objectId, assetHash: hash }]);
+  expect((await host.snapshot(lesson)).notebook).toMatchObject([{ id: "notes", blocks: [{ objectIds: [objectId] }] }]);
+  expect((await host.get("/api/v1/assets/" + hash)).status).toBe(200);
 });
 
 it("lets the tutor inspect only the current chat attachments, place them, or transcribe them atomically", async () => {

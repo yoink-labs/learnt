@@ -1150,7 +1150,8 @@ export function CanvasPane({
         </div>
       )}
 
-      {preview && <PreviewBanner citation={citationPreview ? searchTarget.revision : undefined} view={historyView} total={steps.length} onReturn={() => { setCitationView(null); history.returnToLive(); }} />}
+      {preview && <PreviewBanner citation={citationPreview ? searchTarget.revision : undefined} view={historyView}
+        total={steps.length} onOpenReply={onOpenReply} onReturn={() => { setCitationView(null); history.returnToLive(); }} />}
 
       {!readOnly && live.length === 0 && state.sequence > 0 && !editing && (
         <div className="canvas__empty">
@@ -1356,17 +1357,22 @@ function HistoryScrubber({ history, view }: { history: HistoryStore; view: Histo
   );
 }
 
-function PreviewBanner({ view, total, onReturn, citation }: { citation?: number; view: HistoryView; total: number; onReturn(): void }) {
+function PreviewBanner({ view, total, onReturn, onOpenReply, citation }: {
+  citation?: number; view: HistoryView; total: number; onReturn(): void; onOpenReply(id: string): void;
+}) {
   const p = view.preview!;
   if (p.attempt) {
     const a = p.attempt;
+    const photoMessageId = "messageId" in a.result ? a.result.messageId : undefined;
     return (
       <div className="canvas__preview-banner canvas__preview-banner--attempt" role="status" data-testid="history-preview">
         <span className="canvas__preview-kicker">Submitted answer</span>
         <span>
-          Attempt {a.number} · {STATUS_TEXT[a.result.status]} · {clock(a.submittedAt)} · read-only, exactly as checked
+          Attempt {a.number} · {STATUS_TEXT[a.result.status]} · {clock(a.submittedAt)} · read-only
+          {photoMessageId ? " · original submission" : ", exactly as checked"}
           {p.loading && " · loading…"}
         </span>
+        {photoMessageId && <button type="button" className="link-btn" onClick={() => onOpenReply(photoMessageId)}>View submitted photos ↗</button>}
         <button type="button" className="btn btn--primary btn--small" onClick={onReturn}>
           Return to live
         </button>

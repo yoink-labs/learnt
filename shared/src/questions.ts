@@ -11,6 +11,7 @@
  * transaction. Later edits make new revisions; the attempt keeps pointing at
  * the version it was graded on, which the history preview can reopen.
  */
+import type { Attachment } from "./assets.ts";
 import type { RevealOrder } from "./offlinePractice.ts";
 import type { SCHEMA_VERSION } from "./host.ts";
 import type { RingAnswerResult } from "./rings.ts";
@@ -96,7 +97,22 @@ export interface NumericAnswerResult {
   feedback: string;
 }
 
-export type AnswerResult = RingAnswerResult | NumericAnswerResult;
+/** An original photo submission, kept as evidence before any interpretation. */
+export interface PhotoAnswerResult {
+  kind: "photo";
+  status: "ungraded";
+  correct: false;
+  feedback: string;
+  messageId: string;
+  attachments: Attachment[];
+}
+
+export interface PhotoAnswerTarget {
+  questionId: string;
+  questionVersion: number;
+}
+
+export type AnswerResult = RingAnswerResult | NumericAnswerResult | PhotoAnswerResult;
 
 export function isNumericResult(r: AnswerResult): r is NumericAnswerResult {
   return (r as NumericAnswerResult).kind === "numeric";
@@ -112,7 +128,7 @@ export interface SelectedPosition {
 
 /** Help the learner had already seen when submitting: feedback on earlier attempts, and hints, reveals and clarifications. */
 export type AssistanceSeen =
-  | { kind: "feedback"; attemptId: string; status: AnswerResult["status"] }
+  | { kind: "feedback"; attemptId: string; status: Exclude<AnswerResult["status"], "ungraded"> }
   | { kind: "hint"; evidenceId: string; level: number }
   | { kind: "reveal"; evidenceId: string }
   | { kind: "clarification"; evidenceId: string }
@@ -375,6 +391,7 @@ export function questionStatus(attempts: readonly Attempt[], evidence: readonly 
   for (const a of attempts) {
     if (version !== undefined && a.questionVersion !== version) continue;
     const correction = corrections.get(a.id);
+    if (!correction && a.result.status === "ungraded") continue;
     const helped = a.assistance.some((x) => x.kind === "hint" || x.kind === "reveal" || x.kind === "coaching");
     const read: SkillStatus = correction ? correction.interpretation : !a.result.correct ? "difficulty" : helped ? "with_help" : "independent";
     if (STATUS_RANK[read] >= STATUS_RANK[best.status]) {

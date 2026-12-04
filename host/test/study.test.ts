@@ -2,6 +2,8 @@ import { join } from "node:path";
 import { DemoAdapter } from "@learnt/bridge";
 import { createHostApi, dueStudyItems, studyDate, type StudyPlan, type StudyTarget } from "@learnt/protocol";
 import { describe, expect, it, vi } from "vitest";
+import sharp from "sharp";
+import { AssetStore } from "../src/assets.ts";
 import { Database, MIGRATIONS } from "../src/db.ts";
 import { nextReviewDate } from "../src/scheduleStudy.ts";
 import { serverFrame } from "../src/protocol.ts";
@@ -185,6 +187,18 @@ describe("study plans", () => {
       await h.waitSettled(practice);
       const questions = async (lessonId: string) => (await h.get(`/api/v1/lessons/${lessonId}/questions`)).json().questions;
       const first = (await questions(practice))[0].question;
+      const bytes = await sharp({ create: { width: 8, height: 8, channels: 3, background: "#ffffff" } }).png().toBuffer();
+      const { hash } = await new AssetStore(h.host.db, dir).import(bytes);
+      const sendPhoto = async (lessonId: string, question: { id: string; version: number }) => {
+        const response = await h.post(`/api/v1/lessons/${lessonId}/commands`, {
+          commandId: cid(), kind: "message.send", text: "",
+          attachments: [{ hash, name: "Working.png", source: "web" }],
+          photoAnswer: { questionId: question.id, questionVersion: question.version },
+        });
+        expect(response.status, response.text).toBe(200);
+        expect(response.json().result.attempt.result.status).toBe("ungraded");
+        await h.waitSettled(lessonId);
+      };
       const sendAnswer = (lessonId: string, question: { id: string; version: number }, answer: string) =>
         h.post(`/api/v1/lessons/${lessonId}/commands`, {
           commandId: cid(), kind: "question.submit", questionId: question.id, questionVersion: question.version, answer,
@@ -193,10 +207,12 @@ describe("study plans", () => {
         headers: { origin: h.origin }, body: { kind: "correct", client: "test", minutes: 41, expectedRevision: 0 },
       });
       expect(time.status).toBe(200);
+      await sendPhoto(practice, first);
       expect(await plan(h, goal.id)).toMatchObject({
         activeStudyMs: 41 * 60_000, reviews: [], items: [expect.objectContaining({ evidence: { status: "unknown", lessonId: null, attemptId: null } }),
           ...goal.items.slice(1)],
       });
+      expect((await h.get(`/api/v1/lessons/${practice}/cards`)).json().cards).toEqual([]);
       expect((await sendAnswer(practice, first, "3")).status).toBe(200);
       expect((await sendAnswer(practice, first, "2")).status).toBe(200);
       const measured = await plan(h, goal.id);
@@ -241,6 +257,10 @@ describe("study plans", () => {
       await h.waitSettled(review);
       const exercise = (await questions(review))[1].question;
       expect(exercise.id).not.toBe(prompt.id);
+      await sendPhoto(review, exercise);
+      expect((await plan(h, goal.id)).reviews).toEqual([expect.objectContaining({
+        status: "overdue", needsFresh: false, attemptId: null,
+      })]);
       const answer = await sendAnswer(review, exercise, "9");
       expect(answer.json().result.attempt).toMatchObject({ result: { correct: true }, assistance: [] });
       const updated = await plan(h, goal.id);

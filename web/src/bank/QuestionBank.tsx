@@ -23,7 +23,7 @@ import {
   type PracticeCardResult,
   type QuestionBank as Bank,
 } from "@learnt/protocol";
-import { api, HttpError, newCommandId } from "../api.ts";
+import { api, assetUrl, HttpError, newCommandId } from "../api.ts";
 import { MathText } from "../math/MathText.tsx";
 import { navigate } from "../router.ts";
 import { AppSidebar } from "../components/AppSidebar.tsx";
@@ -120,6 +120,7 @@ export function CardDetail({ data, practicing, onPractice, error }: { data: Card
   const linked = data.exchange.messageId ? `#/lessons/${encodeURIComponent(card.lessonId)}?message=${encodeURIComponent(data.exchange.messageId)}` : `#/lessons/${encodeURIComponent(card.lessonId)}`;
   const practiceAttempts = practice.flatMap((p) => p.attempts.map((a) => ({ p, a })));
   const count = data.objects.length;
+  const photos = firstAttempt && "attachments" in firstAttempt.result ? firstAttempt.result.attachments : undefined;
   return (
     <article className="detail-sheet" aria-label="Saved card" data-testid="card-detail">
       <header className="detail-header">
@@ -156,7 +157,7 @@ export function CardDetail({ data, practicing, onPractice, error }: { data: Card
         </h2>
         <div className="snapshot-box">
           <div className="snapshot-bar">
-            <span>{firstAttempt ? "Your marks as submitted with the first answer" : "Not answered yet: the diagram as the question was asked"}</span>
+            <span>{firstAttempt?.selected.length ? "Your marks as submitted with the first answer" : "The diagram as the question was asked"}</span>
             <code>
               {count} object{count === 1 ? "" : "s"} @ v{data.canvasSequence}
             </code>
@@ -176,9 +177,13 @@ export function CardDetail({ data, practicing, onPractice, error }: { data: Card
             </span>
             {firstAttempt && <span>{when(firstAttempt.submittedAt)}</span>}
           </div>
-          <p className="answer-text">
+          {photos ? <ul className="answer-text">
+            {photos.map(({ name, hash, page }, index) => <li key={index}>
+              <a href={assetUrl(hash)} target="_blank" rel="noreferrer">{name}{page ? ` · page ${page}` : ""} ↗</a>
+            </li>)}
+          </ul> : <p className="answer-text">
             {firstAttempt ? <>“<MathText text={firstAnswerText(firstAttempt)} />”</> : firstAnswerText(null)}
-          </p>
+          </p>}
           {firstAttempt && (
             <p className={`answer-result answer-result--${firstAttempt.result.status}`}>
               <MathText text={firstAttempt.result.feedback} />

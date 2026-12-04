@@ -15,39 +15,72 @@ export function registerAsset(db: Database, lessonId: string, attachment: Attach
 }
 
 function references(db: Database, lessonId: string, hash: string, page: number): AssetReference[] {
-  const canvas = db.all(`SELECT c.id, c.deleted, MIN(r.sequence) AS sequence FROM object_revisions r
-    JOIN canvas_objects c ON c.id = r.object_id
-    JOIN object_revisions origin ON origin.object_id = r.object_id AND origin.revision = 1
-    WHERE r.asset_hash = ? AND r.lesson_id = ? AND COALESCE(json_extract(origin.payload_json, '$.importSource.page'), 0) = ?
-    GROUP BY c.id ORDER BY sequence`, hash, lessonId, page);
-  const messages = db.all(`SELECT m.id, m.position FROM messages m
-    WHERE m.lesson_id = ? AND (EXISTS (SELECT 1 FROM json_each(m.attachments_json) a WHERE json_extract(a.value, '$.hash') = ?
-      AND COALESCE(json_extract(a.value, '$.page'), 0) = ?)
-      OR EXISTS (SELECT 1 FROM object_revisions r JOIN object_revisions origin ON origin.object_id = r.object_id AND origin.revision = 1
-        WHERE r.asset_hash = ? AND COALESCE(json_extract(origin.payload_json, '$.importSource.page'), 0) = ?
-        AND r.object_id = json_extract(m.selection_json, '$.objectId')
-        AND r.revision = json_extract(m.selection_json, '$.revision')))
-    ORDER BY m.position`, lessonId, hash, page, hash, page);
-  const attempts = db.all(`SELECT a.id, a.number, a.canvas_sequence, q.prompt FROM attempts a
-    JOIN questions q ON q.id = a.question_id AND q.version = a.question_version
-    WHERE a.lesson_id = ? AND EXISTS (
-      SELECT 1 FROM json_each(a.object_revisions_json) item JOIN object_revisions r
-      ON r.object_id = item.key AND r.revision = item.value JOIN object_revisions origin ON origin.object_id = r.object_id AND origin.revision = 1
-      WHERE r.asset_hash = ? AND COALESCE(json_extract(origin.payload_json, '$.importSource.page'), 0) = ?
-    ) ORDER BY a.sequence`, lessonId, hash, page);
-  return [
-    ...messages.map((row): AssetReference => ({
-      kind: "message", id: String(row.id), label: `Chat message ${Number(row.position) + 1}`,
-    })),
-    ...canvas.map((row, index): AssetReference => ({
-      kind: row.deleted ? "history" : "canvas", id: String(row.id),
-      label: (row.deleted ? "Earlier canvas placement" : "Canvas placement") + (canvas.length > 1 ? ` ${index + 1}` : ""),
-      sequence: Number(row.sequence),
-    })),
-    ...attempts.map((row): AssetReference => ({
-      kind: "attempt", id: String(row.id), label: `Attempt ${row.number} · ${row.prompt}`, sequence: Number(row.canvas_sequence),
-    })),
-  ];
+  // Match the page as well as the hash: two pages can contain identical bytes.
+  const rows = db.all(`
+    WITH revisions AS (
+      SELECT r.object_id, r.revision, r.sequence FROM object_revisions r
+      JOIN object_revisions origin ON origin.object_id = r.object_id AND origin.revision = 1
+      WHERE r.lesson_id = ? AND r.asset_hash = ?
+        AND COALESCE(json_extract(origin.payload_json, '$.importSource.page'), 0) = ?
+    ), matching_messages AS (
+      SELECT m.id, m.turn_id, m.position FROM messages m WHERE m.lesson_id = ? AND (
+        EXISTS (SELECT 1 FROM json_each(m.attachments_json) a WHERE json_extract(a.value, '$.hash') = ?
+          AND COALESCE(json_extract(a.value, '$.page'), 0) = ?)
+        OR EXISTS (SELECT 1 FROM revisions r WHERE r.object_id = json_extract(m.selection_json, '$.objectId')
+          AND r.revision = json_extract(m.selection_json, '$.revision'))
+      )
+    ), matching_attempts AS (
+      SELECT a.id, a.number, a.canvas_sequence, a.question_id, a.question_version, a.sequence FROM attempts a
+      WHERE a.lesson_id = ? AND (
+        EXISTS (SELECT 1 FROM json_each(a.result_json, '$.attachments') item WHERE json_extract(item.value, '$.hash') = ?
+          AND COALESCE(json_extract(item.value, '$.page'), 0) = ?)
+        OR EXISTS (SELECT 1 FROM json_each(a.object_revisions_json) item
+          JOIN revisions r ON r.object_id = item.key AND r.revision = item.value)
+      )
+    ), placements AS (
+      SELECT c.id, c.deleted, MIN(r.sequence) AS sequence FROM revisions r
+      JOIN canvas_objects c ON c.id = r.object_id GROUP BY c.id
+    )
+    SELECT 0 AS section, position AS ordering, 'message' AS kind, id, 'Chat message ' || (position + 1) AS label,
+      NULL AS sequence FROM matching_messages
+    UNION ALL
+    SELECT 1, sequence, CASE WHEN deleted THEN 'history' ELSE 'canvas' END, id,
+      CASE WHEN deleted THEN 'Earlier canvas placement' ELSE 'Canvas placement' END ||
+      CASE WHEN COUNT(*) OVER () > 1 THEN ' ' || ROW_NUMBER() OVER (ORDER BY sequence, id) ELSE '' END,
+      sequence FROM placements
+    UNION ALL
+    SELECT 2, a.sequence, 'attempt', a.id, 'Attempt ' || a.number || ' · ' || q.prompt, a.canvas_sequence
+      FROM matching_attempts a JOIN questions q ON q.id = a.question_id AND q.version = a.question_version
+    UNION ALL
+    SELECT 3, p.position, 'notebook', p.id, 'Notebook · ' || json_extract(n.page_json, '$.title'), NULL
+      FROM notebook_pages p JOIN notebook_revisions n
+        ON n.lesson_id = p.lesson_id AND n.page_id = p.id AND n.revision = p.revision
+      WHERE p.lesson_id = ? AND p.deleted = 0 AND EXISTS (
+        SELECT 1 FROM json_each(n.page_json, '$.blocks') block
+        JOIN json_each(block.value, '$.objectIds') object
+        JOIN placements r ON r.id = object.value
+      )
+    UNION ALL
+    SELECT 4, b.sequence, 'card', b.id, 'Saved card · ' || q.prompt, NULL
+      FROM bank_cards b JOIN questions q ON q.id = b.question_id AND q.version = b.question_version
+      WHERE b.lesson_id = ? AND (
+        EXISTS (SELECT 1 FROM matching_messages m WHERE m.turn_id = q.turn_id OR m.id = b.message_id)
+        OR EXISTS (SELECT 1 FROM matching_attempts a WHERE a.question_id = b.question_id
+          AND a.question_version = b.question_version AND a.number = (
+            SELECT MIN(first.number) FROM attempts first WHERE first.question_id = q.id AND first.question_version = q.version
+          ))
+        OR EXISTS (SELECT 1 FROM revisions r
+          JOIN object_revisions frozen ON frozen.object_id = r.object_id AND frozen.revision = r.revision
+          WHERE frozen.op <> 'delete' AND frozen.revision = (
+            SELECT MAX(prior.revision) FROM object_revisions prior WHERE prior.object_id = r.object_id AND prior.sequence <= q.sequence
+          ))
+      )
+    ORDER BY section, ordering, id`,
+    lessonId, hash, page, lessonId, hash, page, lessonId, hash, page, lessonId, lessonId);
+  return rows.map(({ kind, id, label, sequence }) => ({
+    kind: kind as AssetReference["kind"], id: String(id), label: String(label),
+    ...(sequence === null ? {} : { sequence: Number(sequence) }),
+  }));
 }
 
 function toLessonAsset(db: Database, lessonId: string, row: Row): LessonAsset {

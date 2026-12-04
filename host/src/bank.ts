@@ -222,7 +222,7 @@ export class BankStore {
     const q = entry.question;
     const first = entry.firstAttempt;
     const summary = [
-      first ? `first answer ${first.result.correct ? "correct" : "incorrect"}` : "not answered yet",
+      first ? `first answer ${first.result.status === "ungraded" ? "ungraded" : first.result.correct ? "correct" : "incorrect"}` : "not answered yet",
       entry.hints ? `${entry.hints} hint${entry.hints === 1 ? "" : "s"} used` : "",
       `status ${entry.status.status}`,
       entry.practice.length ? `${entry.practice.length} earlier practice question${entry.practice.length === 1 ? "" : "s"}` : "",
