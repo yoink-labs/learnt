@@ -9,6 +9,11 @@ import { packetCrypto, relaySign } from "./remoteCrypto.ts";
 
 const MAX_SOCKET_BUFFER = 20 * 1024 * 1024;
 const MAX_IN_FLIGHT = 16;
+const MAX_ASSET_BYTES = 8 * 1024 * 1024;
+const MAX_PENDING_DIRECT = 32;
+const MAX_PENDING_PER_DEVICE = 4;
+const HELLO_TIMEOUT_MS = 5_000;
+const IDLE_TIMEOUT_MS = 60_000;
 
 interface HostRemoteOptions {
   devices: DeviceStore;
@@ -23,6 +28,7 @@ function sendBinary(socket: WebSocket, data: Buffer) {
 
 export class HostRemote {
   private direct = new Set<Peer>();
+  private pendingDirect = new Set<Peer>();
   private peers = new Map<string, Peer>();
   private socket: WebSocket | null = null;
   private retry: ReturnType<typeof setTimeout> | undefined;
@@ -32,9 +38,15 @@ export class HostRemote {
   constructor(private readonly options: HostRemoteOptions) {}
 
   accept(socket: WebSocket, deviceId: string) {
-    const peer = this.peer(deviceId, false, (data) => sendBinary(socket, data));
+    let pendingForDevice = 0;
+    for (const pending of this.pendingDirect) if (pending.id === deviceId) pendingForDevice++;
+    if (this.pendingDirect.size >= MAX_PENDING_DIRECT || pendingForDevice >= MAX_PENDING_PER_DEVICE) {
+      return socket.close(1013, "Too many pending connections");
+    }
+    const peer = this.peer(deviceId, false, (data) => sendBinary(socket, data), () => this.pendingDirect.delete(peer!));
     if (!peer) return socket.close(4401, "Pairing unavailable");
     this.direct.add(peer);
+    this.pendingDirect.add(peer);
     socket.on("message", (data, binary) => {
       if (binary && Buffer.isBuffer(data)) peer.read(data);
       else socket.close(1003, "Binary frames required");
@@ -42,14 +54,20 @@ export class HostRemote {
     socket.on("error", () => socket.terminate());
     socket.on("close", () => {
       this.direct.delete(peer);
+      this.pendingDirect.delete(peer);
       peer.close();
     });
-    peer.onFailure = () => socket.close(1008, "Remote session refused");
+    peer.onFailure = () => {
+      this.direct.delete(peer);
+      this.pendingDirect.delete(peer);
+      peer.close();
+      socket.close(1008, "Remote session refused");
+    };
   }
 
-  private peer(selector: string, relay: boolean, send: (data: Buffer) => void) {
+  private peer(selector: string, relay: boolean, send: (data: Buffer) => void, onAuthenticated?: () => void) {
     const device = this.options.devices.remote(selector, relay);
-    return device && new Peer(device, this.options, send);
+    return device && new Peer(device, this.options, send, onAuthenticated);
   }
 
   async allow(deviceId: string, clientId: string) {
@@ -134,7 +152,9 @@ export class HostRemote {
     clearTimeout(this.retry);
     this.socket?.terminate();
     this.clearPeers();
+    this.pendingDirect.clear();
     for (const peer of this.direct) peer.close();
+    this.direct.clear();
   }
 }
 
@@ -151,16 +171,17 @@ class Peer {
     device: { id: string; key: string },
     private readonly host: HostRemoteOptions,
     send: (packet: Buffer) => void,
+    private readonly onAuthenticated?: () => void,
   ) {
     this.id = device.id;
     this.records = new EncryptedRecords(packetCrypto, device.key, "host", (packet) => send(Buffer.from(packet, "base64")),
       (value) => this.receive(value), () => this.onFailure());
-    this.touch();
+    this.touch(HELLO_TIMEOUT_MS);
   }
 
-  private touch() {
+  private touch(ms = IDLE_TIMEOUT_MS) {
     clearTimeout(this.expires);
-    this.expires = setTimeout(() => this.onFailure(), 60_000);
+    this.expires = setTimeout(() => this.onFailure(), ms);
     this.expires.unref();
   }
 
@@ -183,6 +204,7 @@ class Peer {
         ...(active ? {} : { revoked: true }),
       };
       this.records.send(welcome);
+      this.onAuthenticated?.();
       this.touch();
       if (!active) this.reset();
       return;
@@ -228,13 +250,28 @@ class Peer {
         method, body, redirect: "error", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
         signal: AbortSignal.any([request.signal, AbortSignal.timeout(15_000)]),
       });
-      if (!response.headers.get("content-type")?.includes("application/json")) {
-        await response.body?.cancel();
-        if (this.session === session) this.reply({ type: "response", id, status: 415, body: "{}" });
+      const contentType = response.headers.get("content-type") ?? "";
+      if (contentType.includes("application/json")) {
+        const result = await response.text();
+        if (this.session === session) this.reply({ type: "response", id, status: response.status, body: result });
         return;
       }
-      const result = await response.text();
-      if (this.session === session) this.reply({ type: "response", id, status: response.status, body: result });
+      if (method === "GET" && url.pathname.startsWith(`${API_PREFIX}/assets/`) && contentType.startsWith("image/")) {
+        const bytes = Buffer.from(await response.arrayBuffer());
+        if (bytes.length > MAX_ASSET_BYTES) {
+          if (this.session === session) this.reply({ type: "response", id, status: 413, body: "{}" });
+          return;
+        }
+        if (this.session === session) {
+          this.reply({
+            type: "response", id, status: response.status,
+            body: bytes.toString("base64"), contentType, encoding: "base64",
+          });
+        }
+        return;
+      }
+      await response.body?.cancel();
+      if (this.session === session) this.reply({ type: "response", id, status: 415, body: "{}" });
     } catch {
       if (this.session === session) this.reply({ type: "response", id, status: 502, body: "{}" });
     } finally {
