@@ -20,6 +20,7 @@ function snapshot(latestSequence: number, messages: Message[] = [], turns: Turn[
     latestSequence,
     turns,
     messages,
+    objects: [],
   };
 }
 
