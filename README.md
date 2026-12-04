@@ -122,11 +122,15 @@ The command also works while the host is running. The destination contains
 with `--data-dir /path/to/new-backup` to inspect it separately. It has its own
 sign-in and tutor session.
 
+## Development relay
+
+See the [relay guide](relay/README.md) for passkey sign-in, deployment and the live verification command.
+
 ## Checks
 
 ```sh
-make check        # typecheck + vitest + production build (what CI runs; same as `npm run check`)
-make test         # vitest only: protocol, reconciliation, adapters, host, web helpers
+make check        # typecheck + tests + production build (what CI runs; same as `npm run check`)
+make test         # protocol, adapters, host, web and relay tests
 make mac-typecheck mac   # the Mac client (macOS only; CI runs it in a separate macOS job)
 ```
 
