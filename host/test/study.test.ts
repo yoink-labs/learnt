@@ -492,7 +492,7 @@ describe("shared focuses", () => {
     tutor.release(retryId);
   });
 
-  it("cannot reschedule pending practice after its next activity in a flexible shared plan", async () => {
+  it("keeps flexible shared-plan rescheduling in order and within an edited deadline", async () => {
     const host = await startHost(tempDir(), { tutor: new DemoAdapter(0) });
     const original = await ready(host);
     const shared = (await host.get(`${study}/${original.id}/export`)).json();
@@ -529,6 +529,32 @@ describe("shared focuses", () => {
     });
     expect(moved.status, moved.text).toBe(409);
     expect(await plan(host, goalId)).toEqual(before);
+
+    const successor = await start(host, goalId, activities[1].id);
+    await host.waitSettled(successor);
+    const { question } = (await host.get(`/api/v1/lessons/${successor}/questions`)).json().questions[0];
+    const answer = await host.post(`/api/v1/lessons/${successor}/commands`, {
+      kind: "question.submit", commandId: cid(), questionId: question.id, questionVersion: question.version, answer: "5",
+    });
+    expect(answer.json().result.attempt.result.correct).toBe(true);
+    const completed = await plan(host, goalId);
+    expect(completed.items[1]).toMatchObject({ completed: true, date: tomorrow });
+    const editedAvailability = [...availability];
+    editedAvailability[new Date(`${tomorrow}T00:00:00Z`).getUTCDay()] = 40;
+    const edit = await host.post(commands, {
+      kind: "study.edit", commandId: cid(), goalId, expectedRevision: completed.revision,
+      timing: { deadline: today, timezone: "UTC", availability: editedAvailability },
+    });
+    expect(edit.status, edit.text).toBe(200);
+    const shortened = await plan(host, goalId);
+    expect(shortened.deadline).toBe(today);
+    expect(shortened.items.map(({ date }) => date)).toEqual([today, tomorrow]);
+    expect((await host.get(explorations)).json().pending).toMatchObject({ activityId, suggestedDate: null });
+    const late = await host.post(commands, {
+      kind: "study.reschedule", commandId: cid(), goalId, activityId, expectedRevision: shortened.revision, date: tomorrow,
+    });
+    expect(late.status, late.text).toBe(409);
+    expect(await plan(host, goalId)).toEqual(shortened);
   });
 
   it("migrates a Settings library with an existing goal and practice lesson", () => {

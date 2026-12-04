@@ -120,7 +120,7 @@ export class StudyStore {
     const successorDate = plan.sharedSchedule === "flexible"
       ? plan.items.slice(index + 1).find((entry) => entry.date)?.date
       : null;
-    const deadline = successorDate ?? plan.deadline;
+    const deadline = successorDate && successorDate < plan.deadline ? successorDate : plan.deadline;
     const suggestedDate = plan.today < deadline
       ? fitStudy([item], nextStudyDay(plan.today), deadline, plan.availability, otherItems)[item.id] ?? null
       : null;
