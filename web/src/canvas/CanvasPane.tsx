@@ -410,6 +410,8 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, searchTarget,
     }
     if (!readOnly && tool === "mark") {
       // Click a mark to remove it; anywhere else places one (snapped to a nearby crossing).
+      // Keep keyboard focus on the canvas so shortcuts (V, Esc, ⌘Z) still work.
+      e.currentTarget.focus({ preventScroll: true });
       if (o?.kind === "mark") remove(o.id);
       else placeMark(snapToCrossing(w));
       return;
