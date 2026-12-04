@@ -49,7 +49,7 @@ def main(argv: list[str] | None = None) -> None:
 
     settings.on_ready = ready
     # Loopback only. Never bind a public interface.
-    uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning", ws="websockets")
+    uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
 
 
 if __name__ == "__main__":
