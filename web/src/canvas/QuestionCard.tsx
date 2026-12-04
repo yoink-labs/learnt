@@ -51,7 +51,7 @@ export function QuestionCard({ view, answers, markCount, marking, viewing, submi
   const typedAnswer = typed[question.id] ?? "";
   const checkTyped = () => {
     void answers.submitTyped?.(question.id, question.version, typedAnswer).then((a) => {
-      if (a) setTyped((t) => ({ ...t, [question.id]: "" }));
+      if (a) setTyped((t) => t[question.id] === typedAnswer ? { ...t, [question.id]: "" } : t);
     });
   };
 
@@ -151,7 +151,7 @@ export function QuestionCard({ view, answers, markCount, marking, viewing, submi
             inputMode="decimal"
             autoComplete="off"
             placeholder="Your answer, e.g. 3/4"
-            value={typedAnswer}
+            value={viewing ? viewing.answer ?? "" : typedAnswer}
             disabled={!!viewing}
             onChange={(e) => setTyped((t) => ({ ...t, [question.id]: e.target.value }))}
             data-testid="typed-answer"

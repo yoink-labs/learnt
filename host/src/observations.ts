@@ -72,6 +72,13 @@ const excerpt = (text: string, max = 140) => {
   return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 };
 
+// Keep local file locations in the original evidence view, outside model notes.
+function modelText(text: string): string {
+  return text.replace(/(?:file:\/\/[^\s“”"']+|(?:\/(?:Users|home|Volumes|private|var|tmp|opt|etc|mnt)\/|[A-Za-z]:\\|~\/)[^\s“”"']+)/g, "[local path]");
+}
+
+const modelSkill = (skill: Observation["skill"]) => ({ ...skill, label: modelText(skill.label) });
+
 /** Current interpretations: observations no correction has replaced. */
 const HEAD = "NOT EXISTS (SELECT 1 FROM observations n WHERE n.supersedes_id = o.id)";
 
@@ -129,8 +136,10 @@ export class ObservationStore {
     const lesson = this.store.lessonRow(lessonId);
     if (actor.author !== "tutor") throw new CommandRejected("forbidden", "Only the tutor records an observation. Correct one instead.", 403);
     const messageId = this.turnMessage(lessonId, actor);
-    if (input.questionId && !this.db.get("SELECT 1 FROM questions WHERE id = ? AND lesson_id = ?", input.questionId, lessonId)) {
-      throw new CommandRejected("question_not_found", "questionId: question not found in this lesson", 404);
+    if (input.questionId) {
+      const question = this.db.get("SELECT topic FROM questions WHERE id = ? AND lesson_id = ? ORDER BY version DESC LIMIT 1", input.questionId, lessonId);
+      if (!question) throw new CommandRejected("question_not_found", "questionId: question not found in this lesson", 404);
+      if (question.topic && question.topic !== input.topic) throw new InvalidPayload("questionId: question belongs to a different topic");
     }
     const seen = new Set<string>();
     for (const ref of input.evidence) {
@@ -138,9 +147,12 @@ export class ObservationStore {
       if (seen.has(key)) throw new InvalidPayload(`evidence: ${key} is cited twice`);
       seen.add(key);
       const table = ref.kind === "attempt" ? "attempts" : ref.kind === "evidence" ? "question_evidence" : "messages";
-      if (!this.db.get(`SELECT 1 FROM ${table} WHERE id = ? AND lesson_id = ?`, ref.id, lessonId)) {
-        throw new CommandRejected("evidence_not_found", `evidence: ${ref.kind} ${ref.id} is not in this lesson`, 404);
-      }
+      const cited = ref.kind === "message"
+        ? this.db.get("SELECT id FROM messages WHERE id = ? AND lesson_id = ?", ref.id, lessonId)
+        : this.db.get(`SELECT q.topic FROM ${table} e JOIN questions q ON q.id = e.question_id AND q.version = e.question_version
+                        WHERE e.id = ? AND e.lesson_id = ?`, ref.id, lessonId);
+      if (!cited) throw new CommandRejected("evidence_not_found", `evidence: ${ref.kind} ${ref.id} is not in this lesson`, 404);
+      if (cited.topic && cited.topic !== input.topic) throw new InvalidPayload("evidence: cited work belongs to a different topic");
     }
     return this.insert(lessonId, lesson, commandId, {
       kind: "observation",
@@ -173,6 +185,10 @@ export class ObservationStore {
       throw new CommandRejected("observation_superseded", "That interpretation was already corrected. Correct the current one.", 409, {
         current: toObservation(this.head(s(later.id))),
       });
+    }
+    if (messageId) {
+      const message = this.db.get("SELECT text FROM messages WHERE id = ?", messageId);
+      if (!s(message?.text).includes(input.said.trim())) throw new InvalidPayload("said: quote the learner’s correction from this turn");
     }
     const target = toObservation(row);
     const evidence: EvidenceRef[] = [...target.evidence];
@@ -251,7 +267,7 @@ export class ObservationStore {
   private latestPerSkill(rows: Row[]): Row[] {
     const seen = new Set<string>();
     return rows.filter((r) => {
-      const key = `${s(r.lesson_id)}\u0000${s(r.skill_id)}`;
+      const key = `${s(r.lesson_id)}\u0000${s(r.topic)}\u0000${s(r.skill_id)}`;
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
@@ -278,7 +294,7 @@ export class ObservationStore {
         ),
       )
         // A skill this lesson already has its own reading of doesn't need an older lesson's.
-        .filter((r) => !local.some((l) => l.skill_id === r.skill_id))
+        .filter((r) => !local.some((l) => l.topic === r.topic && l.skill_id === r.skill_id))
         .slice(0, CONTEXT_LIMITS.crossLesson);
     }
     return { local: all ? local : local.slice(0, CONTEXT_LIMITS.local), cross };
@@ -372,6 +388,16 @@ export class ObservationStore {
       this.store.lessonRow(lessonId);
       const topics = this.topics(lessonId);
       const { local, cross } = this.retrieve(lessonId, topics, true);
+      // A recommendation in the transcript keeps its evidence link after
+      // newer readings push the target out of the next turn's context.
+      const known = new Set([...local, ...cross].map(row => row.id));
+      const targets = this.db.all("SELECT DISTINCT target_observation_id FROM questions WHERE lesson_id = ? AND target_observation_id IS NOT NULL", lessonId);
+      for (const target of targets) {
+        const head = this.head(s(target.target_observation_id));
+        if (known.has(head.id)) continue;
+        known.add(head.id);
+        (head.lesson_id === lessonId ? local : cross).push(head);
+      }
       return {
         lessonId,
         topics,
@@ -400,15 +426,15 @@ export class ObservationStore {
           id: o.id,
           lessonId: o.lessonId,
           local: isLocal,
-          lessonTitle: this.lessonTitle(o.lessonId),
+          lessonTitle: modelText(this.lessonTitle(o.lessonId)),
           topic: o.topic,
-          skill: o.skill,
+          skill: modelSkill(o.skill),
           status: o.status,
-          interpretation: o.interpretation,
-          unresolvedStep: o.unresolvedStep,
-          evidence: o.evidence.flatMap((r) => this.resolve(r)?.summary ?? []).slice(0, 6),
-          refs: o.evidence,
-          corrected: o.kind === "correction" && replaced ? { said: o.said ?? "", replaced: replaced.interpretation } : null,
+          interpretation: modelText(o.interpretation),
+          unresolvedStep: o.unresolvedStep && modelText(o.unresolvedStep),
+          evidence: o.evidence.slice(0, 6).flatMap((r) => this.resolve(r)?.summary ?? []).map(modelText),
+          refs: o.evidence.slice(0, 24),
+          corrected: o.kind === "correction" && replaced ? { said: modelText(o.said ?? ""), replaced: modelText(replaced.interpretation) } : null,
           createdAt: o.createdAt,
         };
       };
@@ -424,12 +450,12 @@ export class ObservationStore {
       const corrections: ContextCorrection[] = correctionRows.map((row) => {
         const c = toObservation(row);
         const replaced = toObservation(this.db.get("SELECT * FROM observations WHERE id = ?", c.supersedes)!);
-        return { id: c.id, lessonId: c.lessonId, skill: c.skill, said: c.said ?? "", replaced: replaced.interpretation, interpretation: c.interpretation, status: c.status, createdAt: c.createdAt };
+        return { id: c.id, lessonId: c.lessonId, skill: modelSkill(c.skill), said: modelText(c.said ?? ""), replaced: modelText(replaced.interpretation), interpretation: modelText(c.interpretation), status: c.status, createdAt: c.createdAt };
       });
       const active = activeQuestion(questions);
-      const skillList = skills.map((k) => ({ skill: k.skill, status: k.status }));
+      const skillList = skills.map((k) => ({ skill: modelSkill(k.skill), status: k.status }));
       for (const row of local) {
-        if (!skillList.some((k) => k.skill.id === row.skill_id)) skillList.push({ skill: { id: s(row.skill_id), label: s(row.skill_label) }, status: s(row.status) as Observation["status"] });
+        if (!skillList.some((k) => k.skill.id === row.skill_id)) skillList.push({ skill: { id: s(row.skill_id), label: modelText(s(row.skill_label)) }, status: s(row.status) as Observation["status"] });
       }
       return {
         lessonId,
@@ -438,12 +464,12 @@ export class ObservationStore {
           ? {
               id: active.question.id,
               kind: active.question.kind,
-              prompt: active.question.prompt,
-              skill: active.question.skill,
+              prompt: modelText(active.question.prompt),
+              skill: modelSkill(active.question.skill),
               status: active.status.status,
               attempts: active.attempts.length,
               hintsSeen: active.evidence.filter((e) => e.kind === "hint").length,
-              target: active.question.target ? { observationId: active.question.target.observationId, step: active.question.target.step } : null,
+              target: active.question.target ? { observationId: active.question.target.observationId, step: modelText(active.question.target.step) } : null,
             }
           : null,
         skills: skillList,

@@ -64,8 +64,8 @@ export function EvidencePanel({ data, focus, error, onClose, onShowAll, onShowMe
         </p>
       )}
       <ol className="evidence-list">
-        {views.map((v) => (
-          <ObservationCard key={v.current.id} view={v} onShowMessage={onShowMessage} onOpenAttempt={onOpenAttempt} onCorrect={onCorrect} />
+        {data && views.map((v) => (
+          <ObservationCard key={v.current.id} view={v} lessonId={data.lessonId} onShowMessage={onShowMessage} onOpenAttempt={onOpenAttempt} onCorrect={onCorrect} />
         ))}
       </ol>
     </aside>
@@ -73,11 +73,13 @@ export function EvidencePanel({ data, focus, error, onClose, onShowAll, onShowMe
 }
 
 function ObservationCard({
+  lessonId,
   view,
   onShowMessage,
   onOpenAttempt,
   onCorrect,
 }: {
+  lessonId: string;
   view: ObservationView;
   onShowMessage(m: Message): void;
   onOpenAttempt(a: Attempt): void;
@@ -90,7 +92,7 @@ function ObservationCard({
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const lines = revisionLines(view);
-  const local = (lessonId: string) => lessonId === o.lessonId && view.local;
+  const local = (sourceLessonId: string) => sourceLessonId === lessonId;
   return (
     <li className="evidence-card" data-testid="observation" data-observation-id={o.id}>
       <div className="evidence-card__head">

@@ -479,6 +479,24 @@ describe("pilot acceptance in demo: solve part, hint on the next step, fresh exe
     expect(next.reply).toContain(`Going by your correction — “${said}”`);
   });
 
+  it("practises the first unresolved skill when the learner needs help on step one", async () => {
+    const host = await startHost(tempDir(), { tutor: new SpyDemo() });
+    for (const intro of ["How does GPS work?", "How do I add fractions?"]) {
+      const lesson = await host.createLesson(intro);
+      await say(host, lesson, intro);
+      await say(host, lesson, "Could I get a hint?");
+      await say(host, lesson, "Can I try a fresh example?");
+      const fresh = (await questions(host, lesson)).questions.find(q => q.question.target)!.question;
+      if (fresh.criteria.kind === "ring_intersection") {
+        expect(fresh.skill.id).toBe("gps.two-rings");
+        expect(fresh.criteria.ringIds).toHaveLength(2);
+      } else {
+        expect(fresh.skill.id).toBe("fractions.common-denominator");
+        expect((await submitAnswer(host, lesson, await byQuestion(host, lesson, fresh.id), "15")).result.correct).toBe(true);
+      }
+    }
+  });
+
   it("a fresh exercise must target an observation the lesson can use", async () => {
     const host = await startHost(tempDir(), { tutor: new FakeAdapter() });
     const a = await host.createLesson("A");
@@ -487,13 +505,19 @@ describe("pilot acceptance in demo: solve part, hint on the next step, fresh exe
     const o = (observe(t.sink, { topic: "algebra", skill: { id: "algebra.x", label: "x" }, interpretation: "x", status: "difficulty", unresolvedStep: "x", evidence: [{ kind: "message", id: t.messageId }] }) as { observation: Observation }).observation;
     t.finish();
     await host.waitSettled(a);
-    const u = await heldTurn(host, b, "y");
+    const u = await heldTurn(host, b, "notes at /Users/student/lesson.txt");
+    const pathNote = observe(u.sink, { topic: "privacy", skill: { id: "privacy.notes", label: "Notes" }, interpretation: "See /Users/student/lesson.txt", status: "unknown", evidence: [{ kind: "message", id: u.messageId }] });
+    expect(pathNote.ok).toBe(true);
+    expect(JSON.stringify(host.host.observations.context(b))).not.toContain("/Users/student");
     const q = { questionId: "q-fresh", prompt: "2 + 2?", criteria: { kind: "numeric", value: 4, tolerance: 0 }, topic: "arithmetic" } as const;
     expect(u.sink.question!({ ...q, target: { observationId: o.id, step: "x" } })).toMatchObject({ ok: false, code: "observation_not_found" });
     expect(u.sink.question!({ ...q, target: { observationId: "obs_missing", step: "x" } })).toMatchObject({ ok: false, code: "observation_not_found" });
     // On the same topic it is in scope.
     expect(u.sink.question!({ ...q, topic: "algebra", questionId: "q-fresh-2", target: { observationId: o.id, step: "x" } })).toMatchObject({ ok: false, code: "observation_not_found" });
-    expect(u.sink.question!({ ...q, topic: "algebra", questionId: "q-plain" })).toMatchObject({ ok: true });
+    const ask = { actionId: "ask-plain", name: "ask_question", args: { ...q, topic: "algebra", questionId: "q-plain" } };
+    const opened = u.sink.tool!(ask);
+    expect(opened).toMatchObject({ ok: true, value: { id: "q-plain", version: 1 } });
+    expect(u.sink.tool!(ask)).toEqual(opened);
     expect(u.sink.question!({ ...q, topic: "algebra", questionId: "q-fresh-3", target: { observationId: o.id, step: "x" } })).toMatchObject({
       ok: true,
       question: { target: { observationId: o.id, step: "x", freshFor: null }, kind: "numeric" },
@@ -506,6 +530,16 @@ describe("pilot acceptance in demo: solve part, hint on the next step, fresh exe
       ok: true,
       question: { target: { observationId: o.id, step: "x", freshFor: "q-plain" }, kind: "numeric" },
     });
+    expect(u.sink.question!({ ...q, topic: "algebra", questionId: "q-plain", target: { observationId: o.id, step: "x", freshFor: "q-plain" } })).toMatchObject({ ok: false });
+    const wrongTopic = { ...q, questionId: "q-other-topic" };
+    expect(u.sink.question!(wrongTopic)).toMatchObject({ ok: true });
+    expect(u.sink.question!({ ...q, topic: "algebra", questionId: "q-bad-origin", target: { observationId: o.id, step: "x", freshFor: wrongTopic.questionId } })).toMatchObject({ ok: false, code: "question_not_found" });
+    expect(u.sink.tool!({ name: "correct_observation", actionId: "forged-quote", args: { observationId: o.id, said: "I mastered this" } })).toMatchObject({ ok: false, code: "bad_request" });
+    expect(observe(u.sink, { topic: "algebra", skill: o.skill, interpretation: "A more recent local reading", status: "unknown", evidence: [{ kind: "message", id: u.messageId }] }).ok).toBe(true);
+    expect(host.host.observations.context(b).observations.some(entry => entry.id === o.id)).toBe(false);
+    expect((await observations(host, b)).observations.find(entry => entry.current.id === o.id)?.exercises.map(x => x.questionId)).toContain("q-fresh-4");
+    const attempt = await submitAnswer(host, b, await byQuestion(host, b, "q-plain"), "4");
+    expect(observe(u.sink, { topic: "fractions", skill: o.skill, interpretation: "Wrong topic", status: "independent", evidence: [{ kind: "attempt", id: attempt.id }] })).toMatchObject({ ok: false, code: "bad_request" });
     u.finish();
   });
 
@@ -543,11 +577,21 @@ describe("migration 0012", () => {
         );
         db.run(`INSERT INTO question_evidence (id, lesson_id, question_id, question_version, kind, author, text, hint_level, command_id, sequence, created_at)
                 VALUES ('e1', 'l', 'q', 1, 'hint', 'learner', 'h1', 1, 'c2', 4, 'a')`);
+        for (const [seq, event, kind, result] of [
+          [2, "question.opened", "question.open", { question: { id: "q", version: 1 } }],
+          [3, "attempt.submitted", "question.submit", { attempt: { id: "att1" } }],
+        ] as const) {
+          db.run("INSERT INTO events VALUES ('l', ?, ?, ?, ?, 'a')", seq, event, kind, JSON.stringify(result));
+          db.run("INSERT INTO command_receipts VALUES (?, 'l', ?, 'hash', ?, 'a')", kind, kind, JSON.stringify({ result }));
+        }
       });
       expect(db.migrate()).toEqual(["0012_observations.sql"]);
       expect(db.get("SELECT id, kind, prompt, skill_id, hints_json, topic, target_observation_id FROM questions")).toEqual({
         id: "q", kind: "diagram_selection", prompt: "Where?", skill_id: "gps.two-rings", hints_json: '["h1"]', topic: "gps", target_observation_id: null,
       });
+      const expected = [{ question: { id: "q", version: 1, topic: "gps", target: null } }, { attempt: { id: "att1", answer: null } }];
+      expect(db.all("SELECT result_json FROM events ORDER BY sequence").map(r => JSON.parse(String(r.result_json)))).toEqual(expected);
+      expect(db.all("SELECT receipt_json FROM command_receipts ORDER BY kind").map(r => JSON.parse(String(r.receipt_json)).result)).toEqual(expected);
       expect(db.get("SELECT id, answer FROM attempts")).toEqual({ id: "att1", answer: null });
       expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
       expect(Number(db.get("PRAGMA foreign_keys")!.foreign_keys)).toBe(1);

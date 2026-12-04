@@ -89,3 +89,22 @@ WHEN EXISTS (SELECT 1 FROM lessons WHERE id = OLD.lesson_id)
 BEGIN
   SELECT RAISE(ABORT, 'observations are append-only');
 END;
+
+-- Replay and command retries read their own serialized copies.
+UPDATE events AS e SET result_json = json_set(e.result_json,
+  '$.question.topic', q.topic, '$.question.target', NULL)
+FROM questions q WHERE e.type = 'question.opened'
+  AND q.id = json_extract(e.result_json, '$.question.id')
+  AND q.version = json_extract(e.result_json, '$.question.version');
+
+UPDATE command_receipts AS r SET receipt_json = json_set(r.receipt_json,
+  '$.result.question.topic', q.topic, '$.result.question.target', NULL)
+FROM questions q WHERE r.kind = 'question.open'
+  AND q.id = json_extract(r.receipt_json, '$.result.question.id')
+  AND q.version = json_extract(r.receipt_json, '$.result.question.version');
+
+UPDATE events SET result_json = json_set(result_json, '$.attempt.answer', NULL)
+WHERE type = 'attempt.submitted';
+
+UPDATE command_receipts SET receipt_json = json_set(receipt_json, '$.result.attempt.answer', NULL)
+WHERE kind = 'question.submit';

@@ -95,6 +95,20 @@ const tools = [
       ["evidence"],
     ),
   },
+  {
+    name: "ask_question",
+    description: "Open a structured question. For fresh practice use a new questionId and link the observation and unresolved step in target.",
+    inputSchema: shape({
+      questionId: id, prompt: { type: "string" }, topic: { type: "string" },
+      skill: shape({ id, label: { type: "string" } }, ["id", "label"]),
+      criteria: { oneOf: [
+        shape({ kind: { const: "numeric" }, value: { type: "number" }, tolerance: { type: "number" }, unit: { type: "string" } }, ["kind", "value", "tolerance"]),
+        shape({ kind: { const: "ring_intersection" }, ringIds: { type: "array", items: id }, tolerance: { type: "number" } }, ["kind", "ringIds", "tolerance"]),
+      ] },
+      hints: { type: "array", items: { type: "string" } }, solution: { type: "string" },
+      target: shape({ observationId: id, step: { type: "string" }, freshFor: id }, ["observationId", "step"]),
+    }, ["questionId", "prompt", "criteria"]),
+  },
   // Observations (S12).
   {
     name: "read_learner_context",

@@ -191,17 +191,24 @@ export function demoObserve(t: DemoTools | null): number {
   const key = (refs: Array<{ kind: string; id: string }>) =>
     refs.filter((r) => r.kind !== "message").map((r) => `${r.kind}:${r.id}`).sort().join(",");
   let recorded = 0;
+  const latest = new Map<string, { sequence: number; question: QuestionState }>();
   for (const q of lesson.questions) {
+    if (!reading(q)) continue;
+    const sequence = Math.max(0, q.attempts.at(-1)?.sequence ?? 0, q.evidence.at(-1)?.sequence ?? 0);
+    const prior = latest.get(q.question.skill.id);
+    if (!prior || sequence > prior.sequence) latest.set(q.question.skill.id, { sequence, question: q });
+  }
+  for (const { question: q } of latest.values()) {
     const read = reading(q);
     if (!read) continue;
-    const help = q.evidence.filter((e) => e.kind === "hint" || e.kind === "reveal");
+    const help = q.evidence.filter((e) => e.kind === "hint" || e.kind === "reveal" || e.kind === "correction");
     const evidence = [
-      ...q.attempts.map((a) => ({ kind: "attempt" as const, id: a.id })),
-      ...help.map((e) => ({ kind: "evidence" as const, id: e.id })),
+      ...q.attempts.slice(-12).map((a) => ({ kind: "attempt" as const, id: a.id })),
+      ...help.slice(-6).map((e) => ({ kind: "evidence" as const, id: e.id })),
       // The chat message a hint was asked for in: the exchange behind the observation.
-      ...[...new Set(help.flatMap((e) => (e.messageId ? [e.messageId] : [])))].map((id) => ({ kind: "message" as const, id })),
+      ...[...new Set(help.slice(-6).flatMap((e) => (e.messageId ? [e.messageId] : [])))].map((id) => ({ kind: "message" as const, id })),
     ];
-    const current = ctx?.observations.find((o) => o.local && o.skill.id === q.question.skill.id && key(o.refs) === key(evidence));
+    const current = ctx?.observations.find((o) => o.skill.id === q.question.skill.id && key(o.refs) === key(evidence));
     if (current) continue; // nothing new since the current reading
     const out = t.raw("record_observation", {
       topic: q.question.topic ?? "general",
@@ -232,7 +239,7 @@ function correctionTarget(ctx: TutorLearnerContext | null): ContextObservation |
   if (!ctx) return null;
   const local = ctx.observations.filter((o) => o.local);
   const active = ctx.activeQuestion?.skill.id;
-  return local.find((o) => o.skill.id === active && o.unresolvedStep) ?? local.find((o) => o.unresolvedStep) ?? local[0] ?? null;
+  return local.find((o) => o.skill.id === active && o.unresolvedStep) ?? local.find((o) => o.unresolvedStep) ?? local[0] ?? ctx.observations.find((o) => o.skill.id === active) ?? ctx.observations[0] ?? null;
 }
 
 const demonstrated = (ctx: TutorLearnerContext | null) =>
@@ -293,7 +300,7 @@ export function demoFreshExercise(lessonId: string, ctx: TutorLearnerContext | n
     return ["There's no unresolved step to aim a fresh example at yet — try the question on the card first, and I'll build on what you show.", FOOTER].join("\n\n");
   }
   const step = target.unresolvedStep!;
-  const waiting = lesson?.questions.find((q) => q.question.target?.observationId === target.id && !q.attempts.some((a) => a.result.correct));
+  const waiting = lesson?.questions.find((q) => q.question.target?.observationId === target.id && !q.attempts.some((a) => a.result.correct) && !q.evidence.some((e) => e.kind === "skip"));
   if (waiting) {
     return [`Your fresh example for “${step}” is already on the question card — give it a go, then Check my answer.`, FOOTER].join("\n\n");
   }
@@ -303,7 +310,13 @@ export function demoFreshExercise(lessonId: string, ctx: TutorLearnerContext | n
   let opened = false;
   if (target.topic === "gps") {
     const ids = gpsFreshIds(lessonId, n);
-    for (const ring of GPS_FRESH.rings) {
+    const twoRings = target.skill.id === "gps.two-rings";
+    const touching = target.skill.id === "gps.touching-rings";
+    const [d, e] = GPS_FRESH.rings;
+    const rings = touching
+      ? [d, { ...e, center: { x: d.center.x + d.r + e.r, y: d.center.y } }]
+      : twoRings ? [d, e] : GPS_FRESH.rings;
+    for (const ring of rings) {
       const center = { x: ring.center.x, y: ring.center.y + ids.dy };
       const made = sink.canvas?.({ kind: "object.create", objectId: ids.ring(ring.key), object: { kind: "ring", ...ringBox(center, ring.r), text: ring.name } });
       if (made?.ok) {
@@ -317,12 +330,15 @@ export function demoFreshExercise(lessonId: string, ctx: TutorLearnerContext | n
     }
     const out = sink.question({
       questionId: ids.question,
-      prompt:
-        `Fresh example — aimed at: ${step}. Three new satellites: the receiver is 15,000 km from D, 13,000 km from E and 10,000 km from F. ` +
+      prompt: touching
+        ? "Fresh example — mark the one position where the two distance rings touch."
+        : twoRings
+        ? "Fresh example — mark both possible positions where the distance rings from satellites D and E cross."
+        : `Fresh example — aimed at: ${step}. Three new satellites: the receiver is 15,000 km from D, 13,000 km from E and 10,000 km from F. ` +
         "Mark the one position on all three rings, then Check my answer.",
-      criteria: { kind: "ring_intersection", ringIds: GPS_FRESH.rings.map((r) => ids.ring(r.key)), tolerance: 12 },
+      criteria: { kind: "ring_intersection", ringIds: rings.map((r) => ids.ring(r.key)), tolerance: 12 },
       skill: { ...target.skill },
-      hints: [...GPS_FRESH.hints],
+      hints: touching ? ["Look along the line between the two centres."] : twoRings ? [GPS_FRESH.hints[0]] : [...GPS_FRESH.hints],
       topic: "gps",
       target: link,
     });
@@ -330,12 +346,15 @@ export function demoFreshExercise(lessonId: string, ctx: TutorLearnerContext | n
   } else if (target.topic === "fractions") {
     const [a, b, c, d] = FRACTIONS_FIXTURE.fresh[(n - 1) % FRACTIONS_FIXTURE.fresh.length]!;
     const lcd = lcm(b, d);
+    const denominator = target.skill.id === "fractions.common-denominator";
     const out = sink.question({
       questionId: fractionIds(lessonId).fresh(n),
-      prompt: `Fresh example — aimed at: ${step}. What is $\\frac{${a}}{${b}} + \\frac{${c}}{${d}}$? The common denominator is ${lcd}. Type it as a fraction, then Check my answer.`,
-      criteria: { kind: "numeric", value: a / b + c / d, tolerance: 1e-4 },
+      prompt: denominator
+        ? `Fresh example — what is the lowest common denominator of ${a}/${b} and ${c}/${d}?`
+        : `Fresh example — aimed at: ${step}. What is $\\frac{${a}}{${b}} + \\frac{${c}}{${d}}$? The common denominator is ${lcd}. Type it as a fraction, then Check my answer.`,
+      criteria: { kind: "numeric", value: denominator ? lcd : a / b + c / d, tolerance: denominator ? 0 : 1e-4 },
       skill: { ...target.skill },
-      hints: [
+      hints: denominator ? [`List multiples of ${b} and ${d} until you find the first match.`] : [
         `Rewrite each fraction over ${lcd}: multiply the top and bottom of $\\frac{${a}}{${b}}$ by ${lcd / b}, and of $\\frac{${c}}{${d}}$ by ${lcd / d}.`,
         `$\\frac{${(a * lcd) / b}}{${lcd}} + \\frac{${(c * lcd) / d}}{${lcd}}$: add the numerators and keep ${lcd}.`,
       ],

@@ -324,106 +324,107 @@ export class QuestionStore {
   apply(lessonId: string, cmd: QuestionCommand, actor: Actor): Outcome {
     parseLessonCommand(cmd); // tutor callers share the HTTP checks
     if (cmd.kind === "question.record") return this.record(lessonId, cmd, actor);
-    return cmd.kind === "question.open" ? this.open(lessonId, cmd, actor) : this.submit(lessonId, cmd, actor);
+    return cmd.kind === "question.open" ? this.db.write(() => this.openIn(lessonId, cmd, actor)) : this.submit(lessonId, cmd, actor);
   }
 
-  private open(lessonId: string, cmd: OpenQuestionCommand, actor: Actor): Outcome {
+  openIn(lessonId: string, cmd: OpenQuestionCommand, actor: Actor): Outcome {
     const turnId = actor.author === "tutor" ? actor.turnId : null;
     const digest = payloadHash(`lesson:${lessonId}`, { ...cmd, author: actor.author, turnId });
-    return this.db.write(() => {
-      const existing = this.store.existingReceipt(cmd.commandId, digest);
-      if (existing) return { receipt: existing, events: [], fresh: false };
-      const lesson = this.store.lessonRow(lessonId);
-      if (actor.author !== "tutor") throw new CommandRejected("forbidden", "Only the tutor asks questions.", 403);
-      if (!this.db.get("SELECT 1 FROM turns WHERE id = ? AND lesson_id = ?", turnId, lessonId)) {
-        throw new CommandRejected("not_found", "Turn not found in this lesson", 404);
+    const existing = this.store.existingReceipt(cmd.commandId, digest);
+    if (existing) return { receipt: existing, events: [], fresh: false };
+    const lesson = this.store.lessonRow(lessonId);
+    if (actor.author !== "tutor") throw new CommandRejected("forbidden", "Only the tutor asks questions.", 403);
+    if (!this.db.get("SELECT 1 FROM turns WHERE id = ? AND lesson_id = ?", turnId, lessonId)) {
+      throw new CommandRejected("not_found", "Turn not found in this lesson", 404);
+    }
+    if (cmd.criteria.kind === "ring_intersection") {
+      for (const id of cmd.criteria.ringIds) {
+        const row = this.db.get("SELECT kind FROM canvas_objects WHERE id = ? AND lesson_id = ? AND deleted = 0", id, lessonId);
+        if (!row) throw new CommandRejected("not_found", `criteria.ringIds: object ${id} not found in this lesson`, 404);
+        if (row.kind !== "ring") throw new InvalidPayload(`criteria.ringIds: ${id} is not a ring`);
       }
-      if (cmd.criteria.kind === "ring_intersection") {
-        for (const id of cmd.criteria.ringIds) {
-          const row = this.db.get("SELECT kind FROM canvas_objects WHERE id = ? AND lesson_id = ? AND deleted = 0", id, lessonId);
-          if (!row) throw new CommandRejected("not_found", `criteria.ringIds: object ${id} not found in this lesson`, 404);
-          if (row.kind !== "ring") throw new InvalidPayload(`criteria.ringIds: ${id} is not a ring`);
-        }
-      }
-      if (cmd.target) this.checkTarget(lessonId, cmd.target);
-      const latest = this.db.get("SELECT * FROM questions WHERE id = ? ORDER BY version DESC LIMIT 1", cmd.questionId);
-      if (latest && latest.lesson_id !== lessonId) {
-        throw new CommandRejected("question_exists", "A question with this ID belongs to another lesson.", 409);
-      }
-      const content = (prompt: string, criteria: unknown, skill: unknown, hints: unknown, solution: unknown, topic: unknown, target: unknown) =>
-        canonicalJson({ prompt, criteria, skill: skill ?? null, hints: hints ?? [], solution: solution ?? null, topic: topic ?? null, target: target ?? null });
-      const target = cmd.target ? { observationId: cmd.target.observationId, step: cmd.target.step, freshFor: cmd.target.freshFor ?? null } : null;
-      const same =
-        latest &&
-        content(
-          s(latest.prompt),
-          JSON.parse(s(latest.criteria_json)),
-          latest.skill_id ? { id: latest.skill_id, label: latest.skill_label } : null,
-          JSON.parse(s(latest.hints_json)),
-          latest.solution,
-          latest.topic,
-          latest.target_observation_id ? { observationId: latest.target_observation_id, step: latest.target_step, freshFor: latest.fresh_for ?? null } : null,
-        ) === content(cmd.prompt, cmd.criteria, cmd.skill, cmd.hints, cmd.solution, topicOf(cmd.skill?.id ?? null, cmd.topic ?? null), target);
-      let question: Question;
-      let events: Outcome["events"] = [];
-      let sequence = Number(lesson.last_sequence);
-      if (same) {
-        question = toQuestion(latest);
-      } else {
-        const now = utcnow();
-        const version = latest ? Number(latest.version) + 1 : 1;
-        const row: Row = {
-          id: cmd.questionId,
-          lesson_id: lessonId,
-          version,
-          kind: cmd.criteria.kind === "numeric" ? "numeric" : "diagram_selection",
-          prompt: cmd.prompt,
-          criteria_json: JSON.stringify(cmd.criteria),
-          author: actor.author,
-          turn_id: turnId,
-          created_at: now,
-          skill_id: cmd.skill?.id ?? null,
-          skill_label: cmd.skill?.label ?? null,
-          hints_json: JSON.stringify(cmd.hints ?? []),
-          topic: topicOf(cmd.skill?.id ?? null, cmd.topic ?? null),
-          target_observation_id: target?.observationId ?? null,
-          target_step: target?.step ?? null,
-          fresh_for: target?.freshFor ?? null,
-        };
-        question = toQuestion(row);
-        const event = this.store.appendEvent(lessonId, "question.opened", cmd.commandId, { question }, now);
-        sequence = event.sequence;
-        events = [event];
-        this.db.run(
-          `INSERT INTO questions (id, version, lesson_id, kind, prompt, criteria_json, author, turn_id, command_id, sequence, created_at,
-             skill_id, skill_label, hints_json, solution, topic, target_observation_id, target_step, fresh_for)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          question.id,
-          version,
-          lessonId,
-          question.kind,
-          question.prompt,
-          JSON.stringify(question.criteria),
-          actor.author,
-          turnId,
-          cmd.commandId,
-          sequence,
-          now,
-          row.skill_id ?? null,
-          row.skill_label ?? null,
-          row.hints_json ?? "[]",
-          cmd.solution ?? null,
-          row.topic ?? null,
-          row.target_observation_id ?? null,
-          row.target_step ?? null,
-          row.fresh_for ?? null,
-        );
-      }
-      const result: OpenQuestionResult = { question };
-      const receipt: Receipt = { commandId: cmd.commandId, lessonId, sequence, result: result as unknown as Record<string, unknown> };
-      this.store.saveReceipt(cmd.commandId, lessonId, cmd.kind, digest, receipt);
-      return { receipt, events, fresh: true };
-    });
+    }
+    const latest = this.db.get("SELECT * FROM questions WHERE id = ? ORDER BY version DESC LIMIT 1", cmd.questionId);
+    if (latest && latest.lesson_id !== lessonId) {
+      throw new CommandRejected("question_exists", "A question with this ID belongs to another lesson.", 409);
+    }
+    const content = (prompt: string, criteria: unknown, skill: unknown, hints: unknown, solution: unknown, topic: unknown, target: unknown) =>
+      canonicalJson({ prompt, criteria, skill: skill ?? null, hints: hints ?? [], solution: solution ?? null, topic: topic ?? null, target: target ?? null });
+    const target = cmd.target ? { observationId: cmd.target.observationId, step: cmd.target.step, freshFor: cmd.target.freshFor ?? null } : null;
+    const same =
+      latest &&
+      content(
+        s(latest.prompt),
+        JSON.parse(s(latest.criteria_json)),
+        latest.skill_id ? { id: latest.skill_id, label: latest.skill_label } : null,
+        JSON.parse(s(latest.hints_json)),
+        latest.solution,
+        latest.topic,
+        latest.target_observation_id ? { observationId: latest.target_observation_id, step: latest.target_step, freshFor: latest.fresh_for ?? null } : null,
+      ) === content(cmd.prompt, cmd.criteria, cmd.skill, cmd.hints, cmd.solution, topicOf(cmd.skill?.id ?? null, cmd.topic ?? null), target);
+    if (cmd.target && !same) {
+      this.checkTarget(lessonId, cmd.target, topicOf(cmd.skill?.id ?? null, cmd.topic ?? null));
+      if (latest) throw new InvalidPayload("questionId: a fresh exercise needs a new question ID");
+    }
+    let question: Question;
+    let events: Outcome["events"] = [];
+    let sequence = Number(lesson.last_sequence);
+    if (same) {
+      question = toQuestion(latest);
+    } else {
+      const now = utcnow();
+      const version = latest ? Number(latest.version) + 1 : 1;
+      const row: Row = {
+        id: cmd.questionId,
+        lesson_id: lessonId,
+        version,
+        kind: cmd.criteria.kind === "numeric" ? "numeric" : "diagram_selection",
+        prompt: cmd.prompt,
+        criteria_json: JSON.stringify(cmd.criteria),
+        author: actor.author,
+        turn_id: turnId,
+        created_at: now,
+        skill_id: cmd.skill?.id ?? null,
+        skill_label: cmd.skill?.label ?? null,
+        hints_json: JSON.stringify(cmd.hints ?? []),
+        topic: topicOf(cmd.skill?.id ?? null, cmd.topic ?? null),
+        target_observation_id: target?.observationId ?? null,
+        target_step: target?.step ?? null,
+        fresh_for: target?.freshFor ?? null,
+      };
+      question = toQuestion(row);
+      const event = this.store.appendEvent(lessonId, "question.opened", cmd.commandId, { question }, now);
+      sequence = event.sequence;
+      events = [event];
+      this.db.run(
+        `INSERT INTO questions (id, version, lesson_id, kind, prompt, criteria_json, author, turn_id, command_id, sequence, created_at,
+           skill_id, skill_label, hints_json, solution, topic, target_observation_id, target_step, fresh_for)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        question.id,
+        version,
+        lessonId,
+        question.kind,
+        question.prompt,
+        JSON.stringify(question.criteria),
+        actor.author,
+        turnId,
+        cmd.commandId,
+        sequence,
+        now,
+        row.skill_id ?? null,
+        row.skill_label ?? null,
+        row.hints_json ?? "[]",
+        cmd.solution ?? null,
+        row.topic ?? null,
+        row.target_observation_id ?? null,
+        row.target_step ?? null,
+        row.fresh_for ?? null,
+      );
+    }
+    const result: OpenQuestionResult = { question };
+    const receipt: Receipt = { commandId: cmd.commandId, lessonId, sequence, result: result as unknown as Record<string, unknown> };
+    this.store.saveReceipt(cmd.commandId, lessonId, cmd.kind, digest, receipt);
+    return { receipt, events, fresh: true };
   }
 
   private submit(lessonId: string, cmd: SubmitAnswerCommand, actor: Actor): Outcome {
@@ -463,7 +464,8 @@ export class QuestionStore {
         result = gradeNumericAnswer(criteria, answer, value);
       } else {
         if (cmd.answer !== undefined) throw new InvalidPayload("body.answer: this question is answered by marking the diagram");
-        selected = (cmd.markIds ?? []).map((id) => {
+        if (!cmd.markIds) throw new InvalidPayload("body.markIds: select the marks for this question");
+        selected = cmd.markIds.map((id) => {
           const o = byId.get(id);
           if (!o) throw new CommandRejected("not_found", `markIds: mark ${id} not found on this canvas`, 404);
           if (o.kind !== "mark") throw new CommandRejected("not_a_mark", `markIds: ${id} is not a candidate mark`, 409);
@@ -648,8 +650,9 @@ export class QuestionStore {
    * A fresh exercise must target an observation this lesson can see: one of
    * its own, or one on the same topic from another lesson (the retrieval scope).
    */
-  private checkTarget(lessonId: string, target: { observationId: string; step: string; freshFor?: string }): void {
-    const obs = this.db.get("SELECT lesson_id, topic FROM observations WHERE id = ?", target.observationId);
+  private checkTarget(lessonId: string, target: { observationId: string; step: string; freshFor?: string }, topic: string | null): void {
+    const obs = this.db.get(`SELECT lesson_id, topic, unresolved_step FROM observations o WHERE id = ?
+      AND NOT EXISTS (SELECT 1 FROM observations n WHERE n.supersedes_id = o.id)`, target.observationId);
     if (!obs) throw new CommandRejected("observation_not_found", "target.observationId: no such observation", 404);
     if (obs.lesson_id !== lessonId) {
       const sameTopic = this.db.get(
@@ -659,9 +662,11 @@ export class QuestionStore {
       );
       if (!sameTopic) throw new CommandRejected("observation_not_found", "target.observationId: not an observation this lesson can use", 404);
     }
+    if (!obs.unresolved_step) throw new InvalidPayload("target: observation has no unresolved step");
+    if (topic !== obs.topic) throw new InvalidPayload("target: exercise and observation must have the same topic");
     if (target.freshFor) {
-      const orig = this.db.get("SELECT lesson_id, topic FROM questions WHERE id = ? LIMIT 1", target.freshFor);
-      if (!orig || (orig.lesson_id !== lessonId && orig.topic !== obs.topic)) {
+      const orig = this.db.get("SELECT topic FROM questions WHERE id = ? ORDER BY version DESC LIMIT 1", target.freshFor);
+      if (!orig || orig.topic !== obs.topic) {
         throw new CommandRejected("question_not_found", "target.freshFor: question not found in this lesson or topic", 404);
       }
     }

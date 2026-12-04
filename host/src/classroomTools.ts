@@ -1,7 +1,7 @@
 import type { TutorToolCall, TutorToolOutcome } from "@learnt/bridge";
 import { LABEL_MAX, type CanvasObject, type LessonEvent } from "@learnt/protocol";
 import { resolveSelection, type CanvasStore } from "./canvas.ts";
-import { InvalidPayload, parseTutorCorrection, parseTutorEvidence, parseTutorObservation, parseTutorTarget } from "./protocol.ts";
+import { InvalidPayload, parseLessonCommand, parseTutorCorrection, parseTutorEvidence, parseTutorObservation, parseTutorTarget } from "./protocol.ts";
 import type { ObservationStore } from "./observations.ts";
 import type { QuestionStore } from "./questions.ts";
 import { CommandRejected, payloadHash } from "./store.ts";
@@ -52,7 +52,7 @@ export function runClassroomTool(
     // Assistance, transcription and observations must also reuse the original receipt on retry.
     const publishesEvent = editKind || call.name === "highlight" || call.name === "move_view"
       || call.name === "record_evidence" || call.name === "write_transcription"
-      || call.name === "record_observation" || call.name === "correct_observation";
+      || call.name === "ask_question" || call.name === "record_observation" || call.name === "correct_observation";
     const actionScope = publishesEvent ? String(turn.learner_message_id) : turnId;
     const digest = payloadHash(`tool:${lessonId}:${actionScope}`, { name: call.name, args });
     const commandId = `tool_${payloadHash(turnId, { actionId: call.actionId })}`;
@@ -142,6 +142,12 @@ export function runClassroomTool(
         events.push(store.appendEvent(lessonId, call.name === "highlight" ? "canvas.highlight" : "canvas.focus", commandId, {
           objectId, revision: object.revision, turnId,
         }));
+      } else if (questions && call.name === "ask_question") {
+        const cmd = parseLessonCommand({ ...args, kind: "question.open", commandId: `q_${commandId}` });
+        if (cmd.kind !== "question.open") throw new InvalidPayload("Expected a question.");
+        const opened = questions.openIn(lessonId, cmd, { author: "tutor", turnId });
+        value = opened.receipt.result.question;
+        events.push(...opened.events);
       } else if (questions && (call.name === "read_questions" || call.name === "read_skills")) {
         if (Object.keys(args).length) throw new InvalidPayload("This tool takes no arguments.");
         if (call.name === "read_questions") {
