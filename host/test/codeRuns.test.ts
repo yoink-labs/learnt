@@ -173,26 +173,20 @@ describe("code practice attempts", () => {
     });
   });
 
-  it("upgrades cleanly alongside #42 0030_study_tracking and from unmerged 0030_code_runs", async () => {
-    const studyTracking0030 = `
-      CREATE TABLE study_time (
-        lesson_id TEXT PRIMARY KEY REFERENCES lessons(id) ON DELETE CASCADE,
-        active_ms INTEGER NOT NULL DEFAULT 0 CHECK (active_ms >= 0),
-        paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
-        correction_revision INTEGER NOT NULL DEFAULT 0
-      );
-    `;
-    const before0034 = MIGRATIONS.filter(([name]) => name !== "0034_code_runs.sql");
+  it("upgrades cleanly alongside 0030_study_tracking and from unmerged 0030_code_runs", async () => {
+    const versions = (db: Database) => db.all("SELECT version, name FROM schema_migrations WHERE version IN (30, 34) ORDER BY version");
+    const both = [{ version: 30, name: "0030_study_tracking.sql" }, { version: 34, name: "0034_code_runs.sql" }];
 
-    // 1) Library already has #42's 0030_study_tracking.sql applied; upgrading applies 0034_code_runs.sql and both work.
+    // 1) A library already on 0030_study_tracking.sql gains 0034_code_runs.sql, and both keep working.
     const dir = tempDir();
     const preDb = new Database(join(dir, "library.sqlite3"));
-    preDb.migrate([...before0034, ["0030_study_tracking.sql", studyTracking0030]]);
+    preDb.migrate(MIGRATIONS.filter(([name]) => name !== "0034_code_runs.sql"));
+    expect(versions(preDb)).toEqual([both[0]]);
     preDb.close();
 
     const host = await startHost(dir);
     const { id, edit } = await startDraft(host);
-    host.host.db.run("INSERT INTO study_time (lesson_id, active_ms) VALUES (?, ?)", id, 12_000);
+    host.host.db.run("INSERT INTO study_time (lesson_id, active_ms) VALUES (?, ?) ON CONFLICT (lesson_id) DO UPDATE SET active_ms = excluded.active_ms", id, 12_000);
     expect(host.host.db.get("SELECT active_ms FROM study_time WHERE lesson_id = ?", id)?.active_ms).toBe(12_000);
 
     const draft = await edit('console.log("ok");');
@@ -200,21 +194,19 @@ describe("code practice attempts", () => {
     expect(started.status, started.text).toBe(200);
     const passed = await settled(host, id, started.json(), "passed");
     expect(passed.updates).toEqual([{ type: "output", stream: "stdout", text: "ok" }]);
-    expect(host.host.db.all("SELECT version, name FROM schema_migrations WHERE version IN (30, 34) ORDER BY version")).toEqual([
-      { version: 30, name: "0030_study_tracking.sql" },
-      { version: 34, name: "0034_code_runs.sql" },
-    ]);
+    expect(versions(host.host.db)).toEqual(both);
 
-    // 2) Library from an earlier unmerged S32 build recorded 0030_code_runs.sql; upgrading rewrites it to 0034 and frees 0030.
-    const legacyDir = tempDir();
-    const legacyDb = new Database(join(legacyDir, "library.sqlite3"));
-    legacyDb.migrate(MIGRATIONS);
-    legacyDb.run("UPDATE schema_migrations SET version = 30, name = '0030_code_runs.sql' WHERE version = 34");
-    expect(legacyDb.migrate([...MIGRATIONS, ["0030_study_tracking.sql", studyTracking0030]])).toEqual(["0030_study_tracking.sql"]);
-    expect(legacyDb.all("SELECT version, name FROM schema_migrations WHERE version IN (30, 34) ORDER BY version")).toEqual([
-      { version: 30, name: "0030_study_tracking.sql" },
-      { version: 34, name: "0034_code_runs.sql" },
-    ]);
+    // 2) A library from an earlier unmerged S32 build recorded 0030_code_runs.sql before chess, study tracking and
+    // offline practice existed. Upgrading keeps its table, moves the record to 0034 and applies the rest.
+    const later = new Set(["0022_chess.sql", "0030_study_tracking.sql", "0032_offline_practice.sql", "0034_code_runs.sql"]);
+    const codeRunsSql = MIGRATIONS.find(([name]) => name === "0034_code_runs.sql")![1];
+    const legacyDb = new Database(join(tempDir(), "library.sqlite3"));
+    legacyDb.migrate([...MIGRATIONS.filter(([name]) => !later.has(name)), ["0030_code_runs.sql", codeRunsSql]]);
+    expect(versions(legacyDb)).toEqual([{ version: 30, name: "0030_code_runs.sql" }]);
+    expect(legacyDb.migrate()).toEqual(["0022_chess.sql", "0030_study_tracking.sql", "0032_offline_practice.sql"]);
+    expect(versions(legacyDb)).toEqual(both);
+    expect(legacyDb.all("SELECT name FROM sqlite_master WHERE name IN ('code_runs', 'study_time') ORDER BY name")).toHaveLength(2);
+    expect(legacyDb.migrate()).toEqual([]);
     legacyDb.close();
   });
 });
