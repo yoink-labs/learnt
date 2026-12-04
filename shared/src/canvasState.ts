@@ -194,6 +194,7 @@ export function visibleObjects(state: CanvasState): CanvasObject[] {
             revision: 0,
             deleted: false,
             author: "learner",
+            createdBy: "learner",
             // Sorts after committed objects, so a new object draws on top until the host answers.
             createdAt: "~pending",
             updatedAt: "~pending",

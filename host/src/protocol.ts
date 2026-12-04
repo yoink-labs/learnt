@@ -8,6 +8,7 @@
  */
 import {
   LABEL_MAX,
+  POINTS_MAX,
   SIZE_MAX,
   WORLD_LIMIT,
   ZOOM_MAX,
@@ -209,16 +210,27 @@ export const objectIdCheck = pattern(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/, "an 
 /** Client IDs key view state: one per browser profile or app install. */
 export const clientIdCheck = clientId;
 
-const objectKind = lit("text", "rect", "ellipse");
+const objectKind = lit("text", "rect", "ellipse", "arrow", "pen");
 const coord = num({ min: -WORLD_LIMIT, max: WORLD_LIMIT });
 const size = num({ gt: 0, max: SIZE_MAX });
 const label = str({ max: LABEL_MAX });
 const revisionNo = int({ min: 1 });
 const gestureId = optional(str({ min: 1, max: 128 }));
 
-const objectBody = obj({ kind: objectKind, x: coord, y: coord, width: size, height: size, text: optional(label) });
+const pathPoint = obj({ x: coord, y: coord });
+const points: Check = (v, p) => {
+  const err = arr(pathPoint)(v, p);
+  if (err) return err;
+  const n = (v as unknown[]).length;
+  return n < 2 ? `${p}: must have at least 2 points` : n > POINTS_MAX ? `${p}: must have at most ${POINTS_MAX} points` : null;
+};
+const ref = nullable(objectIdCheck);
+// Which kinds may use which optional props is checked by the host (canvas.ts), which also knows the referenced objects.
+const optionalProps = { text: optional(label), points: optional(points), anchorId: optional(ref), fromId: optional(ref), toId: optional(ref) };
+
+const objectBody = obj({ kind: objectKind, x: coord, y: coord, width: size, height: size, ...optionalProps });
 const objectPatch = nonEmpty(
-  obj({ x: optional(coord), y: optional(coord), width: optional(size), height: optional(size), text: optional(label) }),
+  obj({ x: optional(coord), y: optional(coord), width: optional(size), height: optional(size), ...optionalProps }),
 );
 
 export const objectCommands = {
@@ -227,6 +239,11 @@ export const objectCommands = {
   "object.label": obj({ commandId, kind: lit("object.label"), objectId: objectIdCheck, expectedRevision: revisionNo, text: label, gestureId }),
   "object.delete": obj({ commandId, kind: lit("object.delete"), objectId: objectIdCheck, expectedRevision: revisionNo, gestureId }),
   "object.restore": obj({ commandId, kind: lit("object.restore"), objectId: objectIdCheck, expectedRevision: revisionNo, gestureId }),
+} satisfies Record<string, Check>;
+
+export const historyCommands = {
+  "canvas.undo": obj({ commandId, kind: lit("canvas.undo"), expectedGestureId: optional(str({ min: 1, max: 160 })) }),
+  "canvas.redo": obj({ commandId, kind: lit("canvas.redo"), expectedGestureId: optional(str({ min: 1, max: 160 })) }),
 } satisfies Record<string, Check>;
 
 export const canvasObject = obj({
@@ -238,9 +255,14 @@ export const canvasObject = obj({
   width: size,
   height: size,
   text: str(),
+  points: optional(points),
+  anchorId: optional(nullable(str())),
+  fromId: optional(nullable(str())),
+  toId: optional(nullable(str())),
   revision: revisionNo,
   deleted: bool,
   author,
+  createdBy: author,
   createdAt: str(),
   updatedAt: str(),
 });
@@ -251,6 +273,29 @@ const revisionMeta = obj({
   author,
   turnId: nullable(str()),
   gestureId: nullable(str()),
+  historyAction: optional(lit("undo", "redo")),
+  targetGestureId: optional(str()),
+});
+
+export const historyStep = obj({
+  gestureId: str(),
+  author,
+  turnId: nullable(str()),
+  action: lit("edit", "undo", "redo"),
+  targetGestureId: nullable(str()),
+  firstSequence: int({ min: 1 }),
+  sequence: int({ min: 1 }),
+  objectIds: arr(str()),
+  summary: str(),
+  createdAt: str(),
+});
+
+export const canvasHistory = obj({
+  lessonId: str(),
+  latestSequence: int(),
+  steps: arr(historyStep),
+  undo: nullable(historyStep),
+  redo: nullable(historyStep),
 });
 
 const viewport = obj({ x: coord, y: coord, zoom: num({ min: ZOOM_MIN, max: ZOOM_MAX }) });
@@ -275,6 +320,7 @@ export const lessonCommand = union("kind", {
   "turn.cancel": cancelTurnCommand,
   "turn.retry": retryTurnCommand,
   ...objectCommands,
+  ...historyCommands,
 });
 
 export const createLessonRequest = obj({

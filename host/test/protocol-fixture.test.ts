@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import fixture from "@learnt/protocol/fixtures/protocol.json" with { type: "json" };
 import {
+  canvasHistory,
   clientFrame,
   commandReceipt,
   createLessonRequest,
@@ -45,5 +46,12 @@ describe("shared protocol fixture against host validators", () => {
     expectValid(viewState, fixture.canvas.viewState);
     // The author is never part of a command.
     expect(lessonCommand({ ...fixture.canvas.commands[1], author: "tutor" }, "c")).toMatch(/unexpected field/);
+  });
+
+  it("annotations: labels, arrows, pen strokes, undo/redo and history", () => {
+    for (const command of fixture.canvas.annotations.commands) expectValid(lessonCommand, command);
+    expectValid(canvasHistory, fixture.canvas.annotations.history);
+    expect(lessonCommand({ commandId: "c", kind: "object.create", object: { kind: "pen", x: 0, y: 0, width: 1, height: 1, points: [{ x: 0, y: 0 }] } }, "c")).toMatch(/at least 2 points/);
+    expect(lessonCommand({ commandId: "c", kind: "canvas.undo", gestureId: "g" }, "c")).toMatch(/unexpected field/);
   });
 });

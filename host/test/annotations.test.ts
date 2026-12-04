@@ -1,0 +1,323 @@
+/** S08: text/arrow/pen objects, attached labels, gestures as history steps, undo as new revisions, tutor authorship. */
+import { describe, expect, it } from "vitest";
+import type { CanvasHistory, CanvasObject, ObjectRevision, ServerFrame } from "@learnt/protocol";
+import { join } from "node:path";
+import { Database, MIGRATIONS } from "../src/db.ts";
+import { canvasHistory, commandReceipt, lessonEvent } from "../src/protocol.ts";
+import { FakeAdapter } from "./fakes.ts";
+import { cid, expectValid, startHost, tempDir, type Running } from "./harness.ts";
+
+const ring = { kind: "ellipse", x: 0, y: 0, width: 200, height: 200, text: "Satellite A" } as const;
+
+function cmd(host: Running, lessonId: string, body: Record<string, unknown>) {
+  return host.post(`/api/v1/lessons/${lessonId}/commands`, { commandId: cid(), ...body });
+}
+
+async function ok(host: Running, lessonId: string, body: Record<string, unknown>) {
+  const r = await cmd(host, lessonId, body);
+  expect(r.status, r.text).toBe(200);
+  expectValid(commandReceipt, r.json());
+  return r.json();
+}
+
+async function create(host: Running, lessonId: string, object: Record<string, unknown>, extra: Record<string, unknown> = {}): Promise<CanvasObject> {
+  return (await ok(host, lessonId, { kind: "object.create", object, ...extra })).result.object;
+}
+
+async function history(host: Running, lessonId: string): Promise<CanvasHistory> {
+  const r = await host.get(`/api/v1/lessons/${lessonId}/history`);
+  expect(r.status, r.text).toBe(200);
+  expectValid(canvasHistory, r.json());
+  return r.json();
+}
+
+async function at(host: Running, lessonId: string, sequence: number): Promise<CanvasObject[]> {
+  const r = await host.get(`/api/v1/lessons/${lessonId}/canvas?atSequence=${sequence}`);
+  expect(r.status, r.text).toBe(200);
+  return r.json().objects;
+}
+
+async function revisions(host: Running, lessonId: string, objectId: string): Promise<ObjectRevision[]> {
+  return (await host.get(`/api/v1/lessons/${lessonId}/objects/${objectId}/revisions`)).json().revisions;
+}
+
+describe("annotation objects", () => {
+  it("a label attached to an object follows it; a free note stays put", async () => {
+    const host = await startHost(tempDir());
+    const lesson = await host.createLesson();
+    const a = await create(host, lesson, ring, { objectId: "ring-a" });
+    const label = await create(host, lesson, { kind: "text", anchorId: "ring-a", x: 150, y: -40, width: 200, height: 40, text: "r₁ = 20,180 km" });
+    const note = await create(host, lesson, { kind: "text", x: 400, y: 300, width: 200, height: 56, text: "free note" });
+    expect(label).toMatchObject({ anchorId: "ring-a", x: 150, y: -40, createdBy: "learner" });
+    expect(note.anchorId).toBeUndefined();
+    expect(a).not.toHaveProperty("points");
+
+    // Move the ring: one revision on the ring, none on the label (its offset is relative).
+    const moved = await ok(host, lesson, { kind: "object.update", objectId: "ring-a", expectedRevision: 1, patch: { x: 300, y: 80 }, gestureId: "g_drag" });
+    expect(moved.result.revision).toBe(2);
+    expect((await revisions(host, lesson, label.id)).length).toBe(1);
+    const now = (await host.snapshot(lesson)).objects;
+    expect(now.find((o) => o.id === label.id)).toMatchObject({ anchorId: "ring-a", x: 150, y: -40, revision: 1 });
+    expect(now.find((o) => o.id === note.id)).toMatchObject({ x: 400, y: 300 });
+
+    // Detach: the client sends the absolute position with anchorId null.
+    const detached = await ok(host, lesson, { kind: "object.update", objectId: label.id, expectedRevision: 1, patch: { anchorId: null, x: 450, y: 40 } });
+    expect(detached.result.object).toMatchObject({ x: 450, y: 40 });
+    expect(detached.result.object).not.toHaveProperty("anchorId");
+  });
+
+  it("arrows join points or objects; pen strokes keep relative points", async () => {
+    const host = await startHost(tempDir());
+    const lesson = await host.createLesson();
+    await create(host, lesson, ring, { objectId: "ring-a" });
+    await create(host, lesson, { ...ring, x: 400 }, { objectId: "ring-b" });
+    const arrow = await create(host, lesson, {
+      kind: "arrow", x: 100, y: 100, width: 400, height: 1, points: [{ x: 0, y: 0 }, { x: 400, y: 0 }], fromId: "ring-a", toId: "ring-b",
+    });
+    expect(arrow).toMatchObject({ kind: "arrow", fromId: "ring-a", toId: "ring-b", points: [{ x: 0, y: 0 }, { x: 400, y: 0 }] });
+    const stroke = await create(host, lesson, { kind: "pen", x: 10, y: 10, width: 30, height: 12, points: [{ x: 0, y: 0 }, { x: 12, y: 12 }, { x: 30, y: 4 }] }, { gestureId: "g_stroke" });
+    expect(stroke.points).toHaveLength(3);
+    const moved = await ok(host, lesson, { kind: "object.update", objectId: stroke.id, expectedRevision: 1, patch: { x: 50, y: 60 } });
+    expect(moved.result.object).toMatchObject({ x: 50, y: 60, points: stroke.points });
+  });
+
+  it("rejects shapes and references that don't fit the kind", async () => {
+    const host = await startHost(tempDir());
+    const lesson = await host.createLesson();
+    await create(host, lesson, ring, { objectId: "ring-a" });
+    const label = await create(host, lesson, { kind: "text", anchorId: "ring-a", x: 0, y: -40, width: 100, height: 30, text: "A" }, { objectId: "label-a" });
+    const bad = async (object: Record<string, unknown>, status = 400) => {
+      const r = await cmd(host, lesson, { kind: "object.create", object });
+      expect(r.status, r.text).toBe(status);
+      return r.json().error.message as string;
+    };
+    expect(await bad({ kind: "arrow", x: 0, y: 0, width: 1, height: 1, points: [{ x: 0, y: 0 }, { x: 1, y: 1 }, { x: 2, y: 2 }] })).toMatch(/exactly 2/);
+    expect(await bad({ kind: "pen", x: 0, y: 0, width: 1, height: 1 })).toMatch(/required/);
+    expect(await bad({ kind: "rect", x: 0, y: 0, width: 1, height: 1, anchorId: "ring-a" })).toMatch(/only text/);
+    expect(await bad({ kind: "text", x: 0, y: 0, width: 1, height: 1, anchorId: label.id })).toMatch(/another label/);
+    expect(await bad({ kind: "text", x: 0, y: 0, width: 1, height: 1, anchorId: "nope" }, 404)).toMatch(/not found/);
+    // The ring has a label, so it can't become a label itself; nor can anything refer to itself.
+    const r = await cmd(host, lesson, { kind: "object.update", objectId: label.id, expectedRevision: 1, patch: { anchorId: label.id } });
+    expect(r.status).toBe(400);
+  });
+});
+
+describe("gestures and undo", () => {
+  it("groups one gesture into one history step and undoes it with new revisions", async () => {
+    const host = await startHost(tempDir());
+    const lesson = await host.createLesson();
+    const a = await create(host, lesson, ring, { objectId: "ring-a", gestureId: "g_create" });
+    const ws = await host.connect();
+    await ws.subscribe(lesson, (await host.snapshot(lesson)).latestSequence);
+    // One drag sent as two commands with the same gesture (e.g. a long drag with an intermediate save).
+    await ok(host, lesson, { kind: "object.update", objectId: a.id, expectedRevision: 1, patch: { x: 50 }, gestureId: "g_drag" });
+    await ok(host, lesson, { kind: "object.update", objectId: a.id, expectedRevision: 2, patch: { x: 120, y: 30 }, gestureId: "g_drag" });
+    await ok(host, lesson, { kind: "object.label", objectId: a.id, expectedRevision: 3, text: "Sat A" }); // its own step
+
+    let h = await history(host, lesson);
+    expect(h.steps.map((st) => [st.gestureId, st.action, st.summary])).toEqual([
+      ["g_create", "edit", "Added a circle “Satellite A”"],
+      ["g_drag", "edit", "Moved circle"],
+      [expect.stringMatching(/^cmd:/), "edit", "Edited circle “Sat A”"],
+    ]);
+    expect(h.undo?.summary).toBe("Edited circle “Sat A”");
+    expect(h.redo).toBeNull();
+
+    // Undo the label edit, then the whole drag in one command.
+    const undoLabel = await ok(host, lesson, { kind: "canvas.undo", expectedGestureId: h.undo!.gestureId });
+    expect(undoLabel.result.objects[0]).toMatchObject({ text: "Satellite A", x: 120, revision: 5 });
+    h = await history(host, lesson);
+    expect(h.undo?.gestureId).toBe("g_drag");
+    const undoDrag = await ok(host, lesson, { kind: "canvas.undo", expectedGestureId: "g_drag" });
+    expect(undoDrag.result).toMatchObject({ action: "undo", gestureId: "g_drag" });
+    expect(undoDrag.result.objects[0]).toMatchObject({ x: 0, y: 0, text: "Satellite A", revision: 6 });
+
+    // History is append-only: every revision is still there, plus the undo revisions.
+    const revs = await revisions(host, lesson, a.id);
+    expect(revs.map((r) => [r.revision, r.op, r.historyAction ?? null, r.targetGestureId ?? null])).toEqual([
+      [1, "create", null, null],
+      [2, "update", null, null],
+      [3, "update", null, null],
+      [4, "update", null, null],
+      [5, "update", "undo", expect.stringMatching(/^cmd:/)],
+      [6, "update", "undo", "g_drag"],
+    ]);
+    // Undo events carry the undo command ID and history metadata.
+    const frames: ServerFrame[] = [];
+    while (frames.length < 5) frames.push(await ws.next());
+    const undoEvents = frames.flatMap((f) => (f.kind === "event" && f.event.commandId === undoDrag.commandId ? [f.event] : []));
+    expect(undoEvents).toHaveLength(1);
+    expectValid(lessonEvent, undoEvents[0]);
+    expect(undoEvents[0]!.type === "object.updated" && undoEvents[0]!.result.revision).toMatchObject({ historyAction: "undo", targetGestureId: "g_drag" });
+    await ws.close();
+
+    // Redo reapplies the drag; Undo of the create deletes the object (a new revision); Redo restores it.
+    h = await history(host, lesson);
+    expect(h.redo?.gestureId).toBe("g_drag");
+    expect(h.steps.at(-1)!.summary).toBe("Undid: moved circle");
+    const redo = await ok(host, lesson, { kind: "canvas.redo", expectedGestureId: "g_drag" });
+    expect(redo.result.objects[0]).toMatchObject({ x: 120, y: 30, revision: 7 });
+    expect((await history(host, lesson)).redo?.summary).toBe("Edited circle “Sat A”");
+    await ok(host, lesson, { kind: "canvas.undo" }); // drag
+    const undoCreate = await ok(host, lesson, { kind: "canvas.undo" }); // create
+    expect(undoCreate.result.objects[0]).toMatchObject({ deleted: true, revision: 9 });
+    expect((await host.snapshot(lesson)).objects).toEqual([]);
+    const none = await cmd(host, lesson, { kind: "canvas.undo" });
+    expect(none.status).toBe(409);
+    expect(none.json().error.code).toBe("nothing_to_undo");
+    const restored = await ok(host, lesson, { kind: "canvas.redo" });
+    expect(restored.result.objects[0]).toMatchObject({ deleted: false, x: 0, revision: 10 });
+    expect((await revisions(host, lesson, a.id)).map((r) => r.op).slice(-2)).toEqual(["delete", "restore"]);
+  });
+
+  it("a new gesture clears redo; a retried undo returns its receipt; a stale step or changed object is refused", async () => {
+    const host = await startHost(tempDir());
+    const lesson = await host.createLesson();
+    const a = await create(host, lesson, ring, { gestureId: "g1" });
+    await ok(host, lesson, { kind: "object.update", objectId: a.id, expectedRevision: 1, patch: { x: 10 }, gestureId: "g2" });
+    const commandId = cid();
+    const first = await host.post(`/api/v1/lessons/${lesson}/commands`, { commandId, kind: "canvas.undo" });
+    const again = await host.post(`/api/v1/lessons/${lesson}/commands`, { commandId, kind: "canvas.undo" });
+    expect(again.json()).toEqual(first.json());
+    expect((await revisions(host, lesson, a.id)).length).toBe(3);
+
+    const stale = await cmd(host, lesson, { kind: "canvas.undo", expectedGestureId: "g2" });
+    expect(stale.status).toBe(409);
+    expect(stale.json().error.code).toBe("history_moved");
+
+    await ok(host, lesson, { kind: "object.update", objectId: a.id, expectedRevision: 3, patch: { y: 99 }, gestureId: "g3" });
+    const h = await history(host, lesson);
+    expect(h.redo).toBeNull();
+    expect(h.undo?.gestureId).toBe("g3");
+
+    // Another writer (the tutor) changes the object after g3: undoing g3 would discard that, so nothing is written.
+    const fake = new FakeAdapter({ auto: false });
+    const tutorHost = await startHost(tempDir(), { tutor: fake });
+    const l2 = await tutorHost.createLesson();
+    const obj = await create(tutorHost, l2, ring, { gestureId: "mine" });
+    const turnId = (await tutorHost.send(l2, "label it")).json().result.turnId;
+    await waitFor(() => fake.sinks.has(turnId));
+    expect(fake.sinks.get(turnId)!.canvas!({ kind: "object.label", objectId: obj.id, expectedRevision: 1, text: "Tutor's name" })).toMatchObject({ ok: true });
+    const conflict = await cmd(tutorHost, l2, { kind: "canvas.undo" });
+    expect(conflict.status).toBe(409);
+    expect(conflict.json().error).toMatchObject({ code: "history_conflict", current: { text: "Tutor's name", author: "tutor" } });
+    expect((await revisions(tutorHost, l2, obj.id)).length).toBe(2);
+    fake.release(turnId);
+  });
+});
+
+describe("tutor edits", () => {
+  it("go through the same handlers with the author taken from the turn, as one history step", async () => {
+    const fake = new FakeAdapter({ auto: false });
+    const host = await startHost(tempDir(), { tutor: fake });
+    const lesson = await host.createLesson();
+    const ws = await host.connect();
+    await ws.subscribe(lesson, 1);
+    const turnId = (await host.send(lesson, "Draw the rings")).json().result.turnId;
+    await waitFor(() => fake.sinks.has(turnId));
+    const sink = fake.sinks.get(turnId)!;
+    const made = sink.canvas!({ kind: "object.create", objectId: "t-ring", object: ring });
+    expect(made).toMatchObject({ ok: true, object: { author: "tutor", createdBy: "tutor", revision: 1 } });
+    expect(sink.canvas!({ kind: "object.create", object: { kind: "text", anchorId: "t-ring", x: 0, y: -40, width: 160, height: 30, text: "r₁" } })).toMatchObject({ ok: true });
+    // Same validation as learner commands.
+    expect(sink.canvas!({ kind: "object.create", object: { kind: "arrow", x: 0, y: 0, width: 1, height: 1 } })).toMatchObject({ ok: false, code: "bad_request" });
+
+    const revs = await revisions(host, lesson, "t-ring");
+    expect(revs[0]).toMatchObject({ author: "tutor", turnId, gestureId: null });
+    let h = await history(host, lesson);
+    expect(h.steps).toHaveLength(1);
+    expect(h.steps[0]).toMatchObject({ gestureId: `turn:${turnId}`, author: "tutor", turnId, summary: "Tutor added 2 objects" });
+    // The learner's Undo only covers the learner's own gestures.
+    expect(h.undo).toBeNull();
+
+    // Events reach subscribers with tutor provenance.
+    let created: ServerFrame | undefined;
+    for (let i = 0; i < 6 && !created; i++) {
+      const f = await ws.next();
+      if (f.kind === "event" && f.event.type === "object.created") created = f;
+    }
+    expect(created?.kind === "event" && created.event.type === "object.created" && created.event.result.revision).toMatchObject({ author: "tutor", turnId });
+
+    // A learner move keeps who made it (the tutor treatment) and records the learner as the latest author.
+    const moved = await ok(host, lesson, { kind: "object.update", objectId: "t-ring", expectedRevision: 1, patch: { x: 80 }, gestureId: "g_move" });
+    expect(moved.result.object).toMatchObject({ author: "learner", createdBy: "tutor" });
+    h = await history(host, lesson);
+    expect(h.undo?.gestureId).toBe("g_move");
+
+    // Once the turn ends its sink can't edit.
+    fake.release(turnId);
+    await host.waitSettled(lesson);
+    expect(sink.canvas!({ kind: "object.create", object: ring })).toMatchObject({ ok: false, code: "turn_ended" });
+    await ws.close();
+  });
+
+  it("the demo tutor draws one labelled object on the first answer", async () => {
+    process.env.LEARNT_DEMO_DELAY_MS = "0";
+    const host = await startHost(tempDir(), { tutor: null, adapter: "demo" });
+    const lesson = await host.createLesson("GPS");
+    await host.send(lesson, "How does GPS find my position?");
+    const snap = await host.waitSettled(lesson);
+    expect(snap.objects.map((o) => [o.kind, o.createdBy, o.anchorId ?? null, o.text]).sort()).toEqual([
+      ["ellipse", "tutor", null, "Satellite A"],
+      ["text", "tutor", `demo-ring-${lesson}`, "r = signal time × c"],
+    ]);
+    await host.send(lesson, "And then?");
+    expect((await host.waitSettled(lesson)).objects).toHaveLength(2);
+  });
+});
+
+describe("history at a sequence", () => {
+  it("resolves each step's canvas, including attached labels and deleted objects", async () => {
+    const host = await startHost(tempDir());
+    const lesson = await host.createLesson();
+    await create(host, lesson, ring, { objectId: "ring-a", gestureId: "s1" });
+    await create(host, lesson, { kind: "text", anchorId: "ring-a", x: 10, y: -40, width: 100, height: 30, text: "A" }, { objectId: "lab", gestureId: "s2" });
+    await ok(host, lesson, { kind: "object.update", objectId: "ring-a", expectedRevision: 1, patch: { x: 500 }, gestureId: "s3" });
+    await ok(host, lesson, { kind: "object.delete", objectId: "lab", expectedRevision: 1, gestureId: "s4" });
+    const h = await history(host, lesson);
+    expect(h.steps.map((st) => st.gestureId)).toEqual(["s1", "s2", "s3", "s4"]);
+    const [s1, s2, s3, s4] = h.steps.map((st) => st.sequence) as [number, number, number, number];
+    expect((await at(host, lesson, s1)).map((o) => o.id)).toEqual(["ring-a"]);
+    expect((await at(host, lesson, s2)).map((o) => [o.id, o.x])).toEqual([["ring-a", 0], ["lab", 10]]);
+    expect((await at(host, lesson, s3)).map((o) => [o.id, o.x, o.revision])).toEqual([["ring-a", 500, 2], ["lab", 10, 1]]);
+    expect((await at(host, lesson, s4)).map((o) => o.id)).toEqual(["ring-a"]);
+    expect(await at(host, lesson, 1)).toEqual([]);
+    expect(h.latestSequence).toBe(s4);
+  });
+});
+
+describe("migration 0006", () => {
+  it("keeps S07 objects and revisions, backfills created_by and history keys, and still guards history", () => {
+    const db = new Database(join(tempDir(), "old.sqlite3"));
+    try {
+      db.migrate(MIGRATIONS.slice(0, 5));
+      db.write(() => {
+        db.run("INSERT INTO lessons (id, title, created_at, updated_at, last_sequence) VALUES ('l', 'L', 'a', 'a', 3)");
+        db.run(`INSERT INTO canvas_objects (id, lesson_id, kind, state_json, revision, deleted, author, created_at, updated_at)
+                VALUES ('o', 'l', 'rect', '{"x":1,"y":2,"width":3,"height":4,"text":"t"}', 2, 0, 'learner', 'a', 'b')`);
+        const rev = `INSERT INTO object_revisions (object_id, revision, lesson_id, parent_revision, op, author, turn_id, gesture_id, command_id, sequence, payload_json, state_json, created_at)
+                     VALUES ('o', ?, 'l', ?, ?, 'learner', NULL, ?, ?, ?, '{}', '{"x":1,"y":2,"width":3,"height":4,"text":"t","kind":"rect","deleted":false}', 'a')`;
+        db.run(rev, 1, null, "create", null, "c1", 2);
+        db.run(rev, 2, 1, "update", "g", "c2", 3);
+      });
+      expect(db.migrate()).toEqual(["0006_annotations.sql"]);
+      expect(db.get("SELECT created_by FROM canvas_objects WHERE id = 'o'")?.created_by).toBe("learner");
+      expect(db.all("SELECT gesture_key FROM object_revisions ORDER BY revision").map((r) => r.gesture_key)).toEqual(["cmd:c1", "g"]);
+      expect(() => db.write(() => db.run("UPDATE object_revisions SET op = 'delete'"))).toThrow(/append-only/);
+      expect(() => db.write(() => db.run("DELETE FROM object_revisions"))).toThrow(/append-only/);
+      expect(() => db.write(() => db.run("INSERT INTO canvas_objects (id, lesson_id, kind, state_json, revision, author, created_by, created_at, updated_at) VALUES ('p', 'l', 'pen', '{}', 1, 'learner', 'learner', 'a', 'a')"))).not.toThrow();
+      // The revisions' foreign key follows the rebuilt objects table.
+      expect(db.all("PRAGMA foreign_key_list(object_revisions)").map((r) => r.table).sort()).toEqual(["canvas_objects", "lessons", "turns"]);
+    } finally {
+      db.close();
+    }
+  });
+});
+
+async function waitFor(fn: () => boolean, ms = 2000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!fn()) {
+    if (Date.now() > end) throw new Error("timed out");
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}

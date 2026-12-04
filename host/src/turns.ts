@@ -4,8 +4,11 @@
  * Deltas are transient: they go to subscribers only. The committed tutor message
  * (turn.completed) replaces the streaming preview on clients.
  */
-import type { BridgeErrorBody, LessonEvent, ServerFrame } from "@learnt/protocol";
-import { AdapterError, type TurnSink, type TutorAdapter } from "@learnt/bridge";
+import type { BridgeErrorBody, LessonEvent, ObjectCommand, ObjectCommandResult, ServerFrame } from "@learnt/protocol";
+import { AdapterError, type TurnSink, type TutorAdapter, type TutorCanvasCommand, type TutorCanvasOutcome } from "@learnt/bridge";
+import type { CanvasStore } from "./canvas.ts";
+import { InvalidPayload } from "./protocol.ts";
+import { CommandRejected, newId } from "./store.ts";
 import type { EventBus } from "./bus.ts";
 import type { Store } from "./store.ts";
 
@@ -56,6 +59,8 @@ export class TurnService {
   private live = new Map<string, Live>();
   private tasks = new Set<Promise<void>>();
   private closed = false;
+  /** Set by the host so tutor turns can edit the canvas. */
+  canvas: CanvasStore | null = null;
 
   constructor(
     private readonly store: Store,
@@ -149,7 +154,25 @@ export class TurnService {
       completed: (text, model) => this.guard(() => this.settle(turnId, this.store.completeTurn(turnId, text, model))),
       cancelled: () => this.guard(() => this.settle(turnId, this.store.interruptTurn(turnId, "cancelled"))),
       error: (error) => this.guard(() => this.settle(turnId, this.store.failTurn(turnId, error))),
+      canvas: (command) => this.tutorEdit(turnId, command),
     };
+  }
+
+  /** A tutor canvas edit: the learner's command handler with the author derived from this turn. */
+  private tutorEdit(turnId: string, command: TutorCanvasCommand): TutorCanvasOutcome {
+    const live = this.live.get(turnId);
+    if (this.closed || !live || !this.canvas) return { ok: false, code: "turn_ended", message: "This turn can no longer edit the canvas." };
+    try {
+      const cmd = { ...command, commandId: command.commandId ?? newId("tcmd") } as ObjectCommand;
+      const outcome = this.canvas.apply(live.lessonId, cmd, { author: "tutor", turnId });
+      this.bus.publish(outcome.events); // after commit
+      live.idleTimer?.refresh();
+      return { ok: true, object: (outcome.receipt.result as unknown as ObjectCommandResult).object };
+    } catch (err) {
+      if (err instanceof CommandRejected) return { ok: false, code: err.code, message: err.message };
+      if (err instanceof InvalidPayload) return { ok: false, code: "bad_request", message: err.message };
+      throw err;
+    }
   }
 
   /** Adapter callbacks run on the adapter's timers: a host error must be logged, not crash the process. */

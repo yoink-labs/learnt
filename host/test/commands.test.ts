@@ -203,7 +203,7 @@ describe("commands", () => {
       db.migrate(MIGRATIONS.slice(0, 4));
       db.run("INSERT INTO lessons (id, title, created_at, updated_at) VALUES ('lesson', 'Lesson', 'then', 'then')");
       db.run("INSERT INTO view_states VALUES ('web', 'lesson', 50, 25, 2, NULL, 0.48, 'then')");
-      expect(db.migrate()).toEqual(["0005_reading_state.sql"]);
+      expect(db.migrate(MIGRATIONS.slice(0, 5))).toEqual(["0005_reading_state.sql"]);
       db.run("INSERT INTO reading_state (client_id, lesson_id, draft, updated_at) VALUES ('web', 'lesson', 'follow-up', 'now')");
       expect(db.get("SELECT viewport_x, viewport_y, viewport_zoom, split, draft FROM view_states JOIN reading_state USING (client_id, lesson_id)"))
         .toMatchObject({ viewport_x: 50, viewport_y: 25, viewport_zoom: 2, split: 0.48, draft: "follow-up" });

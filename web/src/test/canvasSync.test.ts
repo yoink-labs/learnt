@@ -82,7 +82,7 @@ class FakeHost implements CanvasTransport {
     if (saved) return saved;
     let object: CanvasObject;
     if (cmd.kind === "object.create") {
-      object = { id: cmd.objectId!, lessonId: L, ...cmd.object, text: cmd.object.text ?? "", revision: 1, deleted: false, author: "learner", createdAt: "a", updatedAt: "a" };
+      object = { id: cmd.objectId!, lessonId: L, ...cmd.object, text: cmd.object.text ?? "", revision: 1, deleted: false, author: "learner", createdBy: "learner", createdAt: "a", updatedAt: "a" };
       this.commit(object, "object.created", cmd.commandId);
     } else {
       const cur = this.objects.get(cmd.objectId)!;

@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Duplex } from "node:stream";
-import { isObjectCommand, type ServerFrame } from "@learnt/protocol";
+import { isHistoryCommand, isObjectCommand, type ServerFrame } from "@learnt/protocol";
 import type { TutorAdapter } from "@learnt/bridge";
 import { WebSocketServer, type WebSocket } from "ws";
 import { AuthManager, HostOriginGuard, loopbackHosts, SESSION_COOKIE, sessionCookie } from "./auth.ts";
@@ -130,6 +130,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   const bus = new EventBus();
   const adapter = opts.adapter ?? loadAdapter(settings.adapter, settings.dataDir);
   const turns = new TurnService(store, bus, adapter, opts.openTimeoutMs, opts.idleTimeoutMs);
+  turns.canvas = canvas;
   const guard = new HostOriginGuard(loopbackHosts(settings.port, settings.extraHosts));
 
   const requireSession = (req: IncomingMessage) => {
@@ -222,9 +223,9 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       }
       if (lessonRoute[2] === "commands" && method === "POST") {
         const cmd = parseLessonCommand(await readJson(req));
-        if (isObjectCommand(cmd)) {
+        if (isObjectCommand(cmd) || isHistoryCommand(cmd)) {
           // The author is the caller: an HTTP session is the learner.
-          const outcome = canvas.apply(lessonId, cmd, LEARNER);
+          const outcome = isObjectCommand(cmd) ? canvas.apply(lessonId, cmd, LEARNER) : canvas.applyHistory(lessonId, cmd, LEARNER);
           bus.publish(outcome.events); // after commit
           return sendJson(res, 200, outcome.receipt);
         }
