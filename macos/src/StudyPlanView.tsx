@@ -2,13 +2,15 @@ import React, { useRef, useState } from 'react';
 import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { errorText, Intents, SKILL_STATUS_TEXT, STUDY_SOURCE_LABEL, type StudyPlan } from '@learnt/protocol';
 import type { HostConnection } from './host';
-import { colors } from './theme';
 
-export function StudyPlanView({ conn, plan, onOpen }: {
+export function StudyPlanView({ conn, plan, onOpen, colors, scale }: {
   conn: HostConnection;
   plan: StudyPlan | null;
   onOpen: (lessonId: string) => void;
+  colors: typeof import('./theme').colors;
+  scale: number;
 }) {
+  const styles = makeStyles(colors, scale);
   const intents = useRef(new Intents());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -71,18 +73,18 @@ export function StudyPlanView({ conn, plan, onOpen }: {
   );
 }
 
-const styles = StyleSheet.create({
+function makeStyles(colors: typeof import('./theme').colors, scale: number) { return StyleSheet.create({
   page: { padding: 24, gap: 10 },
   placeholder: { margin: 24, color: colors.secondary },
-  title: { color: colors.text, fontSize: 24, fontWeight: '600' },
-  heading: { color: colors.text, fontSize: 15, fontWeight: '600' },
-  body: { color: colors.text, fontSize: 13 },
-  meta: { color: colors.secondary, fontSize: 12 },
-  link: { color: colors.tutorInk, fontSize: 13 },
+  title: { color: colors.text, fontSize: 24 * scale, fontWeight: '600' },
+  heading: { color: colors.text, fontSize: 15 * scale, fontWeight: '600' },
+  body: { color: colors.text, fontSize: 13 * scale },
+  meta: { color: colors.secondary, fontSize: 12 * scale },
+  link: { color: colors.tutorInk, fontSize: 13 * scale },
   card: { borderWidth: 1, borderColor: colors.border, borderRadius: 8, padding: 14, gap: 8 },
   item: { borderTopWidth: 1, borderTopColor: colors.hairline, paddingTop: 7, gap: 2 },
   button: { alignSelf: 'flex-start', backgroundColor: colors.primary, borderRadius: 6, paddingHorizontal: 12, paddingVertical: 8 },
   buttonText: { color: colors.onPrimary, fontWeight: '600' },
   busy: { opacity: 0.55 },
-  error: { color: colors.errorText, fontSize: 12 },
-});
+  error: { color: colors.errorText, fontSize: 12 * scale },
+}); }

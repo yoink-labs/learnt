@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import type { Lesson, SearchResult, StudyPlan } from '@learnt/protocol';
+import { ActivityIndicator, Appearance, NativeEventEmitter, NativeModules, useColorScheme, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ANNOTATION_INKS, DEFAULT_APPEARANCE, parseDeviceAppearance, TEXT_SIZES, type DeviceAppearance, type Lesson, type SearchResult, type StudyPlan } from '@learnt/protocol';
 import { connect, type HostConnection } from './host';
 import { LessonView } from './LessonView';
 import { StudyPlanView } from './StudyPlanView';
 import { QuestionBankView } from './QuestionBankView';
 import { SearchView } from './SearchView';
-import { colors } from './theme';
+import { palette } from './theme';
+import { Settings } from './Settings';
 
 interface Props {
   /** From the launcher, via the app's initial properties (see AppDelegate.swift). */
@@ -18,6 +19,33 @@ interface Props {
 }
 
 export default function App({ hostUrl, lessonId, launchError }: Props) {
+  const [appearance, setAppearance] = useState(DEFAULT_APPEARANCE);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const scheme = useColorScheme();
+  const dark = appearance.theme === 'dark' || (appearance.theme === 'system' && scheme === 'dark');
+  const colors = palette(dark, ANNOTATION_INKS[appearance.annotation][dark ? 'dark' : 'light']);
+  const scale = TEXT_SIZES[appearance.textSize];
+  const styles = makeStyles(colors, scale);
+
+  useEffect(() => {
+    const native = NativeModules.LearntLaunch;
+    const menu = new NativeEventEmitter(native).addListener('LearntOpenSettings', () => setSettingsOpen(true));
+    let live = true;
+    void native.readAppearance().then((json: string | null) => {
+      if (!live || !json) return;
+      try { setAppearance(parseDeviceAppearance(JSON.parse(json))); } catch { /* Keep the default. */ }
+    });
+    return () => { live = false; menu.remove(); };
+  }, []);
+  useEffect(() => {
+    Appearance.setColorScheme(appearance.theme === 'system' ? 'unspecified' : appearance.theme);
+  }, [appearance.theme]);
+  const change = (patch: Partial<DeviceAppearance>) => {
+    const next = { ...appearance, ...patch };
+    setAppearance(next);
+    NativeModules.LearntLaunch.writeAppearance(JSON.stringify(next));
+  };
+
   const [conn, setConn] = useState<HostConnection | null>(null);
   const [fatal, setFatal] = useState<string | null>(null);
   const [lessons, setLessons] = useState<Lesson[]>([]);
@@ -32,6 +60,7 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
     setSelected(id);
     setPanel('lesson');
     setSearchResult(undefined);
+    setSettingsOpen(false);
   };
 
   /** Where a search result landed: a message or diagram in the selected lesson, or a saved card. */
@@ -79,15 +108,16 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
     return () => clearInterval(t);
   }, [conn, refresh]);
 
-  if (fatal) {
+  if (fatal && !settingsOpen) {
     return (
       <View style={[styles.root, styles.center]}>
         <Text style={styles.heading}>learnt</Text>
         <Text style={styles.muted} testID="fatal">{fatal}</Text>
+        <Pressable accessibilityRole="button" onPress={() => setSettingsOpen(true)}><Text style={styles.link}>Settings</Text></Pressable>
       </View>
     );
   }
-  if (!conn) {
+  if (!conn && !settingsOpen) {
     return (
       <View style={[styles.root, styles.center]}>
         <ActivityIndicator />
@@ -105,15 +135,15 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
             <Text style={styles.link}>Refresh</Text>
           </Pressable>
         </View>
-        <Pressable onPress={() => { setPanel('plan'); refresh(); }} accessibilityRole="button" testID="open-study-plan"
-          style={[styles.lessonRow, panel === 'plan' && styles.lessonRowActive]}>
+        <Pressable onPress={() => { setSettingsOpen(false); setPanel('plan'); refresh(); }} accessibilityRole="button" testID="open-study-plan"
+          style={[styles.lessonRow, panel === 'plan' && !settingsOpen && styles.lessonRowActive]}>
           <Text style={styles.lessonTitle}>Study plan</Text>
         </Pressable>
         <Pressable
           testID="open-search"
           accessibilityRole="button"
           accessibilityLabel="Search library"
-          onPress={() => setPanel('search')}
+          onPress={() => { setSettingsOpen(false); setPanel('search'); }}
           style={[styles.lessonRow, panel === 'search' && styles.lessonRowActive]}>
           <Text style={styles.lessonTitle}>Search library</Text>
         </Pressable>
@@ -137,18 +167,24 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
               accessibilityRole="button"
               accessibilityLabel={l.title}
               onPress={() => openLesson(l.id)}
-              style={[styles.lessonRow, panel === 'lesson' && selected === l.id && styles.lessonRowActive]}>
+              style={[styles.lessonRow, !settingsOpen && panel === 'lesson' && selected === l.id && styles.lessonRowActive]}>
               <Text style={styles.lessonTitle} numberOfLines={2}>{l.title}</Text>
             </Pressable>
           ))}
           {lessons.length === 0 && !listError && <Text style={styles.mutedPad}>No lessons yet. Start one in the browser.</Text>}
           {listError && <Text style={styles.errorPad}>{listError}</Text>}
         </ScrollView>
+        <Pressable accessibilityRole="button" accessibilityState={{ selected: settingsOpen }}
+          onPress={() => setSettingsOpen((open) => !open)} style={[styles.lessonRow, settingsOpen && styles.lessonRowActive]}>
+          <Text style={styles.lessonTitle}>{settingsOpen && !conn ? 'Close Settings' : 'Settings'}</Text>
+        </Pressable>
       </View>
       <View style={styles.main}>
-        {panel === 'plan' ? (
+        {settingsOpen && <Settings conn={conn} appearance={appearance} change={change} colors={colors} />}
+        {conn && <View style={[styles.main, settingsOpen && styles.hidden]}>
+          {panel === 'plan' ? (
           planError ? <Text style={styles.errorPad} accessibilityRole="alert">{planError}</Text>
-            : <StudyPlanView key={plan?.id} conn={conn} plan={plan} onOpen={(id) => { openLesson(id); refresh(); }} />
+            : <StudyPlanView key={plan?.id} conn={conn} plan={plan} colors={colors} scale={scale} onOpen={(id) => { openLesson(id); refresh(); }} />
         ) : panel === 'search' ? (
           <SearchView
             conn={conn}
@@ -170,6 +206,9 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
             key={target && target.kind !== 'card' && target.lessonId === selected ? `${selected}-${jump}` : selected}
             conn={conn}
             lessonId={selected}
+            colors={colors}
+            scale={scale}
+            reducedMotion={appearance.reducedMotion}
             onOpen={openLesson}
             onStudy={() => { setPanel('plan'); refresh(); }}
             target={target && target.kind !== 'card' && target.lessonId === selected ? target : undefined}
@@ -180,26 +219,28 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
             <Text style={styles.muted}>Choose a lesson.</Text>
           </View>
         )}
+        </View>}
       </View>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+function makeStyles(colors: typeof import('./theme').colors, scale: number) { return StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.canvas },
   row: { flexDirection: 'row' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8, padding: 24 },
-  heading: { fontSize: 22, fontWeight: '600', color: colors.text },
-  muted: { color: colors.secondary, fontSize: 13, textAlign: 'center' },
-  mutedPad: { color: colors.tertiary, fontSize: 12, padding: 12 },
-  errorPad: { color: colors.errorText, fontSize: 12, padding: 12 },
+  heading: { fontSize: 22 * scale, fontWeight: '600', color: colors.text },
+  muted: { color: colors.secondary, fontSize: 13 * scale, textAlign: 'center' },
+  mutedPad: { color: colors.tertiary, fontSize: 12 * scale, padding: 12 },
+  errorPad: { color: colors.errorText, fontSize: 12 * scale, padding: 12 },
   sidebar: { width: 240, backgroundColor: colors.sidebar, borderRightWidth: 1, borderRightColor: colors.hairline },
   sidebarHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, paddingVertical: 12 },
-  brand: { fontSize: 15, fontWeight: '700', color: colors.text },
-  link: { fontSize: 12, color: colors.secondary },
+  brand: { fontSize: 15 * scale, fontWeight: '700', color: colors.text },
+  link: { fontSize: 12 * scale, color: colors.secondary },
   lessonRow: { marginHorizontal: 8, paddingHorizontal: 10, paddingVertical: 8, borderRadius: 6 },
   lessonRowActive: { backgroundColor: colors.active },
-  lessonTitle: { fontSize: 13, color: colors.text },
+  lessonTitle: { fontSize: 13 * scale, color: colors.text },
   sectionLabel: { fontSize: 11, color: colors.tertiary, paddingHorizontal: 18, paddingTop: 10, paddingBottom: 4 },
   main: { flex: 1 },
-});
+  hidden: { display: 'none' },
+}); }

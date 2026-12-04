@@ -25,6 +25,7 @@ import {
   type SaveViewStateRequest,
   type TutorRouting,
   type WorkAnchor,
+  type SettingsCommand,
 } from "@learnt/protocol";
 import type {
   CancelTurnCommand,
@@ -173,17 +174,24 @@ const errorBody = obj({
 const routedModel = obj({ id: str(), label: str(), provider: str() });
 const tutorRoute = obj({
   configVersion: str(),
+  selectedBy: optional(lit("default", "continuation")),
   consultedAttemptId: optional(str()),
   active: routedModel,
   consultant: optional(routedModel),
-  switches: arr(obj({ from: routedModel, to: routedModel, reason: lit("usage_limit", "provider_failure", "model_unavailable") })),
+  switches: arr(obj({ from: routedModel, to: routedModel, reason: lit("usage_limit", "provider_failure", "model_unavailable", "timeout", "context_overflow") })),
 });
 const modelChoice = obj({ modelId: str({ min: 1, max: 200 }), effort: nullable(str({ min: 1, max: 100 })) });
 export const tutorRouting = obj({
   tutors: (v, p) => Array.isArray(v) && v.length <= 20 ? arr(modelChoice)(v, p) : `${p}: expected up to 20 models`,
   consultant: nullable(modelChoice),
+  additionalConsultants: optional((v, p) => Array.isArray(v) && v.length <= 19 ? arr(modelChoice)(v, p) : `${p}: expected up to 19 additional consultants`),
   auto: bool,
   fallbackOnProviderFailure: bool,
+  fallbackOnUsageLimit: optional(bool),
+  fallbackOnUnavailable: optional(bool),
+  fallbackOnTimeout: optional(bool),
+  fallbackOnContextOverflow: optional(bool),
+  backgroundModel: optional(nullable(str({ min: 1, max: 200 }))),
 });
 
 const turn = obj({
@@ -937,6 +945,31 @@ function parse<T>(check: Check, value: unknown, name: string): T {
 export const parseCreateLesson = (v: unknown) => parse<CreateLessonRequest>(createLessonRequest, v, "body");
 export function parseTutorRouting(value: unknown): TutorRouting {
   return parse(tutorRouting, value, "routing");
+}
+
+const settingsFields = { commandId, expectedSequence: int({ min: 0 }) };
+const promptId = pattern(/^[a-zA-Z0-9_-]{1,128}$/, "a prompt ID");
+const promptFields = { id: promptId, title: str({ max: 120, nonBlank: "Enter a prompt name" }), text: str({ max: 12000, nonBlank: "Enter instructions" }) };
+const settingsCommands = {
+  "profile.set": obj({ ...settingsFields, kind: lit("profile.set"), key: lit("displayName", "timezone", "description", "availability"),
+    value: nullable((v, p) => typeof v === "string" ? str({ max: 2000 })(v, p) :
+      Array.isArray(v) && v.length === 7 && v.every((minutes) => Number.isInteger(minutes) && minutes >= 0 && minutes <= 1440)
+        ? null : `${p}: enter 0 to 1440 whole minutes for each day`),
+  }),
+  "routing.set": obj({ ...settingsFields, kind: lit("routing.set"), routing: tutorRouting }),
+  "prompt.save": obj({ ...settingsFields, kind: lit("prompt.save"), ...promptFields }),
+  "prompt.import": obj({ ...settingsFields, kind: lit("prompt.import"), prompts: (v, p) =>
+    Array.isArray(v) && v.length >= 1 && v.length <= 100 ? arr(obj(promptFields))(v, p) : `${p}: expected 1 to 100 prompts` }),
+  "prompt.revert": obj({ ...settingsFields, kind: lit("prompt.revert"), id: promptId, version: int({ min: 0 }) }),
+  "prompt.default": obj({ ...settingsFields, kind: lit("prompt.default"), id: promptId }),
+  "focus.set": obj({ ...settingsFields, kind: lit("focus.set"), id: str({ min: 1, max: 1000 }), promptId: nullable(promptId),
+    override: str({ max: 12000 }) }),
+} satisfies Record<SettingsCommand["kind"], Check>;
+
+export function parseSettingsCommand(value: unknown): SettingsCommand {
+  const kind = isObject(value) && value.kind;
+  if (typeof kind !== "string" || !Object.hasOwn(settingsCommands, kind)) throw new InvalidPayload("Unknown Settings command");
+  return parse(settingsCommands[kind as SettingsCommand["kind"]], value, "body");
 }
 
 export function parseLessonCommand(value: unknown): LessonCommand {

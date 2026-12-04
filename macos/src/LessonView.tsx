@@ -23,22 +23,22 @@ import { MAC_CLIENT, useLessonDraft } from './useLessonDraft';
 import { Diagram } from './QuestionBankView';
 import { useLessonFeed } from './useLessonFeed';
 import { NotebookView } from './NotebookView';
-import { colors } from './theme';
+type LessonStyles = ReturnType<typeof makeStyles>;
 
 function time(iso: string) {
   return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
-function Action({ label, onPress, disabled }: { label: string; onPress: () => void; disabled?: boolean }) {
+function Action({ label, onPress, disabled, styles }: { label: string; onPress: () => void; disabled?: boolean; styles: LessonStyles }) {
   return <Pressable accessibilityRole="button" onPress={onPress} disabled={disabled} style={styles.action}>
     <Text style={styles.retry}>{label}</Text>
   </Pressable>;
 }
 
-function Item({ item, conn, turn, explore, suggestion }: { item: TimelineItem; conn: HostConnection; turn?: Turn; explore?: (id: string) => void; suggestion?: string }) {
+function Item({ item, conn, turn, explore, suggestion, styles }: { item: TimelineItem; conn: HostConnection; turn?: Turn; explore?: (id: string) => void; suggestion?: string; styles: LessonStyles }) {
   if (item.kind === 'message') {
     const m = item.message;
-    const action = explore && <Action label="Explore from here" onPress={() => explore(m.id)} />;
+    const action = explore && <Action styles={styles} label="Explore from here" onPress={() => explore(m.id)} />;
     if (m.author === 'learner') {
       return (
         <View style={styles.learner} testID="learner-message">
@@ -91,7 +91,7 @@ interface RetryState {
 }
 
 /** The same notice and Retry rule as the browser (shared turnNotice): no Retry for recovery "none". */
-function TurnStatus({ turn, retryable, retry, onRetry }: { turn: Turn; retryable: boolean; retry: RetryState; onRetry: () => void }) {
+function TurnStatus({ turn, retryable, retry, onRetry, styles }: { turn: Turn; retryable: boolean; retry: RetryState; onRetry: () => void; styles: LessonStyles }) {
   const notice = turnNotice(turn);
   return (
     <View style={[styles.status, notice.tone === 'failed' && styles.statusFailed]} accessibilityRole="alert" testID="turn-status">
@@ -143,14 +143,19 @@ function targetMessage(target: SearchLocation | undefined): string | null {
  * `target` (S14): a search result in this lesson. Its message is highlighted and scrolled to; a
  * diagram is shown at the revision found and links to its canvas location.
  */
-export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPreview }: {
+export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPreview, colors, scale, reducedMotion }: {
   conn: HostConnection;
   lessonId: string;
   onOpen: (id: string) => void;
   onStudy: () => void;
   target?: SearchLocation;
   diagramPreview?: DiagramPreview;
+  colors: typeof import('./theme').colors;
+  scale: number;
+  reducedMotion: boolean;
 }) {
+  const styles = makeStyles(colors, scale);
+  const wasLoaded = useRef(false);
   const { state, error, connection } = useLessonFeed(conn, lessonId);
   const draftState = useLessonDraft(conn, lessonId);
   const { draft } = draftState;
@@ -344,14 +349,14 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
         <View style={styles.exploration}>
           <Text style={styles.statusTitle}>Exploring from {origin.anchor.author === 'learner' ? 'your message' : 'the tutor’s reply'}</Text>
           <Text style={styles.meta} numberOfLines={3}>{origin.anchor.text}</Text>
-          <Action label="Save tangent & return" onPress={saveExploration} disabled={exploreBusy} />
+          <Action styles={styles} label="Save tangent & return" onPress={saveExploration} disabled={exploreBusy} />
         </View>
       )}
       {!!explorations?.branches.length && (
         <View style={styles.exploration}>
-          <Action label={`${expanded ? 'Hide' : 'Show'} explorations (${explorations.branches.length})`} onPress={() => setExpanded(!expanded)} />
+          <Action styles={styles} label={`${expanded ? 'Hide' : 'Show'} explorations (${explorations.branches.length})`} onPress={() => setExpanded(!expanded)} />
           {expanded && explorations.branches.map((branch) => (
-            <Action key={branch.lessonId} label={`${branch.title} · ${branch.saved ? 'Saved' : 'In progress'}`} onPress={() => void exploreAction(`open:${branch.lessonId}`, () => openFromHere(branch.lessonId))} />
+            <Action styles={styles} key={branch.lessonId} label={`${branch.title} · ${branch.saved ? 'Saved' : 'In progress'}`} onPress={() => void exploreAction(`open:${branch.lessonId}`, () => openFromHere(branch.lessonId))} />
           ))}
         </View>
       )}
@@ -362,10 +367,10 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
             {pending.suggestedDate ? `Suggested slot · ${pending.suggestedDate} · ${pending.minutes} min` : 'No free slot before your deadline.'}
           </Text>
           <View style={styles.statusActions}>
-            {origin && <Action label="Keep exploring" onPress={() => setHideSlot(true)} />}
-            {pending.suggestedDate && <Action label="Accept slot" onPress={acceptSlot} disabled={exploreBusy} />}
-            <Action label="Dismiss" onPress={() => setHideSlot(true)} />
-            <Action label="Study plan" onPress={onStudy} />
+            {origin && <Action styles={styles} label="Keep exploring" onPress={() => setHideSlot(true)} />}
+            {pending.suggestedDate && <Action styles={styles} label="Accept slot" onPress={acceptSlot} disabled={exploreBusy} />}
+            <Action styles={styles} label="Dismiss" onPress={() => setHideSlot(true)} />
+            <Action styles={styles} label="Study plan" onPress={onStudy} />
           </View>
         </View>
       )}
@@ -388,7 +393,8 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
             positioned.current = true;
             if (!focusMessage && target?.kind !== 'object' && !place.current.atEnd) scroller.current?.scrollTo({ y: place.current.offset, animated: false });
           }
-          if (followReplies.current && place.current.atEnd && target?.kind !== 'object') scroller.current?.scrollToEnd({ animated: false });
+          if (followReplies.current && place.current.atEnd && target?.kind !== 'object') scroller.current?.scrollToEnd({ animated: !reducedMotion && wasLoaded.current && !streaming });
+          if (state) wasLoaded.current = true;
         }}>
         {target?.kind === 'object' && (
           <View style={styles.found} testID="search-target" accessibilityRole="summary">
@@ -407,6 +413,7 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
           if (item.kind === 'status') {
             return (
               <TurnStatus
+                styles={styles}
                 key={`status-${item.turn.id}`}
                 turn={item.turn}
                 retryable={retryable?.id === item.turn.id}
@@ -427,20 +434,20 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
                 landed.current = true;
                 scroller.current?.scrollTo({ y: Math.max(0, e.nativeEvent.layout.y - 40), animated: false });
               }}>
-              <Item item={item} conn={conn} turn={turn}
+              <Item styles={styles} item={item} conn={conn} turn={turn}
                 explore={explorations && !exploreBusy ? startExploration : undefined}
                 suggestion={item.message.author === 'tutor'
                   ? explorations?.suggestions[state?.turns[item.message.turnId]?.learnerMessageId ?? ''] : undefined} />
             </View>
           ) : (
-            <Item key={item.kind === 'message' ? item.message.id : `provisional-${item.turnId}`} item={item} conn={conn} turn={turn}
+            <Item styles={styles} key={item.kind === 'message' ? item.message.id : `provisional-${item.turnId}`} item={item} conn={conn} turn={turn}
               explore={explorations && !exploreBusy ? startExploration : undefined}
               suggestion={item.kind === 'message' && item.message.author === 'tutor'
                 ? explorations?.suggestions[state?.turns[item.message.turnId]?.learnerMessageId ?? ''] : undefined} />
           );
         })}
       </ScrollView>}
-      {note && <WatchNote key={note.id} {...{ conn, lessonId, note }} connected={connection === 'live'} replying={!!streaming} />}
+      {note && <WatchNote styles={styles} key={note.id} {...{ conn, lessonId, note }} connected={connection === 'live'} replying={!!streaming} />}
       <View style={styles.composer}>
         {sendError && (
           <View style={styles.sendError}>
@@ -496,12 +503,13 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
   );
 }
 
-function WatchNote({ conn, lessonId, note, connected, replying }: {
+function WatchNote({ conn, lessonId, note, connected, replying, styles }: {
   conn: HostConnection;
   lessonId: string;
   note: CoachingNote;
   connected: boolean;
   replying: boolean;
+  styles: LessonStyles;
 }) {
   const [showReply, setShowReply] = useState(false);
   const [text, setText] = useState('');
@@ -565,7 +573,7 @@ function WatchNote({ conn, lessonId, note, connected, replying }: {
   );
 }
 
-const styles = StyleSheet.create({
+function makeStyles(colors: typeof import('./theme').colors, scale: number) { return StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.canvas },
   content: { flex: 1 },
   nativeChat: { flex: 1 },
@@ -589,7 +597,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: colors.hairline,
   },
-  title: { flex: 1, fontSize: 15, fontWeight: '600', color: colors.text },
+  title: { flex: 1, fontSize: 15 * scale, fontWeight: '600', color: colors.text },
   conn: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   dot: { width: 7, height: 7, borderRadius: 4 },
   workspace: { flex: 1, minHeight: 0 },
@@ -600,15 +608,15 @@ const styles = StyleSheet.create({
   action: { alignSelf: 'flex-start', paddingVertical: 3 },
   scrollContent: { padding: 20, gap: 16 },
   empty: { color: colors.tertiary, textAlign: 'center', marginTop: 40 },
-  meta: { fontSize: 11, color: colors.tertiary },
+  meta: { fontSize: 11 * scale, color: colors.tertiary },
   learner: { alignSelf: 'flex-end', maxWidth: '80%', alignItems: 'flex-end', gap: 4 },
   bubble: { backgroundColor: colors.subtle, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8 },
-  body: { fontSize: 14, color: colors.text, lineHeight: 20 },
+  body: { fontSize: 14 * scale, color: colors.text, lineHeight: 20 * scale },
   tutor: { alignSelf: 'stretch', gap: 6 },
   provisional: { opacity: 0.75 },
   tutorHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   badge: {
-    fontSize: 11,
+    fontSize: 11 * scale,
     fontWeight: '600',
     color: colors.tutorBadgeText,
     backgroundColor: colors.tutorBadgeBg,
@@ -617,12 +625,12 @@ const styles = StyleSheet.create({
     borderRadius: 4,
     overflow: 'hidden',
   },
-  tutorText: { fontSize: 14, color: colors.tutorInk, lineHeight: 21 },
+  tutorText: { fontSize: 14 * scale, color: colors.tutorInk, lineHeight: 21 * scale },
   status: { backgroundColor: colors.warnBg, padding: 10, borderRadius: 6, gap: 4 },
   statusFailed: { backgroundColor: colors.errorBg },
-  statusTitle: { fontSize: 12, fontWeight: '600', color: colors.warnText },
+  statusTitle: { fontSize: 12 * scale, fontWeight: '600', color: colors.warnText },
   statusTitleFailed: { color: colors.errorText },
-  statusDetail: { fontSize: 12, color: colors.secondary },
+  statusDetail: { fontSize: 12 * scale, color: colors.secondary },
   statusActions: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 4 },
   buttonSmall: { height: 28, paddingHorizontal: 12 },
   composer: { borderTopWidth: 1, borderTopColor: colors.hairline, padding: 12, gap: 8 },
@@ -636,15 +644,15 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     paddingHorizontal: 10,
     paddingVertical: 8,
-    fontSize: 14,
+    fontSize: 14 * scale,
     color: colors.text,
   },
   button: { backgroundColor: colors.primary, borderRadius: 8, paddingHorizontal: 16, height: 36, justifyContent: 'center' },
   buttonDisabled: { opacity: 0.4 },
-  buttonText: { color: colors.onPrimary, fontSize: 13, fontWeight: '600' },
+  buttonText: { color: colors.onPrimary, fontSize: 13 * scale, fontWeight: '600' },
   buttonSecondary: { backgroundColor: colors.canvas, borderWidth: 1, borderColor: colors.border },
-  buttonSecondaryText: { color: colors.text, fontSize: 13, fontWeight: '600' },
+  buttonSecondaryText: { color: colors.text, fontSize: 13 * scale, fontWeight: '600' },
   sendError: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  sendErrorText: { color: colors.errorText, fontSize: 12 },
-  retry: { color: colors.text, fontSize: 12, textDecorationLine: 'underline' },
-});
+  sendErrorText: { color: colors.errorText, fontSize: 12 * scale },
+  retry: { color: colors.text, fontSize: 12 * scale, textDecorationLine: 'underline' },
+}); }

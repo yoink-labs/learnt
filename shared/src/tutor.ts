@@ -25,8 +25,14 @@ export interface TutorRouting {
   tutors: ModelChoice[];
   /** Separate advice model used for a difficult question in Auto mode. */
   consultant: ModelChoice | null;
+  additionalConsultants?: ModelChoice[];
   auto: boolean;
   fallbackOnProviderFailure: boolean;
+  fallbackOnUsageLimit?: boolean;
+  fallbackOnUnavailable?: boolean;
+  fallbackOnTimeout?: boolean;
+  fallbackOnContextOverflow?: boolean;
+  backgroundModel?: string | null;
 }
 
 export interface RoutedModel {
@@ -35,11 +41,12 @@ export interface RoutedModel {
   provider: string;
 }
 
-export type HandoffReason = "usage_limit" | "provider_failure" | "model_unavailable";
+export type HandoffReason = "usage_limit" | "provider_failure" | "model_unavailable" | "timeout" | "context_overflow";
 
 export interface TutorRoute {
   configVersion: string;
   active: RoutedModel;
+  selectedBy?: "default" | "continuation";
   switches: { from: RoutedModel; to: RoutedModel; reason: HandoffReason }[];
   consultant?: RoutedModel;
   consultedAttemptId?: string;
@@ -49,12 +56,24 @@ export function handoffLabel(reason: HandoffReason): string {
   switch (reason) {
     case "usage_limit": return "Switched after usage limit";
     case "provider_failure": return "Switched after provider failure";
+    case "timeout": return "Switched after the tutor timed out";
+    case "context_overflow": return "Switched because the model ran out of context";
     case "model_unavailable": return "Switched because the model was unavailable";
   }
 }
 
+export interface ProviderStatus {
+  id: string;
+  label: string;
+  installed: boolean;
+  authenticated: boolean;
+  available: boolean;
+  loginCommand: string | null;
+}
+
 export interface Readiness {
   ready: boolean;
+  providers?: ProviderStatus[];
   adapter: string;
   provider: string | null;
   /** Human-readable reason when not ready (signed out, missing SDK, …). */

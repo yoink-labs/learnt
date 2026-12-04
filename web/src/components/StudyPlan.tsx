@@ -5,7 +5,7 @@ import {
 } from "@learnt/protocol";
 import { api } from "../api.ts";
 import { navigate } from "../router.ts";
-import { HomeIcon, StudyIcon } from "./icons.tsx";
+import { HomeIcon, SettingsIcon, StudyIcon } from "./icons.tsx";
 import "./study.css";
 
 type WithoutId<T> = T extends unknown ? Omit<T, "commandId"> : never;
@@ -215,6 +215,9 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
             ))}
           </nav>
         </>}
+        <nav className="sidebar__nav sidebar__settings">
+          <a className="nav-item" href="#/settings"><SettingsIcon /> Settings</a>
+        </nav>
         <div className="sidebar__footer"><span className="status-dot" /> Local library {demo && <span className="pill pill--demo">Demo</span>}</div>
       </aside>
       <main className="study-main">

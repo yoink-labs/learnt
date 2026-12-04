@@ -7,7 +7,7 @@ import { composerHint, composerMode, errorText, Intents, isSendKey, turnNotice, 
 import { useLesson } from "../useLesson.ts";
 import { anchorScrollTop, captureAnchor, type MessageTop } from "../resume.ts";
 import { CLIENT_ID, useResume } from "../useResume.ts";
-import { BankIcon, ClassroomIcon, HomeIcon, NotebookIcon } from "./icons.tsx";
+import { BankIcon, ClassroomIcon, HomeIcon, NotebookIcon, SettingsIcon } from "./icons.tsx";
 import { SplitPane } from "./SplitPane.tsx";
 import { CanvasPane } from "../canvas/CanvasPane.tsx";
 import { hasFileDrop, pastedPhotos } from "../canvas/photoImport.ts";
@@ -29,6 +29,7 @@ import { delimit, equationAt, mathAnswer } from "../math/source.ts";
 import { WorkPane } from "../coaching/WorkPane.tsx";
 import { EvidencePanel } from "../evidence/EvidencePanel.tsx";
 import { ModelRouting, RouteNotice } from "./ModelRouting.tsx";
+import { useShortcut, type Appearance } from "../settings/appearance.ts";
 import { whyByTurn } from "../evidence/whyText.ts";
 
 const MESSAGE_LIMIT = 20_000;
@@ -176,11 +177,12 @@ function Item({ item, model, onAsk, onKeep, onPlace, kept, attemptPreview, why, 
   return null; // status items render through TurnStatus
 }
 
-export function Classroom({ lessonId, demo, target, files, setFiles }: {
+export function Classroom({ lessonId, demo, target, files, setFiles, appearance }: {
   lessonId: string;
   demo: boolean;
   target?: LessonTarget;
   files: PickedFile[];
+  appearance: Appearance;
   setFiles: (update: (current: PickedFile[]) => PickedFile[]) => void;
 }) {
   const { state, error, connection } = useLesson(lessonId);
@@ -208,6 +210,7 @@ export function Classroom({ lessonId, demo, target, files, setFiles }: {
   const [workVisited, setWorkVisited] = useState(false);
   const [editor, setEditor] = useState<ReturnType<typeof equationAt> | null>(null);
   const [searching, setSearching] = useState(false);
+  useShortcut(appearance.shortcuts.search, () => setSearching(true));
   const [canvasTarget, setCanvasTarget] = useState<{ id: string; sequence?: number; revision?: number } | null>(null);
   const [assetsOpen, setAssetsOpen] = useState(false);
   const composerPicker = useRef<AttachPicker>(null);
@@ -691,6 +694,8 @@ export function Classroom({ lessonId, demo, target, files, setFiles }: {
     if (el) setEditor(equationAt(draft, el.selectionStart, el.selectionEnd));
   }
 
+  useShortcut(restored && !editor ? appearance.shortcuts.equation : undefined, openEditor);
+
   function showMatch(match: LessonTarget) {
     setSearching(false);
     if (match.kind === "notebook") {
@@ -837,11 +842,6 @@ export function Classroom({ lessonId, demo, target, files, setFiles }: {
             aria-label={answer ? "Math answer" : "Message"}
             onChange={(e) => updateDraft(e.target.value)}
             onKeyDown={(e) => {
-              if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "e") {
-                e.preventDefault();
-                openEditor();
-                return;
-              }
               if (isSendKey({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode })) onSend(e);
             }}
           />
@@ -864,7 +864,7 @@ export function Classroom({ lessonId, demo, target, files, setFiles }: {
               )}
             </span>
             <div className="math-composer__actions">
-              <button className="btn btn--secondary btn--small" type="button" disabled={!restored} title="Edit the equation at the cursor (Cmd or Ctrl+E)" onClick={openEditor}>Equation</button>
+              <button className="btn btn--secondary btn--small" type="button" disabled={!restored} title="Edit the equation at the cursor" onClick={openEditor}>Equation</button>
               <button className="btn btn--secondary btn--small" type="button" disabled={!restored || sending} aria-pressed={answer}
                 onClick={() => { setAnswer(!answer); input.current?.focus(); }}>{answer ? "Use message" : "Math answer"}</button>
               {streaming ? (
@@ -932,6 +932,7 @@ export function Classroom({ lessonId, demo, target, files, setFiles }: {
       savingQuestion={savingQuestion}
       questionSlot={questionSlot}
       onAsk={askAbout}
+      askShortcut={appearance.shortcuts.ask}
       onTranscribe={(photo) => void transcribe(photo)}
       canTranscribe={mode === "ready" && !notReady}
       onOpenReply={openReply}
@@ -981,6 +982,7 @@ export function Classroom({ lessonId, demo, target, files, setFiles }: {
         <a className="rail__item" href="#/bank" title="Question bank" aria-label="Question bank">
           <BankIcon />
         </a>
+        <a className="rail__item rail__settings" href="#/settings" title="Settings" aria-label="Settings"><SettingsIcon /></a>
       </nav>}
       <main className={`classroom classroom--${pane}${notebook ? " classroom--notebook" : ""}`}>
         <header className="topbar">
@@ -1035,7 +1037,7 @@ export function Classroom({ lessonId, demo, target, files, setFiles }: {
           </button>
         </header>
         {saveError && <p className="form-error" role="alert">Couldn’t confirm the save. {saveError}</p>}
-        <SplitPane storageKey={`learnt:split:${lessonId}`} left={chat} right={workspace} compactChat={notebook} value={view.view.split} onChange={view.setSplit} />
+        <SplitPane storageKey={`learnt:split:${lessonId}`} initial={appearance.split / 100} left={chat} right={workspace} compactChat={notebook} value={view.view.split} onChange={view.setSplit} />
       </main>
       {modelRoutingOpen && tutor && <ModelRouting tutor={tutor} onClose={() => setModelRoutingOpen(false)}
         onSave={async (routing) => {
@@ -1044,7 +1046,7 @@ export function Classroom({ lessonId, demo, target, files, setFiles }: {
         }} />}
       {assetsOpen && <AssetsPanel lessonId={lessonId} title={state?.title ?? ""} sequence={sequence}
         onClose={() => setAssetsOpen(false)} onReference={(ref) => void openAssetReference(ref)} onPlace={placeAsset} />}
-      {editor && <EquationEditor latex={editor.latex} display={editor.display}
+      {editor && <EquationEditor latex={editor.latex} display={editor.display} mathKeyboard={appearance.mathKeyboard}
         maxLength={MESSAGE_LIMIT - draft.length + editor.end - editor.start}
         onClose={() => setEditor(null)}
         onSave={(latex, display) => {

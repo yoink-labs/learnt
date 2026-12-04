@@ -26,6 +26,7 @@ import type { SearchFilter, SearchResponse } from "./search.ts";
 import type { ContinuePreview, ReadingState, ReadingUpdate } from "./reading.ts";
 import type { LessonViewState } from "./reconcile.ts";
 import type { StudyCommand, StudyCommandResult, StudyLibrary, StudyPlan } from "./study.ts";
+import type { EffectiveInstructions, SettingsCommand, SettingsEvent, SettingsReceipt, SettingsSnapshot } from "./settings.ts";
 import type { CatalogModel, Readiness, TutorRouting } from "./tutor.ts";
 
 // ---------------------------------------------------------------- HTTP
@@ -96,6 +97,16 @@ export function createHostApi(opts: HostApiOptions = {}) {
       method: "POST",
       body: JSON.stringify(command),
     }),
+    settings: () => call<SettingsSnapshot>("/settings"),
+    settingsEvents: (after: number) => call<{ events: SettingsEvent[]; latestSequence: number }>(`/settings/events?after=${after}`),
+    settingsCommand: (command: SettingsCommand) => call<SettingsReceipt>("/settings/commands", {
+      method: "POST", body: JSON.stringify(command),
+    }),
+    effectiveInstructions: (lesson?: string, focus?: string) => {
+      const query = [lesson && `lesson=${encodeURIComponent(lesson)}`, focus && `focus=${encodeURIComponent(focus)}`].filter(Boolean);
+      return call<EffectiveInstructions>(`/settings/instructions?${query.join("&")}`);
+    },
+    signOut: () => call<{ ok: true }>("/session/sign-out", { method: "POST" }),
     saveTutorRouting: (routing: TutorRouting) => call<{ routing: TutorRouting | null; routingVersion: string | null }>("/tutor/routing", {
       method: "PUT",
       body: JSON.stringify(routing),

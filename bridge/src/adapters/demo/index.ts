@@ -68,19 +68,19 @@ export class DemoAdapter implements TutorAdapter {
   constructor(private readonly delayMs = 45) {}
 
   async catalog(): Promise<CatalogModel[]> {
-    return [{ id: DEMO_MODEL, provider: "demo", label: "Demo tutor", efforts: [], demo: true }];
+    return [{ id: DEMO_MODEL, provider: "demo", label: "Demo tutor", efforts: [], demo: true, classroom: true }];
   }
 
   async readiness(): Promise<Readiness> {
     return { ready: true, adapter: this.name, provider: "demo", detail: null, model: { id: DEMO_MODEL, label: "Demo tutor" } };
   }
 
-  async openThread(params: { lessonId: string; model: string | null; history: HistoryEntry[] }) {
+  async openThread(params: { lessonId: string; model: string | null; history: HistoryEntry[]; role?: "classroom" | "consultant" }) {
     const threadId = `demo-thread-${this.nextThread++}`;
     const learnerTurns = params.history.filter((h) => h.author === "tutor").length;
     const answered = params.history.filter((h, i) => h.author === "learner" && params.history[i + 1]?.author === "tutor");
     this.threads.set(threadId, { lessonId: params.lessonId, learnerTurns, previous: answered.at(-1)?.text ?? null, honoured: new Set() });
-    return { threadId, model: DEMO_MODEL };
+    return { threadId, model: DEMO_MODEL, classroom: params.role === "classroom" };
   }
 
   send(params: TutorPrompt, sink: TurnSink): void {
