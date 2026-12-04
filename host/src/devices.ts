@@ -73,7 +73,7 @@ export class DeviceStore {
   }
 
   /** Create a device and return its bearer token (shown once, never stored in plain text). */
-  create(name: string, remote: boolean): { deviceId: string; token: string; remoteKey?: string } {
+  create(name: string, remote = false): { deviceId: string; token: string; remoteKey?: string } {
     const deviceId = `dev_${randomBytes(16).toString("hex")}`;
     const token = randomBytes(32).toString("base64url");
     const remoteKey = remote ? randomBytes(32).toString("base64url") : undefined;
@@ -86,7 +86,7 @@ export class DeviceStore {
       if (remoteKey) this.db.run("INSERT INTO remote_devices (device_id, remote_key) VALUES (?, ?)", deviceId, remoteKey);
     });
     this.touched.set(deviceId, Date.now());
-    return { deviceId, token, remoteKey };
+    return remoteKey ? { deviceId, token, remoteKey } : { deviceId, token };
   }
 
   /** The device a bearer token belongs to, unless revoked. Updates last_seen_at at most once a minute. */
