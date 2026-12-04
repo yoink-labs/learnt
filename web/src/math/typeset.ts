@@ -1,5 +1,5 @@
 import katex from "katex";
-import { displayLatex } from "./source.ts";
+import { displayLatex } from "@learnt/protocol";
 
 export function typeset(latex: string, display: boolean): string | null {
   if (!latex.trim() || latex.length > 8_000) return null;

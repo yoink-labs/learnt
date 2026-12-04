@@ -7,9 +7,8 @@
  */
 import { REVEAL_ORDER_LABEL } from "@learnt/protocol";
 import { useState } from "react";
-import type { Attempt, EvidenceInput, Question } from "@learnt/protocol";
+import { currentQuestion, STATUS_TEXT, type AnswerStore, type AnswerView, type Attempt, type EvidenceInput, type Question } from "@learnt/protocol";
 import { MathText } from "../math/MathText.tsx";
-import { currentQuestion, STATUS_TEXT, type AnswerStore, type AnswerView } from "./answerStore.ts";
 import { historyLines, statusLine } from "./evidenceText.ts";
 
 const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });

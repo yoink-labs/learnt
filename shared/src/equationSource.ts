@@ -1,4 +1,4 @@
-import { tokenizeMath } from "@learnt/protocol";
+import { tokenizeMath } from "./math.ts";
 
 export const structures = [
   { label: "Fraction", glyph: "a⁄b", latex: "\\frac{a}{b}", slot: [6, 7] },
