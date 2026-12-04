@@ -1,0 +1,1 @@
+ALTER TABLE accounts ADD COLUMN deleting INTEGER NOT NULL DEFAULT 0 CHECK (deleting IN (0, 1));

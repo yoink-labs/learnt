@@ -1,0 +1,23 @@
+{
+  "name": "@learnt/relay",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test test/relay.test.mjs",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.browser.json",
+    "deploy": "npm run build && node scripts/deploy.mjs",
+    "verify:development": "LEARNT_RELAY_VERIFY_DEVELOPMENT=1 node --test test/relay.test.mjs"
+  },
+  "dependencies": {
+    "@simplewebauthn/browser": "^14.0.0",
+    "@simplewebauthn/server": "^14.1.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261202.1",
+    "@levischuck/tiny-cbor": "^0.2.2",
+    "esbuild": "^0.28.1",
+    "miniflare": "5.20261201.0-beta",
+    "typescript": "^5.9.3"
+  }
+}
