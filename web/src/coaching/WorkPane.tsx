@@ -6,6 +6,7 @@ import {
 import { api, type HttpError } from "../api.ts";
 import { canvasApi } from "../canvas/canvasApi.ts";
 import { errorText, Intents } from "../chat.ts";
+import { CodeRuns } from "./CodeRuns.tsx";
 import { preserveWorkSelection } from "./selection.ts";
 import "./work.css";
 
@@ -288,6 +289,11 @@ function DraftEditor({ lessonId, coaching, draft, connected, replying, run, repl
         <div className="work__error" role="alert">{saveError}
           <button className="link-btn" type="button" onClick={() => setSaveError("")}>Retry</button>
         </div>
+      )}
+      {coaching.mode === "code" && (
+        <CodeRuns lessonId={lessonId} draft={saved} display={display} connected={connected}
+          ready={connected && !paused && !conflict && !saving && !composing && !saved.deleted
+            && display === saved.text && !!display.trim()} />
       )}
       {note && (
         <aside className={paused ? "work__note work__note--paused" : "work__note"} aria-label={paused ? "Hard pause" : "Tutor nudge"}>
