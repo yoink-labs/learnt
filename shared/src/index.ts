@@ -7,3 +7,5 @@ export * from "./viewport.ts";
 export * from "./reading.ts";
 export * from "./canvasGeometry.ts";
 export * from "./math.ts";
+export * from "./rings.ts";
+export * from "./questions.ts";

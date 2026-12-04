@@ -112,7 +112,7 @@ interface RevisionInfo {
   history?: { action: "undo" | "redo"; target: string };
 }
 
-const KIND_NOUN: Record<ObjectKind, string> = { text: "note", rect: "box", ellipse: "circle", arrow: "arrow", pen: "stroke" };
+const KIND_NOUN: Record<ObjectKind, string> = { text: "note", rect: "box", ellipse: "circle", arrow: "arrow", pen: "stroke", ring: "ring", mark: "mark" };
 const noun = (st: State) => (st.kind === "text" && st.anchorId ? "label" : KIND_NOUN[st.kind]);
 
 export class CanvasStore {
@@ -298,6 +298,8 @@ export class CanvasStore {
     if (path && !st.points) bad(`object.points: required for ${st.kind}`);
     if (!path && st.points) bad(`object.points: only arrows and pen strokes have points`);
     if (st.kind === "arrow" && st.points!.length !== 2) bad("object.points: an arrow has exactly 2 points");
+    // A ring's box is its circle's bounding square; moving it moves the center, the radius stays.
+    if (st.kind === "ring" && Math.abs(st.width - st.height) > 1e-9) bad("object.width/height: a ring's box is a square (width = height = 2 × radius)");
     if (st.anchorId && st.kind !== "text") bad("object.anchorId: only text can be attached as a label");
     if ((st.fromId || st.toId) && st.kind !== "arrow") bad("object.fromId/toId: only arrows attach their ends");
     const target = (ref: string, what: string) => {
@@ -620,15 +622,17 @@ function describeEdit(revs: Row[], objects: number): string {
   if (first.op === "create") {
     if (last.state.kind === "pen") return verb("drew a stroke");
     if (last.state.kind === "arrow") return verb("drew an arrow");
+    if (last.state.kind === "mark") return verb("marked a candidate");
     return verb(`added ${n === "arrow" ? "an" : "a"} ${n}${last.state.text ? ` “${clip(last.state.text)}”` : ""}`);
   }
-  if (last.op === "delete") return verb(`deleted ${n}`);
+  if (last.op === "delete") return verb(last.state.kind === "mark" ? "removed a candidate mark" : `deleted ${n}`);
   if (last.op === "restore") return verb(`restored ${n}`);
   const changed = new Set(ops.flatMap((o) => Object.keys((o.payload.patch as object | undefined) ?? (o.payload.text !== undefined ? { text: 1 } : {}))));
   if (changed.has("text")) return verb(`edited ${n} “${clip(last.state.text)}”`);
   if (changed.has("anchorId")) return verb(last.state.anchorId ? "attached a label" : "detached a label");
   if (changed.has("width") || changed.has("height")) return verb(`resized ${n}`);
   if (changed.has("fromId") || changed.has("toId") || changed.has("points")) return verb(`reshaped ${n}`);
+  if (last.state.kind === "ring") return verb(`moved ${last.state.text ? `${clip(last.state.text)}'s` : "a ring's"} center`);
   return verb(`moved ${n}`);
 }
 

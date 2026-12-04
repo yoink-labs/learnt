@@ -38,6 +38,7 @@ const step = (gestureId: string, sequence: number, extra: Partial<HistoryStep> =
 
 /** A host whose history is a learner stack over steps; canvasAt returns one object at x = sequence. */
 class FakeHistoryHost implements HistoryTransport {
+  async attempt(): Promise<never> { throw new Error("unexpected attempt"); }
   steps: HistoryStep[] = [step("g1", 2), step("g2", 3), step("g3", 4)];
   done = ["g1", "g2", "g3"];
   undone: string[] = [];

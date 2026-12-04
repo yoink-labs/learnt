@@ -212,7 +212,7 @@ export const objectIdCheck = pattern(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/, "an 
 /** Client IDs key view state: one per browser profile or app install. */
 export const clientIdCheck = clientId;
 
-const objectKind = lit("text", "rect", "ellipse", "arrow", "pen");
+const objectKind = lit("text", "rect", "ellipse", "arrow", "pen", "ring", "mark");
 const coord = num({ min: -WORLD_LIMIT, max: WORLD_LIMIT });
 const size = num({ gt: 0, max: SIZE_MAX });
 const label = str({ max: LABEL_MAX });
@@ -317,12 +317,107 @@ export const staleRevisionError = obj({
   error: obj({ code: lit("stale_revision", "object_deleted", "object_not_deleted"), message: str(), current: canvasObject }),
 });
 
+// ---------------------------------------------------------------- questions and attempts (S10)
+
+export const QUESTION_PROMPT_MAX = 4_000;
+export const MARKS_MAX = 50;
+const questionIdCheck = objectIdCheck;
+const point = obj({ x: num(), y: num() });
+
+export const answerCriteria = union("kind", {
+  ring_intersection: obj({
+    kind: lit("ring_intersection"),
+    ringIds: (v, p) => {
+      const err = arr(objectIdCheck)(v, p);
+      if (err) return err;
+      const n = (v as unknown[]).length;
+      return n < 2 || n > 12 ? `${p}: expected 2 to 12 rings` : new Set(v as string[]).size !== n ? `${p}: rings must be distinct` : null;
+    },
+    tolerance: num({ gt: 0, max: 10_000 }),
+  }),
+});
+
+const revisionMap: Check = (v, p) => {
+  if (!isObject(v)) return `${p}: expected an object`;
+  for (const [k, r] of Object.entries(v)) {
+    const err = revisionNo(r, `${p}.${k}`);
+    if (err) return err;
+  }
+  return null;
+};
+
+export const questionCommands = {
+  "question.open": obj({
+    commandId,
+    kind: lit("question.open"),
+    questionId: questionIdCheck,
+    prompt: str({ min: 1, max: QUESTION_PROMPT_MAX, nonBlank: "Question prompt must not be blank" }),
+    criteria: answerCriteria,
+  }),
+  "question.submit": obj({
+    commandId,
+    kind: lit("question.submit"),
+    questionId: questionIdCheck,
+    questionVersion: int({ min: 1 }),
+    expectedRevisions: optional(revisionMap),
+    markIds: (v, p) => {
+      const err = arr(objectIdCheck)(v, p);
+      if (err) return err;
+      const n = (v as unknown[]).length;
+      return n > MARKS_MAX ? `${p}: at most ${MARKS_MAX} marks` : new Set(v as string[]).size !== n ? `${p}: marks must be distinct` : null;
+    },
+  }),
+} satisfies Record<string, Check>;
+
+export const question = obj({
+  id: str(),
+  lessonId: str(),
+  version: int({ min: 1 }),
+  kind: lit("diagram_selection"),
+  prompt: str(),
+  criteria: answerCriteria,
+  author,
+  turnId: nullable(str()),
+  createdAt: str(),
+});
+
+const answerStatus = lit("correct", "partial", "incorrect");
+
+export const attempt = obj({
+  id: str(),
+  lessonId: str(),
+  questionId: str(),
+  questionVersion: int({ min: 1 }),
+  number: int({ min: 1 }),
+  selected: arr(obj({ objectId: str(), revision: revisionNo, x: num(), y: num() })),
+  canvasSequence: int({ min: 0 }),
+  objectRevisions: revisionMap,
+  assistance: arr(obj({ kind: lit("feedback"), attemptId: str(), status: answerStatus })),
+  result: obj({
+    status: answerStatus,
+    correct: bool,
+    expected: arr(point),
+    found: int({ min: 0 }),
+    extra: int({ min: 0 }),
+    marks: arr(bool),
+    tolerance: num({ gt: 0 }),
+    feedback: str(),
+  }),
+  submittedAt: str(),
+});
+
+export const lessonQuestions = obj({
+  lessonId: str(),
+  questions: arr(obj({ question, attempts: arr(attempt) })),
+});
+
 export const lessonCommand = union("kind", {
   "message.send": sendMessageCommand,
   "turn.cancel": cancelTurnCommand,
   "turn.retry": retryTurnCommand,
   ...objectCommands,
   ...historyCommands,
+  ...questionCommands,
 });
 
 export const createLessonRequest = obj({
@@ -356,6 +451,8 @@ export const lessonEvent = union("type", {
   "object.updated": event("object.updated", obj({ object: canvasObject, revision: revisionMeta })),
   "object.deleted": event("object.deleted", obj({ object: canvasObject, revision: revisionMeta })),
   "object.restored": event("object.restored", obj({ object: canvasObject, revision: revisionMeta })),
+  "question.opened": event("question.opened", obj({ question })),
+  "attempt.submitted": event("attempt.submitted", obj({ attempt })),
 });
 
 // ---------------------------------------------------------------- websocket frames

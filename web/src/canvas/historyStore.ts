@@ -11,6 +11,7 @@
  *    reverts exactly the latest finished gesture.
  */
 import type {
+  Attempt,
   CanvasAtSequence,
   CanvasHistory,
   CanvasObject,
@@ -18,10 +19,12 @@ import type {
   HistoryCommand,
   HistoryCommandResult,
   HistoryStep,
+  Question,
 } from "@learnt/protocol";
 import { HttpError } from "../api.ts";
 
 export interface HistoryTransport {
+  attempt(lessonId: string, id: string): Promise<{ question: Question; objects: CanvasObject[] }>;
   history(lessonId: string): Promise<CanvasHistory>;
   canvasAt(lessonId: string, sequence: number): Promise<CanvasAtSequence>;
   command(lessonId: string, command: HistoryCommand): Promise<CommandReceipt<HistoryCommandResult>>;
@@ -37,6 +40,9 @@ export interface Preview {
   /** The version at `sequence`; while it loads, the previous preview's objects (null if none). */
   objects: CanvasObject[] | null;
   loading: boolean;
+  /** Set when this preview reopens a submitted attempt (the version it was graded on). */
+  attempt?: Attempt | null;
+  question?: Question;
 }
 
 export interface HistoryView {
@@ -133,17 +139,36 @@ export class HistoryStore {
     if (p >= steps.length) return this.returnToLive();
     const step = p === 0 ? null : steps[p - 1]!;
     const sequence = step ? step.sequence : steps.reduce((earliest, s) => Math.min(earliest, s.firstSequence), Infinity) - 1;
-    const cached = this.cache.get(sequence) ?? null;
+    return this.load(p, sequence, step, null);
+  }
+
+  /**
+   * Preview the canvas exactly as it was at a lesson sequence — e.g. a
+   * submitted attempt's `canvasSequence`. The scrubber shows the last step at
+   * or before it. Read-only like any preview, even when nothing changed since.
+   */
+  async showVersion(sequence: number, attempt: Attempt | null = null): Promise<void> {
+    if (!this.view.history) await this.refresh();
+    const steps = this.steps;
+    let p = 0;
+    while (p < steps.length && steps[p]!.sequence <= sequence) p++;
+    return this.load(p, sequence, p === 0 ? null : steps[p - 1]!, attempt);
+  }
+
+  private async load(p: number, sequence: number, step: HistoryStep | null, attempt: Attempt | null): Promise<void> {
+    const cached = attempt ? null : this.cache.get(sequence) ?? null;
     // While a version loads keep showing the last one, so scrubbing doesn't flash an empty canvas.
-    this.set({ preview: { position: p, sequence, step, objects: cached ?? this.view.preview?.objects ?? null, loading: !cached }, error: null });
+    this.set({ preview: { position: p, sequence, step, objects: cached ?? (attempt ? null : this.view.preview?.objects ?? null), loading: !cached, attempt }, error: null });
     if (cached) return;
     try {
-      const at = await this.transport.canvasAt(this.lessonId, sequence);
+      const at = attempt
+        ? await this.transport.attempt(this.lessonId, attempt.id)
+        : { ...(await this.transport.canvasAt(this.lessonId, sequence)), question: undefined };
       this.cache.set(sequence, at.objects);
       // Only if the learner is still looking at this position.
-      if (this.view.preview?.sequence === sequence) this.set({ preview: { ...this.view.preview, objects: at.objects, loading: false } });
+      if (this.view.preview?.sequence === sequence && this.view.preview.attempt?.id === attempt?.id) this.set({ preview: { ...this.view.preview, objects: at.objects, question: at.question, loading: false } });
     } catch {
-      if (this.view.preview?.sequence === sequence) this.set({ preview: null, error: "Couldn't load that version of the canvas." });
+      if (this.view.preview?.sequence === sequence && this.view.preview.attempt?.id === attempt?.id) this.set({ preview: null, error: "Couldn't load that version of the canvas." });
     }
   }
 
@@ -166,7 +191,7 @@ export class HistoryStore {
   }
 
   private async send(kind: HistoryCommand["kind"]): Promise<boolean> {
-    if (this.view.busy) return false;
+    if (this.view.busy || this.view.preview?.attempt) return false;
     const target = kind === "canvas.undo" ? this.pendingGesture() ?? this.view.history?.undo?.gestureId : this.view.history?.redo?.gestureId;
     this.set({ busy: true, error: null, preview: null });
     try {

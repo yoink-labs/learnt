@@ -77,7 +77,7 @@ export function edgePoint(o: ObjectGeometry & { kind: string }, toward: Point): 
   const rx = o.width / 2;
   const ry = o.height / 2;
   let t: number;
-  if (o.kind === "ellipse") {
+  if (o.kind === "ellipse" || o.kind === "ring") {
     t = 1 / Math.sqrt((dx * dx) / (rx * rx) + (dy * dy) / (ry * ry));
   } else {
     t = Math.min(dx ? rx / Math.abs(dx) : Infinity, dy ? ry / Math.abs(dy) : Infinity);

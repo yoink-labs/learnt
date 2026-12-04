@@ -101,6 +101,8 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
   const [searching, setSearching] = useState(false);
   const [canvasTarget, setCanvasTarget] = useState<{ id: string } | null>(null);
   const [answer, setAnswer] = useState(false);
+  // The canvas renders its pending question card here, above the composer (as in the classroom mockup).
+  const [questionSlot, setQuestionSlot] = useState<HTMLDivElement | null>(null);
   const [sending, setSending] = useState(false);
   /** Text whose send failed on the network: Retry resends it with the same command ID. */
   const [unsent, setUnsent] = useState<{ text: string; answer: boolean } | null>(null);
@@ -349,6 +351,7 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
           ),
         )}
       </div>
+      <div className="question-slot" ref={setQuestionSlot} />
       <div className="composer-wrap">
         <form className={`composer composer--${mode}`} onSubmit={onSend} data-testid="composer" data-mode={mode}>
           <textarea
@@ -414,6 +417,7 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
       onViewport={view.setViewport}
       onSelect={view.setSelected}
       searchTarget={canvasTarget}
+      questionSlot={questionSlot}
     />
   );
 

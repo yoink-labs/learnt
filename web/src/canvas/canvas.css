@@ -111,3 +111,65 @@
 
 /* Keep the toolbar centred in the space left of the history pill. */
 .canvas__toolbar { left: 14px; right: 250px; margin-inline: auto; width: max-content; max-width: calc(100% - 264px); transform: none; overflow-x: auto; }
+
+/* S10: GPS distance rings, candidate marks, crossings and the question card. */
+.canvas { --ring-0: #0f766e; --ring-0-fill: rgba(15, 118, 110, 0.055); --ring-1: #6d28d9; --ring-1-fill: rgba(109, 40, 217, 0.05); --ring-2: #b45309; --ring-2-fill: rgba(180, 83, 9, 0.05); --mark: #c2410c; --mark-fill: rgba(194, 65, 12, 0.14); }
+@media (prefers-color-scheme: dark) {
+  .canvas { --ring-0: #2dd4bf; --ring-0-fill: rgba(45, 212, 191, 0.07); --ring-1: #a78bfa; --ring-1-fill: rgba(167, 139, 250, 0.07); --ring-2: #fbbf24; --ring-2-fill: rgba(251, 191, 36, 0.06); --mark: #fb923c; --mark-fill: rgba(251, 146, 60, 0.18); }
+}
+.cobj--ring { --ring: var(--ring-0); --ring-fill: var(--ring-0-fill); cursor: default; }
+.cobj--ring-1 { --ring: var(--ring-1); --ring-fill: var(--ring-1-fill); }
+.cobj--ring-2 { --ring: var(--ring-2); --ring-fill: var(--ring-2-fill); }
+.cobj__ring { fill: var(--ring-fill); stroke: var(--ring); stroke-width: 2; vector-effect: non-scaling-stroke; pointer-events: none; }
+.cobj--ring.cobj--tutor .cobj__ring { stroke-dasharray: none; }
+.cobj__radius { stroke: var(--ring); stroke-width: 1.25; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; pointer-events: none; }
+.cobj__center-hit { fill: transparent; cursor: grab; }
+.cobj__center { fill: var(--bg-surface); stroke: var(--ring); stroke-width: 2.2; vector-effect: non-scaling-stroke; cursor: grab; }
+.cobj__center-dot { fill: var(--ring); pointer-events: none; }
+.cobj--moving .cobj__center, .cobj--moving .cobj__center-hit { cursor: grabbing; }
+.cobj__ring-name { font-size: 12px; font-weight: 600; fill: var(--text-primary); pointer-events: none; }
+.cobj--ring .cobj__hit { cursor: grab; }
+.cobj--ring.cobj--tutor .cobj__tether, .cobj--ring ~ .cobj--label .cobj__tether { stroke: var(--text-tertiary); }
+.cobj--ring:focus-visible .cobj__center { stroke-width: 3.5; }
+
+.cobj--mark { cursor: grab; }
+.cobj__mark { fill: var(--mark-fill); stroke: var(--mark); stroke-width: 1.8; vector-effect: non-scaling-stroke; }
+.cobj__mark-x { stroke: var(--mark); stroke-width: 2; stroke-linecap: round; vector-effect: non-scaling-stroke; pointer-events: none; }
+.cobj__mark-name { font-size: 13px; font-weight: 600; font-style: italic; fill: var(--mark); pointer-events: none; }
+.cobj--mark:focus-visible .cobj__mark { stroke-width: 3; }
+.cobj--hit .cobj__mark { stroke: #15803d; fill: rgba(21, 128, 61, 0.14); }
+.cobj--hit .cobj__mark-x, .cobj--hit .cobj__mark-name { stroke: #15803d; fill: #15803d; }
+.cobj--miss .cobj__mark { stroke-dasharray: 3 2; }
+.canvas--tool-mark .canvas__svg, .canvas--tool-mark .cobj, .canvas--tool-mark .cobj__center, .canvas--tool-mark .cobj__hit { cursor: crosshair; }
+.canvas--tool-mark .cobj--mark { cursor: pointer; }
+
+.crossing { outline: none; }
+.crossing__dot { fill: var(--bg-surface); stroke: var(--text-primary); stroke-width: 1.5; vector-effect: non-scaling-stroke; pointer-events: none; }
+.crossing__focus { fill: none; stroke: none; pointer-events: none; }
+.crossing:focus-visible .crossing__focus { stroke: var(--tutor-ink); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.crossing--marked .crossing__dot { stroke: var(--mark); }
+
+/* The question card sits above the composer (chat column), as in the classroom mockup. */
+.question-slot:empty { display: none; }
+.question-slot { padding: 0 16px 8px; }
+.canvas__question { position: absolute; left: 14px; bottom: 64px; z-index: 3; width: min(360px, calc(100% - 28px)); }
+.question-card { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; background: var(--bg-surface); border: 1px solid var(--border-default); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); font-size: 13.5px; }
+.question-card__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
+.question-tag { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--text-secondary); }
+.question-tag__dot { width: 7px; height: 7px; border-radius: 50%; background: var(--mark); background: #c2410c; }
+.question-card__prompt { margin: 0; line-height: 1.45; color: var(--text-primary); }
+.question-card__foot { display: flex; justify-content: flex-end; gap: 8px; }
+.question-card__error { font-size: 13px; color: var(--status-diff-text); background: var(--status-diff-bg); padding: 6px 9px; border-radius: var(--radius-sm); }
+.question-result { padding: 7px 10px; border-radius: var(--radius-sm); line-height: 1.4; background: var(--bg-subtle); }
+.question-result--correct { background: rgba(21, 128, 61, 0.1); color: #166534; }
+.question-result--partial { background: var(--status-warn-bg); color: var(--status-warn-text); }
+.question-result--incorrect { background: var(--status-diff-bg); color: var(--status-diff-text); }
+@media (prefers-color-scheme: dark) { .question-result--correct { color: #86efac; } }
+.attempt-list { list-style: none; margin: 0; padding: 6px 0 0; border-top: 1px solid var(--border-hairline); display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; }
+.attempt-list__item { display: flex; align-items: center; gap: 8px; }
+.attempt-list__item .link-btn { margin-left: auto; }
+.attempt-list__status { font-weight: 600; }
+.attempt-list__status--correct { color: #15803d; }
+.attempt-list__status--partial { color: var(--status-warn-text); }
+.attempt-list__status--incorrect { color: var(--status-diff-text); }
+.canvas__preview-banner--attempt { border-color: var(--mark); }

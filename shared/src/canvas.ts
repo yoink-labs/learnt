@@ -14,8 +14,11 @@ import type { SCHEMA_VERSION } from "./host.ts";
  * text: a note, or a label when `anchorId` attaches it to another object.
  * arrow: two `points` (start, end); either end may be attached to an object.
  * pen: a freehand stroke, a simplified polyline in `points`.
+ * ring: a GPS distance ring. Its box is the circle's bounding square
+ *   (width = height = 2 × radius); moving it moves the center. See rings.ts.
+ * mark: a learner's candidate position, the center of its box.
  */
-export type ObjectKind = "text" | "rect" | "ellipse" | "arrow" | "pen";
+export type ObjectKind = "text" | "rect" | "ellipse" | "arrow" | "pen" | "ring" | "mark";
 export type EditAuthor = "learner" | "tutor";
 
 /** Keep user-supplied gesture IDs distinct from generated history keys. */

@@ -1,4 +1,4 @@
-import type { CatalogModel, HistoryEntry, Readiness } from "@learnt/protocol";
+import { ANSWER_TOLERANCE, ringBox, type CatalogModel, type HistoryEntry, type Point, type Readiness } from "@learnt/protocol";
 import { AdapterError, type TurnSink, type TutorAdapter } from "../types.ts";
 
 export const DEMO_MODEL = "demo-tutor";
@@ -49,11 +49,13 @@ export class DemoAdapter implements TutorAdapter {
     if (!thread) throw new AdapterError("unknown_thread", `No thread ${params.threadId}`);
     if (this.inflight.has(params.turnId)) throw new AdapterError("duplicate_turn", `Turn ${params.turnId} already running`);
     // Count only answered turns, so a stopped or failed turn that is retried reads as the same question.
-    const reply = demoReply(params.text, thread.learnerTurns + 1, thread.previous);
+    const gps = isGpsTopic(params.text);
+    const reply = gps ? GPS_REPLY : demoReply(params.text, thread.learnerTurns + 1, thread.previous);
     const chunks = chunk(reply);
     const entry: Inflight = { threadId: params.threadId, timer: null, sink };
     this.inflight.set(params.turnId, entry);
-    if (thread.learnerTurns === 0) demoDiagram(thread.lessonId, sink);
+    if (gps) demoGpsLesson(thread.lessonId, sink);
+    else if (thread.learnerTurns === 0) demoDiagram(thread.lessonId, sink);
 
     let i = 0;
     const step = () => {
@@ -107,6 +109,86 @@ export function demoDiagram(lessonId: string, sink: TurnSink): void {
     object: { kind: "text", anchorId: ring, x: 150, y: -46, width: 220, height: 40, text: "r = signal time × c" },
   });
 }
+
+// ---------------------------------------------------------------- GPS distance rings (S10)
+
+/** A message about GPS / satellites / trilateration starts the GPS rings lesson (the pilot's acceptance fixture). */
+export function isGpsTopic(text: string): boolean {
+  return /\b(gps|satellites?|trilaterat\w*|distance rings?)\b/i.test(text);
+}
+
+/**
+ * The GPS lesson, in world units (1 unit = 100 km). The receiver R is the one
+ * point on all three rings; each center is a 3-4-5 triangle away from R so the
+ * distances are whole. Rings A and B alone cross twice; C picks one.
+ */
+export const GPS_FIXTURE = {
+  receiver: { x: 300, y: 260 } as Point,
+  rings: [
+    { key: "a", name: "Satellite A", center: { x: 180, y: 170 }, r: 150, label: { x: -6, y: -50 } },
+    { key: "b", name: "Satellite B", center: { x: 400, y: 185 }, r: 125, label: { x: 120, y: -50 } },
+    { key: "c", name: "Satellite C", center: { x: 360, y: 340 }, r: 100, label: { x: 110, y: 206 } },
+  ],
+  tolerance: ANSWER_TOLERANCE,
+  prompt:
+    "Each ring is every point at the measured distance from one satellite: 15,000 km from A, 12,500 km from B and 10,000 km from C. " +
+    "Mark every position where the receiver could be, then Check my answer. Drag a satellite to experiment — Undo puts it back.",
+} as const;
+
+const KM_PER_UNIT = 100;
+
+/** Stable object and question IDs for a lesson's GPS fixture. */
+export function gpsIds(lessonId: string) {
+  const id = (part: string) => `gps-${part}-${lessonId}`.slice(0, 128);
+  return {
+    ring: (key: string) => id(`ring-${key}`),
+    label: (key: string) => id(`label-${key}`),
+    question: id("question"),
+  };
+}
+
+/**
+ * Draw the three satellite rings with their distance labels and ask where the
+ * receiver is. Deterministic IDs: a repeated or retried turn reuses them (the
+ * host refuses a duplicate object and treats the same question as a no-op).
+ */
+export function demoGpsLesson(lessonId: string, sink: TurnSink): void {
+  if (!sink.canvas) return;
+  const ids = gpsIds(lessonId);
+  for (const ring of GPS_FIXTURE.rings) {
+    const made = sink.canvas({
+      kind: "object.create",
+      objectId: ids.ring(ring.key),
+      object: { kind: "ring", ...ringBox(ring.center, ring.r), text: ring.name },
+    });
+    if (!made.ok) continue; // already drawn
+    sink.canvas({
+      kind: "object.create",
+      objectId: ids.label(ring.key),
+      object: {
+        kind: "text",
+        anchorId: ids.ring(ring.key),
+        ...ring.label,
+        width: 200,
+        height: 40,
+        // Math source, rendered by the S43 math renderer (and findable by equation search).
+        text: `$r_${ring.name.slice(-1)} = ${(ring.r * KM_PER_UNIT).toLocaleString("en-US").replace(",", "{,}")}\\,\\text{km}$`,
+      },
+    });
+  }
+  sink.question?.({
+    questionId: ids.question,
+    prompt: GPS_FIXTURE.prompt,
+    criteria: { kind: "ring_intersection", ringIds: GPS_FIXTURE.rings.map((r) => ids.ring(r.key)), tolerance: GPS_FIXTURE.tolerance },
+  });
+}
+
+export const GPS_REPLY = [
+  "A GPS receiver measures how long each satellite's signal took to arrive. Time × the speed of light gives a distance, and every point at that distance from the satellite forms a ring around it.",
+  "I've drawn three rings on the canvas. Two rings usually cross at two points, so two satellites leave two candidates; the third ring picks one of them.",
+  "Drag a satellite to see the crossings move, mark where the receiver could be, then press Check my answer.",
+  "(Demo tutor — deterministic reply, no model was called.)",
+].join("\n\n");
 
 /**
  * The deterministic reply. A follow-up quotes the previous answered question,
