@@ -6,6 +6,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AppState,
+  Keyboard,
   KeyboardAvoidingView,
   Pressable,
   ScrollView,
@@ -23,12 +24,19 @@ import {
   errorText,
   HttpError,
   Intents,
+  layoutObjects,
   newerDraft,
+  placedBounds,
   retryableTurn,
+  selectionReference,
   timeline,
   turnNotice,
   tutorLabel,
+  WORLD_LIMIT,
   type LocalDraft,
+  type ObjectCommandResult,
+  type Point,
+  type SelectionAttachment,
   type TimelineItem,
   type TranscriptAnchor,
   type Turn,
@@ -37,6 +45,7 @@ import type { Session } from '../App.ios';
 import { useLessonFeed } from '../useLessonFeed';
 import { getJson, setJson } from './store';
 import { colors } from '../theme';
+import { CanvasScreen } from './canvas/CanvasScreen';
 
 const SIGNED_OUT = '__signed_out__';
 const AT_END_PX = 40;
@@ -55,6 +64,12 @@ export function LessonScreen({ session, lessonId, onBack, onRevoked }: Props) {
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [retryError, setRetryError] = useState<string | null>(null);
+  const [pane, setPane] = useState<'chat' | 'canvas'>('chat');
+  const [canvasOpened, setCanvasOpened] = useState(false);
+  const [selection, setSelection] = useState<Extract<SelectionAttachment, { kind: 'object' }> | null>(null);
+  const [pinnedId, setPinnedId] = useState<string | null>(null);
+  const [keepError, setKeepError] = useState<string | null>(null);
+  const pinPositions = useRef(new Map<string, Point>());
   const intents = useRef(new Intents());
   const drafts = useDrafts(session, lessonId, setDraftState);
   const reading = useReading(session, lessonId, state !== null);
@@ -67,6 +82,8 @@ export function LessonScreen({ session, lessonId, onBack, onRevoked }: Props) {
   const streaming = state ? activeTurn(state) : null;
   const retryable = state ? retryableTurn(state) : null;
   const mode = composerMode({ sending, streaming: streaming !== null });
+  const kept = new Set(Object.values(state?.canvasObjects ?? {})
+    .filter((object) => !object.deleted && object.sourceMessageId).map((object) => object.sourceMessageId));
 
   const setDraft = (text: string) => {
     setDraftState(text);
@@ -81,14 +98,16 @@ export function LessonScreen({ session, lessonId, onBack, onRevoked }: Props) {
   const send = async () => {
     const text = draft.trim();
     const revision = drafts.revision();
-    const intent = `send:${revision}:${text}`;
+    const intent = `send:${revision}:${selection?.objectId ?? ''}:${selection?.revision ?? ''}:${text}`;
     if (!text || mode !== 'ready' || intents.current.busy(intent)) return;
     setSending(true);
     setSendError(null);
     try {
+      const ref = selectionReference(selection);
       await intents.current.once(intent, (commandId) =>
-        conn.api.command(lessonId, { commandId, kind: 'message.send', text, clientId, draftAt: revision }),
+        conn.api.command(lessonId, { commandId, kind: 'message.send', text, clientId, draftAt: revision, ...(ref ? { selection: ref } : {}) }),
       );
+      setSelection((current) => current === selection ? null : current);
       const remaining = drafts.sent(revision);
       if (remaining !== null) setDraftState(remaining);
       reading.follow();
@@ -119,6 +138,34 @@ export function LessonScreen({ session, lessonId, onBack, onRevoked }: Props) {
     onBack();
   };
 
+  const showPane = (next: 'chat' | 'canvas') => {
+    Keyboard.dismiss();
+    if (next === 'canvas') setCanvasOpened(true);
+    setPane(next);
+  };
+
+  const keepReply = (messageId: string) => {
+    if (!state) return;
+    let position = pinPositions.current.get(messageId);
+    if (!position) {
+      const bounds = layoutObjects(Object.values(state.canvasObjects).filter((object) => !object.deleted)).map(placedBounds);
+      position = { x: Math.max(-WORLD_LIMIT, Math.min(0, ...bounds.map((box) => box.x))),
+        y: Math.min(WORLD_LIMIT, Math.max(-24, ...bounds.map((box) => box.y + box.height)) + 24) };
+      pinPositions.current.set(messageId, position);
+    }
+    const { x, y } = position;
+    setKeepError(null);
+    void intents.current.once(`keep:${messageId}`, async (commandId) => {
+      const receipt = await conn.api.command<ObjectCommandResult>(lessonId, { kind: 'canvas.keep_reply', messageId, commandId, x, y });
+      pinPositions.current.delete(messageId);
+      setPinnedId(receipt.result.objectId);
+      showPane('canvas');
+    }).catch((error: unknown) => {
+      if (!(error instanceof HttpError) || error.status !== 0) pinPositions.current.delete(messageId);
+      reportCommandError(error, setKeepError);
+    });
+  };
+
   return (
     <KeyboardAvoidingView behavior="padding" style={styles.root} keyboardVerticalOffset={0}>
       <View style={styles.header}>
@@ -136,60 +183,91 @@ export function LessonScreen({ session, lessonId, onBack, onRevoked }: Props) {
       {connection === 'reconnecting' && (
         <Text style={styles.banner} testID="reconnecting">Reconnecting to learnt… your draft is kept.</Text>
       )}
-      <ScrollView
-        ref={reading.scroller}
-        style={styles.scroll}
-        contentContainerStyle={styles.scrollContent}
-        onContentSizeChange={reading.onContentSize}
-        onLayout={reading.onViewport}
-        onScroll={reading.onScroll}
-        scrollEventThrottle={100}
-        keyboardDismissMode="interactive">
-        {error && error !== SIGNED_OUT && <Text style={styles.failed}>{error}</Text>}
-        {state && items.length === 0 && <Text style={styles.empty}>Ask anything to begin.</Text>}
-        {items.map((item) => (
-          <View key={keyOf(item)} onLayout={item.kind === 'message' ? (e) => reading.onItem(item.message.id, e) : undefined}>
-            {item.kind === 'status' ? (
-              <Notice turn={item.turn} retryable={retryable?.id === item.turn.id} error={retryError} onRetry={() => retry(item.turn)} />
-            ) : (
-              <Item item={item} />
-            )}
-          </View>
+      <View style={styles.switcher} accessibilityRole="tablist">
+        {(['chat', 'canvas'] as const).map((tab) => (
+          <Pressable key={tab} accessibilityRole="tab" accessibilityState={{ selected: pane === tab }} testID={`${tab}-tab`}
+            onPress={() => showPane(tab)} style={[styles.tab, pane === tab && styles.activeTab]}>
+            <Text style={styles.tabText}>{tab === 'chat' ? 'Chat' : 'Canvas'}</Text>
+          </Pressable>
         ))}
-      </ScrollView>
-      <View style={styles.composer}>
-        {sendError ? (
-          <Text style={styles.composerError} testID="command-error">{sendError}</Text>
-        ) : streaming ? (
-          <Text style={styles.hint}>Tutor is replying. Keep writing; Stop to send sooner.</Text>
-        ) : null}
-        <View style={styles.composerRow}>
-          <TextInput
-            style={styles.input}
-            multiline
-            value={draft}
-            onChangeText={setDraft}
-            placeholder="Reply to the tutor…"
-            placeholderTextColor={colors.tertiary}
-            accessibilityLabel="Reply"
-            testID="composer"
-          />
-          {streaming ? (
-            <Pressable style={[styles.button, styles.stop]} onPress={stop} accessibilityRole="button" accessibilityLabel="Stop" testID="stop">
-              <Text style={styles.stopText}>Stop</Text>
-            </Pressable>
-          ) : (
-            <Pressable
-              style={[styles.button, (!draft.trim() || mode !== 'ready') && styles.disabled]}
-              disabled={!draft.trim() || mode !== 'ready'}
-              onPress={() => void send()}
-              accessibilityRole="button"
-              accessibilityLabel="Send"
-              testID="send">
-              <Text style={styles.buttonText}>{sending ? '…' : 'Send'}</Text>
-            </Pressable>
-          )}
+      </View>
+      <View style={styles.panes}>
+        <View style={[styles.pane, pane !== 'chat' && styles.hiddenPane]} pointerEvents={pane === 'chat' ? 'auto' : 'none'}
+          accessibilityElementsHidden={pane !== 'chat'}>
+          <ScrollView
+            ref={reading.scroller}
+            style={styles.scroll}
+            contentContainerStyle={styles.scrollContent}
+            onContentSizeChange={reading.onContentSize}
+            onLayout={reading.onViewport}
+            onScroll={reading.onScroll}
+            scrollEventThrottle={100}
+            keyboardDismissMode="interactive">
+            {error && error !== SIGNED_OUT && <Text style={styles.failed}>{error}</Text>}
+            {keepError && <Text style={styles.failed}>{keepError}</Text>}
+            {state && items.length === 0 && <Text style={styles.empty}>Ask anything to begin.</Text>}
+            {items.map((item) => (
+              <View key={keyOf(item)} onLayout={item.kind === 'message' ? (e) => reading.onItem(item.message.id, e) : undefined}>
+                {item.kind === 'status' ? (
+                  <Notice turn={item.turn} retryable={retryable?.id === item.turn.id} error={retryError} onRetry={() => retry(item.turn)} />
+                ) : (
+                  <Item item={item} kept={item.kind === 'message' && kept.has(item.message.id)} onKeep={keepReply} />
+                )}
+              </View>
+            ))}
+          </ScrollView>
+          <View style={styles.composer}>
+            {selection && <View style={styles.selection}>
+              <Text style={styles.meta} numberOfLines={2}>{selection.preview}</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel="Remove canvas selection" onPress={() => setSelection(null)}>
+                <Text style={styles.meta}>Remove</Text>
+              </Pressable>
+            </View>}
+            {sendError ? (
+              <Text style={styles.composerError} testID="command-error">{sendError}</Text>
+            ) : streaming ? (
+              <Text style={styles.hint}>Tutor is replying. Keep writing; Stop to send sooner.</Text>
+            ) : null}
+            <View style={styles.composerRow}>
+              <TextInput
+                style={styles.input}
+                multiline
+                value={draft}
+                onChangeText={setDraft}
+                placeholder="Reply to the tutor…"
+                placeholderTextColor={colors.tertiary}
+                accessibilityLabel="Reply"
+                testID="composer"
+              />
+              {streaming ? (
+                <Pressable style={[styles.button, styles.stop]} onPress={stop} accessibilityRole="button" accessibilityLabel="Stop" testID="stop">
+                  <Text style={styles.stopText}>Stop</Text>
+                </Pressable>
+              ) : (
+                <Pressable
+                  style={[styles.button, (!draft.trim() || mode !== 'ready') && styles.disabled]}
+                  disabled={!draft.trim() || mode !== 'ready'}
+                  onPress={() => void send()}
+                  accessibilityRole="button"
+                  accessibilityLabel="Send"
+                  testID="send">
+                  <Text style={styles.buttonText}>{sending ? '…' : 'Send'}</Text>
+                </Pressable>
+              )}
+            </View>
+          </View>
         </View>
+        {canvasOpened && (
+          <View style={[styles.pane, pane !== 'canvas' && styles.hiddenPane]} pointerEvents={pane === 'canvas' ? 'auto' : 'none'}
+            accessibilityElementsHidden={pane !== 'canvas'}>
+            {state ? (
+              <CanvasScreen session={session} lessonId={lessonId} state={state} onRevoked={onRevoked}
+                onDiscuss={(attached) => { setSelection(attached); showPane('chat'); }}
+                pinnedId={pinnedId} onRevealPin={() => setPinnedId(null)}
+                onOpenReply={(id) => { showPane('chat'); reading.showMessage(id); }} />
+            ) : <Text style={styles.failed}>{error ?? 'Loading canvas…'}</Text>}
+          </View>
+        )}
       </View>
     </KeyboardAvoidingView>
   );
@@ -198,12 +276,13 @@ export function LessonScreen({ session, lessonId, onBack, onRevoked }: Props) {
 const keyOf = (item: TimelineItem) =>
   item.kind === 'message' ? `m:${item.message.id}` : item.kind === 'provisional' ? `p:${item.turnId}` : `s:${item.turn.id}`;
 
-function Item({ item }: { item: TimelineItem }) {
+function Item({ item, kept, onKeep }: { item: TimelineItem; kept: boolean; onKeep: (messageId: string) => void }) {
   if (item.kind === 'message') {
     const m = item.message;
     if (m.author === 'learner') {
       return (
         <View style={styles.learner} testID="learner-message">
+          {m.selection && <Text style={styles.meta}>{m.selection.preview}</Text>}
           <Text style={styles.bubbleText} selectable>{m.text}</Text>
         </View>
       );
@@ -212,6 +291,9 @@ function Item({ item }: { item: TimelineItem }) {
       <View style={styles.tutor} testID="tutor-message">
         <Text style={styles.badge}>Tutor</Text>
         <Text style={styles.tutorText} selectable>{m.text}</Text>
+        <Pressable accessibilityRole="button" accessibilityState={{ disabled: kept }} disabled={kept} onPress={() => onKeep(m.id)}>
+          <Text style={styles.keepReply}>{kept ? 'Kept on canvas' : 'Keep on canvas'}</Text>
+        </Pressable>
       </View>
     );
   }
@@ -387,6 +469,12 @@ function useReading({ conn, clientId }: Session, lessonId: string, loaded: boole
 
   return {
     scroller,
+    showMessage(id: string) {
+      const y = tops.current.get(id);
+      if (y === undefined) return;
+      following.current = false;
+      scroller.current?.scrollTo({ y, animated: true });
+    },
     onItem(id: string, e: LayoutChangeEvent) {
       tops.current.set(id, e.nativeEvent.layout.y);
       tryRestore();
@@ -419,6 +507,15 @@ function useReading({ conn, clientId }: Session, lessonId: string, loaded: boole
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.canvas },
+  panes: { flex: 1 },
+  pane: { ...StyleSheet.absoluteFillObject },
+  hiddenPane: { opacity: 0 },
+  switcher: { flexDirection: 'row', gap: 4, marginHorizontal: 10, marginVertical: 6, padding: 3, backgroundColor: colors.subtle, borderRadius: 9 },
+  tab: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 38, borderRadius: 7 },
+  activeTab: { backgroundColor: colors.canvas },
+  tabText: { color: colors.text, fontSize: 14, fontWeight: '600' },
+  keepReply: { color: colors.tutorInk, fontSize: 13, marginTop: 8, paddingVertical: 6 },
+  selection: { flexDirection: 'row', justifyContent: 'space-between', columnGap: 8, padding: 8, backgroundColor: colors.tutorBadgeBg, borderRadius: 8 },
   header: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
   back: { fontSize: 34, lineHeight: 34, color: colors.text, paddingHorizontal: 6 },
   headerText: { flex: 1 },
