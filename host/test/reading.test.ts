@@ -73,6 +73,13 @@ describe("reading state", () => {
     await put(host, lesson, { clientId: A, draft: "Something new", draftAt: Date.now() + 5000 });
     await sendFrom(host, lesson, "Different text");
     expect((await reading(host, lesson)).draft).toBe("Something new");
+
+    // Sending before any draft was ever flushed still stamps draft_at so a late save can't resurrect it.
+    const fresh = await host.createLesson("Fresh");
+    const beforeSend = Date.now() - 50;
+    expect((await sendFrom(host, fresh, "Quick question")).status).toBe(200);
+    await put(host, fresh, { clientId: A, draft: "Quick question", draftAt: beforeSend });
+    expect((await reading(host, fresh)).draft).toBe("");
   });
 
   it("survives a crash: the library as it was on disk mid-session still holds the draft", async () => {
@@ -99,6 +106,7 @@ describe("reading state", () => {
     expect((await host.get(`/api/v1/continue`)).status).toBe(400);
     expect((await put(host, lesson, { clientId: A, draft: "no clock" })).status).toBe(400);
     expect((await put(host, lesson, { clientId: A, anchor: { messageId: null, offset: -1, atEnd: false }, anchorAt: 1 })).status).toBe(400);
+    expect((await put(host, lesson, { clientId: A, draft: "x".repeat(20_001), draftAt: 1 })).status).toBe(400);
     expect((await put(host, lesson, { clientId: A, extra: 1 })).status).toBe(400);
     expect((await put(host, "lsn_missing", { clientId: A, opened: true })).status).toBe(404);
     expect((await host.get(`/api/v1/lessons/lsn_missing/reading?client=${A}`)).status).toBe(404);

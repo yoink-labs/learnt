@@ -141,11 +141,23 @@ export class ReadingStore {
   clearSentDraft(lessonId: string, clientId: string, text: string, at = Date.now()): void {
     this.db.write(() => {
       const row = this.row(lessonId, clientId);
-      if (!row || String(row.draft).trim() !== text.trim()) return;
+      const current = row ? String(row.draft).trim() : "";
+      if (current && current !== text.trim()) return;
+      const now = utcnow();
+      if (!row) {
+        this.db.run(
+          "INSERT INTO reading_state (client_id, lesson_id, draft, draft_at, updated_at) VALUES (?, ?, '', ?, ?)",
+          clientId,
+          lessonId,
+          at,
+          now,
+        );
+        return;
+      }
       this.db.run(
         "UPDATE reading_state SET draft = '', draft_at = MAX(draft_at, ?), updated_at = ? WHERE client_id = ? AND lesson_id = ?",
         at,
-        utcnow(),
+        now,
         clientId,
         lessonId,
       );

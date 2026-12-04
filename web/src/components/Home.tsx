@@ -75,6 +75,7 @@ export function Home({ demo }: { demo: boolean }) {
   };
 
   const latest = lessons?.[0];
+  const classroomId = resume?.lessonId ?? latest?.id;
 
   return (
     <div className="app-shell">
@@ -87,7 +88,7 @@ export function Home({ demo }: { demo: boolean }) {
           <a className="nav-item nav-item--active" href="#/">
             <HomeIcon /> Home
           </a>
-          <a className={`nav-item${latest ? "" : " nav-item--disabled"}`} href={latest ? `#/lessons/${latest.id}` : undefined}>
+          <a className={`nav-item${classroomId ? "" : " nav-item--disabled"}`} href={classroomId ? `#/lessons/${classroomId}` : undefined}>
             <ClassroomIcon /> Classroom
           </a>
         </nav>

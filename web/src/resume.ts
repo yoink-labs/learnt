@@ -116,7 +116,11 @@ export class DraftKeeper {
       return local.text;
     }
     this.lastAt = Math.max(this.lastAt, hostAt);
-    return host?.draft ?? "";
+    const text = host?.draft ?? "";
+    if (host && (local === null || local.text !== text || local.at !== hostAt)) {
+      this.writeLocal({ text, at: hostAt });
+    }
+    return text;
   }
 
   change(text: string): void {

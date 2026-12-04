@@ -92,10 +92,12 @@ describe("drafts", () => {
     expect(reopened.saves.map((s) => s.draft)).toEqual(["typed while the host crashed"]);
   });
 
-  it("a newer host copy (from a send on this client) beats an older local copy", () => {
+  it("a newer host copy (from a send on this client) beats an older local copy and updates local storage", () => {
     const storage = new MemoryStore();
     storage.setItem("learnt:draft:lsn_1", JSON.stringify({ text: "already sent", at: 1000 }));
     expect(keeper(storage).k.restore({ draft: "", draftAt: 9000 })).toBe("");
+    // A subsequent offline reload must not resurrect the stale local draft.
+    expect(keeper(storage).k.restore(null)).toBe("");
   });
 
   it("sending clears the draft locally and on the host, and drops a pending save of the sent text", async () => {
