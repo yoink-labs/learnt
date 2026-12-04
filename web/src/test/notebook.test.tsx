@@ -6,6 +6,7 @@ import {
   applyEvent, emptyCanvas, fromSnapshot, type Attempt, type CanvasObject, type NotebookPage, type NotebookPageEvent,
 } from "@learnt/protocol";
 import { App } from "../App.tsx";
+import { parseRoute } from "../router.ts";
 
 const mocks = vi.hoisted(() => ({
   command: vi.fn(), label: vi.fn(), position: vi.fn(), savePosition: vi.fn(),
@@ -30,7 +31,7 @@ vi.mock("../canvas/useViewState.ts", () => ({
 vi.mock("../canvas/useCanvas.ts", () => ({
   useCanvas: () => ({
     state: mocks.working.state, historyView: { preview: null },
-    history: { showVersion: mocks.history }, sync: { idle: async () => {}, adopt: mocks.adopt },
+    history: { showVersion: mocks.history, returnToLive: () => {} }, sync: { idle: async () => {}, adopt: mocks.adopt },
   }),
 }));
 vi.mock("../canvas/CanvasPane.tsx", () => ({
@@ -110,6 +111,10 @@ const type = async (input: HTMLInputElement | HTMLTextAreaElement, value: string
   });
 };
 const render = () => act(async () => { root.render(<App />); });
+const follow = (hash: string) => act(async () => {
+  history.pushState(null, "", hash);
+  window.dispatchEvent(new Event("hashchange"));
+});
 const workspace = () => get("main.classroom");
 const notebook = () => get('[aria-label="Lesson notebook"]');
 
@@ -242,9 +247,30 @@ describe("notebook in the classroom", () => {
     expect(get('[aria-label="Test canvas"]').textContent).toContain("Measured range A · tutor");
     await click(button("Notebook · Distance rings ↗"));
     expect(document.activeElement).toBe(get("figure"));
-    await click(button("From this exchange ↗", notebook()));
+    const link = get<HTMLAnchorElement>('.notebook-tutor a');
+    expect(link.textContent).toContain("From this exchange");
+    const route = parseRoute(link.hash);
+    expect(route).toEqual({ name: "lesson", lessonId: id, target: { kind: "message", id: source.messageId, canvasSequence: 1 } });
+    await follow(link.hash);
     expect(mocks.history).toHaveBeenCalledWith(1);
     expect(workspace().classList.contains("classroom--notebook")).toBe(false);
+  });
+
+  it("lands on a search result by page and block ID after the page is renamed", async () => {
+    const renamed = { ...page, title: "Receiver geometry", revision: 2, author: "learner" as const, source: null };
+    const first = { ...renamed, id: "first", title: "Measurements" };
+    mocks.feed.state = { ...starter, notebook: [first, renamed] };
+    mocks.position.mockResolvedValue({ position: { pageId: first.id, scrollTop: 240 } });
+    history.replaceState(null, "", `#/lessons/${id}?notebook=${page.id}&block=explanation`);
+    await render();
+
+    expect(get("h1").textContent).toBe(renamed.title);
+    expect(document.activeElement).toBe(get('[data-notebook-block="explanation"]'));
+    expect(get<HTMLAnchorElement>('[data-notebook-block="explanation"] a').hash).toBe(
+      `#/lessons/${id}?message=${source.messageId}&at=1`,
+    );
+    await follow(`#/lessons/${id}?notebook=${page.id}&block=placement`);
+    expect(document.activeElement).toBe(get('[data-notebook-block="placement"]'));
   });
 
   it("creates from the keyboard, moves by stable ID, and restores the saved page and scroll position", async () => {

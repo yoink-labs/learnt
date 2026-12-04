@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import {
   NOTEBOOK_BLOCK_LIMIT, NOTEBOOK_PAGE_LIMIT, NOTEBOOK_PASSAGE_LIMIT, NOTEBOOK_TITLE_LIMIT,
-  notebookBlockInput, notebookEditChanges,
+  notebookBlockInput, notebookEditChanges, notebookSourceLink, searchLink,
   type CanvasObject, type ComposeNotebookCommand, type NotebookBlock, type NotebookCommand, type NotebookPage,
   type NotebookSource,
 } from "@learnt/protocol";
@@ -13,7 +13,7 @@ import { currentPassage, groupBlocks, passagePatch, type PassageDraft } from "./
 import { useNotebookPosition } from "./useNotebookPosition.ts";
 import "./notebook.css";
 
-export type NotebookTarget = { pageId: string; objectId?: string };
+export type NotebookTarget = { pageId: string; objectId?: string; blockId?: string };
 type WithoutCommandId<T> = T extends NotebookCommand ? Omit<T, "commandId"> : never;
 export type NotebookIntent = WithoutCommandId<NotebookCommand>;
 
@@ -28,12 +28,11 @@ interface Props {
   run(command: NotebookIntent): Promise<boolean>;
   label(objectId: string, revision: number, text: string): Promise<boolean>;
   openCanvas(objectId: string): void;
-  openSource(source: NotebookSource): void;
 }
 
 const ident = () => newCommandId();
 
-export function NotebookPane({ active, lessonId, pages, objects, target, busy, error, run, label, openCanvas, openSource }: Props) {
+export function NotebookPane({ active, lessonId, pages, objects, target, busy, error, run, label, openCanvas }: Props) {
   const { initial, save } = useNotebookPosition(lessonId);
   const [selected, setSelected] = useState<{ id: string; scrollTop: number }>();
   const [draft, setDraft] = useState<PassageDraft | null>(null);
@@ -74,9 +73,9 @@ export function NotebookPane({ active, lessonId, pages, objects, target, busy, e
     setSelected({ id: target.pageId, scrollTop: page?.id === target.pageId ? scroller.current?.scrollTop ?? 0 : 0 });
     if (page?.id !== target.pageId) return;
     handledTarget.current = target;
-    const element = target.objectId
-      ? scroller.current?.querySelector<HTMLElement>(`[data-placed-object~="${CSS.escape(target.objectId)}"]`)
-      : scroller.current?.querySelector<HTMLElement>("h1");
+    const selector = target.blockId ? `[data-notebook-block="${CSS.escape(target.blockId)}"]`
+      : target.objectId ? `[data-placed-object~="${CSS.escape(target.objectId)}"]` : "h1";
+    const element = scroller.current?.querySelector<HTMLElement>(selector) ?? scroller.current?.querySelector<HTMLElement>("h1");
     element?.focus({ preventScroll: true });
     element?.scrollIntoView({ block: "nearest" });
   }, [active, page?.id, pages, target]);
@@ -199,9 +198,13 @@ export function NotebookPane({ active, lessonId, pages, objects, target, busy, e
 
   const renderBlock = (block: NotebookBlock) => {
     if (!page) return null;
+    const source = block.source && (
+      page.author !== "tutor" || block.source.turnId !== page.source?.turnId ||
+      block.source.canvasSequence !== page.source.canvasSequence
+    ) ? block.source : null;
     if (block.kind === "passage") {
       return (
-        <section className="notebook-passage" key={block.id} aria-label="Notebook passage">
+        <section className="notebook-passage" key={block.id} tabIndex={-1} data-notebook-block={block.id} aria-label="Notebook passage">
           {block.createdBy === "tutor" || block.author === "tutor" ? (
             <div className="notebook-passage__byline"><span className="badge badge--tutor">Tutor</span>{block.author === "learner" && <small>Edited by you</small>}</div>
           ) : null}
@@ -209,8 +212,7 @@ export function NotebookPane({ active, lessonId, pages, objects, target, busy, e
           <div className="notebook__actions">
             <button type="button" className="link-btn" disabled={!!draft} onClick={() => startDraft({ kind: "passage", pageId: page.id, id: block.id, text: block.text, base: block.text })}>Edit passage</button>
             {!addingDiagram && <button type="button" className="link-btn" disabled={page.blocks.length >= NOTEBOOK_BLOCK_LIMIT} onClick={() => startDiagram(block.id)}>Place diagram beside passage</button>}
-            {block.source && (block.source.turnId !== page.source?.turnId || block.source.canvasSequence !== page.source?.canvasSequence) &&
-              <button type="button" className="link-btn" onClick={() => openSource(block.source!)}>From this exchange ↗</button>}
+            {source && <SourceLink lessonId={lessonId} pageId={page.id} blockId={block.id} source={source} />}
           </div>
           {addingDiagram?.after === block.id && diagramPicker}
         </section>
@@ -222,10 +224,11 @@ export function NotebookPane({ active, lessonId, pages, objects, target, busy, e
       return object ? [object] : [];
     });
     return (
-      <figure className="notebook-diagram" key={block.id} tabIndex={-1} data-placed-object={block.objectIds.join(" ")}>
+      <figure className="notebook-diagram" key={block.id} tabIndex={-1} data-notebook-block={block.id} data-placed-object={block.objectIds.join(" ")}>
         <DiagramArt objects={live} />
         <figcaption>
           {live.length !== block.objectIds.length && <p className="meta">Some objects in this diagram were removed from the canvas.</p>}
+          {source && <div className="notebook-diagram__caption"><SourceLink lessonId={lessonId} pageId={page.id} blockId={block.id} source={source} /></div>}
           {live.map((object) => <DiagramCaption key={object.id} object={object} busy={busy} save={label} open={openCanvas} />)}
           <button type="button" className="link-btn notebook-diagram__remove" disabled={busy}
             onClick={() => void compose({ blocks: page.blocks.filter((entry) => entry.id !== block.id).map(notebookBlockInput) })}>Remove placement</button>
@@ -249,7 +252,7 @@ export function NotebookPane({ active, lessonId, pages, objects, target, busy, e
               <button type="button" data-page-id={entry.id} aria-current={entry.id === page?.id ? "page" : undefined}
                 aria-keyshortcuts="ArrowUp ArrowDown Home End Alt+ArrowUp Alt+ArrowDown"
                 onClick={() => choose(entry.id)} onKeyDown={(event) => onOutlineKey(event, entry.id)}>
-                <span className="notebook-outline__index">{index + 1}</span><span>{entry.title}</span>
+                <span className="notebook-outline__index" aria-hidden="true">{index + 1}</span><span>{entry.title}</span>
                 {entry.author === "tutor" && <span className="notebook-outline__dot" title="Tutor edit" aria-label="Tutor edit" />}
               </button>
             </li>
@@ -282,7 +285,7 @@ export function NotebookPane({ active, lessonId, pages, objects, target, busy, e
               {page.author === "tutor" && page.source && (
                 <TutorEdit key={`${page.id}:${page.revision}`} page={page} lessonId={lessonId} busy={busy}
                   undo={() => void run({ kind: "notebook.undo", pageId: page.id, expectedRevision: page.revision })}
-                  openSource={openSource} />
+                />
               )}
               {groupBlocks(page.blocks).map((group) => (
                 <div key={group[0]!.id} className={group.length > 1 ? "notebook-sheet__split" : "notebook-sheet__block"}>{group.map(renderBlock)}</div>
@@ -302,8 +305,23 @@ export function NotebookPane({ active, lessonId, pages, objects, target, busy, e
   );
 }
 
-function TutorEdit({ page, lessonId, busy, undo, openSource }: {
-  page: NotebookPage; lessonId: string; busy: boolean; undo(): void; openSource(source: NotebookSource): void;
+function SourceLink({ lessonId, pageId, blockId, source }: {
+  lessonId: string; pageId: string; blockId?: string; source: NotebookSource;
+}) {
+  return (
+    <a className="link-btn" href={`#${notebookSourceLink(lessonId, source)}`} onClick={(event) => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      // Back should return to this page even when it was opened from the outline rather than search.
+      const currentPage = new URLSearchParams(location.hash.split("?")[1]).get("notebook");
+      if (!blockId && currentPage === pageId) return;
+      const notebook = searchLink({ kind: "notebook", lessonId, pageId, blockId });
+      history.replaceState(history.state, "", `#${notebook}`);
+    }}>From this exchange ↗</a>
+  );
+}
+
+function TutorEdit({ page, lessonId, busy, undo }: {
+  page: NotebookPage; lessonId: string; busy: boolean; undo(): void;
 }) {
   const [review, setReview] = useState(false);
   const [before, setBefore] = useState<NotebookPage | null | undefined>(page.revision === 1 ? null : undefined);
@@ -339,7 +357,7 @@ function TutorEdit({ page, lessonId, busy, undo, openSource }: {
         {changes?.reordered && <p>Reordered the passages or placements.</p>}
         {!!changes?.removed.length && <p>Removed {changes.removed.length} {changes.removed.length === 1 ? "passage or placement" : "passages or placements"}.</p>}
       </div>}
-      <button type="button" className="link-btn" onClick={() => openSource(page.source!)}>From this exchange ↗</button>
+      {page.source && <SourceLink lessonId={lessonId} pageId={page.id} source={page.source} />}
     </section>
   );
 }

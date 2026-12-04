@@ -15,6 +15,7 @@
  * GET /search?q=…&filter=all|lessons|diagrams|cards
  */
 import type { CanvasObject } from "./canvas.ts";
+import type { NotebookSource } from "./notebook.ts";
 
 export const SEARCH_FILTERS = ["all", "lessons", "diagrams", "cards"] as const;
 export type SearchFilter = (typeof SEARCH_FILTERS)[number];
@@ -23,7 +24,7 @@ export const SEARCH_QUERY_MAX = 500;
 export const SEARCH_LIMIT = 30;
 
 /** What a result is. Lessons, messages and questions are under the "lessons" filter. */
-export type SearchHitKind = "lesson" | "message" | "question" | "diagram" | "card";
+export type SearchHitKind = "lesson" | "message" | "question" | "diagram" | "card" | "notebook";
 
 export const FILTER_OF: Record<SearchHitKind, Exclude<SearchFilter, "all">> = {
   lesson: "lessons",
@@ -31,6 +32,7 @@ export const FILTER_OF: Record<SearchHitKind, Exclude<SearchFilter, "all">> = {
   question: "lessons",
   diagram: "diagrams",
   card: "cards",
+  notebook: "lessons",
 };
 
 /** A stable place in the library: IDs never change, and a revision pins what was found. */
@@ -39,6 +41,7 @@ export type SearchLocation =
   | { kind: "message"; lessonId: string; messageId: string }
   | { kind: "question"; lessonId: string; questionId: string; version: number; messageId: string | null }
   | { kind: "object"; lessonId: string; objectId: string; revision: number }
+  | { kind: "notebook"; lessonId: string; pageId: string; blockId?: string }
   | { kind: "card"; lessonId: string; cardId: string; questionVersion: number };
 
 /** The neighbourhood of a diagram hit, current as of the indexed revision, so it can be recognised. */
@@ -102,9 +105,16 @@ export function searchLink(location: SearchLocation): string {
       return location.messageId ? `${lesson}?message=${encodeURIComponent(location.messageId)}` : lesson;
     case "object":
       return `${lesson}?object=${encodeURIComponent(location.objectId)}&rev=${location.revision}`;
+    case "notebook":
+      return `${lesson}?notebook=${encodeURIComponent(location.pageId)}${location.blockId ? `&block=${encodeURIComponent(location.blockId)}` : ""}`;
     case "card":
       return `/bank/${encodeURIComponent(location.cardId)}`;
   }
+}
+
+/** Open the exchange alongside the canvas as it was when the tutor composed the material. */
+export function notebookSourceLink(lessonId: string, source: NotebookSource): string {
+  return `${searchLink({ kind: "message", lessonId, messageId: source.messageId })}&at=${source.canvasSequence}`;
 }
 
 export const HIT_LABEL: Record<SearchHitKind, string> = {
@@ -113,6 +123,7 @@ export const HIT_LABEL: Record<SearchHitKind, string> = {
   question: "Question",
   diagram: "Diagram",
   card: "Card",
+  notebook: "Notebook",
 };
 
 /** Whether results match the filter (the host filters too; clients reuse this for counts). */

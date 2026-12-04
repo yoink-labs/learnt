@@ -1,7 +1,7 @@
 import { Explorations, useExplorations } from "./Explorations.tsx";
 import { navigate, type LessonTarget } from "../router.ts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { MAX_ATTACHMENT_PAGES, WORLD_LIMIT, screenToWorld, type AssetReference, activeTurn, handoffLabel, retryableTurn, timeline, tokenizeMath, type TimelineItem, type Turn, type SelectionAttachment, type ObjectCommandResult, type Viewport, type Attempt, type LessonObservations, type EffectiveInstructions, type Message, type SkillStatus, type SaveCardResult, visibleObjects, type NotebookSource } from "@learnt/protocol";
+import { MAX_ATTACHMENT_PAGES, WORLD_LIMIT, screenToWorld, type AssetReference, activeTurn, handoffLabel, retryableTurn, timeline, tokenizeMath, type TimelineItem, type Turn, type SelectionAttachment, type ObjectCommandResult, type Viewport, type Attempt, type LessonObservations, type EffectiveInstructions, type Message, type SkillStatus, type SaveCardResult, visibleObjects } from "@learnt/protocol";
 import { api, assetUrl, newCommandId, type HttpError, type TutorInfo } from "../api.ts";
 import { composerHint, composerMode, errorText, Intents, isSendKey, turnNotice, tutorLabel } from "../chat.ts";
 import { useLesson } from "../useLesson.ts";
@@ -492,25 +492,19 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
     }
   };
 
-  const openNotebook = (pageId: string, objectId?: string) => {
-    setNotebookTarget({ pageId, objectId });
+  const openNotebook = (pageId: string, placement: Omit<NotebookTarget, "pageId"> = {}) => {
+    setPane("canvas");
+    setNotebookTarget({ pageId, ...placement });
     setWorkOpen(false);
     setNotebook(true);
   };
 
   const openCanvasObject = (objectId: string) => {
+    work.history.returnToLive();
     setNotebook(false);
     setWorkOpen(false);
     setPane("canvas");
     setCanvasTarget({ id: objectId });
-  };
-
-  const openNotebookSource = (source: NotebookSource) => {
-    setNotebook(false);
-    const message = state?.messages.find((entry) => entry.id === source.messageId);
-    if (message) showMessage(message);
-    else setPane("canvas");
-    void work.history.showVersion(source.canvasSequence);
   };
 
   const attach = (value: SelectionAttachment | null) => {
@@ -735,7 +729,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
   function showMatch(match: LessonTarget) {
     setSearching(false);
     if (match.kind === "notebook") {
-      openNotebook(match.id);
+      openNotebook(match.id, { blockId: match.blockId });
       return;
     }
     setNotebook(false);
@@ -755,7 +749,13 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
       setWorkOpen(false);
       setCanvasTarget(match);
     } else {
-      setPane("chat");
+      setCanvasTarget(null);
+      if (match.canvasSequence === undefined) {
+        setPane("chat");
+      } else {
+        setPane("canvas");
+        void work.history.showVersion(match.canvasSequence);
+      }
       pinned.current = false;
       placed.current = true;
       setMessageTarget(match.id);
@@ -763,7 +763,8 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
   }
 
   useLayoutEffect(() => {
-    if (!messageTarget || pane !== "chat" || !view.restored) return;
+    if (!messageTarget || !view.restored) return;
+    if (pane !== "chat" && !scroller.current?.clientWidth) return;
     const message = scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageTarget)}"]`);
     message?.scrollIntoView({ block: "center" });
     message?.focus({ preventScroll: true });
@@ -956,16 +957,19 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
   };
   const handledTarget = useRef<LessonTarget>();
   useEffect(() => {
-    if (target && state && placed.current && handledTarget.current !== target) {
+    if (state && placed.current && handledTarget.current !== target) {
+      const previous = handledTarget.current;
       handledTarget.current = target;
       if (!connections) setConnectionsOpen(false);
+      if (previous?.kind === "message" && previous.canvasSequence !== undefined) work.history.returnToLive();
+      if (!target) return;
       if (target.kind === "message" && explorations.data?.origin && !state.messages.some(({ id }) => id === target.id)) {
         navigate(`/lessons/${explorations.data.origin.parentId}?message=${encodeURIComponent(target.id)}`);
       } else {
         showMatch(target);
       }
     }
-  }, [target, state, restored, view.restored, explorations.loaded]);
+  }, [target, connections, state, restored, view.restored, explorations.loaded]);
 
   const onAttemptPreview = useCallback((active: boolean) => {
     setAttemptPreview(active);
@@ -982,7 +986,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
       work={work}
       notebookLinks={view.view.selectedObjectId && pageForObject(pages ?? [], view.view.selectedObjectId).map((page) => (
         <button key={page.id} type="button" className="btn btn--secondary btn--small"
-          onClick={() => openNotebook(page.id, view.view.selectedObjectId!)}>Notebook · {page.title} ↗</button>
+          onClick={() => openNotebook(page.id, { objectId: view.view.selectedObjectId! })}>Notebook · {page.title} ↗</button>
       ))}
       connection={connection}
       viewport={view.view.viewport}
@@ -1027,7 +1031,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
       </div>
       <div className="classroom__surface" hidden={!notebook}>
         <NotebookPane active={notebook} lessonId={lessonId} pages={pages} objects={objects} target={notebookTarget}
-          busy={notebookBusy} error={notebookError} run={notebookCommand} openCanvas={openCanvasObject} openSource={openNotebookSource}
+          busy={notebookBusy} error={notebookError} run={notebookCommand} openCanvas={openCanvasObject}
           label={(objectId, expectedRevision, text) => notebookCommand({ kind: "object.label", objectId, expectedRevision, text })} />
       </div>
       {workVisited && <div className="classroom__work-slot" hidden={!workOpen}>

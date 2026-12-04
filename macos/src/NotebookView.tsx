@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
-  Intents, NOTEBOOK_PASSAGE_LIMIT, errorText, newCommandId, notebookBlockInput, notebookEditChanges,
-  type NotebookCommand, type NotebookPage,
+  Intents, NOTEBOOK_PASSAGE_LIMIT, errorText, newCommandId, notebookBlockInput, notebookEditChanges, notebookSourceLink,
+  type NotebookSource, type SearchLocation, type NotebookCommand, type NotebookPage,
 } from '@learnt/protocol';
 import type { HostConnection } from './host';
 import { colors } from './theme';
@@ -16,8 +16,12 @@ interface Draft {
 
 type Intent<T = NotebookCommand> = T extends NotebookCommand ? Omit<T, 'commandId'> : never;
 
-export function NotebookView({ conn, lessonId, pages }: { conn: HostConnection; lessonId: string; pages: NotebookPage[] }) {
-  const [selected, setSelected] = useState<string | null>(null);
+export function NotebookView({ conn, lessonId, pages, target }: {
+  conn: HostConnection; lessonId: string; pages: NotebookPage[]; target?: Extract<SearchLocation, { kind: 'notebook' }>;
+}) {
+  const [selected, setSelected] = useState<string | null>(target?.pageId ?? null);
+  const scroller = useRef<ScrollView>(null);
+  const landed = useRef(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -62,6 +66,14 @@ export function NotebookView({ conn, lessonId, pages }: { conn: HostConnection; 
     }
   };
 
+  const sourceLink = (source: NotebookSource) => (
+    <Pressable accessibilityRole="link" onPress={() => {
+      Linking.openURL(`${conn.hostUrl}/#${notebookSourceLink(lessonId, source)}`).catch((error) => setFailure(errorText(error)));
+    }}>
+      <Text style={styles.link}>From this exchange in the browser ↗</Text>
+    </Pressable>
+  );
+
   return (
     <View style={styles.root} accessibilityLabel="Lesson notebook">
       <ScrollView style={styles.outline} accessibilityLabel="Notebook pages">
@@ -73,7 +85,7 @@ export function NotebookView({ conn, lessonId, pages }: { conn: HostConnection; 
           </Pressable>
         ))}
       </ScrollView>
-      <ScrollView style={styles.content} contentContainerStyle={styles.document}>
+      <ScrollView ref={scroller} style={styles.content} contentContainerStyle={styles.document}>
         {failure && <Text style={styles.error} accessibilityRole="alert">{failure}</Text>}
         {page && <Text style={styles.title}>{page.title}</Text>}
         {draft && (editing || draftPageMissing) && (
@@ -103,17 +115,31 @@ export function NotebookView({ conn, lessonId, pages }: { conn: HostConnection; 
           <>
             {page.author === 'tutor' && <TutorEdit key={`${page.id}:${page.revision}`} conn={conn} lessonId={lessonId} page={page}
               busy={busy} undo={() => void run({ kind: 'notebook.undo', pageId: page.id, expectedRevision: page.revision })} />}
-            {page.blocks.map((entry) => entry.kind === 'passage' ? (
-              <View key={entry.id} style={styles.passage}>
-                {(entry.createdBy === 'tutor' || entry.author === 'tutor') &&
-                  <Text style={styles.tutor}>{entry.author === 'learner' ? 'Tutor · Edited by you' : 'Tutor'}</Text>}
-                <Text selectable style={styles.body}>{entry.text}</Text>
-                <Pressable disabled={!!draft} accessibilityRole="button" onPress={() =>
-                  startDraft({ pageId: page.id, id: entry.id, base: entry.text, text: entry.text })}>
-                  <Text style={styles.link}>Edit passage</Text>
-                </Pressable>
-              </View>
-            ) : <Text key={entry.id} style={styles.secondary}>Canvas diagram · {entry.objectIds.length} objects</Text>)}
+            {page.source && sourceLink(page.source)}
+            {page.blocks.map((entry) => {
+              const matched = target?.pageId === page.id && target.blockId === entry.id;
+              return (
+                <View key={entry.id} style={[styles.passage, matched && styles.match]}
+                  onLayout={matched ? ({ nativeEvent }) => {
+                    if (landed.current) return;
+                    landed.current = true;
+                    scroller.current?.scrollTo({ y: Math.max(0, nativeEvent.layout.y - 20), animated: false });
+                  } : undefined}>
+                  {entry.kind === 'passage' ? (
+                    <>
+                      {(entry.createdBy === 'tutor' || entry.author === 'tutor') && <Text style={styles.tutor}>{entry.author === 'learner' ? 'Tutor · Edited by you' : 'Tutor'}</Text>}
+                      <Text selectable style={styles.body}>{entry.text}</Text>
+                      <Pressable disabled={!!draft} accessibilityRole="button" onPress={() =>
+                        startDraft({ pageId: page.id, id: entry.id, base: entry.text, text: entry.text })}>
+                        <Text style={styles.link}>Edit passage</Text>
+                      </Pressable>
+                    </>
+                  ) : <Text style={styles.secondary}>Canvas diagram · {entry.objectIds.length} objects</Text>}
+                  {entry.source && (entry.source.turnId !== page.source?.turnId ||
+                    entry.source.canvasSequence !== page.source.canvasSequence) && sourceLink(entry.source)}
+                </View>
+              );
+            })}
             <Pressable disabled={!!draft} accessibilityRole="button" onPress={() =>
               startDraft({ pageId: page.id, id: newCommandId(), base: null, text: '' })}>
               <Text style={styles.link}>Add a passage</Text>
@@ -179,6 +205,7 @@ const styles = StyleSheet.create({
   secondary: { fontSize: 13, color: colors.secondary },
   tutor: { color: colors.tutorInk, fontSize: 12, fontWeight: '600' },
   passage: { gap: 6 },
+  match: { borderLeftWidth: 2, borderLeftColor: colors.tutorInk, paddingLeft: 8 },
   link: { color: colors.text, fontSize: 13, textDecorationLine: 'underline' },
   actions: { flexDirection: 'row', gap: 12 },
   input: { minHeight: 70, borderWidth: 1, borderColor: colors.border, borderRadius: 8, padding: 8, color: colors.text },

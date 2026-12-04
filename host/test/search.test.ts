@@ -294,14 +294,14 @@ describe("migration 0018", () => {
     });
     await host.stop();
 
-    // Undo 0018 as if this library had never had it.
+    // Remove the derived search tables as if this library predated search.
     const db = new Database(`${dir}/library.sqlite3`);
     try {
       db.write(() => {
         db.conn.exec("DROP TRIGGER search_entries_forget; DROP TABLE search_text; DROP TABLE search_latex; DROP TABLE search_entries;");
-        db.run("DELETE FROM schema_migrations WHERE version = 18");
+        db.run("DELETE FROM schema_migrations WHERE version IN (18, 29)");
       });
-      expect(db.migrate()).toEqual(["0018_library_search.sql"]);
+      expect(db.migrate()).toEqual(["0018_library_search.sql", "0029_notebook_search.sql"]);
       const search = new LibrarySearch(db);
       expect(search.search("pendulums").results.map((x) => x.key)).toEqual(expect.arrayContaining([`lesson:${lesson}`, "diagram:bob"]));
       expect(search.search("\\sqrt{L/g}").results[0]).toMatchObject({ key: "diagram:bob", equation: { latex: "T=2\\pi\\sqrt{L/g}" } });
@@ -314,8 +314,8 @@ describe("migration 0018", () => {
   it("applies over the question bank migration with the foreign keys intact", () => {
     const db = new Database(":memory:");
     try {
-      db.migrate(MIGRATIONS.filter(([name]) => name < "0018_library_search.sql"));
-      expect(db.migrate(MIGRATIONS.filter(([name]) => name <= "0018_library_search.sql"))).toEqual(["0018_library_search.sql"]);
+      db.migrate(MIGRATIONS.filter(([name]) => !["0018_library_search.sql", "0029_notebook_search.sql"].includes(name)));
+      expect(db.migrate()).toEqual(["0018_library_search.sql", "0029_notebook_search.sql"]);
       expect(db.get("SELECT COUNT(*) AS n FROM search_entries")?.n).toBe(0);
     } finally {
       db.close();

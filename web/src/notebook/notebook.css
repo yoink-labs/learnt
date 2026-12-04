@@ -79,3 +79,8 @@
   .notebook-outline header { flex-wrap: wrap; }
   .notebook-outline li button { padding-inline: 4px; }
 }
+
+.notebook [data-notebook-block]:focus {
+  outline: 2px solid var(--focus-ring, var(--tutor-ink));
+  outline-offset: 4px;
+}

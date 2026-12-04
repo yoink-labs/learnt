@@ -36,10 +36,10 @@ async function note(host: Running, lessonId: string, objectId: string, text: str
 }
 
 describe("concept connections", () => {
-  it("adds concept tables to an existing S14 library", () => {
+  it("adds concept tables to an existing library with search enabled", () => {
     const db = new Database(":memory:");
     try {
-      db.migrate(MIGRATIONS.filter(([name]) => name < "0028_concept_connections.sql"));
+      db.migrate(MIGRATIONS.filter(([name]) => name !== "0028_concept_connections.sql"));
       expect(db.migrate()).toEqual(["0028_concept_connections.sql"]);
       expect(db.get("SELECT COUNT(*) AS count FROM concept_connections")?.count).toBe(0);
       expect(db.migrate()).toEqual([]);

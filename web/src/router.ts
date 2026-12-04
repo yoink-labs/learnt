@@ -6,8 +6,9 @@ import { SECTIONS, type Section } from "./settings/sections.ts";
 /** Where to land in a lesson. A canvas target found by search names the revision it was found at (S14). */
 export type LessonTarget =
   | { kind: "canvas"; id: string; revision?: number; citation?: true }
-  | { kind: "message"; id: string; range?: { start: number; end: number } }
-  | { kind: "notebook" | "attempt"; id: string };
+  | { kind: "message"; id: string; range?: { start: number; end: number }; canvasSequence?: number }
+  | { kind: "attempt"; id: string }
+  | { kind: "notebook"; id: string; blockId?: string };
 
 export type Route =
   | { name: "home" }
@@ -77,11 +78,16 @@ export function parseRoute(hash: string): Route {
   const rev = Number(query.get("rev"));
   const start = Number(query.get("start") ?? NaN);
   const end = Number(query.get("end") ?? NaN);
+  const at = query.get("at");
+  const sequence = Number(at);
+  const blockId = query.get("block");
   const target: LessonTarget | undefined = attempt ? { kind: "attempt", id: attempt } : object
     ? { kind: "canvas", id: object, ...(Number.isSafeInteger(rev) && rev >= 1 ? { revision: rev, ...(query.get("citation") === "1" ? { citation: true as const } : {}) } : {}) }
-    : notebook ? { kind: "notebook", id: notebook } : message ? { kind: "message", id: message,
-      ...(Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 0 && end > start ? { range: { start, end } } : {}) }
-      : undefined;
+    : notebook ? { kind: "notebook", id: notebook, ...(blockId ? { blockId } : {}) }
+    : message ? { kind: "message", id: message,
+      ...(Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 0 && end > start ? { range: { start, end } } : {}),
+      ...(at && Number.isSafeInteger(sequence) && sequence >= 0 ? { canvasSequence: sequence } : {}) }
+    : undefined;
   return { name: "lesson", lessonId, target, ...(query.get("connections") === "1" ? { connections: true } : {}) };
 }
 
