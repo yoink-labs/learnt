@@ -11,6 +11,7 @@
  *    command once), then gives up and drops the optimistic change.
  */
 import {
+  learnerGestureKey,
   applyCanvasFrame,
   canvasFromSnapshot,
   conflictFor,
@@ -18,6 +19,7 @@ import {
   dropEdit,
   emptyCanvas,
   reapplyConflict,
+  upsertObject,
   rejectEdit,
   settleEdit,
   submitEdit,
@@ -30,10 +32,12 @@ import {
   type ObjectGeometry,
   type ObjectKind,
   type ObjectPatch,
+  type ObjectProps,
   type PendingEdit,
   type ServerFrame,
 } from "@learnt/protocol";
 import { HttpError } from "../api.ts";
+import type { CanvasObject } from "@learnt/protocol";
 import { ConflictError } from "./canvasApi.ts";
 
 export interface Socket {
@@ -59,6 +63,12 @@ export class CanvasSync {
   private closed = false;
   private reconnect = 0;
   /** Per-object send chain: edits to one object go out in order. */
+  private pendingGestures = new Map<string, string>();
+
+  get pendingGesture(): string | undefined {
+    return [...this.pendingGestures.values()].at(-1);
+  }
+
   private chains = new Map<string, Promise<void>>();
   error: string | null = null;
   /** Last deleted object, for Undo. */
@@ -160,18 +170,32 @@ export class CanvasSync {
     return committed + this.current.pending.filter((p) => p.objectId === objectId).length;
   }
 
-  create(kind: ObjectKind, geometry: ObjectGeometry, text = ""): string {
+  /** `extra`: points (arrow, pen), anchorId (a label), fromId/toId (arrow ends). */
+  create(
+    kind: ObjectKind,
+    geometry: ObjectGeometry,
+    text = "",
+    extra: Pick<ObjectProps, "points" | "anchorId" | "fromId" | "toId"> = {},
+    gestureId?: string,
+  ): string {
     const objectId = this.transport.newId("obj");
-    const edit: PendingEdit = {
-      commandId: this.transport.newId("cmd"),
+    const props = { ...geometry, text, ...extra };
+    const edit: PendingEdit = { commandId: this.transport.newId("cmd"), objectId, op: "create", baseRevision: 0, kind, patch: props };
+    this.enqueue(edit, {
+      commandId: edit.commandId,
+      kind: "object.create",
       objectId,
-      op: "create",
-      baseRevision: 0,
-      kind,
-      patch: { ...geometry, text },
-    };
-    this.enqueue(edit, { commandId: edit.commandId, kind: "object.create", objectId, object: { kind, ...geometry, text } });
+      object: { kind, ...props },
+      ...(gestureId ? { gestureId } : {}),
+    });
     return objectId;
+  }
+
+  /** Committed objects from another path (an Undo/Redo receipt), before their events arrive. */
+  adopt(objects: readonly CanvasObject[]): void {
+    let next = this.current;
+    for (const o of objects) next = upsertObject(next, o);
+    this.set(next);
   }
 
   /**
@@ -190,10 +214,10 @@ export class CanvasSync {
     this.enqueue(edit, this.toCommand(edit, opts.gestureId));
   }
 
-  delete(objectId: string): void {
+  delete(objectId: string, opts: { gestureId?: string } = {}): void {
     const edit: PendingEdit = { commandId: this.transport.newId("cmd"), objectId, op: "delete", baseRevision: this.baseRevision(objectId), patch: {} };
     this.lastDeleted = objectId;
-    this.enqueue(edit, this.toCommand(edit));
+    this.enqueue(edit, this.toCommand(edit, opts.gestureId));
   }
 
   restore(objectId: string): void {
@@ -248,12 +272,14 @@ export class CanvasSync {
   }
 
   private enqueue(edit: PendingEdit, command: ObjectCommand): Promise<void> {
+    this.pendingGestures.set(edit.commandId, learnerGestureKey(command));
     this.set(submitEdit(this.current, edit));
     this.setError(null);
     const prev = this.chains.get(edit.objectId) ?? Promise.resolve();
     const next = prev.then(() => this.send(edit, command));
     this.chains.set(edit.objectId, next);
     void next.finally(() => {
+      this.pendingGestures.delete(edit.commandId);
       if (this.chains.get(edit.objectId) === next) this.chains.delete(edit.objectId);
     });
     return next;

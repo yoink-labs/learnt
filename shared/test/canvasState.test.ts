@@ -40,6 +40,7 @@ const obj = (over: Partial<CanvasObject> = {}): CanvasObject => ({
   revision: 1,
   deleted: false,
   author: "learner",
+  createdBy: "learner",
   createdAt: "2026-12-04T10:00:00Z",
   updatedAt: "2026-12-04T10:00:00Z",
   ...over,

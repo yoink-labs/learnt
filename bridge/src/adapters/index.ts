@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { DemoAdapter } from "./demo/index.ts";
 import { DaexAdapter, createDaexClient, sanitizeText } from "./daex/index.ts";
 
-export type { TutorAdapter, TurnSink } from "./types.ts";
+export type { TutorAdapter, TurnSink, TutorCanvasCommand, TutorCanvasOutcome } from "./types.ts";
 export { AdapterError } from "./types.ts";
 
 export const ADAPTERS = ["demo", "daex"] as const;

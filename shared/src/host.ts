@@ -7,7 +7,7 @@
  */
 
 import type { BridgeErrorBody } from "./tutor.ts";
-import type { CanvasObject, ObjectCommand, ObjectEvent } from "./canvas.ts";
+import type { CanvasObject, HistoryCommand, ObjectCommand, ObjectEvent } from "./canvas.ts";
 
 export const SCHEMA_VERSION = 1 as const;
 export const API_PREFIX = "/api/v1" as const;
@@ -91,7 +91,7 @@ export interface RetryTurnCommand {
   turnId: string;
 }
 
-export type LessonCommand = SendMessageCommand | CancelTurnCommand | RetryTurnCommand | ObjectCommand;
+export type LessonCommand = SendMessageCommand | CancelTurnCommand | RetryTurnCommand | ObjectCommand | HistoryCommand;
 export type LessonCommandKind = LessonCommand["kind"];
 
 export interface CreateLessonRequest {

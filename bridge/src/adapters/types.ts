@@ -1,8 +1,22 @@
-import type { BridgeErrorBody, CatalogModel, HistoryEntry, Readiness, RecoveryAction } from "@learnt/protocol";
+import type { BridgeErrorBody, CanvasObject, CatalogModel, HistoryEntry, ObjectCommand, Readiness, RecoveryAction } from "@learnt/protocol";
+
+type WithoutCommandId<T> = T extends unknown ? Omit<T, "commandId"> & { commandId?: string } : never;
+
+/** A canvas edit the tutor makes during a turn. The host assigns a command ID when none is given. */
+export type TutorCanvasCommand = WithoutCommandId<ObjectCommand>;
+
+export type TutorCanvasOutcome = { ok: true; object: CanvasObject } | { ok: false; code: string; message: string };
 
 /** Receives the streamed outcome of one turn. Exactly one terminal call. */
 export interface TurnSink {
   delta(index: number, text: string): void;
+  /**
+   * Edit the lesson canvas as the tutor. The host runs the same command
+   * handler as learner edits, with the author taken from this turn; the
+   * turn's edits form one history step. Ignored (ok: false) once the turn ended.
+   * Optional so adapters and test sinks without canvas access still type-check.
+   */
+  canvas?(command: TutorCanvasCommand): TutorCanvasOutcome;
   completed(text: string, model: string): void;
   cancelled(): void;
   error(error: BridgeErrorBody): void;

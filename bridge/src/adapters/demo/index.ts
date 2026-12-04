@@ -53,6 +53,7 @@ export class DemoAdapter implements TutorAdapter {
     const chunks = chunk(reply);
     const entry: Inflight = { threadId: params.threadId, timer: null, sink };
     this.inflight.set(params.turnId, entry);
+    if (thread.learnerTurns === 0) demoDiagram(thread.lessonId, sink);
 
     let i = 0;
     const step = () => {
@@ -85,6 +86,27 @@ const quote = (text: string) => {
   const q = text.trim().replace(/\s+/g, " ");
   return q.length > 80 ? `${q.slice(0, 77)}…` : q;
 };
+
+/**
+ * On the lesson's first answer the demo tutor draws one labelled object, so
+ * tutor authorship, attached labels and history can be tried without a model.
+ * IDs are derived from the lesson, so a retried first turn doesn't draw it twice.
+ */
+export function demoDiagram(lessonId: string, sink: TurnSink): void {
+  if (!sink.canvas) return;
+  const ring = `demo-ring-${lessonId}`.slice(0, 128);
+  const made = sink.canvas({
+    kind: "object.create",
+    objectId: ring,
+    object: { kind: "ellipse", x: 40, y: 40, width: 200, height: 200, text: "Satellite A" },
+  });
+  if (!made.ok) return; // already drawn (a retried turn) or the turn ended
+  sink.canvas({
+    kind: "object.create",
+    objectId: `demo-label-${lessonId}`.slice(0, 128),
+    object: { kind: "text", anchorId: ring, x: 150, y: -46, width: 220, height: 40, text: "r = signal time × c" },
+  });
+}
 
 /**
  * The deterministic reply. A follow-up quotes the previous answered question,

@@ -10,8 +10,19 @@
  */
 import type { SCHEMA_VERSION } from "./host.ts";
 
-export type ObjectKind = "text" | "rect" | "ellipse";
+/**
+ * text: a note, or a label when `anchorId` attaches it to another object.
+ * arrow: two `points` (start, end); either end may be attached to an object.
+ * pen: a freehand stroke, a simplified polyline in `points`.
+ */
+export type ObjectKind = "text" | "rect" | "ellipse" | "arrow" | "pen";
 export type EditAuthor = "learner" | "tutor";
+
+/** Keep user-supplied gesture IDs distinct from generated history keys. */
+export function learnerGestureKey(cmd: { commandId: string; gestureId?: string }): string {
+  if (!cmd.gestureId) return `cmd:${cmd.commandId}`;
+  return /^(cmd|turn|rev|gst):/.test(cmd.gestureId) ? `gst:${cmd.gestureId}` : cmd.gestureId;
+}
 
 /** World coordinates: x/y is the top-left corner, width/height the box. */
 export interface ObjectGeometry {
@@ -21,9 +32,29 @@ export interface ObjectGeometry {
   height: number;
 }
 
-/** The editable properties of an object. `text` is the label (the body for a text object). */
+/** A world-space offset or position. */
+export interface PathPoint {
+  x: number;
+  y: number;
+}
+
+/**
+ * The editable properties of an object. `text` is the label (the body for a text object).
+ *
+ * Optional fields are omitted from objects that don't use them:
+ *  - `points` (arrow, pen): relative to (x, y); x/y/width/height is their bounding box.
+ *  - `anchorId` (text): the object this label is attached to. While set, x/y is
+ *    the label's offset from the anchor's top-left, so the label follows the
+ *    anchor when it moves. A label without an anchor is a free note.
+ *  - `fromId` / `toId` (arrow): an end attached to an object is drawn at that
+ *    object's edge; the stored point is the fallback.
+ */
 export interface ObjectProps extends ObjectGeometry {
   text: string;
+  points?: PathPoint[];
+  anchorId?: string | null;
+  fromId?: string | null;
+  toId?: string | null;
 }
 
 export type ObjectPatch = Partial<ObjectProps>;
@@ -38,6 +69,8 @@ export interface CanvasObject extends ObjectProps {
   deleted: boolean;
   /** Author of the latest revision. */
   author: EditAuthor;
+  /** Author of the first revision: who made the object. Drives the tutor treatment. */
+  createdBy: EditAuthor;
   createdAt: string;
   updatedAt: string;
 }
@@ -54,6 +87,9 @@ export interface RevisionMeta {
   turnId: string | null;
   /** Set for learner edits that belong to one gesture (a drag, a typing pause). */
   gestureId: string | null;
+  /** Set when this revision was written by Undo or Redo of the gesture `targetGestureId`. */
+  historyAction?: "undo" | "redo";
+  targetGestureId?: string;
 }
 
 /** One immutable stored revision (GET …/objects/{id}/revisions). */
@@ -82,7 +118,8 @@ export interface CreateObjectCommand extends ObjectCommandBase {
   kind: "object.create";
   /** Optional client-chosen stable ID; the host assigns one otherwise. */
   objectId?: string;
-  object: { kind: ObjectKind } & ObjectGeometry & { text?: string };
+  /** `points`, `anchorId`, `fromId` and `toId` as described on ObjectProps. */
+  object: { kind: ObjectKind } & ObjectGeometry & Omit<ObjectPatch, keyof ObjectGeometry>;
 }
 
 export interface UpdateObjectCommand extends ObjectCommandBase {
@@ -120,6 +157,37 @@ export type ObjectCommand =
   | LabelObjectCommand
   | DeleteObjectCommand
   | RestoreObjectCommand;
+
+/**
+ * Undo the learner's latest gesture, or redo the latest undone one. The host
+ * writes new revisions (it never removes history) for every object the gesture
+ * touched, in one transaction. `expectedGestureId` is the step the client is
+ * showing; a different top of the stack is a 409 `history_moved`.
+ */
+export interface UndoCommand {
+  commandId: string;
+  kind: "canvas.undo";
+  expectedGestureId?: string;
+}
+
+export interface RedoCommand {
+  commandId: string;
+  kind: "canvas.redo";
+  expectedGestureId?: string;
+}
+
+export type HistoryCommand = UndoCommand | RedoCommand;
+
+export function isHistoryCommand(cmd: { kind: string }): cmd is HistoryCommand {
+  return cmd.kind === "canvas.undo" || cmd.kind === "canvas.redo";
+}
+
+export interface HistoryCommandResult {
+  action: "undo" | "redo";
+  /** The gesture that was undone or redone. */
+  gestureId: string;
+  objects: CanvasObject[];
+}
 
 export type ObjectCommandKind = ObjectCommand["kind"];
 
@@ -175,6 +243,46 @@ export function isObjectEvent(event: { type: string }): event is ObjectEvent {
   return (OBJECT_EVENT_TYPES as readonly string[]).includes(event.type);
 }
 
+// ---------------------------------------------------------------- history
+
+/**
+ * One history step: the revisions of one gesture (a learner drag, stroke or
+ * completed text edit), one tutor turn, or one Undo/Redo. Keys:
+ * `gestureId` when the commands named one, else `turn:<turnId>` for tutor
+ * edits, else `cmd:<commandId>`.
+ */
+export interface HistoryStep {
+  gestureId: string;
+  author: EditAuthor;
+  turnId: string | null;
+  action: "edit" | "undo" | "redo";
+  /** For undo/redo: the gesture it reverted or reapplied. */
+  targetGestureId: string | null;
+  /** Lesson sequences of the step's first and last revision. Preview the canvas after the step at `sequence`. */
+  firstSequence: number;
+  sequence: number;
+  objectIds: string[];
+  /** Short description, e.g. "Moved box", "Drew a stroke". */
+  summary: string;
+  createdAt: string;
+}
+
+/** GET /lessons/{id}/history */
+export interface CanvasHistory {
+  lessonId: string;
+  latestSequence: number;
+  steps: HistoryStep[];
+  /** The learner gesture Undo would revert, and the one Redo would reapply. */
+  undo: HistoryStep | null;
+  redo: HistoryStep | null;
+}
+
+/** GET /lessons/{id}/canvas?atSequence=N — read-only canvas version. */
+export interface CanvasAtSequence {
+  sequence: number;
+  objects: CanvasObject[];
+}
+
 // ---------------------------------------------------------------- view state
 
 /** Pan/zoom: a world point p appears on screen at (p - {x, y}) * zoom. */
@@ -207,3 +315,5 @@ export const ZOOM_MAX = 8;
 export const WORLD_LIMIT = 1_000_000;
 export const SIZE_MAX = 100_000;
 export const LABEL_MAX = 2_000;
+/** Points in one pen stroke (after simplification). */
+export const POINTS_MAX = 2_000;

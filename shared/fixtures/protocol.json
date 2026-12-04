@@ -378,6 +378,7 @@
             "revision": 4,
             "deleted": false,
             "author": "learner",
+            "createdBy": "learner",
             "createdAt": "2026-12-04T10:05:00Z",
             "updatedAt": "2026-12-04T10:09:00Z"
           }
@@ -404,6 +405,7 @@
             "revision": 4,
             "deleted": false,
             "author": "learner",
+            "createdBy": "learner",
             "createdAt": "2026-12-04T10:05:00Z",
             "updatedAt": "2026-12-04T10:09:00Z"
           },
@@ -433,6 +435,7 @@
           "revision": 5,
           "deleted": false,
           "author": "learner",
+          "createdBy": "learner",
           "createdAt": "2026-12-04T10:05:00Z",
           "updatedAt": "2026-12-04T10:10:00Z"
         }
@@ -458,6 +461,148 @@
       "selectedObjectId": "ring-a",
       "split": 0.38,
       "updatedAt": "2026-12-04T10:11:00Z"
+    },
+    "annotations": {
+      "_comment": "S08: labels attached to objects, arrows between objects, pen strokes, Undo/Redo commands and the history endpoint (GET /lessons/{id}/history).",
+      "commands": [
+        {
+          "commandId": "c20",
+          "kind": "object.create",
+          "objectId": "label-a",
+          "object": {
+            "kind": "text",
+            "anchorId": "ring-a",
+            "x": 150,
+            "y": -46,
+            "width": 220,
+            "height": 40,
+            "text": "r = signal time × c"
+          }
+        },
+        {
+          "commandId": "c21",
+          "kind": "object.create",
+          "object": {
+            "kind": "arrow",
+            "x": 0,
+            "y": 0,
+            "width": 200,
+            "height": 40,
+            "points": [
+              {
+                "x": 0,
+                "y": 0
+              },
+              {
+                "x": 200,
+                "y": 40
+              }
+            ],
+            "fromId": "label-a",
+            "toId": "ring-a"
+          },
+          "gestureId": "g_arrow_1"
+        },
+        {
+          "commandId": "c22",
+          "kind": "object.create",
+          "object": {
+            "kind": "pen",
+            "x": 10,
+            "y": 10,
+            "width": 30,
+            "height": 12,
+            "points": [
+              {
+                "x": 0,
+                "y": 0
+              },
+              {
+                "x": 12,
+                "y": 12
+              },
+              {
+                "x": 30,
+                "y": 4
+              }
+            ]
+          },
+          "gestureId": "g_stroke_1"
+        },
+        {
+          "commandId": "c23",
+          "kind": "canvas.undo",
+          "expectedGestureId": "g_stroke_1"
+        },
+        {
+          "commandId": "c24",
+          "kind": "canvas.redo"
+        }
+      ],
+      "history": {
+        "lessonId": "lsn_01",
+        "latestSequence": 16,
+        "steps": [
+          {
+            "gestureId": "turn:turn_01",
+            "author": "tutor",
+            "turnId": "turn_01",
+            "action": "edit",
+            "targetGestureId": null,
+            "firstSequence": 10,
+            "sequence": 11,
+            "objectIds": [
+              "ring-a",
+              "label-a"
+            ],
+            "summary": "Tutor added 2 objects",
+            "createdAt": "2026-12-04T10:05:00Z"
+          },
+          {
+            "gestureId": "g_drag_1",
+            "author": "learner",
+            "turnId": null,
+            "action": "edit",
+            "targetGestureId": null,
+            "firstSequence": 12,
+            "sequence": 12,
+            "objectIds": [
+              "ring-a"
+            ],
+            "summary": "Moved circle",
+            "createdAt": "2026-12-04T10:09:00Z"
+          },
+          {
+            "gestureId": "cmd:c23",
+            "author": "learner",
+            "turnId": null,
+            "action": "undo",
+            "targetGestureId": "g_drag_1",
+            "firstSequence": 13,
+            "sequence": 13,
+            "objectIds": [
+              "ring-a"
+            ],
+            "summary": "Undid: moved circle",
+            "createdAt": "2026-12-04T10:10:00Z"
+          }
+        ],
+        "undo": null,
+        "redo": {
+          "gestureId": "g_drag_1",
+          "author": "learner",
+          "turnId": null,
+          "action": "edit",
+          "targetGestureId": null,
+          "firstSequence": 12,
+          "sequence": 12,
+          "objectIds": [
+            "ring-a"
+          ],
+          "summary": "Moved circle",
+          "createdAt": "2026-12-04T10:09:00Z"
+        }
+      }
     }
   }
 }
