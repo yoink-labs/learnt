@@ -16,3 +16,4 @@ export * from "./discussion.ts";
 
 export * from "./assets.ts";
 export * from "./observations.ts";
+export * from "./study.ts";

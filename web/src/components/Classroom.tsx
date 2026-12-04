@@ -424,7 +424,12 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
 
   function showMatch(match: LessonTarget) {
     setSearching(false);
-    if (match.kind === "canvas") {
+    if (match.kind === "attempt") {
+      void api.attempt(lessonId, match.id).then(({ attempt }) => {
+        setPane("canvas");
+        setAttemptTarget({ attempt });
+      }).catch((err: unknown) => setSendError(errorText(err)));
+    } else if (match.kind === "canvas") {
       setPane("canvas");
       setCanvasTarget({ id: match.id });
     } else {

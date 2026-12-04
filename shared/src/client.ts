@@ -17,9 +17,11 @@ import {
 import type { ImageAsset } from "./assets.ts";
 import { LessonSync } from "./lessonSync.ts";
 import type { EquationMatch, LibraryEquationMatch } from "./math.ts";
+import type { Attempt, LessonQuestions } from "./questions.ts";
 import type { LessonObservations } from "./observations.ts";
 import type { ContinuePreview, ReadingState, ReadingUpdate } from "./reading.ts";
 import type { LessonViewState } from "./reconcile.ts";
+import type { StudyCommand, StudyCommandResult, StudyLibrary, StudyPlan } from "./study.ts";
 import type { Readiness } from "./tutor.ts";
 
 // ---------------------------------------------------------------- HTTP
@@ -82,6 +84,12 @@ export function createHostApi(opts: HostApiOptions = {}) {
   return {
     session: () => call<SessionInfo>("/session"),
     tutor: () => call<TutorInfo>("/tutor"),
+    studyLibrary: () => call<StudyLibrary>("/study"),
+    studyPlan: (goalId: string) => call<StudyPlan>(`/study/${encodeURIComponent(goalId)}`),
+    studyCommand: (command: StudyCommand) => call<CommandReceipt<StudyCommandResult>>("/study/commands", {
+      method: "POST",
+      body: JSON.stringify(command),
+    }),
     lessons: () => call<{ lessons: Lesson[] }>("/lessons"),
     createLesson: (title: string, commandId = newCommandId()) =>
       call<CommandReceipt<CreateLessonResult>>("/lessons", {
@@ -106,6 +114,9 @@ export function createHostApi(opts: HostApiOptions = {}) {
       call<{ matches: LibraryEquationMatch[] }>("/equations?q=" + encodeURIComponent(query)),
     equations: (lessonId: string, query: string) =>
       call<{ matches: EquationMatch[] }>(`/lessons/${encodeURIComponent(lessonId)}/equations?q=${encodeURIComponent(query)}`),
+    questions: (lessonId: string) => call<LessonQuestions>(`/lessons/${encodeURIComponent(lessonId)}/questions`),
+    attempt: (lessonId: string, attemptId: string) =>
+      call<{ attempt: Attempt }>(`/lessons/${encodeURIComponent(lessonId)}/attempts/${encodeURIComponent(attemptId)}`),
     snapshot: (lessonId: string) => call<LessonSnapshot>(`/lessons/${encodeURIComponent(lessonId)}/snapshot`),
     /** S12: this lesson's observations and those retrieved for it, with their evidence and exchanges. */
     observations: (lessonId: string) => call<LessonObservations>(`/lessons/${encodeURIComponent(lessonId)}/observations`),

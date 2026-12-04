@@ -1,0 +1,52 @@
+const DAY_MS = 86_400_000;
+
+function calendarDay(date: string): number {
+  return Date.parse(date + "T00:00:00Z") / DAY_MS;
+}
+
+function weekday(day: number): number {
+  return new Date(day * DAY_MS).getUTCDay();
+}
+
+/** Inclusive calendar-day capacity. Whole weeks need no per-day scan. */
+export function studyCapacity(start: string, deadline: string, availability: readonly number[]): number {
+  const first = calendarDay(start);
+  const days = Math.max(0, calendarDay(deadline) - first + 1);
+  const weekly = availability.reduce((total, minutes) => total + minutes, 0);
+  let total = Math.floor(days / 7) * weekly;
+  for (let offset = 0; offset < days % 7; offset++) total += availability[weekday(first + offset)]!;
+  return total;
+}
+
+/**
+ * Fit whole activities in tutor priority order. Each gets the earliest day
+ * with room for it, so short activities can use capacity left by longer ones.
+ * Date arithmetic uses UTC only as a calendar, so DST never adds or loses a day.
+ */
+export function fitStudy(
+  activities: readonly { id: string; minutes: number }[],
+  start: string,
+  deadline: string,
+  availability: readonly number[],
+  completed: readonly { date: string | null; minutes: number }[] = [],
+): Record<string, string | null> {
+  const first = calendarDay(start);
+  const last = calendarDay(deadline);
+  const used = new Map<number, number>();
+  for (const item of completed) {
+    if (!item.date) continue;
+    const day = calendarDay(item.date);
+    used.set(day, (used.get(day) ?? 0) + item.minutes);
+  }
+  const largestDay = Math.max(...availability);
+  return Object.fromEntries(activities.map(({ id, minutes }) => {
+    if (minutes > largestDay) return [id, null];
+    for (let day = first; day <= last; day++) {
+      const committed = used.get(day) ?? 0;
+      if (committed + minutes > availability[weekday(day)]!) continue;
+      used.set(day, committed + minutes);
+      return [id, new Date(day * DAY_MS).toISOString().slice(0, 10)];
+    }
+    return [id, null];
+  }));
+}

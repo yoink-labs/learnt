@@ -7,6 +7,7 @@ import type {
   Observation,
   OpenQuestionCommand,
   TutorLearnerContext,
+  StudyTurn,
   Question,
   Readiness,
   RecoveryAction,
@@ -49,6 +50,8 @@ export interface TutorPrompt {
    * latest corrections.
    */
   learner?: TutorLearnerContext | null;
+  /** A study action chosen by the learner and attached by the host. */
+  study?: StudyTurn;
 }
 
 /** Receives the streamed outcome of one turn. Exactly one terminal call. */

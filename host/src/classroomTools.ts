@@ -4,6 +4,7 @@ import { resolveSelection, type CanvasStore } from "./canvas.ts";
 import { InvalidPayload, parseLessonCommand, parseTutorCorrection, parseTutorEvidence, parseTutorObservation, parseTutorTarget } from "./protocol.ts";
 import type { ObservationStore } from "./observations.ts";
 import type { QuestionStore } from "./questions.ts";
+import type { StudyStore } from "./study.ts";
 import { CommandRejected, payloadHash } from "./store.ts";
 
 const editKinds = {
@@ -38,6 +39,7 @@ export function runClassroomTool(
   call: TutorToolCall,
   questions: QuestionStore | null = null,
   observations: ObservationStore | null = null,
+  study?: StudyStore,
 ): { result: TutorToolOutcome; events: LessonEvent[] } {
   const { store } = canvas;
   const { db } = store;
@@ -52,7 +54,7 @@ export function runClassroomTool(
     // Assistance, transcription and observations must also reuse the original receipt on retry.
     const publishesEvent = editKind || call.name === "highlight" || call.name === "move_view"
       || call.name === "record_evidence" || call.name === "write_transcription"
-      || call.name === "ask_question" || call.name === "record_observation" || call.name === "correct_observation";
+      || call.name === "propose_study_plan" || call.name === "ask_question" || call.name === "record_observation" || call.name === "correct_observation";
     const actionScope = publishesEvent ? String(turn.learner_message_id) : turnId;
     const digest = payloadHash(`tool:${lessonId}:${actionScope}`, { name: call.name, args });
     const commandId = `tool_${payloadHash(turnId, { actionId: call.actionId })}`;
@@ -142,6 +144,10 @@ export function runClassroomTool(
         events.push(store.appendEvent(lessonId, call.name === "highlight" ? "canvas.highlight" : "canvas.focus", commandId, {
           objectId, revision: object.revision, turnId,
         }));
+      } else if (study && call.name === "propose_study_plan") {
+        const proposed = study.proposeIn(lessonId, String(turn.learner_message_id), args, commandId);
+        value = proposed.proposal;
+        events.push(proposed.event);
       } else if (questions && call.name === "ask_question") {
         const cmd = parseLessonCommand({ ...args, kind: "question.open", commandId: `q_${commandId}` });
         if (cmd.kind !== "question.open") throw new InvalidPayload("Expected a question.");

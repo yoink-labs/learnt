@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { SessionInfo } from "@learnt/protocol";
 import { api, HttpError } from "./api.ts";
 import { Classroom } from "./components/Classroom.tsx";
+import { StudyPage } from "./components/StudyPlan.tsx";
 import { Home } from "./components/Home.tsx";
 import { useRoute } from "./router.ts";
 
@@ -40,5 +41,7 @@ export function App() {
     );
 
   const demo = session.session.demo;
-  return route.name === "lesson" ? <Classroom key={route.lessonId} lessonId={route.lessonId} target={route.target} demo={demo} /> : <Home demo={demo} />;
+  if (route.name === "lesson") return <Classroom key={route.lessonId} lessonId={route.lessonId} target={route.target} demo={demo} />;
+  if (route.name === "study") return <StudyPage key={route.goalId ?? (route.creating ? "new" : "active")} {...route} demo={demo} />;
+  return <Home demo={demo} />;
 }

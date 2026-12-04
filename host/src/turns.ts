@@ -18,6 +18,7 @@ import {
   type TutorToolOutcome,
 } from "@learnt/bridge";
 import { resolveSelection, type CanvasStore } from "./canvas.ts";
+import type { StudyStore } from "./study.ts";
 import { runClassroomTool } from "./classroomTools.ts";
 import type { QuestionStore } from "./questions.ts";
 import type { ObservationStore } from "./observations.ts";
@@ -117,6 +118,8 @@ export class TurnService {
   }
 
   /** Register the turn synchronously before starting so an immediate cancel sees it. */
+  study?: StudyStore;
+
   startTurn(lessonId: string, turnId: string, text: string): void {
     this.live.set(turnId, { lessonId, threadId: null, abort: new AbortController(), index: -1, text: "", chunks: new Map() });
     const task = this.run(lessonId, turnId, text);
@@ -141,7 +144,8 @@ export class TurnService {
       const context = this.canvasContext(live, turnId, threadId);
       // What the tutor builds on this turn (S12): retrieved after the learner's message committed.
       const learner = this.learnerContext(lessonId);
-      void Promise.resolve(this.adapter.send({ threadId, turnId, text, ...(context ? { context } : {}), learner }, this.sinkFor(turnId)))
+      const study = this.study?.turnContext(lessonId, this.store.learnerMessage(turnId).id);
+      void Promise.resolve(this.adapter.send({ threadId, turnId, text, ...(context ? { context } : {}), learner, study }, this.sinkFor(turnId)))
         .catch((err: unknown) => this.guard(() => {
           if (this.live.has(turnId)) this.settle(turnId, this.store.failTurn(turnId, errorBody(err)));
         }));
@@ -226,7 +230,7 @@ export class TurnService {
     const live = this.live.get(turnId);
     if (this.closed || !live || !this.canvas) return { ok: false, code: "turn_ended", message: "This turn has ended." };
     try {
-      const { result, events } = runClassroomTool(this.canvas, live.lessonId, turnId, call, this.questions, this.observations);
+      const { result, events } = runClassroomTool(this.canvas, live.lessonId, turnId, call, this.questions, this.observations, this.study);
       this.bus.publish(events);
       live.idleTimer?.refresh();
       if (call.name === "read_photo" && result.ok && this.assets && this.adapter.name !== "demo") {

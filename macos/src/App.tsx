@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import type { Lesson } from '@learnt/protocol';
+import type { Lesson, StudyPlan } from '@learnt/protocol';
 import { connect, type HostConnection } from './host';
 import { LessonView } from './LessonView';
+import { StudyPlanView } from './StudyPlanView';
 import { colors } from './theme';
 
 interface Props {
@@ -20,6 +21,13 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
   const [lessons, setLessons] = useState<Lesson[]>([]);
   const [listError, setListError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(lessonId ?? null);
+  const [planOpen, setPlanOpen] = useState(false);
+  const [plan, setPlan] = useState<StudyPlan | null>(null);
+  const [planError, setPlanError] = useState<string | null>(null);
+  const openLesson = (id: string) => {
+    setSelected(id);
+    setPlanOpen(false);
+  };
 
   useEffect(() => {
     if (launchError) return setFatal(launchError);
@@ -28,6 +36,10 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
 
   const refresh = useCallback(() => {
     if (!conn) return;
+    conn.api.studyLibrary().then((result) => {
+      setPlan(result.active);
+      setPlanError(null);
+    }, (err: Error) => setPlanError(err.message));
     conn.api.lessons().then(
       (r) => {
         setLessons(r.lessons);
@@ -71,6 +83,10 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
             <Text style={styles.link}>Refresh</Text>
           </Pressable>
         </View>
+        <Pressable onPress={() => { setPlanOpen(true); refresh(); }} accessibilityRole="button" testID="open-study-plan"
+          style={[styles.lessonRow, planOpen && styles.lessonRowActive]}>
+          <Text style={styles.lessonTitle}>Study plan</Text>
+        </Pressable>
         <ScrollView>
           {lessons.map((l) => (
             <Pressable
@@ -78,8 +94,8 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
               testID={`lesson-${l.id}`}
               accessibilityRole="button"
               accessibilityLabel={l.title}
-              onPress={() => setSelected(l.id)}
-              style={[styles.lessonRow, selected === l.id && styles.lessonRowActive]}>
+              onPress={() => openLesson(l.id)}
+              style={[styles.lessonRow, !planOpen && selected === l.id && styles.lessonRowActive]}>
               <Text style={styles.lessonTitle} numberOfLines={2}>{l.title}</Text>
             </Pressable>
           ))}
@@ -88,7 +104,10 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
         </ScrollView>
       </View>
       <View style={styles.main}>
-        {selected ? (
+        {planOpen ? (
+          planError ? <Text style={styles.errorPad} accessibilityRole="alert">{planError}</Text>
+            : <StudyPlanView key={plan?.id} conn={conn} plan={plan} onOpen={(id) => { openLesson(id); refresh(); }} />
+        ) : selected ? (
           <LessonView key={selected} conn={conn} lessonId={selected} />
         ) : (
           <View style={styles.center}>
