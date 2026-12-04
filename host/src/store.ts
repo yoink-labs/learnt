@@ -325,95 +325,101 @@ export class Store {
   // ------------------------------------------------------------ commands
 
   createLesson(commandId: string, title: string): Outcome {
+    return this.db.write(() => this.createLessonIn(commandId, title));
+  }
+
+  /** Also used inside a study plan command transaction. */
+  createLessonIn(commandId: string, title: string): Outcome {
     const digest = payloadHash("lesson.create", { title });
-    return this.db.write(() => {
-      const existing = this.existingReceipt(commandId, digest);
-      if (existing) return { receipt: existing, events: [], fresh: false };
-      const lessonId = newId("lsn");
-      const now = utcnow();
-      this.db.run(
-        "INSERT INTO lessons (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
-        lessonId,
-        title,
-        now,
-        now,
-      );
-      // The created event carries the lesson as of this sequence.
-      const created: Lesson = { id: lessonId, title, createdAt: now, updatedAt: now, latestSequence: 1 };
-      const event = this.appendEvent(lessonId, "lesson.created", commandId, { lesson: created }, now);
-      const lesson = toLesson(this.lessonRow(lessonId));
-      const receipt: Receipt = { commandId, lessonId, sequence: event.sequence, result: { lesson } };
-      this.saveReceipt(commandId, lessonId, "lesson.create", digest, receipt);
-      return { receipt, events: [event], fresh: true };
-    });
+    const existing = this.existingReceipt(commandId, digest);
+    if (existing) return { receipt: existing, events: [], fresh: false };
+    const lessonId = newId("lsn");
+    const now = utcnow();
+    this.db.run(
+      "INSERT INTO lessons (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
+      lessonId,
+      title,
+      now,
+      now,
+    );
+    // The created event carries the lesson as of this sequence.
+    const created: Lesson = { id: lessonId, title, createdAt: now, updatedAt: now, latestSequence: 1 };
+    const event = this.appendEvent(lessonId, "lesson.created", commandId, { lesson: created }, now);
+    const lesson = toLesson(this.lessonRow(lessonId));
+    const receipt: Receipt = { commandId, lessonId, sequence: event.sequence, result: { lesson } };
+    this.saveReceipt(commandId, lessonId, "lesson.create", digest, receipt);
+    return { receipt, events: [event], fresh: true };
   }
 
   sendMessage(lessonId: string, cmd: SendMessageCommand): Outcome {
+    return this.db.write(() => this.sendMessageIn(lessonId, cmd));
+  }
+
+  /** Also used inside a study plan command transaction. */
+  sendMessageIn(lessonId: string, cmd: SendMessageCommand): Outcome {
     const digest = payloadHash(`lesson:${lessonId}`, {
       commandId: cmd.commandId, kind: cmd.kind, text: cmd.text, purpose: cmd.purpose, selection: cmd.selection,
     });
-    return this.db.write(() => {
-      const existing = this.existingReceipt(cmd.commandId, digest);
-      if (existing) return { receipt: existing, events: [], fresh: false };
-      this.lessonRow(lessonId);
-      if (this.db.get("SELECT id FROM turns WHERE lesson_id = ? AND status = 'streaming'", lessonId)) {
-        throw new CommandRejected("turn_in_progress", "The tutor is still replying. Stop it or wait.", 409);
+    const existing = this.existingReceipt(cmd.commandId, digest);
+    if (existing) return { receipt: existing, events: [], fresh: false };
+    this.lessonRow(lessonId);
+    if (this.db.get("SELECT id FROM turns WHERE lesson_id = ? AND status = 'streaming'", lessonId)) {
+      throw new CommandRejected("turn_in_progress", "The tutor is still replying. Stop it or wait.", 409);
+    }
+    const now = utcnow();
+    const turnId = newId("turn");
+    const messageId = newId("msg");
+    const selection = cmd.selection ? resolveSelection(this, lessonId, cmd.selection).attachment : undefined;
+    const position = this.nextPosition(lessonId);
+    this.db.run(
+      "INSERT INTO turns (id, lesson_id, status, learner_message_id, adapter, created_at) VALUES (?, ?, 'streaming', ?, ?, ?)",
+      turnId,
+      lessonId,
+      messageId,
+      this.adapter,
+      now,
+    );
+    this.db.run(
+      "INSERT INTO messages (id, lesson_id, turn_id, author, text, created_at, position, purpose, selection_json) VALUES (?, ?, ?, 'learner', ?, ?, ?, ?, ?)",
+      messageId,
+      lessonId,
+      turnId,
+      cmd.text,
+      now,
+      position,
+      cmd.purpose ?? null,
+      selection ? JSON.stringify(selection) : null,
+    );
+    if (cmd.clientId) {
+      // Commit the draft cutoff with the receipt. Replaying the receipt skips this write.
+      const previous = cmd.draftAt === undefined
+        ? this.db.get("SELECT draft FROM reading_state WHERE client_id = ? AND lesson_id = ?", cmd.clientId, lessonId)
+        : undefined;
+      const legacyDraft = String(previous?.draft ?? "").trim();
+      if (!legacyDraft || legacyDraft === cmd.text.trim()) {
+        this.db.run(
+          `INSERT INTO reading_state (client_id, lesson_id, draft_at, updated_at) VALUES (?, ?, ?, ?)
+           ON CONFLICT(client_id, lesson_id) DO UPDATE SET
+             draft = '', draft_at = MAX(draft_at, excluded.draft_at), updated_at = excluded.updated_at
+           WHERE ? IS NULL OR draft_at <= excluded.draft_at`,
+          cmd.clientId, lessonId, cmd.draftAt ?? Date.now(), now, cmd.draftAt ?? null,
+        );
       }
-      const now = utcnow();
-      const turnId = newId("turn");
-      const messageId = newId("msg");
-      const selection = cmd.selection ? resolveSelection(this, lessonId, cmd.selection).attachment : undefined;
-      const position = this.nextPosition(lessonId);
-      this.db.run(
-        "INSERT INTO turns (id, lesson_id, status, learner_message_id, adapter, created_at) VALUES (?, ?, 'streaming', ?, ?, ?)",
-        turnId,
-        lessonId,
-        messageId,
-        this.adapter,
-        now,
-      );
-      this.db.run(
-        "INSERT INTO messages (id, lesson_id, turn_id, author, text, created_at, position, purpose, selection_json) VALUES (?, ?, ?, 'learner', ?, ?, ?, ?, ?)",
-        messageId,
-        lessonId,
-        turnId,
-        cmd.text,
-        now,
-        position,
-        cmd.purpose ?? null,
-        selection ? JSON.stringify(selection) : null,
-      );
-      if (cmd.clientId) {
-        // Commit the draft cutoff with the receipt. Replaying the receipt skips this write.
-        const previous = cmd.draftAt === undefined
-          ? this.db.get("SELECT draft FROM reading_state WHERE client_id = ? AND lesson_id = ?", cmd.clientId, lessonId)
-          : undefined;
-        const legacyDraft = String(previous?.draft ?? "").trim();
-        if (!legacyDraft || legacyDraft === cmd.text.trim()) {
-          this.db.run(
-            `INSERT INTO reading_state (client_id, lesson_id, draft_at, updated_at) VALUES (?, ?, ?, ?)
-             ON CONFLICT(client_id, lesson_id) DO UPDATE SET
-               draft = '', draft_at = MAX(draft_at, excluded.draft_at), updated_at = excluded.updated_at
-             WHERE ? IS NULL OR draft_at <= excluded.draft_at`,
-            cmd.clientId, lessonId, cmd.draftAt ?? Date.now(), now, cmd.draftAt ?? null,
-          );
-        }
-      }
-      const message = this.messageRow(messageId);
-      const turn = this.turnRow(turnId);
-      const events = [
-        this.appendEvent(lessonId, "message.committed", cmd.commandId, { message }),
-        this.appendEvent(lessonId, "turn.started", cmd.commandId, { turn }),
-      ];
-      const receipt: Receipt = {
-        commandId: cmd.commandId,
-        lessonId,
-        sequence: events.at(-1)!.sequence,
-        result: { turnId, messageId },
-      };
-      this.saveReceipt(cmd.commandId, lessonId, cmd.kind, digest, receipt);
-      return { receipt, events, fresh: true };
-    });
+    }
+    const message = this.messageRow(messageId);
+    const turn = this.turnRow(turnId);
+    const events = [
+      this.appendEvent(lessonId, "message.committed", cmd.commandId, { message }),
+      this.appendEvent(lessonId, "turn.started", cmd.commandId, { turn }),
+    ];
+    const receipt: Receipt = {
+      commandId: cmd.commandId,
+      lessonId,
+      sequence: events.at(-1)!.sequence,
+      result: { turnId, messageId },
+    };
+    this.saveReceipt(cmd.commandId, lessonId, cmd.kind, digest, receipt);
+    return { receipt, events, fresh: true };
   }
 
   /** Stop a turn: it is marked interrupted now, and later adapter output for it is ignored. */

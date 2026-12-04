@@ -6,7 +6,8 @@ import { isSendKey, tutorLabel } from "../chat.ts";
 import { navigate } from "../router.ts";
 import { continueCard, type ContinueCard } from "../resume.ts";
 import { CLIENT_ID } from "../useResume.ts";
-import { ClassroomIcon, HomeIcon } from "./icons.tsx";
+import { HomeStudy } from "./StudyPlan.tsx";
+import { ClassroomIcon, HomeIcon, StudyIcon } from "./icons.tsx";
 
 import { useCanvas } from "../canvas/useCanvas.ts";
 
@@ -121,6 +122,7 @@ export function Home({ demo }: { demo: boolean }) {
           <a className={`nav-item${classroomId ? "" : " nav-item--disabled"}`} href={classroomId ? `#/lessons/${classroomId}` : undefined}>
             <ClassroomIcon /> Classroom
           </a>
+          <a className="nav-item" href="#/study"><StudyIcon /> Study plan</a>
         </nav>
         {lessons && lessons.length > 0 && (
           <>
@@ -231,6 +233,8 @@ export function Home({ demo }: { demo: boolean }) {
               </div>
             </section>
           )}
+
+          <HomeStudy />
 
           {lessons && lessons.length > 0 && (
             <section className="section">

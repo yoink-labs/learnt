@@ -18,6 +18,7 @@ import {
   parseClientFrame,
   parseCreateLesson,
   parseLessonCommand,
+  parseStudyCommand,
   pyStrip,
   SCHEMA_VERSION,
 } from "./protocol.ts";
@@ -26,6 +27,7 @@ import { ObservationStore, observationRoute } from "./observations.ts";
 import { parseClientId, parseReadingUpdate, ReadingStore } from "./reading.ts";
 import { CommandRejected, tutorMessageText, Store } from "./store.ts";
 import { loadAdapter } from "./tutor.ts";
+import { StudyStore } from "./study.ts";
 import { TurnService } from "./turns.ts";
 
 export const API = "/api/v1";
@@ -131,6 +133,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   const questions = new QuestionStore(store, canvas);
   const observations = new ObservationStore(store, questions);
   const reading = new ReadingStore(db);
+  const study = new StudyStore(store, questions);
   // A turn left streaming by a previous process can never finish: mark it interrupted.
   const restarted = store.interruptIncompleteTurns();
   if (restarted.length) console.info(`[learnt] marked ${restarted.length} incomplete turn(s) interrupted after restart`);
@@ -142,6 +145,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   turns.assets = assets;
   turns.questions = questions;
   turns.observations = observations;
+  turns.study = study;
   const guard = new HostOriginGuard(loopbackHosts(settings.port, settings.extraHosts));
 
   const requireSession = (req: IncomingMessage) => {
@@ -243,6 +247,18 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     if (route === "/continue" && get) {
       return sendJson(res, 200, reading.continuePreview(parseClientId(query.get("client"))));
     }
+    if (route === "/study" && get) return sendJson(res, 200, study.library());
+    if (route === "/study/commands" && method === "POST") {
+      const outcome = study.apply(parseStudyCommand(await readJson(req)));
+      bus.publish(outcome.events);
+      if (outcome.pending) {
+        const { lessonId, turnId, text } = outcome.pending;
+        turns.startTurn(lessonId, turnId, text);
+      }
+      return sendJson(res, 200, outcome.receipt);
+    }
+    const goalRoute = /^\/study\/([^/]+)$/.exec(route);
+    if (goalRoute && get) return sendJson(res, 200, study.plan(decodeURIComponent(goalRoute[1]!)));
     if (route === "/lessons") {
       if (get) {
         return sendJson(res, 200, { lessons: store.listLessons() });

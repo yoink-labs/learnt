@@ -585,7 +585,7 @@ describe("migration 0012", () => {
           db.run("INSERT INTO command_receipts VALUES (?, 'l', ?, 'hash', ?, 'a')", kind, kind, JSON.stringify({ result }));
         }
       });
-      expect(db.migrate()).toEqual(["0012_observations.sql"]);
+      expect(db.migrate(MIGRATIONS.slice(0, 12))).toEqual(["0012_observations.sql"]);
       expect(db.get("SELECT id, kind, prompt, skill_id, hints_json, topic, target_observation_id FROM questions")).toEqual({
         id: "q", kind: "diagram_selection", prompt: "Where?", skill_id: "gps.two-rings", hints_json: '["h1"]', topic: "gps", target_observation_id: null,
       });

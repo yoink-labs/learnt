@@ -166,7 +166,9 @@ export type ApiErrorCode =
   | "observation_not_found"
   | "observation_superseded"
   | "evidence_not_found"
-  | "answer_unreadable";
+  | "answer_unreadable"
+  | "study_archived"
+  | "study_not_ready";
 
 export interface ApiError {
   /** `current` is set for stale_revision / object_deleted / object_not_deleted conflicts. */
@@ -196,6 +198,8 @@ export type TurnFailedEvent = EventBase<
 
 export type TutorViewEvent = EventBase<"canvas.focus" | "canvas.highlight", ObjectReference & { turnId: string }>;
 
+export type StudyChangedEvent = EventBase<"study.changed", { revision: number; change: "created" | "research" | "proposed" | "edited" | "archived" | "started" }>;
+
 export type LessonEvent =
   | LessonCreatedEvent
   | MessageCommittedEvent
@@ -206,7 +210,8 @@ export type LessonEvent =
   | TutorViewEvent
   | ObjectEvent
   | QuestionEvent
-  | ObservationRecordedEvent;
+  | ObservationRecordedEvent
+  | StudyChangedEvent;
 
 export type LessonEventType = LessonEvent["type"];
 

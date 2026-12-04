@@ -1,3 +1,4 @@
+import { STUDY_SOURCE_KINDS, type StudyCommand, type StudyProposal } from "@learnt/protocol";
 /**
  * Runtime validation for the wire types in shared/src/host.ts.
  *
@@ -684,6 +685,8 @@ export const lessonEvent = union("type", {
   "attempt.submitted": event("attempt.submitted", obj({ attempt })),
   "evidence.recorded": event("evidence.recorded", obj({ evidence })),
   "observation.recorded": event("observation.recorded", obj({ observation })),
+  "study.changed": event("study.changed", obj({ revision: int({ min: 1 }),
+    change: lit("created", "research", "proposed", "edited", "archived", "started") })),
 });
 
 // ---------------------------------------------------------------- websocket frames
@@ -734,4 +737,89 @@ export const parseTutorEvidence = (v: unknown) =>
 
 export function parseTutorTarget(value: unknown): { objectId: string; expectedRevision: number } {
   return parse(obj({ objectId: objectIdCheck, expectedRevision: revisionNo }), value, "target");
+}
+
+// ---------------------------------------------------------------- study plans
+
+const listOf = (check: Check, min: number, max: number): Check => (value, path) =>
+  Array.isArray(value) && value.length >= min && value.length <= max
+    ? arr(check)(value, path)
+    : `${path}: expected between ${min} and ${max} entries`;
+
+const calendarDate: Check = (value, path) => {
+  if (typeof value === "string" && /^[1-9]\d{3}-\d{2}-\d{2}$/.test(value)) {
+    const ms = Date.parse(value + "T00:00:00Z");
+    if (Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === value) return null;
+  }
+  return `${path}: enter a calendar date`;
+};
+
+const timezone: Check = (value, path) => {
+  if (typeof value === "string" && /^[a-zA-Z][a-zA-Z0-9_+/-]{0,99}$/.test(value)) {
+    try {
+      new Intl.DateTimeFormat("en", { timeZone: value });
+      return null;
+    } catch {
+      // An unknown timezone can't be used to schedule local dates.
+    }
+  }
+  return `${path}: enter a valid timezone`;
+};
+
+const boundedInt = (min: number, max: number): Check => (value, path) =>
+  int({ min })(value, path) ?? (Number(value) <= max ? null : `${path}: must be at most ${max}`);
+
+const studyTiming = {
+  deadline: calendarDate,
+  timezone,
+  availability: listOf(boundedInt(0, 1440), 7, 7),
+};
+const studyText = (max: number) => str({ max, nonBlank: "enter some text" });
+const activityId = pattern(/^[a-z0-9][a-z0-9-]{0,63}$/, "an activity identifier");
+const studyCommand = (kind: string, fields: Record<string, Check>) => obj({ kind: lit(kind), commandId, ...fields });
+const goalId = objectIdCheck;
+const studyRevision = int({ min: 1 });
+
+export const parseStudyCommand = (value: unknown) => parse<StudyCommand>(union("kind", {
+  "study.create": studyCommand("study.create", { target: obj({ ...studyTiming, title: studyText(120), description: studyText(2400) }) }),
+  "study.research": studyCommand("study.research", { goalId }),
+  "study.edit": studyCommand("study.edit", { goalId, expectedRevision: studyRevision, timing: obj(studyTiming) }),
+  "study.archive": studyCommand("study.archive", { goalId, expectedRevision: studyRevision }),
+  "study.start": studyCommand("study.start", { goalId, activityId: optional(activityId) }),
+}), value, "body");
+
+const publicLink: Check = (value, path) => {
+  if (typeof value === "string" && value.length <= 2048 && /^https?:\/\//i.test(value)) {
+    try {
+      const url = new URL(value);
+      if (!url.username && !url.password) return null;
+    } catch {
+      // Reject malformed URLs before they are stored or rendered as links.
+    }
+  }
+  return `${path}: enter an HTTP or HTTPS link without credentials`;
+};
+
+const studyProposal = obj({
+  summary: studyText(1800),
+  sources: listOf(obj({ title: studyText(200), url: publicLink, kind: lit(...STUDY_SOURCE_KINDS) }), 1, 12),
+  activities: listOf(obj({
+    id: activityId, title: studyText(120), description: studyText(800),
+    minutes: boundedInt(1, 1440), skillId: objectIdCheck,
+    sourceIndexes: listOf(boundedInt(0, 11), 1, 12),
+  }), 1, 16),
+});
+
+export function parseStudyProposal(value: unknown): StudyProposal {
+  const proposal = parse<StudyProposal>(studyProposal, value, "args");
+  const ids = new Set(["diagnostic"]);
+  for (const activity of proposal.activities) {
+    if (ids.has(activity.id)) throw new InvalidPayload("Use a distinct activity ID other than diagnostic.");
+    ids.add(activity.id);
+    if (activity.sourceIndexes.some((index) => index >= proposal.sources.length)
+      || new Set(activity.sourceIndexes).size !== activity.sourceIndexes.length) {
+      throw new InvalidPayload("Each activity needs distinct indexes of sources in the proposal.");
+    }
+  }
+  return proposal;
 }

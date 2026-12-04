@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { McpServerConfig } from "@daex-dev/sdk";
-import { LABEL_MAX, OBJECT_KINDS, POINTS_MAX, SIZE_MAX, WORLD_LIMIT } from "@learnt/protocol";
+import { LABEL_MAX, OBJECT_KINDS, POINTS_MAX, SIZE_MAX, STUDY_SOURCE_KINDS, WORLD_LIMIT } from "@learnt/protocol";
 import type { TutorToolCall, TutorToolOutcome } from "../types.ts";
 
 const coord = { type: "number", minimum: -WORLD_LIMIT, maximum: WORLD_LIMIT };
@@ -55,6 +55,26 @@ const tools = [
   },
   { name: "highlight", description: "Highlight an object without moving the learner's view.", inputSchema: shape(target, Object.keys(target)) },
   { name: "move_view", description: "Guide the learner's canvas view to an object at its current revision.", inputSchema: shape(target, Object.keys(target)) },
+  {
+    name: "propose_study_plan",
+    description: "Save the researched study proposal for the current goal research turn. Use browsed sources and a short prioritized list of concrete activities, each citing sources by zero-based index. Identify which recommendations are your inference and which details of the interview round are confirmed. learnt schedules the activities.",
+    inputSchema: shape({
+      summary: { type: "string", minLength: 1, maxLength: 1800 },
+      sources: { type: "array", minItems: 1, maxItems: 12, items: shape({
+        title: { type: "string", minLength: 1, maxLength: 200 },
+        url: { type: "string", maxLength: 2048 },
+        kind: { enum: STUDY_SOURCE_KINDS },
+      }, ["title", "url", "kind"]) },
+      activities: { type: "array", minItems: 1, maxItems: 16, items: shape({
+        id: { type: "string", pattern: "^[a-z0-9][a-z0-9-]{0,63}$" },
+        title: { type: "string", minLength: 1, maxLength: 120 },
+        description: { type: "string", minLength: 1, maxLength: 800 },
+        minutes: { type: "integer", minimum: 1, maximum: 1440 },
+        skillId: id,
+        sourceIndexes: { type: "array", minItems: 1, maxItems: 12, items: { type: "integer", minimum: 0, maximum: 11 } },
+      }, ["id", "title", "description", "minutes", "skillId", "sourceIndexes"]) },
+    }, ["summary", "sources", "activities"]),
+  },
   // Learner evidence (S11).
   {
     name: "read_questions",

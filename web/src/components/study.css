@@ -1,0 +1,71 @@
+.study-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.study-body { width: min(1040px, 100%); margin: 0 auto; padding: 28px clamp(18px, 4vw, 44px) 48px; overflow: auto; }
+.study-body h1 { font-size: clamp(22px, 3vw, 30px); font-weight: 650; letter-spacing: -0.025em; line-height: 1.2; }
+.study-body h2, .study-home h3 { font-size: 15px; font-weight: 650; }
+.study-body p, .study-home p { margin: 6px 0 0; }
+.study-heading, .study-home__title, .study-overflow__header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.study-heading { margin-bottom: 18px; flex-wrap: wrap; }
+.study-panel {
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-xs);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.study-pad, .study-home { padding: 14px 16px; }
+.study-link { color: var(--tutor-ink); text-underline-offset: 3px; }
+.study-link:hover { text-decoration: underline; }
+.study-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.study-actions .study-link { margin-inline: 5px; font-size: 13px; }
+.study-overview { padding: 16px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(210px, 0.57fr); gap: 18px; }
+.study-overview p, .study-item-description { color: var(--text-secondary); font-size: 13px; }
+.study-sources { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 4px; }
+.study-sources li { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 10px; }
+.study-sources a { font-size: 13px; }
+.study-capacity { border-radius: var(--radius-md); padding: 12px 14px; background: var(--bg-subtle); }
+.study-capacity dl { margin: 6px 0; }
+.study-capacity dl div { display: flex; justify-content: space-between; gap: 8px; }
+.study-capacity dt { color: var(--text-secondary); font-size: 13px; }
+.study-capacity dd { margin: 0; font-weight: 650; white-space: nowrap; }
+.study-capacity meter { display: block; width: 100%; height: 12px; }
+.study-capacity meter::-webkit-meter-optimum-value { background: var(--tutor-ink); border: 0; }
+.study-start { margin: 14px 0; }
+.study-overflow { background: var(--status-warn-bg); border-color: color-mix(in srgb, var(--status-warn-text) 30%, transparent); margin-bottom: 14px; }
+.study-overflow__header { padding: 12px 14px; flex-wrap: wrap; }
+.study-overflow__header h2, .study-overflow__header p { color: var(--status-warn-text); }
+.study-grid { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap: 14px; align-items: start; }
+.study-panel__heading { padding: 11px 14px; }
+.study-row {
+  padding: 9px 14px;
+  border-top: 1px solid var(--border-hairline);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.study-row strong { font-weight: 600; }
+.study-row .btn, .study-skill .study-link { flex-shrink: 0; }
+.study-home .study-row { padding: 9px 0; }
+.study-home .study-row:first-of-type { margin-top: 8px; }
+.study-item-sources { display: flex; flex-wrap: wrap; gap: 2px 9px; font-size: 11.5px; }
+.study-form { padding: 16px; display: grid; gap: 12px; margin-bottom: 14px; max-width: 640px; }
+.study-form label { display: grid; gap: 4px; font-weight: 550; font-size: 13px; }
+.study-form input, .study-form textarea {
+  width: 100%; min-width: 0; font: inherit; font-weight: 400; border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm); padding: 6px 8px; background: var(--bg-canvas); color: inherit;
+}
+.study-form input[type="date"] { width: fit-content; }
+.study-form textarea { resize: vertical; }
+.study-form fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.study-form legend { padding: 0; font-weight: 550; }
+.study-form fieldset p { margin: 2px 0 6px; }
+.study-days { display: grid; grid-template-columns: repeat(auto-fit, minmax(58px, 1fr)); gap: 8px; }
+@media (max-width: 800px) {
+  .study-shell .sidebar { width: 142px; }
+}
+@media (max-width: 660px) {
+  .study-overview, .study-grid { grid-template-columns: 1fr; }
+  .study-shell .sidebar { width: 106px; }
+  .study-shell .sidebar__footer { display: none; }
+}

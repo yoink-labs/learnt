@@ -27,6 +27,8 @@ import {
   wantsFreshExercise,
 } from "./adapt.ts";
 
+import { demoStudy } from "./study.ts";
+
 export * from "./adapt.ts";
 
 export const DEMO_MODEL = "demo-tutor";
@@ -128,6 +130,7 @@ export class DemoAdapter implements TutorAdapter {
    * on an earlier turn opens the reply that follows it.
    */
   private compose(thread: DemoThread, params: TutorPrompt, sink: TurnSink): string {
+    if (params.study) return demoStudy(thread.lessonId, params.study, sink);
     const { text, turnId } = params;
     const learner = params.learner ?? null;
     // Observations, corrections and context go through the same classroom tools a real model calls.

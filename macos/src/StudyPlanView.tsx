@@ -1,0 +1,84 @@
+import React, { useRef, useState } from 'react';
+import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { errorText, Intents, SKILL_STATUS_TEXT, STUDY_SOURCE_LABEL, type StudyPlan } from '@learnt/protocol';
+import type { HostConnection } from './host';
+import { colors } from './theme';
+
+export function StudyPlanView({ conn, plan, onOpen }: {
+  conn: HostConnection;
+  plan: StudyPlan | null;
+  onOpen: (lessonId: string) => void;
+}) {
+  const intents = useRef(new Intents());
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  if (!plan) return <Text style={styles.placeholder}>Create a study goal in the browser to see it here.</Text>;
+
+  const startDiagnostic = () => {
+    if (plan.diagnosticLessonId) return onOpen(plan.diagnosticLessonId);
+    if (intents.current.busy(plan.id)) return;
+    setBusy(true);
+    setError(null);
+    void intents.current.once(plan.id, async (commandId) => {
+      const receipt = await conn.api.studyCommand({ kind: 'study.start', goalId: plan.id, commandId });
+      if (receipt.result.sessionLessonId) onOpen(receipt.result.sessionLessonId);
+    }).catch((err: unknown) => setError(errorText(err))).finally(() => setBusy(false));
+  };
+
+  return (
+    <ScrollView contentContainerStyle={styles.page}>
+      <Text accessibilityRole="header" style={styles.title}>{plan.title}</Text>
+      <Text style={styles.meta}>Target {plan.deadline} · {plan.timezone}</Text>
+      {plan.proposal ? <>
+        <View style={styles.card}>
+          <Text accessibilityRole="header" style={styles.heading}>Research and sources</Text>
+          <Text style={styles.body}>{plan.proposal.summary}</Text>
+          {plan.proposal.sources.map((source, index) => (
+            <Pressable key={index} accessibilityRole="link" onPress={() => {
+              void Linking.openURL(source.url).catch(() => setError('The source link could not be opened.'));
+            }}>
+              <Text style={styles.link}>{source.title}</Text>
+              <Text style={styles.meta}>{STUDY_SOURCE_LABEL[source.kind]}</Text>
+            </Pressable>
+          ))}
+        </View>
+        <View style={styles.card}>
+          <Text accessibilityRole="header" style={styles.heading}>Study capacity</Text>
+          <Text style={styles.meta}>{plan.availableMinutes} min available before the deadline</Text>
+          {plan.items.map((item) => (
+            <View key={item.id} style={styles.item}>
+              <Text style={styles.body}>{item.title}</Text>
+              <Text style={styles.meta}>
+                {item.completed ? 'Completed' : item.date ?? 'Beyond capacity'} · {item.minutes} min · {SKILL_STATUS_TEXT[item.evidence.status]}
+              </Text>
+            </View>
+          ))}
+        </View>
+        <Pressable accessibilityRole="button" testID="study-diagnostic" onPress={startDiagnostic} disabled={busy}
+          style={[styles.button, busy && styles.busy]}>
+          <Text style={styles.buttonText}>{plan.diagnosticLessonId ? 'Open diagnostic' : busy ? 'Starting…' : 'Start diagnostic'}</Text>
+        </Pressable>
+      </> : <Text style={styles.body}>
+        {plan.research === 'working' ? 'The tutor is researching your goal…' : 'Open the study plan in the browser to retry research.'}
+      </Text>}
+      {error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  page: { padding: 24, gap: 10 },
+  placeholder: { margin: 24, color: colors.secondary },
+  title: { color: colors.text, fontSize: 24, fontWeight: '600' },
+  heading: { color: colors.text, fontSize: 15, fontWeight: '600' },
+  body: { color: colors.text, fontSize: 13 },
+  meta: { color: colors.secondary, fontSize: 12 },
+  link: { color: colors.tutorInk, fontSize: 13 },
+  card: { borderWidth: 1, borderColor: colors.border, borderRadius: 8, padding: 14, gap: 8 },
+  item: { borderTopWidth: 1, borderTopColor: colors.hairline, paddingTop: 7, gap: 2 },
+  button: { alignSelf: 'flex-start', backgroundColor: colors.primary, borderRadius: 6, paddingHorizontal: 12, paddingVertical: 8 },
+  buttonText: { color: colors.onPrimary, fontWeight: '600' },
+  busy: { opacity: 0.55 },
+  error: { color: colors.errorText, fontSize: 12 },
+});

@@ -37,3 +37,10 @@ export const NotebookIcon = () => (
     <line x1="8" y1="16" x2="12" y2="16" />
   </Icon>
 );
+
+export const StudyIcon = () => (
+  <Icon>
+    <rect x="4" y="5" width="16" height="15" rx="2" />
+    <path d="M8 3v4m8-4v4M4 10h16m-12 4h3m2 0h3m-8 3h3" />
+  </Icon>
+);
