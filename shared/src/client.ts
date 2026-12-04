@@ -36,6 +36,7 @@ import type { ContinuePreview, ReadingState, ReadingUpdate } from "./reading.ts"
 import type { LessonViewState } from "./reconcile.ts";
 import type { SharedStudyPlan, StudySchedule, StudyCommand, StudyCommandResult, StudyLibrary, StudyPlan } from "./study.ts";
 import type { EffectiveInstructions, SettingsCommand, SettingsEvent, SettingsReceipt, SettingsSnapshot } from "./settings.ts";
+import type { StudyTime, StudyTimeUpdate } from "./studyTime.ts";
 import type { CatalogModel, Readiness, TutorRouting } from "./tutor.ts";
 
 // ---------------------------------------------------------------- HTTP
@@ -174,6 +175,12 @@ export function createHostApi(opts: HostApiOptions = {}) {
         method: "PUT",
         body: JSON.stringify(update),
         keepalive: saveOpts.keepalive ?? false,
+      }),
+    studyTime: (lessonId: string, client: string) =>
+      call<StudyTime>(`/lessons/${encodeURIComponent(lessonId)}/study-time?client=${encodeURIComponent(client)}`),
+    updateStudyTime: (lessonId: string, update: StudyTimeUpdate) =>
+      call<StudyTime>(`/lessons/${encodeURIComponent(lessonId)}/study-time`, {
+        method: "PUT", body: JSON.stringify(update), keepalive: update.kind === "stop",
       }),
     uploadImage: (file: Blob) =>
       call<ImageAsset>("/assets", {

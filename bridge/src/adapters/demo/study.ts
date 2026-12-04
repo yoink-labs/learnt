@@ -65,6 +65,27 @@ const practiceExercises: Record<string, Exercise> = {
     hint: "Add both totals and subtract the shared examples once." },
 };
 
+function reviewExercise(id: string, step: number, exercise: number): Exercise | undefined {
+  // Pair the review number and the retry number so each demo exercise uses a fresh scenario.
+  const round = step + exercise;
+  const n = 7 + round * (round + 1) / 2 + exercise;
+  switch (id) {
+    case "retries": return { prompt: `A batch contains ${n + 1} distinct orders. One order is cancelled before sending; the others are retried after a timeout using the original per-order key. How many charges are created?`,
+      value: n, hint: "Count only the orders that were sent. Retries reuse the result for that key." };
+    case "paging": return { prompt: `You receive ${n * 6 + 1} records, limited to six per page. A checkpoint survives after two full pages. How many further requests finish the scan?`,
+      value: n - 1, hint: "Round up the full scan's page count, then subtract the completed requests." };
+    case "limits": return { prompt: `A client has a budget of ${n * 10} requests this minute. A background job reserves 10; three workers evenly split the rest. What is the maximum integer budget for each worker?`,
+      value: Math.floor((n * 10 - 10) / 3), hint: "Subtract the reservation before splitting. Each worker can send only a whole number of requests." };
+    case "integration": return { prompt: `A job retrieves ${n * 5 + 1} records, five per page. It updates the first three records on each full page and skips the final partial page's records. How many list and update requests does it send?`,
+      value: 4 * n + 1, hint: "Count every page request and all the updates on full pages." };
+    case "evidence": return { prompt: `A project changes a process from 40 to ${40 + n * 2} completed tasks per week. What is the percentage increase? Enter the number without a percent sign.`,
+      value: 5 * n, hint: "Divide the increase by 40, then multiply by 100." };
+    case "examples": return { prompt: `You prepare ${n} leadership examples and ${n + 2} delivery examples. Three stories appear on both lists. How many stories must you prepare?`,
+      value: 2 * n - 1, hint: "Each shared story counts once." };
+    default: return undefined;
+  }
+}
+
 export function demoStudy(lessonId: string, study: StudyTurn, sink: TurnSink): string {
   if (study.kind === "research") {
     const target = study.target.title + " " + study.target.description;
@@ -77,16 +98,18 @@ export function demoStudy(lessonId: string, study: StudyTurn, sink: TurnSink): s
   const diagnostic = study.kind === "diagnostic";
   const activities: StudyActivity[] = diagnostic ? study.activities.slice(0, 2) : [study.activity];
   const questions = diagnostic ? exercises : practiceExercises;
+  let first: Exercise | undefined;
   for (const activity of activities) {
-    const exercise = Object.hasOwn(questions, activity.id) ? questions[activity.id] : undefined;
+    const exercise = study.kind === "review" ? reviewExercise(activity.id, study.step, study.exercise) : Object.hasOwn(questions, activity.id) ? questions[activity.id] : undefined;
     // A learner may open a plan made with another adapter after switching to Demo.
     if (!exercise) {
       throw new AdapterError("exercise_unavailable", "This activity needs the tutor that researched the plan.", true, "choose_model");
     }
+    first ??= exercise;
     const result = sink.tool?.({
       name: "ask_question", actionId: `study-question-${activity.id}`,
       args: {
-        questionId: `${lessonId}-${activity.id}`,
+        questionId: study.kind === "review" ? `${lessonId}-review-${study.exercise}` : `${lessonId}-${activity.id}`,
         prompt: exercise.prompt,
         criteria: { kind: "numeric", value: exercise.value, tolerance: 0 },
         skill: { id: activity.skillId, label: activity.title },
@@ -96,8 +119,7 @@ export function demoStudy(lessonId: string, study: StudyTurn, sink: TurnSink): s
     });
     if (!result?.ok) throw new AdapterError(result?.code ?? "tool_unavailable", result?.message ?? "The question tool is unavailable.", true, "retry");
   }
-  const first = questions[activities[0]!.id]!;
   return diagnostic
-    ? `Let's start with a short baseline. Try the first question on your own; your attempts and any help you use will be saved.\n\n${first.prompt}`
-    : first.prompt;
+    ? `Let's start with a short baseline. Try the first question on your own; your attempts and any help you use will be saved.\n\n${first!.prompt}`
+    : first!.prompt;
 }

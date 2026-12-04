@@ -1,8 +1,9 @@
 import {
-  strongest, studyDate, type SharedStudyPlan, type StudySchedule, type LessonEvent, type StudyChangedEvent, type StudyCommand, type StudyCommandResult,
+  DEFAULT_REVIEW_INTERVALS, questionStatus, strongest, studyDate, type OpenQuestionCommand, type ReviewInterval, type SharedStudyPlan, type StudySchedule, type LessonEvent, type StudyChangedEvent, type StudyCommand, type StudyCommandResult,
   type RevisedSlot, type StudyGoalSummary, type StudyItem, type StudyLibrary, type StudyPlan, type StudyProposal, type StudyTarget,
   type StudyTiming, type StudyTurn,
 } from "@learnt/protocol";
+import { LEARNER } from "./canvas.ts";
 import { assessmentGoalEvidence } from "./assessment.ts";
 import { utcnow, type Row } from "./db.ts";
 import { parseStudyProposal } from "./protocol.ts";
@@ -10,6 +11,7 @@ import type { QuestionStore } from "./questions.ts";
 import { CommandRejected, newId, payloadHash, type Outcome, type Store } from "./store.ts";
 import type { LibrarySettings } from "./settings.ts";
 import { fitSharedStudy, fitStudy, nextStudyDay, studyCapacity } from "./scheduleStudy.ts";
+import { reviewPrompts, reviewTimeline } from "./studyReviews.ts";
 
 type PendingTurn = { lessonId: string; turnId: string; text: string };
 type StudyOutcome = Outcome & { pending?: PendingTurn };
@@ -22,6 +24,7 @@ interface Goal extends StudyGoalSummary {
   sharedSchedule?: StudySchedule;
   proposal: StudyProposal | null;
   dates: Record<string, string | null>;
+  intervals: ReviewInterval[];
 }
 
 function goalFromRow(row: Row): Goal {
@@ -33,6 +36,7 @@ function goalFromRow(row: Row): Goal {
     sharedSchedule: (row.shared_schedule ?? undefined) as StudySchedule | undefined,
     proposal: row.proposal_json ? JSON.parse(String(row.proposal_json)) as StudyProposal : null,
     dates: row.dates_json ? JSON.parse(String(row.dates_json)) as Goal["dates"] : {},
+    intervals: row.review_intervals_json ? JSON.parse(String(row.review_intervals_json)) as ReviewInterval[] : [...DEFAULT_REVIEW_INTERVALS],
   };
 }
 
@@ -79,16 +83,34 @@ export class StudyStore {
     ).map((row) => [String(row.activity_id), String(row.lesson_id)]));
     const diagnosticLessonId = sessions.get(DIAGNOSTIC) ?? null;
     const diagnostic = diagnosticLessonId ? this.questions.listIn(diagnosticLessonId).questions : [];
-    const assessment = assessmentGoalEvidence(this.db, goal.id);
-    const items = (goal.proposal?.activities ?? []).map((activity): StudyItem => {
+    const activities = goal.proposal?.activities ?? [];
+    const { evidence: assessment, anchors } = assessmentGoalEvidence(this.db, goal.id);
+    const reviews = reviewTimeline(this.db, {
+      id: goal.id, today, timezone: goal.target.timezone, intervals: goal.intervals, activities,
+    }, anchors);
+    const skillByActivity = new Map(activities.map(({ id, skillId }) => [id, skillId]));
+    const reviewed = new Map(reviews.filter(({ attemptId }) => attemptId).map((review) => [skillByActivity.get(review.activityId), review]));
+    const activeStudyMs = Number(this.db.get(
+      `SELECT SUM(active_ms) AS total FROM study_time WHERE lesson_id = ?
+       OR lesson_id IN (SELECT lesson_id FROM study_sessions WHERE goal_id = ?)
+       OR lesson_id IN (SELECT lesson_id FROM study_reviews WHERE goal_id = ?)`, goal.id, goal.id, goal.id,
+    )?.total ?? 0);
+    const items = activities.map((activity): StudyItem => {
       const lessonId = sessions.get(activity.id) ?? null;
       const practice = lessonId ? this.questions.listIn(lessonId).questions : [];
       let evidence: StudyItem["evidence"] = { status: "unknown", lessonId: null, attemptId: null };
       for (const question of [...diagnostic, ...practice]) {
-        if (question.question.skill.id !== activity.skillId || !question.status.attemptId) continue;
-        const best = strongest({ ...evidence, correctionId: null }, question.status);
-        if (best === question.status) {
-          evidence = { status: best.status, lessonId: question.question.lessonId, attemptId: best.attemptId };
+        if (question.question.skill.id !== activity.skillId) continue;
+        for (const attempt of question.attempts) {
+          if (attempt.questionVersion !== question.question.version) continue;
+          const candidate = questionStatus([attempt], question.evidence);
+          if (candidate.status === "independent") {
+            if (!attempt.result.correct) candidate.status = "difficulty";
+            else if (attempt.number > 1 || attempt.assistance.some(({ kind }) => kind !== "clarification")) candidate.status = "with_help";
+          }
+          if (strongest({ ...evidence, correctionId: null }, candidate) === candidate) {
+            evidence = { status: candidate.status, lessonId: attempt.lessonId, attemptId: candidate.attemptId };
+          }
         }
       }
       const measured = assessment.get(activity.skillId);
@@ -96,6 +118,8 @@ export class StudyStore {
         evidence = { status: measured.status, lessonId: null, attemptId: measured.attemptId,
           assessment: { runId: measured.runId, index: measured.index } };
       }
+      const review = reviewed.get(activity.skillId);
+      if (review) evidence = { status: "independent", lessonId: review.lessonId, attemptId: review.attemptId };
       return {
         ...activity, date: goal.dates[activity.id] ?? null, lessonId, evidence,
         completed: practice.some(({ question, attempts }) =>
@@ -107,6 +131,7 @@ export class StudyStore {
       ...goal.target, id: goal.id, revision: goal.revision, archivedAt: goal.archivedAt, today,
       research: goal.proposal ? "ready" : turn?.status === "streaming" && !goal.archivedAt ? "working" : "retry",
       researchError, proposal: goal.proposal, items, diagnosticLessonId, sharedSchedule: goal.sharedSchedule,
+      activeStudyMs, reviewIntervals: goal.intervals, reviews,
       availableMinutes: studyCapacity(today, goal.deadline, goal.target.availability),
     };
   }
@@ -162,6 +187,17 @@ export class StudyStore {
       const goal = goalFromRow(research);
       if (!goal.archivedAt && !goal.proposal) return { kind: "research", target: goal.target };
     }
+    const review = this.db.get(
+      `SELECT r.goal_id, r.skill_id, r.step, t.exercise FROM study_review_turns t
+         JOIN study_reviews r USING (lesson_id) WHERE t.lesson_id = ? AND t.message_id = ?`, lessonId, messageId,
+    );
+    if (review) {
+      const goal = this.goal(String(review.goal_id));
+      const activity = goal.proposal!.activities.find(({ skillId }) => skillId === review.skill_id)!;
+      const exercise = Number(review.exercise);
+      return { kind: "review", target: goal.target, activity, step: Number(review.step), exercise,
+        priorPrompts: reviewPrompts(this.db, goal.id, activity.skillId, lessonId, exercise, 12).map((prompt) => prompt.slice(0, 1600)) };
+    }
     const session = this.db.get(
       "SELECT goal_id, activity_id FROM study_sessions WHERE lesson_id = ? AND first_message_id = ?", lessonId, messageId,
     );
@@ -170,6 +206,29 @@ export class StudyStore {
     if (session.activity_id === DIAGNOSTIC) return { kind: "diagnostic", target: goal.target, activities: goal.proposal!.activities };
     const activity = goal.proposal!.activities.find(({ id }) => id === session.activity_id)!;
     return { kind: "practice", target: goal.target, activity };
+  }
+
+  validateReviewQuestion(lessonId: string, messageId: string, question: OpenQuestionCommand): void {
+    const review = this.db.get(
+      `SELECT r.skill_id, t.exercise, r.goal_id FROM study_review_turns t
+       JOIN study_reviews r USING (lesson_id) WHERE t.lesson_id = ? AND t.message_id = ?`, lessonId, messageId,
+    );
+    if (!review) return;
+    if (question.skill?.id !== review.skill_id) {
+      throw new CommandRejected("review_question", "Use the review's exact skill ID.", 400);
+    }
+    const previous = this.db.get(
+      `SELECT q.id FROM questions q JOIN turns t ON t.id = q.turn_id WHERE t.learner_message_id = ? LIMIT 1`, messageId,
+    );
+    const existing = this.db.get("SELECT 1 FROM questions WHERE id = ?", question.questionId);
+    if ((previous && previous.id !== question.questionId) || (existing && !previous)) {
+      throw new CommandRejected("review_question", "Use one new question ID for this review exercise.", 400);
+    }
+    const normalize = (prompt: string) => prompt.trim().replace(/\s+/g, " ").toLowerCase();
+    const prompts = reviewPrompts(this.db, String(review.goal_id), String(review.skill_id), lessonId, Number(review.exercise));
+    if (prompts.some((prompt) => normalize(prompt) === normalize(question.prompt))) {
+      throw new CommandRejected("review_question", "Write a fresh problem on this skill.", 400);
+    }
   }
 
   /** Called inside the classroom tool's write transaction and savepoint. */
@@ -266,6 +325,43 @@ export class StudyStore {
           this.db.run("UPDATE study_goals SET dates_json = ?, revision = revision + 1 WHERE lesson_id = ?",
             JSON.stringify(dates), goal.id);
           change = "rescheduled";
+        } else if (command.kind === "study.review_intervals") {
+          this.db.run("UPDATE study_goals SET review_intervals_json = ?, revision = revision + 1 WHERE lesson_id = ?",
+            JSON.stringify(command.intervals), goal.id);
+          change = "edited";
+        } else if (command.kind === "study.review") {
+          const review = this.planIn(goal).reviews.find(({ activityId, step }) => activityId === command.activityId && step === command.step);
+          if (!review || review.status === "upcoming" || review.status === "completed") {
+            throw new CommandRejected("review_unavailable", "This review is no longer due. Refresh the study plan.", 409);
+          }
+          sessionLessonId = review.lessonId ?? this.createLesson(`Review · ${review.title}`, events);
+          if (!review.lessonId) {
+            const activity = goal.proposal!.activities.find(({ id }) => id === review.activityId)!;
+            this.db.run("INSERT INTO study_reviews (goal_id, skill_id, step, lesson_id, due_date) VALUES (?, ?, ?, ?, ?)",
+              goal.id, activity.skillId, review.step, sessionLessonId, review.due);
+          }
+          if (!review.lessonId || (command.fresh && review.needsFresh)) {
+            if (review.lessonId) {
+              // The learner chose a fresh problem. Keep unfinished work in
+              // history and leave the new exercise as the active question.
+              for (const { question, attempts, evidence } of this.questions.listIn(sessionLessonId).questions) {
+                const settled = attempts.some((a) => a.questionVersion === question.version && a.result.correct) ||
+                  evidence.some((e) => e.questionVersion === question.version && e.kind === "skip");
+                if (!settled) {
+                  const skipped = this.questions.recordIn(sessionLessonId, question.id,
+                    { kind: "skip", reason: "Learner chose a fresh review problem." }, LEARNER, command.commandId, question.version);
+                  events.push(skipped.event);
+                }
+              }
+            }
+            const exercise = Number(this.db.get("SELECT COUNT(*) AS count FROM study_review_turns WHERE lesson_id = ?", sessionLessonId)!.count);
+            const turn = this.send(sessionLessonId, `Give me a fresh independent review problem on ${review.title}.`, events);
+            this.db.run("INSERT INTO study_review_turns (lesson_id, message_id, exercise) VALUES (?, ?, ?)",
+              sessionLessonId, turn.messageId, exercise);
+            this.db.run("UPDATE study_goals SET revision = revision + 1 WHERE lesson_id = ?", goal.id);
+            pending = turn.pending;
+            change = "started";
+          }
         } else {
           const id = command.activityId ?? DIAGNOSTIC;
           const activity = goal.proposal?.activities.find((item) => item.id === command.activityId);

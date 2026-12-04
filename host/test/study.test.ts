@@ -3,6 +3,7 @@ import { DemoAdapter } from "@learnt/bridge";
 import { createHostApi, dueStudyItems, studyDate, type StudyPlan, type StudyTarget } from "@learnt/protocol";
 import { describe, expect, it, vi } from "vitest";
 import { Database, MIGRATIONS } from "../src/db.ts";
+import { nextReviewDate } from "../src/scheduleStudy.ts";
 import { serverFrame } from "../src/protocol.ts";
 import { nextStudyDay } from "../src/scheduleStudy.ts";
 import { FakeAdapter } from "./fakes.ts";
@@ -171,6 +172,106 @@ describe("study plans", () => {
     const early = await start(h, goal.id, "integration");
     await h.waitSettled(early);
     expect((await plan(h, goal.id)).items.at(-1)).toMatchObject({ date: null, lessonId: early, completed: false });
+  });
+
+  it("schedules overdue and upcoming reviews from graded work and advances only on fresh independent evidence", async () => {
+    const today = new Date();
+    vi.setSystemTime(new Date(today.getTime() - 2 * 86_400_000));
+    const dir = tempDir();
+    try {
+      const h = await startHost(dir, { tutor: new DemoAdapter(0) });
+      const goal = await ready(h);
+      const practice = await start(h, goal.id, "retries");
+      await h.waitSettled(practice);
+      const questions = async (lessonId: string) => (await h.get(`/api/v1/lessons/${lessonId}/questions`)).json().questions;
+      const first = (await questions(practice))[0].question;
+      const sendAnswer = (lessonId: string, question: { id: string; version: number }, answer: string) =>
+        h.post(`/api/v1/lessons/${lessonId}/commands`, {
+          commandId: cid(), kind: "question.submit", questionId: question.id, questionVersion: question.version, answer,
+        });
+      const time = await h.request("PUT", `/api/v1/lessons/${practice}/study-time`, {
+        headers: { origin: h.origin }, body: { kind: "correct", client: "test", minutes: 41, expectedRevision: 0 },
+      });
+      expect(time.status).toBe(200);
+      expect(await plan(h, goal.id)).toMatchObject({
+        activeStudyMs: 41 * 60_000, reviews: [], items: [expect.objectContaining({ evidence: { status: "unknown", lessonId: null, attemptId: null } }),
+          ...goal.items.slice(1)],
+      });
+      expect((await sendAnswer(practice, first, "3")).status).toBe(200);
+      expect((await sendAnswer(practice, first, "2")).status).toBe(200);
+      const measured = await plan(h, goal.id);
+      expect(measured.items[0]?.evidence.status).toBe("with_help");
+      expect(measured.reviews).toEqual([expect.objectContaining({ activityId: "retries", status: "upcoming", step: 0 })]);
+      const open = { kind: "study.review", goalId: goal.id, activityId: "retries", step: 0, commandId: cid() };
+      expect((await h.post(commands, open)).status).toBe(409);
+      vi.setSystemTime(today);
+      await h.signIn();
+      expect((await plan(h, goal.id)).reviews[0]?.status).toBe("overdue");
+      const startReview = await h.post(commands, open);
+      expect(startReview.status, startReview.text).toBe(200);
+      expect((await h.post(commands, open)).json()).toEqual(startReview.json());
+      const review = startReview.json().result.sessionLessonId;
+      expect((await h.post(commands, { ...open, commandId: cid() })).json().result.sessionLessonId).toBe(review);
+      await h.waitSettled(review);
+      const prompt = (await questions(review))[0].question;
+      expect(prompt.prompt).not.toBe(first.prompt);
+      for (let i = 0; i < 12; i++) {
+        h.host.db.run(
+          `INSERT INTO questions (id, version, lesson_id, kind, prompt, criteria_json, author, sequence, created_at, skill_id)
+           SELECT ?, version, lesson_id, kind, ?, criteria_json, author, sequence, ?, skill_id FROM questions WHERE id = ?`,
+          cid(), `Newer practice problem ${i}`, today.toISOString(), first.id,
+        );
+      }
+      const reviewMessage = h.host.db.get("SELECT message_id FROM study_review_turns WHERE lesson_id = ?", review)!;
+      expect(() => h.host.turns.study!.validateReviewQuestion(review, String(reviewMessage.message_id), {
+        kind: "question.open", commandId: cid(), questionId: prompt.id, prompt: first.prompt,
+        skill: first.skill, criteria: { kind: "numeric", value: 2, tolerance: 0 },
+      })).toThrow(/fresh problem/);
+      expect((await h.post(`/api/v1/lessons/${review}/commands`, {
+        commandId: cid(), kind: "question.record", questionId: prompt.id, questionVersion: prompt.version, evidence: { kind: "hint" },
+      })).status).toBe(200);
+      expect((await sendAnswer(review, prompt, "7")).json().result.attempt.result.correct).toBe(true);
+      expect((await plan(h, goal.id)).reviews).toEqual([expect.objectContaining({
+        status: "overdue", needsFresh: true, attemptId: null,
+      })]);
+      const fresh = { ...open, commandId: cid(), fresh: true };
+      const retried = await h.post(commands, fresh);
+      expect(retried.status, retried.text).toBe(200);
+      expect((await h.post(commands, fresh)).json()).toEqual(retried.json());
+      await h.waitSettled(review);
+      const exercise = (await questions(review))[1].question;
+      expect(exercise.id).not.toBe(prompt.id);
+      const answer = await sendAnswer(review, exercise, "9");
+      expect(answer.json().result.attempt).toMatchObject({ result: { correct: true }, assistance: [] });
+      const updated = await plan(h, goal.id);
+      expect(updated.reviews).toEqual([
+        expect.objectContaining({ step: 1, due: nextReviewDate(updated.today, { amount: 1, unit: "weeks" }), status: "upcoming" }),
+        expect.objectContaining({ step: 0, status: "completed", attemptId: answer.json().result.attempt.id }),
+      ]);
+      const intervals = { kind: "study.review_intervals", goalId: goal.id, expectedRevision: updated.revision, commandId: cid(),
+        intervals: [{ amount: 1, unit: "days" }, { amount: 1, unit: "months" }] };
+      const configured = await h.post(commands, intervals);
+      expect(configured.status, configured.text).toBe(200);
+      expect((await h.post(commands, { ...intervals, commandId: cid() })).status).toBe(409);
+      await h.stop();
+      const reopened = await startHost(dir);
+      const saved = await plan(reopened, goal.id);
+      expect(saved).toMatchObject({ activeStudyMs: 41 * 60_000, reviewIntervals: intervals.intervals });
+      expect(saved.reviews).toEqual([
+        expect.objectContaining({ step: 1, due: nextReviewDate(saved.today, { amount: 1, unit: "months" }), status: "upcoming" }),
+        updated.reviews[1],
+      ]);
+      expect(saved.items[0]?.evidence).toEqual({ status: "independent", lessonId: review, attemptId: answer.json().result.attempt.id });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("adds intervals as local calendar dates and clamps calendar months", () => {
+    expect(nextReviewDate("2024-01-31", { amount: 1, unit: "months" })).toBe("2024-02-29");
+    expect(nextReviewDate("2025-01-31", { amount: 1, unit: "months" })).toBe("2025-02-28");
+    expect(nextReviewDate("2026-10-31", { amount: 2, unit: "days" })).toBe("2026-11-02");
+    expect(nextReviewDate("2026-10-31", { amount: 2, unit: "weeks" })).toBe("2026-11-14");
   });
 
   it("archives the active goal and preserves its sources, classroom, questions and attempts", async () => {
