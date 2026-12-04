@@ -19,6 +19,9 @@ export function useAttachmentOutbox(lessonId: string, ready: boolean, onSent: (i
   useEffect(() => {
     let current = true;
     mounted.current = true;
+    setEntries([]);
+    setLoaded(false);
+    setError("");
     void attachmentOutbox.load(lessonId).then((saved) => {
       if (current) setEntries(saved);
     }, () => {}).finally(() => { if (current) setLoaded(true); });
