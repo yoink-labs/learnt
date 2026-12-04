@@ -1,0 +1,59 @@
+.catalog { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.catalog-scroll { overflow: auto; }
+.catalog-page { width: min(1090px, 100% - 64px); margin: 0 auto; padding: 32px 0; }
+.catalog-page__header { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 22px; }
+.catalog-page__header h1 { font-size: 28px; font-weight: 650; letter-spacing: -.025em; }
+.catalog-page__header p { margin: 4px 0 0; color: var(--text-secondary); }
+.catalog-grid { display: grid; grid-template-columns: minmax(182px, 255px) minmax(0, 1fr); align-items: start; gap: 20px; }
+.catalog-list, .catalog-card { border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--bg-surface); box-shadow: var(--shadow-xs); }
+.catalog-list { display: flex; flex-direction: column; overflow: hidden; }
+.catalog-list > p { padding: 0 14px; }
+.catalog-list__item { display: grid; gap: 3px; padding: 13px 15px; border: none; border-left: 3px solid transparent; background: none; color: inherit; cursor: pointer; font: inherit; text-align: left; }
+.catalog-list__item + .catalog-list__item { border-top: 1px solid var(--border-hairline); }
+.catalog-list__item:hover { background: var(--bg-hover); }
+.catalog-list__item[aria-pressed="true"] { background: var(--bg-active); border-left-color: var(--tutor-ink); }
+.catalog-list__item:focus-visible { outline-offset: -3px; }
+.catalog-list__item:disabled { cursor: default; }
+.catalog-meta { color: var(--text-secondary); font-size: 12.5px; }
+.catalog-detail { display: grid; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
+.catalog-empty { color: var(--text-secondary); margin: 0; padding: 24px; border: 1px dashed var(--border-default); border-radius: var(--radius-lg); }
+.catalog-card__header, .catalog-section, .catalog-actions { padding: 14px 20px; }
+.catalog-card__header { padding-top: 17px; }
+.catalog-card__header h2 { font-size: 23px; font-weight: 650; letter-spacing: -.02em; }
+.catalog-card__header p, .catalog-section p, .catalog-notice p { margin: 4px 0 0; }
+.catalog-card__header > p:last-child { margin-top: 10px; }
+.catalog-section, .catalog-actions { border-top: 1px solid var(--border-hairline); }
+.catalog-section h3 { font-size: 14px; font-weight: 650; }
+.catalog-dependency { margin-top: 8px; padding: 10px 12px; background: var(--bg-subtle); border: 1px solid var(--border-hairline); border-radius: var(--radius-md); }
+.catalog-dependency__head, .catalog-actions__row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.catalog-dependency__head { flex-wrap: wrap; }
+.catalog-status { border-radius: var(--radius-sm); padding: 2px 7px; font-size: 12px; font-weight: 550; background: var(--bg-active); }
+.catalog-status--available { background: var(--tutor-badge-bg); color: var(--tutor-badge-text); }
+.catalog-status--unavailable { background: var(--status-warn-bg); color: var(--status-warn-text); }
+.catalog-permissions, .catalog-credits { margin: 4px 0 0; padding-left: 20px; }
+.catalog-actions { display: grid; gap: 10px; }
+.catalog-actions__row .btn { margin-left: auto; }
+.catalog-actions__row { flex-wrap: wrap; }
+.catalog-download { color: var(--text-secondary); font-size: 13px; text-decoration: underline; text-underline-offset: 2px; }
+.catalog-notice { padding: 10px 12px; border-radius: var(--radius-md); }
+.catalog-notice--error { background: var(--status-diff-bg); color: var(--status-diff-text); }
+.catalog-notice--warning { background: var(--status-warn-bg); color: var(--status-warn-text); }
+.catalog-activity { margin: 5px 0 10px; }
+.catalog-activity summary { cursor: pointer; }
+.catalog-activity pre { background: var(--bg-subtle); border: 1px solid var(--border-hairline); border-radius: var(--radius-md); padding: 10px; overflow: auto; }
+.catalog-credits a { text-decoration: underline; text-underline-offset: 2px; }
+
+@media (max-width: 950px) {
+  .catalog-shell > .sidebar { width: 170px; }
+  .catalog-page { width: calc(100% - 32px); }
+  .catalog-grid { gap: 12px; }
+}
+
+@media (max-width: 730px) {
+  .catalog-shell > .sidebar { display: none; }
+}
+
+@media (max-width: 520px) {
+  .catalog-grid { grid-template-columns: 1fr; }
+  .catalog-page__header { flex-wrap: wrap; }
+}

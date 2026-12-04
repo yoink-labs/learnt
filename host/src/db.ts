@@ -27,6 +27,7 @@ import { rebuildSearchIndex } from "./search.ts";
 import sharedFocus0023 from "./migrations/0023_shared_focus.sql";
 import settings0019 from "./migrations/0019_settings.sql";
 import coaching0020 from "./migrations/0020_coaching.sql";
+import packages0021 from "./migrations/0021_packages.sql";
 import devices0024 from "./migrations/0024_devices.sql";
 
 /**
@@ -62,6 +63,7 @@ export const MIGRATIONS: ReadonlyArray<Migration> = [
   ["0018_library_search.sql", librarySearch0018, (db) => rebuildSearchIndex(db, { includeNotebook: false })],
   ["0019_settings.sql", settings0019],
   ["0020_coaching.sql", coaching0020],
+  ["0021_packages.sql", packages0021],
   ["0023_shared_focus.sql", sharedFocus0023],
   ["0024_devices.sql", devices0024],
   ["0025_assessments.sql", assessments0025],

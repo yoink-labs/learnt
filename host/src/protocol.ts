@@ -86,7 +86,7 @@ function num(opts: { min?: number; max?: number; gt?: number } = {}): Check {
   };
 }
 
-function pattern(re: RegExp, what: string): Check {
+export function pattern(re: RegExp, what: string): Check {
   return (v, p) => (typeof v === "string" && re.test(v) ? null : `${p}: expected ${what}`);
 }
 
@@ -105,9 +105,11 @@ export function nullable(check: Check): Check {
   return (v, p) => (v === null ? null : check(v, p));
 }
 
-function arr(check: Check): Check {
+export function arr(check: Check, opts: { min?: number; max?: number } = {}): Check {
   return (v, p) => {
     if (!Array.isArray(v)) return `${p}: expected an array`;
+    if (opts.min !== undefined && v.length < opts.min) return `${p}: expected at least ${opts.min} entries`;
+    if (opts.max !== undefined && v.length > opts.max) return `${p}: expected at most ${opts.max} entries`;
     for (let i = 0; i < v.length; i++) {
       const err = check(v[i], `${p}[${i}]`);
       if (err) return err;

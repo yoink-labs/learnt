@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "kind": "capability",
+  "id": "grid-distance",
+  "version": "1.0.0",
+  "title": "Grid Distance",
+  "author": "learnt examples",
+  "description": "Calculate the distance between two points on a coordinate grid.",
+  "permissions": ["read_activity"],
+  "tool": "grid-distance"
+}

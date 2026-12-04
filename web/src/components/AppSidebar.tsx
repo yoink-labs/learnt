@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { api } from "../api.ts";
-import { ConceptIcon, BankIcon, ClassroomIcon, HomeIcon, SearchIcon, SettingsIcon, StudyIcon } from "./icons.tsx";
+import { ConceptIcon, BankIcon, CatalogIcon, ClassroomIcon, HomeIcon, SearchIcon, SettingsIcon, StudyIcon } from "./icons.tsx";
 
 export function AppSidebar({ active, lessons: suppliedLessons, classroomId, demo, offline, bankCount }: {
-  active: "home" | "settings" | "bank" | "library" | "assessments" | "concepts";
+  active: "home" | "settings" | "bank" | "library" | "assessments" | "concepts" | "catalog";
   bankCount?: number;
   lessons?: { id: string; label: string }[];
   classroomId?: string;
@@ -42,6 +42,9 @@ export function AppSidebar({ active, lessons: suppliedLessons, classroomId, demo
         </a>
         <a className={`nav-item${active === "assessments" ? " nav-item--active" : ""}`} href="#/assessments">
           <StudyIcon /> Assessments
+        </a>
+        <a className={`nav-item${active === "catalog" ? " nav-item--active" : ""}`} href="#/catalog" data-testid="nav-catalog">
+          <CatalogIcon /> Catalog
         </a>
       </nav>
       {lessons.length > 0 && <>

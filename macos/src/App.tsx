@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Linking, Appearance, NativeEventEmitter, NativeModules, useColorScheme, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { ANNOTATION_INKS, DEFAULT_APPEARANCE, parseDeviceAppearance, TEXT_SIZES, type DeviceAppearance, type Lesson, type SearchResult, type StudyPlan } from '@learnt/protocol';
+import { ANNOTATION_INKS, DEFAULT_APPEARANCE, parseDeviceAppearance, TEXT_SIZES, type DeviceAppearance, type Lesson, type LessonPackManifest, type SearchResult, type StudyPlan } from '@learnt/protocol';
 import { connect, type HostConnection } from './host';
 import { LessonView } from './LessonView';
 import { StudyPlanView } from './StudyPlanView';
@@ -52,6 +52,8 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
   const [lessons, setLessons] = useState<Lesson[]>([]);
   const [conceptError, setConceptError] = useState<string | null>(null);
   const [listError, setListError] = useState<string | null>(null);
+  const [packs, setPacks] = useState<LessonPackManifest[] | null>(null);
+  const [packsError, setPacksError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(lessonId ?? null);
   /** The active sidebar destination. */
   const [panel, setPanel] = useState<'lesson' | 'bank' | 'search' | 'plan' | 'assessment'>('lesson');
@@ -101,6 +103,13 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
       },
       (err: Error) => setListError(err.message),
     );
+    conn.api.installedPackages().then(
+      ({ packages }) => {
+        setPacks(packages.map(({ manifest }) => manifest).filter((manifest) => manifest.kind === 'lesson-pack'));
+        setPacksError(null);
+      },
+      (err: Error) => setPacksError(err.message),
+    );
   }, [conn]);
 
   // The library can change from another client; a cheap loopback poll keeps the list current.
@@ -134,7 +143,7 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
       <View style={styles.sidebar} accessibilityRole="list" accessibilityLabel="Lessons">
         <View style={styles.sidebarHead}>
           <Text style={styles.brand}>learnt</Text>
-          <Pressable onPress={refresh} accessibilityRole="button" accessibilityLabel="Refresh lessons">
+          <Pressable onPress={refresh} accessibilityRole="button" accessibilityLabel="Refresh library">
             <Text style={styles.link}>Refresh</Text>
           </Pressable>
         </View>
@@ -188,6 +197,17 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
           ))}
           {lessons.length === 0 && !listError && <Text style={styles.mutedPad}>No lessons yet. Start one in the browser.</Text>}
           {listError && <Text style={styles.errorPad}>{listError}</Text>}
+          <View accessibilityRole="list" accessibilityLabel="Installed lesson packs" style={styles.packList}>
+            <Text accessibilityRole="header" style={styles.libraryHeading}>Installed lesson packs</Text>
+            {packs?.map((pack) => (
+              <View key={pack.id} style={styles.lessonRow} accessible accessibilityLabel={`${pack.title}, version ${pack.version}, by ${pack.author}`}>
+                <Text style={styles.lessonTitle}>{pack.title}</Text>
+                <Text style={styles.packVersion}>v{pack.version} · {pack.author}</Text>
+              </View>
+            ))}
+            {packs?.length === 0 && !packsError && <Text style={styles.mutedPad}>No lesson packs installed.</Text>}
+            {packsError && <Text style={styles.errorPad}>{packsError}</Text>}
+          </View>
         </ScrollView>
         <Pressable accessibilityRole="button" accessibilityState={{ selected: settingsOpen }}
           onPress={() => setSettingsOpen((open) => !open)} style={[styles.lessonRow, settingsOpen && styles.lessonRowActive]}>
@@ -259,6 +279,9 @@ function makeStyles(colors: typeof import('./theme').colors, scale: number) { re
   lessonRowActive: { backgroundColor: colors.active },
   lessonTitle: { fontSize: 13 * scale, color: colors.text },
   sectionLabel: { fontSize: 11, color: colors.tertiary, paddingHorizontal: 18, paddingTop: 10, paddingBottom: 4 },
+  packList: { marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderTopColor: colors.hairline },
+  libraryHeading: { marginHorizontal: 14, color: colors.secondary, fontSize: 12, fontWeight: '600' },
+  packVersion: { marginTop: 3, color: colors.secondary, fontSize: 11 },
   main: { flex: 1 },
   hidden: { display: 'none' },
 }); }

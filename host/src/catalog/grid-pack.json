@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "kind": "lesson-pack",
+  "id": "coordinate-grid",
+  "version": "1.0.0",
+  "title": "Distance on a Coordinate Grid",
+  "author": "learnt examples",
+  "description": "Find the length of a diagonal by reading the horizontal and vertical changes on a grid.",
+  "permissions": [],
+  "requires": [{ "id": "grid-distance", "minimumVersion": "1.0.0" }],
+  "activities": [
+    {
+      "id": "diagonal-distance",
+      "title": "Measure the diagonal",
+      "prompt": "A is at (0, 0) and B is at (3, 4). How far apart are they?",
+      "explanation": "The horizontal change is 3 and the vertical change is 4. These form the legs of a right triangle. The diagonal is √(3² + 4²), or 5 units.",
+      "position": { "format": "coordinate-pair", "value": "0,0;3,4" },
+      "diagram": {
+        "description": "A coordinate grid with A at the lower left and B three columns right and four rows up.",
+        "rows": ["4  ·  ·  ·  B", "3  ·  ·  ·  ·", "2  ·  ·  ·  ·", "1  ·  ·  ·  ·", "0  A  ·  ·  ·", "   0  1  2  3"]
+      },
+      "capabilities": ["grid-distance"],
+      "sourceIds": ["original-exercise"]
+    }
+  ],
+  "sources": [
+    { "id": "original-exercise", "title": "Coordinate grid example", "author": "learnt examples", "license": "Original example" }
+  ]
+}
