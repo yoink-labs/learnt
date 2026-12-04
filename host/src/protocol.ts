@@ -8,6 +8,7 @@
  */
 import {
   LABEL_MAX,
+  OBJECT_KINDS,
   tokenizeMath,
   POINTS_MAX,
   SIZE_MAX,
@@ -213,7 +214,7 @@ export const objectIdCheck = pattern(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/, "an 
 /** Client IDs key view state: one per browser profile or app install. */
 export const clientIdCheck = clientId;
 
-const objectKind = lit("text", "rect", "ellipse", "arrow", "pen", "ring", "mark");
+const objectKind = lit(...OBJECT_KINDS);
 const coord = num({ min: -WORLD_LIMIT, max: WORLD_LIMIT });
 const size = num({ gt: 0, max: SIZE_MAX });
 const label = str({ max: LABEL_MAX });

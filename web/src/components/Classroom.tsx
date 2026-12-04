@@ -47,12 +47,13 @@ function TurnStatus({ turn, retryable, retry, onRetry }: { turn: Turn; retryable
   );
 }
 
-function Item({ item, model, onAsk, onKeep, kept }: {
+function Item({ item, model, onAsk, onKeep, kept, attemptPreview }: {
   item: TimelineItem;
   model: (turnId: string) => string | null;
   onAsk(attachment: SelectionAttachment): void;
   onKeep(messageId: string): void;
   kept: boolean;
+  attemptPreview: boolean;
 }) {
   const replyText = useRef<HTMLDivElement>(null);
   const [passage, setPassage] = useState<SelectionAttachment | null>(null);
@@ -96,7 +97,7 @@ function Item({ item, model, onAsk, onKeep, kept }: {
         </div>
         <div className="msg__text" ref={replyText}><MathText text={m.text} copy selectableSource /></div>
         <div className="msg__actions">
-          <button type="button" className="link-btn" disabled={kept} onClick={() => onKeep(m.id)}>
+          <button type="button" className="link-btn" disabled={kept || attemptPreview} onClick={() => onKeep(m.id)}>
             {kept ? "Kept on canvas" : "Keep this on the canvas"}
           </button>
           {passage && <button type="button" className="link-btn" onMouseDown={(e) => e.preventDefault()} onClick={() => onAsk(passage)}>Ask about this</button>}
@@ -131,6 +132,7 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
   const [canvasTarget, setCanvasTarget] = useState<{ id: string } | null>(null);
   const [answer, setAnswer] = useState(false);
   // The canvas renders its pending question card here, above the composer (as in the classroom mockup).
+  const [attemptPreview, setAttemptPreview] = useState(false);
   const [questionSlot, setQuestionSlot] = useState<HTMLDivElement | null>(null);
   const [sending, setSending] = useState(false);
   /** Text whose send failed on the network: Retry resends it with the same command ID. */
@@ -242,6 +244,7 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
   };
 
   const keepReply = (messageId: string) => {
+    if (attemptPreview) return;
     setKeepError(null);
     const position = keepPositions.current.get(messageId) ?? view.view.viewport;
     keepPositions.current.set(messageId, position);
@@ -409,7 +412,7 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
             />
           ) : (
             <Item key={item.kind === "message" ? item.message.id : `provisional-${item.turnId}`} item={item} model={modelOf}
-              onKeep={keepReply} onAsk={askAbout} kept={item.kind === "message" && kept.has(item.message.id)} />
+              onKeep={keepReply} onAsk={askAbout} attemptPreview={attemptPreview} kept={item.kind === "message" && kept.has(item.message.id)} />
           ),
         )}
       </div>
@@ -488,6 +491,7 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
       questionSlot={questionSlot}
       onAsk={askAbout}
       onOpenReply={openReply}
+      onAttemptPreview={setAttemptPreview}
       tutorFocus={state?.tutorFocus}
       tutorHighlight={state?.tutorHighlight}
       restored={view.restored}

@@ -140,6 +140,43 @@ describe("classroom tool receipts", () => {
     expect((await host.snapshot(lesson)).objects).toHaveLength(1);
   });
 
+  it("uses learner geometry validation for GPS tools and preserves a submitted attempt", async () => {
+    const host = await startHost(tempDir(), { tutor: new FakeAdapter({ auto: false }) });
+    const lesson = await host.createLesson();
+    const { turnId, tool } = await hold(host, lesson);
+    const call = (name: string, args: Record<string, unknown>) => tool({ name, args, actionId: cid() });
+    const ring = { ...box, kind: "ring" };
+    const mark = { ...box, kind: "mark", width: 24, height: 24 };
+    expect(call("create_object", { object: { ...ring, height: 20 } })).toMatchObject({ ok: false, code: "bad_request" });
+    expect(call("create_object", { object: { ...mark, points: [{ x: 0, y: 0 }, { x: 1, y: 1 }] } }))
+      .toMatchObject({ ok: false, code: "bad_request" });
+    for (const [objectId, object] of [["r1", ring], ["r2", { ...ring, x: 50 }], ["p1", mark]] as const) {
+      expect(call("create_object", { objectId, object })).toMatchObject({ ok: true, value: { id: objectId, kind: object.kind, revision: 1 } });
+    }
+    expect(call("update_object", { objectId: "r1", expectedRevision: 1, patch: { width: 80 } }))
+      .toMatchObject({ ok: false, code: "bad_request" });
+    expect(host.fake.sinks.get(turnId)!.question!({
+      questionId: "gps", prompt: "Where do the rings meet?",
+      criteria: { kind: "ring_intersection", ringIds: ["r1", "r2"], tolerance: 5 },
+    })).toMatchObject({ ok: true });
+    host.fake.release(turnId);
+    const { attempt } = await ok(host, lesson, { kind: "question.submit", questionId: "gps", questionVersion: 1, markIds: ["p1"] });
+    const url = `/api/v1/lessons/${lesson}/attempts/${attempt.id}`;
+    const original = (await host.get(url)).json();
+    const followup = await hold(host, lesson, { selection: { kind: "object", objectId: "r1", revision: 1 } });
+    for (const objectId of ["r1", "p1"]) {
+      expect(followup.tool({ name: "add_label", args: { objectId, expectedRevision: 1, text: "Explore" }, actionId: cid() }))
+        .toMatchObject({ ok: true, value: { id: objectId, text: "Explore", revision: 2 } });
+    }
+    expect(followup.tool({ name: "move_view", args: { objectId: "r1", expectedRevision: 1 }, actionId: cid() }))
+      .toMatchObject({ ok: false, code: "stale_revision" });
+    expect((await host.get(url)).json()).toEqual(original);
+    expect(original.objects).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: "r1", kind: "ring", revision: 1 }),
+      expect.objectContaining({ id: "p1", kind: "mark", revision: 1 }),
+    ]));
+  });
+
   it("reuses committed edits on redelivery and on learner retry without publishing twice", async () => {
     const host = await startHost(tempDir(), { tutor: new FakeAdapter({ auto: false }) });
     const lesson = await host.createLesson();

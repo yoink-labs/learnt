@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { McpServerConfig } from "@daex-dev/sdk";
-import { LABEL_MAX, POINTS_MAX, SIZE_MAX, WORLD_LIMIT } from "@learnt/protocol";
+import { LABEL_MAX, OBJECT_KINDS, POINTS_MAX, SIZE_MAX, WORLD_LIMIT } from "@learnt/protocol";
 import type { TutorToolCall, TutorToolOutcome } from "../types.ts";
 
 const coord = { type: "number", minimum: -WORLD_LIMIT, maximum: WORLD_LIMIT };
@@ -29,10 +29,10 @@ const tools = [
   { name: "read_current_objects", description: "Read the current canvas objects and their revisions in this lesson.", inputSchema: shape({}) },
   {
     name: "create_object",
-    description: "Create a diagram shape, note, arrow or stroke in world coordinates. For an attached text label, set anchorId and use offsets from the anchor. Arrow and pen points are offsets from the object origin.",
+    description: "Create a diagram object in world coordinates. A ring's bounding box must be square, with side length twice its radius. A mark represents the center of its box. For an attached text label, set anchorId and use offsets from the anchor. Arrow and pen points are offsets from the object origin.",
     inputSchema: shape({
       objectId: id,
-      object: shape({ kind: { enum: ["text", "rect", "ellipse", "arrow", "pen"] }, ...props }, ["kind", "x", "y", "width", "height"]),
+      object: shape({ kind: { enum: OBJECT_KINDS }, ...props }, ["kind", "x", "y", "width", "height"]),
     }, ["object"]),
   },
   {

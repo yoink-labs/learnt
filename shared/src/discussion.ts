@@ -13,7 +13,7 @@ export type SelectionReference =
 export type SelectionAttachment = SelectionReference & { preview: string };
 
 const objectNames: Record<CanvasObject["kind"], string> = {
-  text: "Note", rect: "Box", ellipse: "Circle", arrow: "Arrow", pen: "Pen stroke",
+  text: "Note", rect: "Box", ellipse: "Circle", arrow: "Arrow", pen: "Pen stroke", ring: "GPS ring", mark: "Candidate mark",
 };
 
 export function selectionPreview(text: string): string {

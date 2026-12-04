@@ -116,6 +116,9 @@ describe("daex adapter in-process", () => {
       expect(listed.result.tools.map((entry) => entry.name)).toEqual([
         "read_selection", "read_current_objects", "create_object", "update_object", "add_label", "highlight", "move_view",
       ]);
+      expect(listed.result.tools.find((entry) => entry.name === "create_object")).toMatchObject({
+        inputSchema: { properties: { object: { properties: { kind: { enum: expect.arrayContaining(["ring", "mark"]) } } } } },
+      });
       const params = { name: "add_label", arguments: { objectId: "box", expectedRevision: 1, text: "Distance" } };
       expect((await rpc("tools/call", params, {})).status).toBe(401);
       expect((await rpc("tools/call", params, { ...config.headers, Origin: "https://example.com" })).status).toBe(403);
