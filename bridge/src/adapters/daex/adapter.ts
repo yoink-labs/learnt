@@ -68,7 +68,13 @@ export class DaexAdapter implements TutorAdapter {
       const model = this.pickModel(models);
       const runtime = `DAEX runtime ${ready.runtime.version ?? "unknown"}${ready.runtime.tested ? "" : " (untested build)"}`;
       if (ready.ready && model) {
-        return { ready: true, adapter: this.name, provider: model.provider, detail: `${model.displayName} · ${runtime}` };
+        return {
+          ready: true,
+          adapter: this.name,
+          provider: model.provider,
+          detail: `${model.displayName} · ${runtime}`,
+          model: { id: model.id, label: model.displayName },
+        };
       }
       if (this.opts.defaultModel && !model && models.some((m) => m.available)) {
         return { ready: false, adapter: this.name, provider: null, detail: `Configured model ${sanitizeText(this.opts.defaultModel)} is unavailable. Choose an available model.` };

@@ -38,7 +38,7 @@ describe("demo adapter (in-process TutorAdapter contract)", () => {
   it("announces readiness and catalog", async () => {
     const adapter = new DemoAdapter(0);
     expect(await adapter.catalog()).toMatchObject([{ id: "demo-tutor", demo: true }]);
-    expect(await adapter.readiness()).toEqual({ ready: true, adapter: "demo", provider: "demo", detail: null });
+    expect(await adapter.readiness()).toEqual({ ready: true, adapter: "demo", provider: "demo", detail: null, model: { id: "demo-tutor", label: "Demo tutor" } });
   });
 
   it("streams deterministic deltas that join to the completed text", async () => {
@@ -66,6 +66,19 @@ describe("demo adapter (in-process TutorAdapter contract)", () => {
     await r.waitFor((m) => m.type === "cancelled");
     await new Promise((resolve) => setTimeout(resolve, 80));
     expect(r.out.some((m) => m.type === "completed")).toBe(false);
+  });
+
+  it("a retried turn after Stop reads as the same question, not a follow-up", async () => {
+    const adapter = new DemoAdapter(20);
+    const { threadId } = await adapter.openThread({ lessonId: "l1", model: null, history: [] });
+    const stopped = recorder();
+    adapter.send({ threadId, turnId: "t1", text: "Why?" }, stopped.sink);
+    await stopped.waitFor((m) => m.type === "delta");
+    adapter.cancel({ threadId, turnId: "t1" });
+    const retried = recorder();
+    adapter.send({ threadId, turnId: "t2", text: "Why?" }, retried.sink);
+    const done = await retried.waitFor((m) => m.type === "completed");
+    expect(done.type === "completed" && done.text).toBe(demoReply("Why?", 1));
   });
 
   it("uses history for follow-ups and rejects unknown threads", async () => {

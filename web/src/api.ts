@@ -6,6 +6,7 @@ import {
   type Lesson,
   type LessonCommand,
   type LessonSnapshot,
+  type Readiness,
   type SessionInfo,
 } from "@learnt/protocol";
 
@@ -36,17 +37,25 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
     const body = (await res.json().catch(() => null)) as ApiError | null;
     throw new HttpError(res.status, body?.error.code ?? "http_error", body?.error.message ?? res.statusText);
   }
-  return (await res.json()) as T;
+  try {
+    return (await res.json()) as T;
+  } catch {
+    // The host may already have committed, even if the receipt body was cut off.
+    throw new HttpError(0, "network", "Could not read the host response.");
+  }
+}
+
+export interface TutorInfo {
+  adapter: string;
+  readiness: Readiness;
+  models: { id: string; label: string; provider: string; demo: boolean }[];
 }
 
 export const newCommandId = (): string => `cmd_${crypto.randomUUID()}`;
 
 export const api = {
   session: () => call<SessionInfo>("/session"),
-  tutor: () =>
-    call<{ adapter: string; readiness: { ready: boolean; detail: string | null }; models: { id: string; label: string; demo: boolean }[] }>(
-      "/tutor",
-    ),
+  tutor: () => call<TutorInfo>("/tutor"),
   lessons: () => call<{ lessons: Lesson[] }>("/lessons"),
   createLesson: (title: string, commandId = newCommandId()) =>
     call<CommandReceipt<CreateLessonResult>>("/lessons", {

@@ -35,7 +35,7 @@ describe("shared protocol fixture", () => {
   it("has well-formed commands", () => {
     for (const c of commands) {
       expect(typeof c.commandId).toBe("string");
-      expect(["message.send", "turn.cancel"]).toContain(c.kind);
+      expect(["message.send", "turn.cancel", "turn.retry"]).toContain(c.kind);
     }
     expect(create.title.length).toBeGreaterThan(0);
     expect(receipts[0]?.sequence).toBeGreaterThan(0);

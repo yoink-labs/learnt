@@ -3,9 +3,13 @@ import { join } from "node:path";
 import { createRequire } from "node:module";
 import type { DatabaseSync as DatabaseSyncType, SQLInputValue } from "node:sqlite";
 import init0001 from "./migrations/0001_init.sql";
+import turnOutcome0002 from "./migrations/0002_turn_outcome.sql";
 
 /** Migrations in order. Add new files here; names are `NNNN_snake_case.sql`, numbered without gaps. */
-export const MIGRATIONS: ReadonlyArray<readonly [name: string, sql: string]> = [["0001_init.sql", init0001]];
+export const MIGRATIONS: ReadonlyArray<readonly [name: string, sql: string]> = [
+  ["0001_init.sql", init0001],
+  ["0002_turn_outcome.sql", turnOutcome0002],
+];
 
 // Loaded with require: Vite 5 (vitest) predates node:sqlite and can't resolve a static import of it.
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");

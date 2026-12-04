@@ -8,6 +8,7 @@
  */
 import type {
   CancelTurnCommand,
+  RetryTurnCommand,
   ClientFrame,
   CreateLessonRequest,
   LessonCommand,
@@ -117,6 +118,15 @@ const turnStatus = lit("streaming", "completed", "interrupted", "failed");
 const author = lit("learner", "tutor");
 
 const lesson = obj({ id: str(), title: str(), createdAt: str(), updatedAt: str(), latestSequence: int() });
+export const RECOVERY_ACTIONS = ["retry", "choose_model", "sign_in", "install", "wait_for_turn", "none"] as const;
+
+const errorBody = obj({
+  code: str(),
+  message: str(),
+  recoverable: bool,
+  recovery: optional(lit(...RECOVERY_ACTIONS)),
+});
+
 const turn = obj({
   id: str(),
   lessonId: str(),
@@ -126,6 +136,8 @@ const turn = obj({
   model: nullable(str()),
   createdAt: str(),
   completedAt: nullable(str()),
+  reason: optional(str()),
+  error: optional(errorBody),
 });
 const message = obj({ id: str(), lessonId: str(), turnId: str(), author, text: str(), createdAt: str() });
 
@@ -149,9 +161,12 @@ export const sendMessageCommand = obj({
 
 export const cancelTurnCommand = obj({ commandId, kind: lit("turn.cancel"), turnId: str() });
 
+export const retryTurnCommand = obj({ commandId, kind: lit("turn.retry"), turnId: str() });
+
 export const lessonCommand = union("kind", {
   "message.send": sendMessageCommand,
   "turn.cancel": cancelTurnCommand,
+  "turn.retry": retryTurnCommand,
 });
 
 export const createLessonRequest = obj({
@@ -162,15 +177,6 @@ export const createLessonRequest = obj({
 export const commandReceipt = obj({ commandId: str(), lessonId: str(), sequence: int(), result: record() });
 
 // ---------------------------------------------------------------- events
-
-export const RECOVERY_ACTIONS = ["retry", "choose_model", "sign_in", "install", "wait_for_turn", "none"] as const;
-
-const errorBody = obj({
-  code: str(),
-  message: str(),
-  recoverable: bool,
-  recovery: optional(lit(...RECOVERY_ACTIONS)),
-});
 
 function event(type: string, result: Check): Check {
   return obj({
@@ -221,4 +227,4 @@ export const parseCreateLesson = (v: unknown) => parse<CreateLessonRequest>(crea
 export const parseLessonCommand = (v: unknown) => parse<LessonCommand>(lessonCommand, v, "body");
 export const parseClientFrame = (v: unknown) => parse<ClientFrame>(clientFrame, v, "frame");
 
-export type { CancelTurnCommand, SendMessageCommand };
+export type { CancelTurnCommand, RetryTurnCommand, SendMessageCommand };

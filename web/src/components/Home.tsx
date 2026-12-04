@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { Lesson } from "@learnt/protocol";
-import { api, newCommandId, relativeTime, titleFromQuestion } from "../api.ts";
+import { api, newCommandId, relativeTime, titleFromQuestion, type TutorInfo } from "../api.ts";
+import { isSendKey, tutorLabel } from "../chat.ts";
 import { navigate } from "../router.ts";
 import { ClassroomIcon, HomeIcon } from "./icons.tsx";
 
@@ -11,6 +12,13 @@ export function Home({ demo }: { demo: boolean }) {
   const [error, setError] = useState<string | null>(null);
   // Stable IDs per attempt so a retried start never creates two lessons or two messages.
   const [ids, setIds] = useState(() => ({ lesson: newCommandId(), message: newCommandId() }));
+
+  const [tutor, setTutor] = useState<TutorInfo | null>(null);
+
+  // Show the configured provider and model before the first live turn.
+  useEffect(() => {
+    api.tutor().then(setTutor, () => {});
+  }, []);
 
   useEffect(() => {
     api
@@ -89,12 +97,22 @@ export function Home({ demo }: { demo: boolean }) {
                 setIds({ lesson: newCommandId(), message: newCommandId() });
               }}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) void start(e);
+                if (isSendKey({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode })) void start(e);
               }}
               aria-label="Your question"
             />
             <div className="ask__bar">
-              {error ? <span className="form-error" role="alert">{error}</span> : <span />}
+              {error ? (
+                <span className="form-error" role="alert">{error}</span>
+              ) : (
+                <span className="meta" data-testid="home-tutor" title={tutor?.readiness.detail ?? undefined}>
+                  {tutor
+                    ? tutor.readiness.ready
+                      ? `Tutor: ${tutorLabel({ demo, model: tutor.readiness.model, provider: tutor.readiness.provider })}${!demo && tutor.readiness.provider ? ` · ${tutor.readiness.provider} on this Mac` : ""}`
+                      : `Tutor not ready: ${tutor.readiness.detail ?? "unknown reason"}`
+                    : ""}
+                </span>
+              )}
               <button className="btn btn--primary" type="submit" disabled={!question.trim() || busy}>
                 {busy ? "Starting…" : "Start lesson"}
               </button>

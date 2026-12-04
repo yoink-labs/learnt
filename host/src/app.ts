@@ -212,6 +212,12 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
           if (outcome.fresh) turns.startTurn(lessonId, String(outcome.receipt.result.turnId), cmd.text);
           return sendJson(res, 200, outcome.receipt);
         }
+        if (cmd.kind === "turn.retry") {
+          const outcome = store.retryTurn(lessonId, cmd);
+          bus.publish(outcome.events);
+          if (outcome.fresh) turns.startTurn(lessonId, String(outcome.receipt.result.turnId), outcome.text);
+          return sendJson(res, 200, outcome.receipt);
+        }
         const outcome = store.cancelTurn(lessonId, cmd);
         bus.publish(outcome.events);
         if (outcome.fresh && outcome.events.length) turns.cancelTurn(cmd.turnId);

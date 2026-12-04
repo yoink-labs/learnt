@@ -73,8 +73,10 @@ export function applyEvent(state: LessonViewState, event: LessonEvent): LessonVi
       next = { ...next, messages: upsertMessage(next.messages, event.result.message) };
       break;
     case "turn.interrupted":
+      next = settle(next, { ...event.result.turn, reason: event.result.reason });
+      break;
     case "turn.failed":
-      next = settle(next, event.result.turn);
+      next = settle(next, { ...event.result.turn, error: event.result.error });
       break;
   }
   return next;
@@ -117,6 +119,21 @@ export type TimelineItem =
   | { kind: "provisional"; turnId: string; text: string }
   | { kind: "status"; turn: Turn };
 
+/**
+ * The turn currently answering a learner message: the latest of its turns. A
+ * retry (turn.retry) adds a turn for the same learnerMessageId and supersedes
+ * the interrupted or failed one.
+ */
+export function latestTurnFor(state: LessonViewState, message: Message): Turn | undefined {
+  let latest: Turn | undefined;
+  for (const turn of Object.values(state.turns)) {
+    if (turn.learnerMessageId !== message.id && turn.id !== message.turnId) continue;
+    // Snapshot and replay both insert turns in commit order.
+    latest = turn;
+  }
+  return latest;
+}
+
 /** Conversation order: committed messages, with live previews and interrupted/failed markers after their learner message. */
 export function timeline(state: LessonViewState): TimelineItem[] {
   const items: TimelineItem[] = [];
@@ -124,7 +141,7 @@ export function timeline(state: LessonViewState): TimelineItem[] {
   for (const message of state.messages) {
     items.push({ kind: "message", message });
     if (message.author !== "learner") continue;
-    const turn = state.turns[message.turnId];
+    const turn = latestTurnFor(state, message);
     if (!turn || tutorByTurn.has(turn.id)) continue;
     const preview = state.provisional[turn.id];
     if (turn.status === "streaming") {
@@ -138,4 +155,11 @@ export function timeline(state: LessonViewState): TimelineItem[] {
 
 export function activeTurn(state: LessonViewState): Turn | null {
   return Object.values(state.turns).find((t) => t.status === "streaming") ?? null;
+}
+
+/** The lesson's latest turn when it can be retried (interrupted or failed, and nothing streaming). */
+export function retryableTurn(state: LessonViewState): Turn | null {
+  let latest: Turn | null = null;
+  for (const turn of Object.values(state.turns)) latest = turn;
+  return latest && (latest.status === "interrupted" || latest.status === "failed") ? latest : null;
 }
