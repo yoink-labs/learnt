@@ -94,14 +94,27 @@ describe("editable notebook", () => {
     const fake = new FakeAdapter({ auto: false });
     const host = await startHost(dataDir, { tutor: fake });
     const lesson = await host.createLesson();
+    const before = await host.snapshot(lesson);
     const turnId = (await host.send(lesson, "Save this in my notebook")).json().result.turnId;
     await vi.waitFor(() => expect(fake.sinks.has(turnId)).toBe(true));
     const call = { name: "compose_notebook", actionId: "compose", args: { pageId: "tutor-page", title: "Note", blocks: [passage] } };
     const outcome = fake.sinks.get(turnId)!.tool!(call);
     expect(outcome.ok).toBe(true);
-    const undo = await command(host, lesson, { kind: "notebook.undo", pageId: "tutor-page", expectedRevision: 1 });
-    expect(undo.json().result).toEqual({ pageId: "tutor-page", page: null });
+    const socket = await host.connect();
+    const initialFrames = await socket.subscribe(lesson, before.latestSequence);
+    const initialEvents = initialFrames.flatMap((frame) => frame.kind === "event" ? [frame.event] : []);
+    const pageEvents = initialEvents.filter((event) => event.type === "notebook.page_changed");
+    expect(pageEvents).toHaveLength(1);
+    const client = initialEvents.reduce(applyEvent, fromSnapshot(before));
+    expect(client.notebook).toHaveLength(1);
+    await socket.close();
+    const undoId = cid();
+    const undoIntent = { kind: "notebook.undo", pageId: "tutor-page", expectedRevision: 1 } as const;
     await host.stop();
+    const reopened = await startHost(dataDir);
+    const undo = await command(reopened, lesson, undoIntent, undoId);
+    expect(undo.json().result).toEqual({ pageId: "tutor-page", page: null });
+    await reopened.stop();
 
     const nextFake = new FakeAdapter({ auto: false });
     const restarted = await startHost(dataDir, { tutor: nextFake });
@@ -109,11 +122,24 @@ describe("editable notebook", () => {
     const nextTurn = retry.json().result.turnId;
     await vi.waitFor(() => expect(nextFake.sinks.has(nextTurn)).toBe(true));
     const sequence = (await restarted.snapshot(lesson)).latestSequence;
-    expect(nextFake.sinks.get(nextTurn)!.tool!({ ...call, actionId: "new-transport-id" })).toEqual(outcome);
-    expect(nextFake.sinks.get(nextTurn)!.tool!({
+    const replay = nextFake.sinks.get(nextTurn)!.tool!;
+    expect(replay({ ...call, actionId: "new-transport-id" })).toEqual(outcome);
+    expect(replay({ ...call, actionId: "redelivered-again" })).toEqual(outcome);
+    expect(replay({
       ...call, actionId: "recreated", args: { ...call.args, pageId: "different-page-id" },
     })).toMatchObject({ ok: false, code: "composition_undone" });
+    expect((await command(restarted, lesson, undoIntent, undoId)).json()).toEqual(undo.json());
+    const reconnected = await restarted.connect();
+    const frames = await reconnected.subscribe(lesson, client.sequence);
+    const events = frames.flatMap((frame) => frame.kind === "event" ? [frame.event] : []);
+    expect(events.filter((event) => event.type === "notebook.page_changed")).toMatchObject([
+      { commandId: undoId, result: { pageId: "tutor-page", page: null } },
+    ]);
+    const resumed = events.reduce(applyEvent, client);
+    expect(resumed.notebook).toEqual([]);
+    expect(applyEvent(resumed, pageEvents[0]!).notebook).toEqual([]);
     expect(await restarted.snapshot(lesson)).toMatchObject({ notebook: [], latestSequence: sequence });
+    await reconnected.close();
   });
 
   it("keeps live placements linked after renaming a tutor ring and preserves the original attempt and exchange", async () => {

@@ -80,6 +80,20 @@ export function notebookBlockInput(block: NotebookBlock): NotebookBlockInput {
     : { id: block.id, kind: block.kind, objectIds: block.objectIds };
 }
 
+export function notebookEditChanges(page: NotebookPage, before: NotebookPage | null) {
+  const previous = new Map(before?.blocks.map((block) => [block.id, block]));
+  const changed = page.blocks.filter((block) => {
+    const original = previous.get(block.id);
+    return !original || JSON.stringify(notebookBlockInput(original)) !== JSON.stringify(notebookBlockInput(block));
+  });
+  const currentIds = new Set(page.blocks.map((block) => block.id));
+  const removed = before?.blocks.filter((block) => !currentIds.has(block.id)) ?? [];
+  const commonBefore = before?.blocks.filter((block) => currentIds.has(block.id)) ?? [];
+  const reordered = page.blocks.filter((block) => previous.has(block.id))
+    .some((block, index) => block.id !== commonBefore[index]?.id);
+  return { changed, removed, reordered };
+}
+
 export function applyNotebookPage(pages: NotebookPage[], { page, pageId }: NotebookPageResult): NotebookPage[] {
   if (!page) return pages.filter((entry) => entry.id !== pageId);
   return pages.some((entry) => entry.id === pageId)

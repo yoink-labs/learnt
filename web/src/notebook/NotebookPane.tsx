@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import {
   NOTEBOOK_BLOCK_LIMIT, NOTEBOOK_PAGE_LIMIT, NOTEBOOK_PASSAGE_LIMIT, NOTEBOOK_TITLE_LIMIT,
-  notebookBlockInput,
+  notebookBlockInput, notebookEditChanges,
   type CanvasObject, type ComposeNotebookCommand, type NotebookBlock, type NotebookCommand, type NotebookPage,
   type NotebookSource,
 } from "@learnt/protocol";
@@ -50,6 +50,11 @@ export function NotebookPane({ active, lessonId, pages, objects, target, busy, e
   const order = pages?.map((entry) => entry.id) ?? [];
   const indices = new Map(order.map((id, index) => [id, index]));
   const objectMap = new Map(objects.map((object) => [object.id, object]));
+
+  const startDraft = (edit: PassageDraft) => {
+    setSelected({ id: edit.pageId, scrollTop: scroller.current?.scrollTop ?? 0 });
+    setDraft(edit);
+  };
 
   const choose = (id: string) => {
     if (page?.id === id) return;
@@ -194,20 +199,18 @@ export function NotebookPane({ active, lessonId, pages, objects, target, busy, e
 
   const renderBlock = (block: NotebookBlock) => {
     if (!page) return null;
-    const edit = draft?.kind === "passage" && draft.pageId === page.id && draft.id === block.id ? draft : null;
     if (block.kind === "passage") {
       return (
         <section className="notebook-passage" key={block.id} aria-label="Notebook passage">
           {block.createdBy === "tutor" || block.author === "tutor" ? (
             <div className="notebook-passage__byline"><span className="badge badge--tutor">Tutor</span>{block.author === "learner" && <small>Edited by you</small>}</div>
           ) : null}
-          {edit ? renderEditor(edit, block.text, true) : (
-            <div className="notebook-prose">{block.text ? <MathText text={block.text} /> : "Empty passage"}</div>
-          )}
+          <div className="notebook-prose">{block.text ? <MathText text={block.text} /> : "Empty passage"}</div>
           <div className="notebook__actions">
-            {!edit && <button type="button" className="link-btn" onClick={() => setDraft({ kind: "passage", pageId: page.id, id: block.id, text: block.text, base: block.text })}>Edit passage</button>}
-            {!edit && !addingDiagram && <button type="button" className="link-btn" disabled={page.blocks.length >= NOTEBOOK_BLOCK_LIMIT} onClick={() => startDiagram(block.id)}>Place diagram beside passage</button>}
-            {block.source && block.source.turnId !== page.source?.turnId && <button type="button" className="link-btn" onClick={() => openSource(block.source!)}>From this exchange ↗</button>}
+            <button type="button" className="link-btn" disabled={!!draft} onClick={() => startDraft({ kind: "passage", pageId: page.id, id: block.id, text: block.text, base: block.text })}>Edit passage</button>
+            {!addingDiagram && <button type="button" className="link-btn" disabled={page.blocks.length >= NOTEBOOK_BLOCK_LIMIT} onClick={() => startDiagram(block.id)}>Place diagram beside passage</button>}
+            {block.source && (block.source.turnId !== page.source?.turnId || block.source.canvasSequence !== page.source?.canvasSequence) &&
+              <button type="button" className="link-btn" onClick={() => openSource(block.source!)}>From this exchange ↗</button>}
           </div>
           {addingDiagram?.after === block.id && diagramPicker}
         </section>
@@ -231,15 +234,14 @@ export function NotebookPane({ active, lessonId, pages, objects, target, busy, e
     );
   };
 
-  const titleEdit = page && draft?.kind === "title" && draft.pageId === page.id ? draft : null;
-  const draftPageExists = draft && pages?.some((entry) => entry.id === draft.pageId);
-  const pendingPassage = page && draft?.kind === "passage" && draft.pageId === page.id && !page.blocks.some((block) => block.id === draft.id) ? draft : null;
+  const draftPage = page && draft?.pageId === page.id ? page : null;
+  const draftPageMissing = !!pages && !!draft && !pages.some((entry) => entry.id === draft.pageId);
   return (
     <section className="notebook" aria-label="Lesson notebook">
       <nav ref={outline} className="notebook-outline" aria-label="Notebook pages">
         <header>
           <h2>Pages</h2>
-          <button type="button" className="btn btn--secondary btn--small" disabled={busy || !pages || pages.length >= NOTEBOOK_PAGE_LIMIT} onClick={() => void create()}>+ Page</button>
+          <button type="button" className="btn btn--secondary btn--small" disabled={busy || !!draft || !pages || pages.length >= NOTEBOOK_PAGE_LIMIT} onClick={() => void create()}>+ Page</button>
         </header>
         <ol>
           {pages?.map((entry, index) => (
@@ -263,24 +265,20 @@ export function NotebookPane({ active, lessonId, pages, objects, target, busy, e
       }}>
         <article className="notebook-sheet">
           {error && <div className="turn-status turn-status--failed" role="alert">{error}</div>}
-          {draft && !draftPageExists && pages && <div>
-            <p role="status">The page is unavailable. Your draft is still here.</p>
-            {renderEditor(draft, null, false)}
-          </div>}
+          <header className="notebook-sheet__head">
+            {page && <div className="notebook-sheet__meta">
+              <span>Page {(indices.get(page.id) ?? 0) + 1} of {order.length}</span>
+              <span>{busy ? "Saving…" : `Saved · Revision ${page.revision}`}</span>
+            </div>}
+            {page && <div className="notebook-sheet__title">
+              <h1 tabIndex={-1}>{page.title}</h1>
+              <button type="button" className="link-btn" disabled={!!draft} onClick={() => startDraft({ kind: "title", pageId: page.id, base: page.title, text: page.title })}>Rename</button>
+            </div>}
+            {draftPageMissing && <p role="status">The page is unavailable. Your draft is still here.</p>}
+            {draft && (draftPage || draftPageMissing) && renderEditor(draft, draftPage ? currentPassage(draftPage, draft) : null, !!draftPage)}
+          </header>
           {!page ? <p className="empty">{pages ? "Add a page to start your notebook." : "Loading notebook…"}</p> : (
             <>
-              <header className="notebook-sheet__head">
-                <div className="notebook-sheet__meta">
-                  <span>Page {(indices.get(page.id) ?? 0) + 1} of {order.length}</span>
-                  <span>{busy ? "Saving…" : `Saved · Revision ${page.revision}`}</span>
-                </div>
-                {titleEdit ? renderEditor(titleEdit, page.title, true) : (
-                  <div className="notebook-sheet__title">
-                    <h1 tabIndex={-1}>{page.title}</h1>
-                    <button type="button" className="link-btn" onClick={() => setDraft({ kind: "title", pageId: page.id, base: page.title, text: page.title })}>Rename</button>
-                  </div>
-                )}
-              </header>
               {page.author === "tutor" && page.source && (
                 <TutorEdit key={`${page.id}:${page.revision}`} page={page} lessonId={lessonId} busy={busy}
                   undo={() => void run({ kind: "notebook.undo", pageId: page.id, expectedRevision: page.revision })}
@@ -289,11 +287,10 @@ export function NotebookPane({ active, lessonId, pages, objects, target, busy, e
               {groupBlocks(page.blocks).map((group) => (
                 <div key={group[0]!.id} className={group.length > 1 ? "notebook-sheet__split" : "notebook-sheet__block"}>{group.map(renderBlock)}</div>
               ))}
-              {pendingPassage && renderEditor(pendingPassage, null, true)}
               {addingDiagram && (!addingDiagram.after || !page.blocks.some((block) => block.id === addingDiagram.after)) && diagramPicker}
               <div className="notebook-sheet__add notebook__actions">
-                <button type="button" className="btn btn--secondary btn--small" disabled={page.blocks.length >= NOTEBOOK_BLOCK_LIMIT}
-                  onClick={() => setDraft({ kind: "passage", pageId: page.id, id: ident(), text: "", base: null })}>+ Passage</button>
+                <button type="button" className="btn btn--secondary btn--small" disabled={!!draft || page.blocks.length >= NOTEBOOK_BLOCK_LIMIT}
+                  onClick={() => startDraft({ kind: "passage", pageId: page.id, id: ident(), text: "", base: null })}>+ Passage</button>
                 <button type="button" className="btn btn--secondary btn--small" disabled={!!addingDiagram || page.blocks.length >= NOTEBOOK_BLOCK_LIMIT}
                   onClick={() => startDiagram()}>+ Diagram</button>
               </div>
@@ -309,20 +306,19 @@ function TutorEdit({ page, lessonId, busy, undo, openSource }: {
   page: NotebookPage; lessonId: string; busy: boolean; undo(): void; openSource(source: NotebookSource): void;
 }) {
   const [review, setReview] = useState(false);
-  const [before, setBefore] = useState<NotebookPage | null>(null);
+  const [before, setBefore] = useState<NotebookPage | null | undefined>(page.revision === 1 ? null : undefined);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    if (!review || page.revision === 1) return;
+    if (!review || before !== undefined) return;
     let active = true;
+    setError(null);
     void api.notebookRevision(lessonId, page.id, page.revision - 1).then(
       (revision) => { if (active) setBefore(revision.page); },
       (failure: unknown) => { if (active) setError(errorText(failure)); },
     );
     return () => { active = false; };
-  }, [review, lessonId, page.id, page.revision]);
-  const changed = page.blocks.filter((block) => block.source?.turnId === page.source?.turnId && !before?.blocks.some(
-    (previous) => previous.id === block.id && JSON.stringify(notebookBlockInput(previous)) === JSON.stringify(notebookBlockInput(block)),
-  ));
+  }, [review, before, lessonId, page.id, page.revision]);
+  const changes = before === undefined ? null : notebookEditChanges(page, before);
   return (
     <section className="notebook-tutor" aria-label="Tutor edit">
       <div className="notebook-tutor__head">
@@ -334,11 +330,14 @@ function TutorEdit({ page, lessonId, busy, undo, openSource }: {
       </div>
       {review && <div className="notebook-tutor__review">
         {error && <p role="alert">{error}</p>}
+        {!changes && !error && <p role="status">Loading the previous revision…</p>}
+        {changes && <p>{before ? `Undo restores revision ${before.revision} as a new revision.` : "Undo removes this page."}</p>}
         {before && before.title !== page.title && <p>Renamed from “{before.title}”.</p>}
-        {changed.map((block) => block.kind === "passage"
+        {changes?.changed.map((block) => block.kind === "passage"
           ? <div className="notebook-prose" key={block.id}><MathText text={block.text} /></div>
           : <p key={block.id}>Placed {block.objectIds.length} canvas {block.objectIds.length === 1 ? "object" : "objects"}.</p>)}
-        {before && before.blocks.some((block) => !page.blocks.some((current) => current.id === block.id)) && <p>Removed blocks are saved in the prior revision.</p>}
+        {changes?.reordered && <p>Reordered the passages or placements.</p>}
+        {!!changes?.removed.length && <p>Removed {changes.removed.length} {changes.removed.length === 1 ? "passage or placement" : "passages or placements"}.</p>}
       </div>}
       <button type="button" className="link-btn" onClick={() => openSource(page.source!)}>From this exchange ↗</button>
     </section>

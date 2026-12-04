@@ -93,7 +93,7 @@ export class DemoAdapter implements TutorAdapter {
       return;
     }
     const makeNotebook = !params.coachingReply && !!sink.tool && /\bnotebook\b/i.test(params.text)
-      && /\b(add|append|compose|create|edit|make|put|record|save|update|write)\b/i.test(params.text);
+      && /\b(add|append|compose|create|edit|make|put|record|revise|save|update|write)\b/i.test(params.text);
     const hasAttachments = !!params.context?.attachments?.length;
     let reply = hasAttachments || params.coachingReply ? "" : makeNotebook ? "I’m putting the explanation in the notebook." : this.compose(thread, params, sink);
     const entry: Inflight = { threadId: params.threadId, timer: null, sink };
@@ -193,10 +193,21 @@ export class DemoAdapter implements TutorAdapter {
     const stableId = params.learnerMessageId ?? params.turnId;
     const pageId = `notebook-${stableId}`;
     const pages = tools.ok<NotebookPage[]>("read_notebook") ?? [];
-    const editing = /\b(update|edit|append)\b/i.test(params.text);
+    const revising = /\brevise\b/i.test(params.text);
+    const editing = revising || /\b(update|edit|append)\b/i.test(params.text);
     const previous = editing ? pages.at(-1) : undefined;
     const firstPassage = "A satellite’s distance ring represents every possible position at the same range. If the signal travels for $t$ seconds at speed $c$, its range is $r=ct$.\n\n$$r=c(t_{\\mathrm{receive}}-t_{\\mathrm{send}})$$\n\nWhere two rings cross, both distance measurements agree. A third ring can resolve the ambiguity.";
     const blocks = previous?.blocks.map(notebookBlockInput) ?? [];
+    const passage = revising && blocks.find((block) => block.kind === "passage");
+    if (previous && passage) {
+      const text = "A distance ring shows all possible receiver positions at one measured range. Compare the crossings with a third ring to find the position that fits all three measurements.";
+      if (passage.text === text) return "The revised explanation is already in your notebook.";
+      passage.text = text;
+      const result = tools.ok<NotebookPage>("compose_notebook", {
+        pageId: previous.id, expectedRevision: previous.revision, blocks,
+      });
+      return result ? `I revised the first passage in “${result.title}”.` : "The revision couldn’t be saved.";
+    }
     if (blocks.some((block) => block.id === `passage-${stableId}`) || (!editing && pages.some((page) => page.id === pageId))) {
       return "You can find the saved explanation under Notebook.";
     }
