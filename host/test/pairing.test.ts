@@ -235,6 +235,23 @@ describe("device management", () => {
     expect((await device(host, native, "GET", "/api/v1/session")).status).toBe(401);
   });
 
+  it("revokes only the device signing itself out and closes its socket", async () => {
+    const host = await startHost(tempDir());
+    const phone = await paired(host);
+    const other = await paired(host, "Tablet");
+    const socket = await deviceSocket(host, phone.token);
+    const otherSocket = await deviceSocket(host, other.token);
+    const response = await device(host, phone.token, "POST", "/api/v1/session/sign-out");
+    expect(response.status, response.text).toBe(200);
+    expect(await socket.closed).toBe(4401);
+    expect((await device(host, phone.token, "GET", "/api/v1/session")).status).toBe(401);
+    expect(await (await deviceSocket(host, phone.token)).closed).toBe(4401);
+    expect((await device(host, other.token, "GET", "/api/v1/session")).status).toBe(200);
+    expect(otherSocket.ws.readyState).toBe(otherSocket.ws.OPEN);
+    expect((await host.get("/api/v1/session")).status).toBe(200);
+    await otherSocket.close();
+  });
+
   it.each([13, 14])("preserves a pairing and fingerprint while upgrading S25 slot %i", async (slot) => {
     const dir = tempDir();
     const host = await startHost(dir);

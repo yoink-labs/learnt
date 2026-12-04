@@ -408,7 +408,8 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       });
     }
     if (route === "/session/sign-out" && method === "POST") {
-      auth.signOut(req);
+      if (principal.kind === "device") revokeDevice(principal.deviceId);
+      else auth.signOut(req);
       return sendJson(res, 200, { ok: true }, {
         "set-cookie": `${SESSION_COOKIE}=; HttpOnly; Max-Age=0; Path=/; SameSite=strict`,
         "cache-control": "no-store",
