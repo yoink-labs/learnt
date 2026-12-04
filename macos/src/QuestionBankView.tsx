@@ -154,6 +154,8 @@ export function QuestionBankView({ conn, onOpenLesson }: { conn: HostConnection;
   const [revisit, setRevisit] = useState<CardRevisit | null>(null);
   const [practicing, setPracticing] = useState<string | null>(null);
   const [practiceError, setPracticeError] = useState<string | null>(null);
+  /** One command ID per card until Practice succeeds, so a retried click starts one turn. */
+  const [practiceIds] = useState(() => new Map<string, string>());
 
   const load = useCallback(() => {
     conn.api.bank().then((b) => (setBank(b), setError(null)), (err: Error) => setError(err.message));
@@ -166,6 +168,10 @@ export function QuestionBankView({ conn, onOpenLesson }: { conn: HostConnection;
 
   const cards = bank?.cards ?? [];
   const selected = useMemo(() => cards.find((c) => c.card.id === selectedId) ?? cards[0] ?? null, [cards, selectedId]);
+  const selectedPracticeAttempts = selected?.practice.reduce((n, p) => n + p.attempts.length, 0) ?? 0;
+  useEffect(() => {
+    setPracticeError(null);
+  }, [selected?.card.id]);
   useEffect(() => {
     if (!selected) return setRevisit(null);
     let live = true;
@@ -173,15 +179,23 @@ export function QuestionBankView({ conn, onOpenLesson }: { conn: HostConnection;
     return () => {
       live = false;
     };
-  }, [conn, selected?.card.id, selected?.practice.length, selected?.attempts]);
+  }, [conn, selected?.card.id, selected?.practice.length, selectedPracticeAttempts, selected?.attempts]);
 
   const practice = (c: BankEntry) => {
     if (practicing) return;
     setPracticing(c.card.id);
     setPracticeError(null);
+    const commandId = practiceIds.get(c.card.id) ?? newCommandId();
+    practiceIds.set(c.card.id, commandId);
     conn.api
-      .command(c.card.lessonId, { commandId: newCommandId(), kind: 'card.practice', cardId: c.card.id })
-      .then(() => onOpenLesson(c.card.lessonId), (err: Error) => setPracticeError(err.message))
+      .command(c.card.lessonId, { commandId, kind: 'card.practice', cardId: c.card.id })
+      .then(
+        () => {
+          practiceIds.delete(c.card.id);
+          onOpenLesson(c.card.lessonId);
+        },
+        (err: Error) => setPracticeError(err.message),
+      )
       .finally(() => setPracticing(null));
   };
 
