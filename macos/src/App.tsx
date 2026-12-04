@@ -9,14 +9,16 @@ interface Props {
   /** From the launcher, via the app's initial properties (see AppDelegate.swift). */
   hostUrl?: string;
   launchToken?: string;
+  /** Lesson to open first (`--lesson <id>`). */
+  lessonId?: string;
 }
 
-export default function App({ hostUrl, launchToken }: Props) {
+export default function App({ hostUrl, launchToken, lessonId }: Props) {
   const [conn, setConn] = useState<HostConnection | null>(null);
   const [fatal, setFatal] = useState<string | null>(null);
   const [lessons, setLessons] = useState<Lesson[]>([]);
   const [listError, setListError] = useState<string | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(lessonId ?? null);
 
   useEffect(() => {
     connect(hostUrl, launchToken).then(setConn, (err: Error) => setFatal(err.message));

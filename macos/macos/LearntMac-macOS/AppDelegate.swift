@@ -30,6 +30,8 @@ struct LearntMacApp: App {
 struct LaunchHandoff {
   let hostUrl: String?
   let launchToken: String?
+  /// Optional lesson to open first (`--lesson <id>`), e.g. the one the browser has open.
+  let lessonId: String?
 
   static func take() -> LaunchHandoff {
     let env = ProcessInfo.processInfo.environment
@@ -40,7 +42,8 @@ struct LaunchHandoff {
     }
     let handoff = LaunchHandoff(
       hostUrl: env["LEARNT_HOST_URL"] ?? arg("--host-url"),
-      launchToken: env["LEARNT_LAUNCH_TOKEN"] ?? arg("--launch-token"))
+      launchToken: env["LEARNT_LAUNCH_TOKEN"] ?? arg("--launch-token"),
+      lessonId: env["LEARNT_LESSON_ID"] ?? arg("--lesson"))
     unsetenv("LEARNT_LAUNCH_TOKEN")
     return handoff
   }
@@ -49,6 +52,7 @@ struct LaunchHandoff {
     var props: [AnyHashable: Any] = [:]
     if let hostUrl { props["hostUrl"] = hostUrl }
     if let launchToken { props["launchToken"] = launchToken }
+    if let lessonId { props["lessonId"] = lessonId }
     return props
   }
 }

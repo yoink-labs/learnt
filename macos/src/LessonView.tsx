@@ -147,6 +147,7 @@ export function LessonView({ conn, lessonId }: { conn: HostConnection; lessonId:
             accessibilityLabel="Message"
             style={styles.input}
             multiline
+            autoFocus
             value={draft}
             placeholder="Ask a follow-up…"
             placeholderTextColor={colors.tertiary}
