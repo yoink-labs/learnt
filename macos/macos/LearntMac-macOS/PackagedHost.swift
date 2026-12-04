@@ -18,6 +18,7 @@ final class PackagedHost {
   func start(resources: URL, release: String, completion: @escaping (Reply?) -> Void) {
     process.executableURL = resources.deletingLastPathComponent()
       .appendingPathComponent("Helpers/node")
+    process.currentDirectoryURL = resources
     process.arguments = [resources.appendingPathComponent("learnt.mjs").path, "--packaged-host", release]
     // Finder supplies no developer environment. Use the same minimal environment from a shell.
     var environment = ["HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
