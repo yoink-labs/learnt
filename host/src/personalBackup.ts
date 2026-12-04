@@ -54,6 +54,10 @@ async function smallJson(path: string): Promise<unknown> {
   }
 }
 
+function validTitle(title: unknown): title is string {
+  return typeof title === "string" && title.length <= 255 && title.trim().length > 0;
+}
+
 async function readManifest(path: string): Promise<Manifest> {
   try {
     const data = await smallJson(path);
@@ -63,7 +67,7 @@ async function readManifest(path: string): Promise<Manifest> {
         throw new PersonalBackupError("This personal backup format requires a different version of learnt.");
       }
       if (format === "learnt-personal-backup" && version === 1 &&
-          typeof title === "string" && title.trim() && title.length <= 255 &&
+          validTitle(title) &&
           typeof createdAt === "string" && Number.isFinite(Date.parse(createdAt)) &&
           typeof databaseHash === "string" && SHA256.test(databaseHash)) {
         return { format, version, title, createdAt, databaseHash };
@@ -162,6 +166,10 @@ function resetIdentity(db: InstanceType<typeof DatabaseSync>): void {
 
 /** Called by the running host, which already owns the library writer lock. */
 export async function savePersonalBackup(settings: Pick<Settings, "dataDir">, path: string): Promise<SavedPersonalBackup> {
+  const title = basename(path, EXTENSION);
+  if (!validTitle(title)) {
+    throw new PersonalBackupError("Choose a nonblank backup name of up to 255 characters.");
+  }
   if (lstatSync(path, { throwIfNoEntry: false })) {
     throw new PersonalBackupError("A file or folder already exists at that destination. Choose a new name.");
   }
@@ -186,7 +194,7 @@ export async function savePersonalBackup(settings: Pick<Settings, "dataDir">, pa
     const manifest: Manifest = {
       format: "learnt-personal-backup",
       version: 1,
-      title: basename(path, EXTENSION),
+      title,
       createdAt,
       databaseHash,
     };

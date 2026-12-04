@@ -113,6 +113,25 @@ it("restores the original card diagram, saved notebook and historical image in a
   expect(readFileSync(join(dataDir, "assets", hash))).toEqual(readFileSync(join(source, "assets", hash)));
 });
 
+it("rejects blank backup names before creating an archive and opens a valid name", async () => {
+  const live = await startHost(tempDir());
+  const api = native(live);
+  const destination = tempDir();
+
+  await expect(api.savePersonalBackup(join(destination, "   .learntbackup"))).rejects.toThrow("nonblank backup name");
+  expect(readdirSync(destination)).toEqual([]);
+
+  const path = join(destination, "GPS notes.learntbackup");
+  const { path: savedPath, ...saved } = await api.savePersonalBackup(path);
+  const { preview } = await api.previewPersonalBackup(path);
+  const restored = await api.restorePersonalBackup(path, preview.fingerprint);
+
+  expect(savedPath).toBe(path);
+  expect(preview).toEqual(saved);
+  expect(restored.preview).toEqual(saved);
+  expect(readdirSync(restored.dataDir)).toContain("library.sqlite3");
+});
+
 it("diagnoses missing assets, changed previews and corrupt databases while the active library stays writable", async () => {
   const source = tempDir();
   const live = await startHost(source);
