@@ -5,7 +5,7 @@ import { SECTIONS, type Section } from "./settings/sections.ts";
 
 /** Where to land in a lesson. A canvas target found by search names the revision it was found at (S14). */
 export type LessonTarget =
-  | { kind: "canvas"; id: string; revision?: number }
+  | { kind: "canvas"; id: string; revision?: number; citation?: true }
   | { kind: "message"; id: string; range?: { start: number; end: number } }
   | { kind: "notebook" | "attempt"; id: string };
 
@@ -78,7 +78,7 @@ export function parseRoute(hash: string): Route {
   const start = Number(query.get("start") ?? NaN);
   const end = Number(query.get("end") ?? NaN);
   const target: LessonTarget | undefined = attempt ? { kind: "attempt", id: attempt } : object
-    ? { kind: "canvas", id: object, ...(Number.isSafeInteger(rev) && rev >= 1 ? { revision: rev } : {}) }
+    ? { kind: "canvas", id: object, ...(Number.isSafeInteger(rev) && rev >= 1 ? { revision: rev, ...(query.get("citation") === "1" ? { citation: true as const } : {}) } : {}) }
     : notebook ? { kind: "notebook", id: notebook } : message ? { kind: "message", id: message,
       ...(Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 0 && end > start ? { range: { start, end } } : {}) }
       : undefined;

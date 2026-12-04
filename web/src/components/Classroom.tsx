@@ -229,7 +229,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
   const [editor, setEditor] = useState<ReturnType<typeof equationAt> | null>(null);
   const [searching, setSearching] = useState(false);
   useShortcut(appearance.shortcuts.search, () => setSearching(true));
-  const [canvasTarget, setCanvasTarget] = useState<{ id: string; sequence?: number; revision?: number } | null>(null);
+  const [canvasTarget, setCanvasTarget] = useState<{ id: string; sequence?: number; citation?: true; revision?: number } | null>(null);
   const [assetsOpen, setAssetsOpen] = useState(false);
   const composerPicker = useRef<AttachPicker>(null);
   const [connectionsOpen, setConnectionsOpen] = useState(!!connections);
@@ -747,13 +747,13 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
       }).catch((err: unknown) => setSendError(errorText(err)));
     } else if (match.kind === "canvas") {
       setPane("canvas");
-      if (match.id === state?.coaching?.objectId) {
+      if (!match.citation && match.id === state?.coaching?.objectId) {
         setWorkVisited(true);
         setWorkOpen(true);
         return;
       }
       setWorkOpen(false);
-      setCanvasTarget({ id: match.id, ...(match.revision ? { revision: match.revision } : {}) });
+      setCanvasTarget(match);
     } else {
       setPane("chat");
       pinned.current = false;

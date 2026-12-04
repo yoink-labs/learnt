@@ -54,7 +54,7 @@ export function conceptSourceKey(source: ConceptSource): string {
 
 export function conceptSourceLink(source: ConceptSource): string {
   const lesson = `/lessons/${encodeURIComponent(source.lessonId)}`;
-  if (source.kind === "object") return `${lesson}?object=${encodeURIComponent(source.objectId)}&rev=${source.revision}`;
+  if (source.kind === "object") return `${lesson}?object=${encodeURIComponent(source.objectId)}&rev=${source.revision}&citation=1`;
   const range = source.range ? `&start=${source.range.start}&end=${source.range.end}` : "";
   return `${lesson}?message=${encodeURIComponent(source.messageId)}${range}`;
 }

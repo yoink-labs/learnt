@@ -192,10 +192,10 @@ export class ConceptStore {
         const from = this.upsertConcept(proposal.sourceConcept), to = this.upsertConcept(proposal.targetConcept);
         const duplicate = this.db.get(
           `SELECT id FROM concept_connections
-            WHERE (from_concept = ? AND to_concept = ? AND source_key = ? AND target_key = ?)
-               OR (from_concept = ? AND to_concept = ? AND source_key = ? AND target_key = ?)
+            WHERE relation = ? AND ((from_concept = ? AND to_concept = ? AND source_key = ? AND target_key = ?)
+               OR (? IN ('relates to', 'contrasts with') AND from_concept = ? AND to_concept = ? AND source_key = ? AND target_key = ?))
             LIMIT 1`,
-          from, to, sourceKey, targetKey, to, from, targetKey, sourceKey,
+          proposal.relation, from, to, sourceKey, targetKey, proposal.relation, to, from, targetKey, sourceKey,
         );
         connectionId = duplicate ? String(duplicate.id) : newId("connection");
         if (!duplicate) {

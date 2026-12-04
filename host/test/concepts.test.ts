@@ -61,7 +61,7 @@ describe("concept connections", () => {
     const source2 = await message(host, gps, timing);
 
     const arrange = await host.post(`/api/v1/lessons/${gps}/commands`, {
-      commandId: cid(), kind: "object.update", objectId: "timing", expectedRevision: 1, patch: { x: 130, y: -84 },
+      commandId: cid(), kind: "object.update", objectId: "timing", expectedRevision: 1, patch: { x: 130, y: -84, text: "This is the updated note." },
     });
     expect(arrange.status).toBe(200);
     const viewport = `/api/v1/lessons/${gps}/views/web_a`;
@@ -89,7 +89,7 @@ describe("concept connections", () => {
     expect((await graph(host, distributed)).connections).toEqual([edge]);
     expect((await graph(host, unlinked)).connections).toEqual([]);
     expect(conceptSourceLink(edge.source.source)).toContain(`&start=12&end=${12 + clock.length}`);
-    expect(conceptSourceLink(edge.target.source)).toBe(`/lessons/${gps}?object=timing&rev=1`);
+    expect(conceptSourceLink(edge.target.source)).toBe(`/lessons/${gps}?object=timing&rev=1&citation=1`);
     expect(await host.snapshot(gps)).toEqual(before);
     expect((await host.get(viewport)).json()).toEqual(beforeView);
 
@@ -109,9 +109,17 @@ describe("concept connections", () => {
     expect((await graph(host)).concepts.map(({ name, referenceCount }) => [name, referenceCount])).toEqual([
       ["Clock drift", 1], ["Signal timing", 2], ["Distance rings", 1],
     ]);
+    for (const [left, right, flipped] of [[source, target, false], [target, source, true]] as const) {
+      tutor.opts.reply = JSON.stringify({ ...proposal, relation: "explains", ...(flipped ? {
+        sourceConcept: proposal.targetConcept, targetConcept: proposal.sourceConcept, sourceQuote: timing, targetQuote: clock,
+      } : {}) });
+      expect((await host.post("/api/v1/concepts/connect", { commandId: cid(), source: left, target: right })).status).toBe(200);
+    }
+    const directional = (await graph(host)).connections.slice(-2);
+    expect(directional.map(({ from, to }) => [from, to])).toEqual([[edge.from, edge.to], [edge.to, edge.from]]);
     await host.stop();
     const restarted = await startHost(dir);
-    expect((await graph(restarted)).connections).toHaveLength(3);
+    expect((await graph(restarted)).connections).toHaveLength(5);
     const removed = await restarted.post(`/api/v1/lessons/${gps}/commands`, {
       commandId: cid(), kind: "object.delete", objectId: "timing", expectedRevision: 2,
     });
@@ -135,11 +143,27 @@ describe("concept connections", () => {
     expect((await connect()).status).toBe(422);
     tutor.opts.reply = JSON.stringify({ ...proposal, targetQuote: "A fabricated quotation." });
     expect((await connect()).status).toBe(422);
+    const secondMessage = await message(host, lesson, `Other context. ${timing}`);
+    if (secondMessage.kind !== "message") throw new Error("Expected a message");
+    tutor.opts.reply = JSON.stringify(proposal);
+    expect((await connect({ target: { ...secondMessage, range: { start: 0, end: 14 } } })).status).toBe(422);
     tutor.opts.reply = "null";
     const response = await connect();
     expect(response.status).toBe(200);
     expect(response.json().result.connectionId).toBeNull();
     expect(await graph(host)).toEqual({ concepts: [], connections: [] });
+    tutor.opts.reply = JSON.stringify(proposal);
+    const commandId = cid();
+    const db = host.host.db;
+    db.run("CREATE TEMP TRIGGER fail_receipt BEFORE INSERT ON command_receipts BEGIN SELECT RAISE(ABORT, 'receipt failed'); END");
+    expect((await connect({ commandId })).status).toBe(500);
+    expect(db.get("SELECT COUNT(*) AS count FROM concepts")?.count).toBe(0);
+    expect((await graph(host)).connections).toEqual([]);
+    db.run("DROP TRIGGER fail_receipt");
+    const saved = await connect({ commandId });
+    expect(saved.status).toBe(200);
+    expect((await connect({ commandId })).json()).toEqual(saved.json());
+    expect((await connect({ commandId, target: secondMessage })).status).toBe(409);
     const visitor = await startHost(tempDir(), { signedIn: false });
     expect((await visitor.get("/api/v1/concepts")).status).toBe(401);
   });

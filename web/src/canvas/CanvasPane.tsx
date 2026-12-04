@@ -157,7 +157,7 @@ export interface CanvasPaneProps {
   viewport: Viewport;
   selectedObjectId: string | null;
   /** A search result to land on: the object's stable ID and, from library search, the revision it was found at. */
-  searchTarget?: { id: string; revision?: number; sequence?: number } | null;
+  searchTarget?: { id: string; revision?: number; citation?: true; sequence?: number } | null;
   connection?: string;
   workDraftId?: string;
   /** Open this submitted attempt as it was graded (from the evidence view, S12). A new object each time. */
@@ -199,11 +199,17 @@ export function CanvasPane({
   const preview = historyView.preview;
   const readOnly = preview !== null;
   const attemptPreview = !!preview?.attempt;
-  const viewport = !readOnly && follow.mode === "following" ? follow.viewport : workViewport;
+  const [citationView, setCitationView] = useState<{ sequence: number; viewport?: Viewport } | null>(null);
+  const citationPreview = !!preview && preview.sequence === citationView?.sequence;
+  const viewport = citationPreview && citationView.viewport ? citationView.viewport : !readOnly && follow.mode === "following" ? follow.viewport : workViewport;
   const onViewport = useCallback((next: Viewport) => {
+    if (citationPreview) {
+      setCitationView((view) => view && { ...view, viewport: next });
+      return;
+    }
     setFollow(pauseFollowing);
     saveViewport(next);
-  }, [saveViewport]);
+  }, [saveViewport, citationPreview]);
   const svg = useRef<SVGSVGElement>(null);
   const photoPicker = useRef<AttachPicker>(null);
   const dropPoint = useRef<Point>();
@@ -219,6 +225,23 @@ export function CanvasPane({
   const [equation, setEquation] = useState<ReturnType<typeof equationAt> | null>(null);
   const focusedResult = useRef<typeof searchTarget>(null);
   const [jumped, setJumped] = useState<string | null>(null);
+  useEffect(() => {
+    if (!searchTarget?.citation) return;
+    let active = true;
+    setJumped("Loading cited canvas revision…");
+    void api.objectRevisions(lessonId, searchTarget.id).then(({ revisions }) => {
+      if (!active) return;
+      const cited = revisions.find((entry) => entry.revision === searchTarget.revision);
+      if (!cited) {
+        setJumped("Cited canvas revision unavailable.");
+        return;
+      }
+      setCitationView({ sequence: cited.sequence });
+      setJumped(null);
+      void history.showVersion(cited.sequence);
+    }).catch(() => { if (active) setJumped("Could not load the cited canvas revision."); });
+    return () => { active = false; };
+  }, [lessonId, searchTarget, history]);
   // Mirrors for handlers that run outside render (timers, blur after unmount).
   const offsetsRef = useRef(offsets);
   offsetsRef.current = offsets;
@@ -244,6 +267,13 @@ export function CanvasPane({
   // Labels draw over what they label.
   const ordered = [...placed.filter((o) => !o.anchorId), ...placed.filter((o) => o.anchorId)];
   const byId = new Map(placed.map((o) => [o.id, o]));
+  useEffect(() => {
+    if (!citationPreview || citationView.viewport || !searchTarget || !size.width || !svg.current?.clientWidth) return;
+    const cited = byId.get(searchTarget.id);
+    if (cited && !preview.loading) {
+      setCitationView({ sequence: preview.sequence, viewport: centerOn(workViewport, placedBounds(cited), size) });
+    }
+  });
   const selected = selectedObjectId && !readOnly ? (byId.get(selectedObjectId) ?? null) : null;
   const askSelected = () => {
     if (selected && selected.revision > 0) {
@@ -305,7 +335,7 @@ export function CanvasPane({
   }, [history, searchTarget]);
 
   useEffect(() => {
-    if (!searchTarget || searchTarget === focusedResult.current) return;
+    if (!searchTarget || searchTarget.citation || searchTarget === focusedResult.current) return;
     if (searchTarget.sequence !== undefined && (!preview || preview.loading || preview.sequence !== searchTarget.sequence)) return;
     if (readOnly && searchTarget.sequence === undefined) {
       history.returnToLive();
@@ -1090,6 +1120,7 @@ export function CanvasPane({
         </div>
       )}
 
+      {citationPreview && <div className="canvas-notice" role="status">Cited canvas revision {searchTarget?.revision}</div>}
       {preview && <PreviewBanner view={historyView} total={steps.length} onReturn={() => history.returnToLive()} />}
 
       {!readOnly && live.length === 0 && state.sequence > 0 && !editing && (
