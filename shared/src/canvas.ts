@@ -8,6 +8,7 @@
  * edit payload. The host derives the author from the caller (a learner session
  * today, a tutor turn later) and never reads it from a command.
  */
+import type { ChessPosition, ChessSource } from "./chess.ts";
 import type { SCHEMA_VERSION } from "./host.ts";
 
 /**
@@ -18,7 +19,7 @@ import type { SCHEMA_VERSION } from "./host.ts";
  *   (width = height = 2 × radius); moving it moves the center. See rings.ts.
  * mark: a learner's candidate position, the center of its box.
  */
-export const OBJECT_KINDS = ["text", "rect", "ellipse", "arrow", "pen", "ring", "mark", "image"] as const;
+export const OBJECT_KINDS = ["text", "rect", "ellipse", "arrow", "pen", "ring", "mark", "image", "chess"] as const;
 export type ObjectKind = (typeof OBJECT_KINDS)[number];
 export type EditAuthor = "learner" | "tutor";
 
@@ -65,9 +66,11 @@ export interface ObjectProps extends ObjectGeometry {
   assetHash?: string;
   /** An editable note anchored to a specific photo revision. */
   transcription?: { photoRevision: number; line: number; uncertainty?: string };
+  /** Host-verified position and variation for a chessboard. */
+  chess?: ChessPosition;
 }
 
-export type ObjectPatch = Partial<Omit<ObjectProps, "sourceMessageId" | "assetHash" | "transcription">>;
+export type ObjectPatch = Partial<Omit<ObjectProps, "sourceMessageId" | "assetHash" | "transcription" | "chess">>;
 
 export interface CanvasObject extends ObjectProps {
   /** Stable for the object's whole life, including after delete and restore. */
@@ -127,6 +130,7 @@ interface ObjectCommandBase {
 export interface CreateObjectCommand extends ObjectCommandBase {
   kind: "object.create";
   importSource?: import("./assets.ts").AttachmentSource;
+  chessSource?: ChessSource;
   /** Optional client-chosen stable ID; the host assigns one otherwise. */
   objectId?: string;
   /** `points`, `anchorId`, `fromId` and `toId` as described on ObjectProps. */
@@ -138,7 +142,7 @@ export interface UpdateObjectCommand extends ObjectCommandBase {
   objectId: string;
   expectedRevision: number;
   /** Move (x, y), resize (width, height) and/or relabel (text). */
-  patch: ObjectPatch;
+  patch: ObjectPatch & { chessMove?: string | null };
 }
 
 /** Shorthand for a label-only update (the PRD's example command). */

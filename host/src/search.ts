@@ -50,6 +50,7 @@ const SHAPE_WORDS: Record<ObjectKind, string> = {
   ring: "ring circle distance range radius overlapping intersecting",
   mark: "mark point position candidate",
   image: "photo picture image page",
+  chess: "chess chessboard position game",
 };
 
 const SHAPE_NAME: Record<ObjectKind, string> = {
@@ -61,6 +62,7 @@ const SHAPE_NAME: Record<ObjectKind, string> = {
   ring: "Ring",
   mark: "Mark",
   image: "Photo",
+  chess: "Chessboard",
 };
 
 /** Kinds worth a result even without any text: they can be recognised from their preview. */
