@@ -220,6 +220,25 @@ export function firstAnswerHelp(attempt: Attempt | null): string {
   return hints ? `after ${plural(hints, "hint")}` : "no hints used";
 }
 
+const DIAGRAM_PAD = 36;
+
+/** The box a frozen diagram's objects fit in, padded (Revisit, web and Mac). */
+export function diagramBounds(objects: ReadonlyArray<Pick<CanvasObject, "x" | "y" | "width" | "height">>): { x: number; y: number; width: number; height: number } {
+  if (!objects.length) return { x: 0, y: 0, width: 400, height: 200 };
+  const x = Math.min(...objects.map((o) => o.x)) - DIAGRAM_PAD;
+  const y = Math.min(...objects.map((o) => o.y)) - DIAGRAM_PAD;
+  const right = Math.max(...objects.map((o) => o.x + o.width)) + DIAGRAM_PAD;
+  const bottom = Math.max(...objects.map((o) => o.y + o.height)) + DIAGRAM_PAD;
+  return { x, y, width: Math.max(1, right - x), height: Math.max(1, bottom - y) };
+}
+
+/** Submitted mark ID → whether it was on every ring (a diagram attempt's grading). */
+export function gradedMarks(attempt: Attempt | null): Map<string, boolean> {
+  if (!attempt) return new Map();
+  const marks = "marks" in attempt.result ? attempt.result.marks : [];
+  return new Map(attempt.selected.map((s, i) => [s.objectId, marks[i] ?? false]));
+}
+
 /** The plain words the tutor gets for a Practice turn. */
 export function practiceMessage(skill: QuestionSkill): string {
   return `Practice: give me a fresh example testing “${skill.label}”.`;

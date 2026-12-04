@@ -4,6 +4,7 @@ import type { Lesson, StudyPlan } from '@learnt/protocol';
 import { connect, type HostConnection } from './host';
 import { LessonView } from './LessonView';
 import { StudyPlanView } from './StudyPlanView';
+import { QuestionBankView } from './QuestionBankView';
 import { colors } from './theme';
 
 interface Props {
@@ -21,12 +22,15 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
   const [lessons, setLessons] = useState<Lesson[]>([]);
   const [listError, setListError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(lessonId ?? null);
+  /** The question bank (S13) is open instead of a lesson. */
+  const [bank, setBank] = useState(false);
   const [planOpen, setPlanOpen] = useState(false);
   const [plan, setPlan] = useState<StudyPlan | null>(null);
   const [planError, setPlanError] = useState<string | null>(null);
   const openLesson = (id: string) => {
     setSelected(id);
     setPlanOpen(false);
+    setBank(false);
   };
 
   useEffect(() => {
@@ -83,10 +87,19 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
             <Text style={styles.link}>Refresh</Text>
           </Pressable>
         </View>
-        <Pressable onPress={() => { setPlanOpen(true); refresh(); }} accessibilityRole="button" testID="open-study-plan"
+        <Pressable onPress={() => { setPlanOpen(true); setBank(false); refresh(); }} accessibilityRole="button" testID="open-study-plan"
           style={[styles.lessonRow, planOpen && styles.lessonRowActive]}>
           <Text style={styles.lessonTitle}>Study plan</Text>
         </Pressable>
+        <Pressable
+          testID="open-bank"
+          accessibilityRole="button"
+          accessibilityLabel="Question bank"
+          onPress={() => { setBank(true); setPlanOpen(false); }}
+          style={[styles.lessonRow, bank && styles.lessonRowActive]}>
+          <Text style={styles.lessonTitle}>Question bank</Text>
+        </Pressable>
+        <Text style={styles.sectionLabel}>Lessons</Text>
         <ScrollView>
           {lessons.map((l) => (
             <Pressable
@@ -95,7 +108,7 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
               accessibilityRole="button"
               accessibilityLabel={l.title}
               onPress={() => openLesson(l.id)}
-              style={[styles.lessonRow, !planOpen && selected === l.id && styles.lessonRowActive]}>
+              style={[styles.lessonRow, !planOpen && !bank && selected === l.id && styles.lessonRowActive]}>
               <Text style={styles.lessonTitle} numberOfLines={2}>{l.title}</Text>
             </Pressable>
           ))}
@@ -107,6 +120,8 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
         {planOpen ? (
           planError ? <Text style={styles.errorPad} accessibilityRole="alert">{planError}</Text>
             : <StudyPlanView key={plan?.id} conn={conn} plan={plan} onOpen={(id) => { openLesson(id); refresh(); }} />
+        ) : bank ? (
+          <QuestionBankView conn={conn} onOpenLesson={openLesson} />
         ) : selected ? (
           <LessonView key={selected} conn={conn} lessonId={selected} />
         ) : (
@@ -134,5 +149,6 @@ const styles = StyleSheet.create({
   lessonRow: { marginHorizontal: 8, paddingHorizontal: 10, paddingVertical: 8, borderRadius: 6 },
   lessonRowActive: { backgroundColor: colors.active },
   lessonTitle: { fontSize: 13, color: colors.text },
+  sectionLabel: { fontSize: 11, color: colors.tertiary, paddingHorizontal: 18, paddingTop: 10, paddingBottom: 4 },
   main: { flex: 1 },
 });

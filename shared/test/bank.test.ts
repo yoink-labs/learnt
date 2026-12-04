@@ -6,7 +6,9 @@ import {
   cardBadge,
   cardFoot,
   cardKind,
+  diagramBounds,
   filterBank,
+  gradedMarks,
   firstAnswerHelp,
   firstAnswerText,
   isBankCommand,
@@ -106,5 +108,16 @@ describe("bank display helpers", () => {
     const open = (id: string, practiceOf?: string) => ({ question: { id, version: 1, practiceOf }, attempts: [], evidence: [] });
     expect(activeQuestion([open("a"), open("b"), open("p", "card_01")])?.question.id).toBe("p");
     expect(activeQuestion([open("a"), open("b")])?.question.id).toBe("a");
+  });
+});
+
+describe("frozen diagram helpers (web and Mac Revisit)", () => {
+  it("bounds the objects with padding and grades the submitted marks", () => {
+    expect(diagramBounds(revisit.objects)).toEqual({ x: -6, y: -16, width: 372, height: 372 });
+    expect(diagramBounds([])).toEqual({ x: 0, y: 0, width: 400, height: 200 });
+    expect(gradedMarks(revisit.firstAttempt)).toEqual(new Map([["mark_1", true]]));
+    const numeric = { ...revisit.firstAttempt!, selected: [], result: { kind: "numeric", status: "correct", correct: true, given: "1", value: 1, feedback: "" } } as Attempt;
+    expect(gradedMarks(numeric).size).toBe(0);
+    expect(gradedMarks(null).size).toBe(0);
   });
 });
