@@ -135,6 +135,20 @@ describe("canvas objects", () => {
     expect((await revisions(host, lesson, object.id)).map((r) => r.parentRevision)).toEqual([null, 1, 2]);
   });
 
+  it("rolls back the object, revision and event if the receipt cannot be written", async () => {
+    const host = await startHost(tempDir());
+    const lesson = await host.createLesson();
+    const object = await create(host, lesson);
+    const before = await host.snapshot(lesson);
+    host.host.db.run("CREATE TEMP TRIGGER fail_receipt BEFORE INSERT ON command_receipts BEGIN SELECT RAISE(ABORT, 'receipt failed'); END");
+    const command = { commandId: cid(), kind: "object.label" as const, objectId: object.id, expectedRevision: 1, text: "new" };
+    expect(() => host.host.canvas.apply(lesson, command, { author: "learner" })).toThrow(/receipt failed/);
+    expect(await host.snapshot(lesson)).toEqual(before);
+    expect(await revisions(host, lesson, object.id)).toHaveLength(1);
+    host.host.db.run("DROP TRIGGER fail_receipt");
+    expect((await cmd(host, lesson, command)).json().result.revision).toBe(2);
+  });
+
   it("independent objects accept concurrent edits based on their own revisions", async () => {
     const host = await startHost(tempDir());
     const lesson = await host.createLesson();
@@ -242,7 +256,8 @@ describe("canvas objects", () => {
   it("validates bounds, kinds and IDs", async () => {
     const host = await startHost(tempDir());
     const lesson = await host.createLesson();
-    const bad = [
+    const bad: Record<string, unknown>[] = [
+      { kind: "object.update", objectId: "a", expectedRevision: 1, patch: { constructor: "unknown property" } },
       { kind: "object.create", object: { ...box, kind: "image" } },
       { kind: "object.create", object: { ...box, width: 0 } },
       { kind: "object.create", object: { ...box, x: 1e12 } },
@@ -255,6 +270,9 @@ describe("canvas objects", () => {
     for (const body of bad) expect((await cmd(host, lesson, body)).status, JSON.stringify(body)).toBe(400);
     const missing = await cmd(host, lesson, { kind: "object.label", objectId: "nope", expectedRevision: 1, text: "x" });
     expect(missing.status).toBe(404);
+    expect(() => host.host.canvas.apply(lesson, {
+      commandId: cid(), kind: "object.create", object: { ...box, width: -1 },
+    }, { author: "learner" })).toThrow(/width/);
     // Objects are scoped to their lesson.
     const other = await host.createLesson("Other");
     const object = await create(host, lesson);
@@ -295,6 +313,7 @@ describe("canvas objects", () => {
     const host = await startHost(tempDir());
     const lesson = await host.createLesson();
     const object = await create(host, lesson);
+    expect(() => host.host.db.run("DELETE FROM object_revisions WHERE object_id = ?", object.id)).toThrow(/append-only/);
     expect(() => host.host.db.run("UPDATE object_revisions SET op = 'update' WHERE object_id = ?", object.id)).toThrow(/append-only/);
   });
 

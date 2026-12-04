@@ -171,6 +171,27 @@ describe("canvas store", () => {
     expect(visibleObjects(sync.state)[0]?.text).toBe("Theirs again");
   });
 
+  it("keeps queued label and move drafts when another writer took their parent revision", async () => {
+    const { host, sync } = await started();
+    const id = sync.create("rect", geo);
+    await sync.idle();
+    sync.update(id, { text: "my label" });
+    sync.update(id, { x: 15 });
+    host.external(id, { text: "their label" });
+    await sync.idle();
+    expect(host.objects.get(id)).toMatchObject({ revision: 2, x: 0, text: "their label" });
+    expect(sync.state.conflicts[id]?.draft).toEqual({ text: "my label", x: 15 });
+  });
+
+  it("does not count a published edit again while waiting for its HTTP receipt", async () => {
+    const { sync } = await started();
+    const id = sync.create("rect", geo);
+    await Promise.resolve(); // command published, receipt still pending
+    expect(sync.state.objects[id]?.revision).toBe(1);
+    expect(sync.baseRevision(id)).toBe(1);
+    await sync.idle();
+  });
+
   it("retries a network failure with the same command ID, applied once", async () => {
     const { host, sync } = await started();
     const id = sync.create("rect", geo);

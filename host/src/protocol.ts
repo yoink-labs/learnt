@@ -116,9 +116,9 @@ function optional(check: Check): Check {
 function obj(shape: Record<string, Check>): Check {
   return (v, p) => {
     if (!isObject(v)) return `${p}: expected an object`;
-    for (const key of Object.keys(v)) if (!(key in shape)) return `${p}.${key}: unexpected field`;
+    for (const key of Object.keys(v)) if (!Object.hasOwn(shape, key)) return `${p}.${key}: unexpected field`;
     for (const [key, check] of Object.entries(shape)) {
-      if (!(key in v)) {
+      if (!Object.hasOwn(v, key)) {
         if ((check as MaybeOptional)[OPTIONAL]) continue;
         return `${p}.${key}: required`;
       }
@@ -134,7 +134,7 @@ function union(tag: string, variants: Record<string, Check>): Check {
   return (v, p) => {
     if (!isObject(v)) return `${p}: expected an object`;
     const t = v[tag];
-    const check = typeof t === "string" ? variants[t] : undefined;
+    const check = typeof t === "string" && Object.hasOwn(variants, t) ? variants[t] : undefined;
     if (!check) return `${p}.${tag}: expected one of ${Object.keys(variants).join(", ")}`;
     return check(v, p);
   };

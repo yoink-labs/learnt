@@ -61,6 +61,12 @@ const base = () => canvasFromSnapshot({ ...snapshot, objects: [obj()] });
 const S = snapshot.latestSequence;
 
 describe("canvas reconciliation", () => {
+  it("accepts a stable ID that is also a JavaScript property name", () => {
+    const state = applyCanvasEvent(base(), ev(S + 1, "object.created", obj({ id: "constructor" })));
+    expect(visibleObjects(state).map((o) => o.id)).toContain("constructor");
+    expect(state.conflicts).toEqual({});
+  });
+
   it("loads objects from the snapshot and applies object events in order", () => {
     let state = base();
     expect(state.sequence).toBe(S);

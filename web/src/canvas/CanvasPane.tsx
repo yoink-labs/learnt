@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import {
   centerOn,
+  conflictFor,
+  LABEL_MAX,
   panBy,
   screenToWorld,
   visibleObjects,
@@ -56,7 +58,7 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, onViewport, o
   const [size, setSize] = useState({ width: 800, height: 600 });
   const [drag, setDrag] = useState<Drag | null>(null);
   const [offsets, setOffsets] = useState<Record<string, Point>>({});
-  const [editing, setEditing] = useState<{ id: string; text: string; original: string; base: number } | null>(null);
+  const [editing, setEditing] = useState<{ id: string; text: string; original: string; base: number; object: CanvasObject } | null>(null);
   const nudge = useRef<Nudge | null>(null);
   // Mirrors for handlers that run outside render (timers, blur after unmount).
   const offsetsRef = useRef(offsets);
@@ -130,23 +132,23 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, onViewport, o
     const center = screenToWorld(viewport, { x: size.width / 2, y: size.height / 2 });
     const id = sync.create(kind, { x: Math.round(center.x - width / 2), y: Math.round(center.y - height / 2), width, height }, text);
     onSelect(id);
-    setEditing({ id, text, original: text, base: 1 });
+    const object = visibleObjects(sync.state).find((o) => o.id === id)!;
+    setEditing({ id, text, original: text, base: 1, object });
   };
 
   const startEditing = (o: CanvasObject) => {
     flushNudge();
-    setEditing({ id: o.id, text: o.text, original: o.text, base: sync.baseRevision(o.id) });
+    setEditing({ id: o.id, text: o.text, original: o.text, base: sync.baseRevision(o.id), object: o });
   };
 
-  const commitEditing = () => {
+  const commitEditing = (returnFocus = false) => {
     const editing = editingRef.current;
     if (!editing) return;
     editingRef.current = null; // once, even if blur follows
-    const o = byId.get(editing.id) ?? sync.state.objects[editing.id];
     // A label edit is based on the revision that was showing when editing began.
-    if (o && editing.text !== editing.original) sync.update(editing.id, { text: editing.text }, { baseRevision: editing.base });
+    if (editing.text !== editing.original) sync.update(editing.id, { text: editing.text }, { baseRevision: editing.base });
     setEditing(null);
-    svg.current?.querySelector<SVGGElement>(`[data-object-id="${CSS.escape(editing.id)}"]`)?.focus();
+    if (returnFocus) svg.current?.querySelector<SVGGElement>(`[data-object-id="${CSS.escape(editing.id)}"]`)?.focus();
   };
 
   const remove = (id: string) => {
@@ -165,7 +167,7 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, onViewport, o
     flushNudge();
     const target = (e.target as Element).closest<SVGGElement>("[data-object-id]");
     const o = target ? byId.get(target.dataset.objectId!) : undefined;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    (target ?? e.currentTarget).setPointerCapture(e.pointerId);
     if (o) {
       onSelect(o.id);
       target!.focus({ preventScroll: true });
@@ -198,7 +200,7 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, onViewport, o
     if (!drag || e.pointerId !== drag.pointerId) return;
     if (drag.kind === "move" && drag.moved) {
       const off = offsets[drag.id];
-      if (off && (off.x || off.y)) {
+      if (e.type !== "pointercancel" && off && (off.x || off.y)) {
         sync.update(drag.id, { x: drag.origin.x + off.x, y: drag.origin.y + off.y }, { gestureId: gesture(), baseRevision: drag.base });
       }
       setOffsets(({ [drag.id]: _done, ...rest }) => rest);
@@ -253,7 +255,7 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, onViewport, o
   // ------------------------------------------------------------ render
 
   const z = viewport.zoom;
-  const editingObject = editing ? (byId.get(editing.id) ?? null) : null;
+  const editingObject = editing ? (byId.get(editing.id) ?? editing.object) : null;
   const editorBox = editingObject ? worldToScreen(viewport, at(editingObject)) : null;
 
   return (
@@ -294,7 +296,7 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, onViewport, o
               o.author === "tutor" ? "cobj--tutor" : "",
               isSelected ? "cobj--selected" : "",
               offsets[o.id] ? "cobj--moving" : "",
-              state.conflicts[o.id] ? "cobj--conflict" : "",
+              conflictFor(state, o.id) ? "cobj--conflict" : "",
             ].join(" ");
             return (
               <g
@@ -347,6 +349,7 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, onViewport, o
         <textarea
           className={`canvas__editor canvas__editor--${editingObject.kind}`}
           aria-label={`Label for ${KIND_NAME[editingObject.kind].toLowerCase()}`}
+          maxLength={LABEL_MAX}
           autoFocus
           value={editing.text}
           style={{
@@ -361,11 +364,11 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, onViewport, o
             editingRef.current = next;
             setEditing(next);
           }}
-          onBlur={commitEditing}
+          onBlur={() => commitEditing()}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
-              commitEditing();
+              commitEditing(true);
             } else if (e.key === "Escape") {
               e.preventDefault();
               editingRef.current = null;

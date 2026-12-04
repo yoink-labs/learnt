@@ -71,6 +71,10 @@ export function canvasFromSnapshot(snapshot: LessonSnapshot, prev?: CanvasState)
   };
 }
 
+export function conflictFor(state: CanvasState, id: string): Conflict | undefined {
+  return Object.hasOwn(state.conflicts, id) ? state.conflicts[id] : undefined;
+}
+
 function newer(a: CanvasObject, b: CanvasObject | undefined): CanvasObject {
   return b && b.revision > a.revision ? b : a;
 }
@@ -79,7 +83,7 @@ function newer(a: CanvasObject, b: CanvasObject | undefined): CanvasObject {
 export function upsertObject(state: CanvasState, object: CanvasObject): CanvasState {
   const known = state.objects[object.id];
   if (known && known.revision >= object.revision) return state;
-  const conflict = state.conflicts[object.id];
+  const conflict = conflictFor(state, object.id);
   return {
     ...state,
     objects: { ...state.objects, [object.id]: object },
@@ -92,7 +96,10 @@ export function applyCanvasEvent(state: CanvasState, event: LessonEvent): Canvas
   if (event.lessonId !== state.lessonId || event.sequence <= state.sequence) return state;
   if (event.sequence !== state.sequence + 1) return { ...state, needsSnapshot: true };
   const next = { ...state, sequence: event.sequence };
-  return isObjectEvent(event) ? upsertObject(next, event.result.object) : next;
+  if (!isObjectEvent(event)) return next;
+  return event.commandId
+    ? settleEdit(next, event.commandId, event.result.object)
+    : upsertObject(next, event.result.object);
 }
 
 export function applyCanvasFrame(state: CanvasState, frame: ServerFrame): CanvasState {
@@ -110,8 +117,7 @@ export function submitEdit(state: CanvasState, edit: PendingEdit): CanvasState {
 /** The host accepted the edit: drop it from pending and take the committed object. */
 export function settleEdit(state: CanvasState, commandId: string, object: CanvasObject): CanvasState {
   const pending = state.pending.filter((p) => p.commandId !== commandId);
-  const { [object.id]: _resolved, ...conflicts } = state.conflicts;
-  return upsertObject({ ...state, pending, conflicts }, object);
+  return upsertObject({ ...state, pending }, object);
 }
 
 /**
@@ -123,7 +129,7 @@ export function rejectEdit(state: CanvasState, commandId: string, current: Canva
   const pending = state.pending.filter((p) => p.commandId !== commandId);
   let next = upsertObject({ ...state, pending }, current);
   if (!edit) return next;
-  const earlier = next.conflicts[edit.objectId];
+  const earlier = conflictFor(next, edit.objectId);
   const conflict: Conflict = {
     objectId: edit.objectId,
     op: edit.op,
@@ -147,7 +153,7 @@ export function reapplyConflict(
   objectId: string,
   commandId: string,
 ): { state: CanvasState; edit: PendingEdit | null } {
-  const conflict = state.conflicts[objectId];
+  const conflict = conflictFor(state, objectId);
   if (!conflict) return { state, edit: null };
   const { [objectId]: _taken, ...conflicts } = state.conflicts;
   const edit: PendingEdit = {
@@ -171,7 +177,7 @@ export function discardConflict(state: CanvasState, objectId: string): CanvasSta
 export function visibleObjects(state: CanvasState): CanvasObject[] {
   const view: Record<string, CanvasObject> = { ...state.objects };
   for (const edit of state.pending) {
-    const base = view[edit.objectId];
+    const base = Object.hasOwn(view, edit.objectId) ? view[edit.objectId] : undefined;
     switch (edit.op) {
       case "create":
         if (!base) {

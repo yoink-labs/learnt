@@ -13,6 +13,7 @@
 import {
   applyCanvasFrame,
   canvasFromSnapshot,
+  conflictFor,
   discardConflict,
   dropEdit,
   emptyCanvas,
@@ -203,7 +204,7 @@ export class CanvasSync {
 
   /** Send a kept draft again, now based on the host's current revision. */
   reapply(objectId: string): void {
-    const conflict = this.current.conflicts[objectId];
+    const conflict = conflictFor(this.current, objectId);
     if (!conflict) return;
     if (conflict.current.deleted && conflict.op === "delete") {
       this.discard(objectId);
@@ -264,6 +265,17 @@ export class CanvasSync {
   }
 
   private async send(edit: PendingEdit, command: ObjectCommand): Promise<void> {
+    const conflict = conflictFor(this.current, edit.objectId);
+    if (conflict) {
+      // Its predicted parent may now belong to the competing writer.
+      if (edit.op === "update" || conflict.op === edit.op) {
+        this.set(rejectEdit(this.current, edit.commandId, conflict.current));
+      } else {
+        this.set(dropEdit(this.current, edit.commandId));
+        this.setError("Resolve the earlier conflict before changing this object.");
+      }
+      return;
+    }
     for (let attempt = 0; ; attempt++) {
       try {
         const receipt = await this.transport.command(this.lessonId, command);

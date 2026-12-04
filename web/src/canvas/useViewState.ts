@@ -37,18 +37,20 @@ export function useViewState(lessonId: string) {
   );
   const [restored, setRestored] = useState(false);
   const dirty = useRef(false);
+  const edited = useRef(false);
   const latest = useRef(view);
   latest.current = view;
 
   useEffect(() => {
     let live = true;
     dirty.current = false;
+    edited.current = false;
     setRestored(false);
     setView(cached(lessonId) ?? { viewport: DEFAULT_VIEWPORT, selectedObjectId: null, split: null });
     canvasApi
       .view(lessonId, client)
       .then(({ view: saved }) => {
-        if (!live || !saved || dirty.current) return;
+        if (!live || !saved || edited.current) return;
         setView({ viewport: saved.viewport, selectedObjectId: saved.selectedObjectId, split: saved.split });
       })
       .catch(() => {})
@@ -88,6 +90,7 @@ export function useViewState(lessonId: string) {
   }, [save]);
 
   const update = useCallback((patch: Partial<ClassroomView>) => {
+    edited.current = true;
     dirty.current = true;
     setView((v) => ({ ...v, ...patch }));
   }, []);

@@ -27,7 +27,7 @@ import type {
   ViewState,
 } from "@learnt/protocol";
 import { utcnow, type Row } from "./db.ts";
-import { InvalidPayload, objectIdCheck, parseSaveViewState, clientIdCheck } from "./protocol.ts";
+import { InvalidPayload, objectIdCheck, parseLessonCommand, parseSaveViewState, clientIdCheck } from "./protocol.ts";
 import { CommandRejected, newId, payloadHash, type Outcome, type Receipt, type Store } from "./store.ts";
 
 /** Who is editing. Derived by the host from the authenticated caller. */
@@ -155,6 +155,7 @@ export class CanvasStore {
   // ------------------------------------------------------------ commands
 
   apply(lessonId: string, cmd: ObjectCommand, actor: Actor): Outcome {
+    parseLessonCommand(cmd); // Internal tutor callers share the HTTP bounds and payload checks.
     const turnId = actor.author === "tutor" ? actor.turnId : null;
     // The actor is part of the payload identity: the same command ID from a different author is a different command.
     const digest = payloadHash(`lesson:${lessonId}`, { ...cmd, author: actor.author, turnId });
@@ -162,7 +163,7 @@ export class CanvasStore {
       const existing = this.store.existingReceipt(cmd.commandId, digest);
       if (existing) return { receipt: existing, events: [], fresh: false };
       this.store.lessonRow(lessonId);
-      if (turnId && !this.db.get("SELECT 1 FROM turns WHERE id = ? AND lesson_id = ?", turnId, lessonId)) {
+      if (turnId !== null && !this.db.get("SELECT 1 FROM turns WHERE id = ? AND lesson_id = ?", turnId, lessonId)) {
         throw new CommandRejected("not_found", "Turn not found in this lesson", 404);
       }
       const { object, event } = cmd.kind === "object.create" ? this.create(lessonId, cmd, actor) : this.edit(lessonId, cmd, actor);
