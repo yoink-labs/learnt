@@ -136,14 +136,15 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
   const lastItem = items.at(-1);
   const scrollKey = `${items.length}:${lastItem?.kind === "provisional" ? lastItem.text.length : 0}:${lastItem?.kind}`;
 
-  // Reopen at the saved reading position once both the lesson and its saved position are here.
+  // Reopen at the saved reading position once the lesson, its saved position and the saved
+  // pane split (which sets the chat width, and so where each message sits) are all here.
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (placed.current || !el || !state || !restored) return;
+    if (placed.current || !el || !state || !restored || !view.restored) return;
     el.scrollTop = anchorScrollTop(restored.anchor, el, messageTops());
     pinned.current = !restored.anchor || restored.anchor.atEnd;
     placed.current = true;
-  }, [state !== null, restored]);
+  }, [state !== null, restored, view.restored]);
 
   useLayoutEffect(() => {
     const el = scroller.current;

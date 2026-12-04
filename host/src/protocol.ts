@@ -183,9 +183,9 @@ export const lessonSnapshot = obj({
 
 const commandId = str({ min: 1, max: 128 });
 
-/** A client's own ID for per-client view state (drafts, reading position). */
-export const CLIENT_ID = /^[A-Za-z0-9_-]{1,64}$/;
-export const clientId: Check = (v, p) => (typeof v === "string" && CLIENT_ID.test(v) ? null : `${p}: expected a client ID (1–64 letters, digits, _ or -)`);
+/** A client's own ID for per-client view state: drafts and reading position here, canvas view state in S07 (same rule). */
+export const CLIENT_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+export const clientId: Check = (v, p) => (typeof v === "string" && CLIENT_ID.test(v) ? null : `${p}: expected a client ID (letters, digits, _ -; up to 128)`);
 
 export const MAX_MESSAGE = 20_000;
 
@@ -206,7 +206,7 @@ export const retryTurnCommand = obj({ commandId, kind: lit("turn.retry"), turnId
 /** Stable object IDs: host-made `obj_…`, or a client/tutor choice like `ring-a`. */
 export const objectIdCheck = pattern(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/, "an object ID (letters, digits, _ . : -; up to 128)");
 /** Client IDs key view state: one per browser profile or app install. */
-export const clientIdCheck = pattern(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/, "a client ID (letters, digits, _ -; up to 128)");
+export const clientIdCheck = clientId;
 
 const objectKind = lit("text", "rect", "ellipse");
 const coord = num({ min: -WORLD_LIMIT, max: WORLD_LIMIT });

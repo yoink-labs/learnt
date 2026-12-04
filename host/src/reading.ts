@@ -40,7 +40,7 @@ export function parseReadingUpdate(v: unknown): ReadingUpdate {
 }
 
 export function parseClientId(v: string | null): string {
-  if (!v || !CLIENT_ID.test(v)) throw new InvalidPayload("client: expected a client ID (1–64 letters, digits, _ or -)");
+  if (!v || !CLIENT_ID.test(v)) throw new InvalidPayload("client: expected a client ID (letters, digits, _ -; up to 128)");
   return v;
 }
 

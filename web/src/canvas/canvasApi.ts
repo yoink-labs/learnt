@@ -1,3 +1,4 @@
+import { clientId as sharedClientId } from "../resume.ts";
 /** Canvas calls to the host. Object commands need the 409 body (`current`), so they don't go through api.command. */
 import {
   API_PREFIX,
@@ -53,13 +54,7 @@ export const canvasApi = {
     }),
 };
 
-/** One ID per browser profile: view state is kept per client and lesson. */
+/** One ID per browser profile: view state is kept per client and lesson. Shared with drafts and reading position. */
 export function clientId(storage: Pick<Storage, "getItem" | "setItem"> = localStorage): string {
-  const key = "learnt:clientId";
-  let id = storage.getItem(key);
-  if (!id || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(id)) {
-    id = `web_${crypto.randomUUID().replaceAll("-", "")}`;
-    storage.setItem(key, id);
-  }
-  return id;
+  return sharedClientId(storage);
 }

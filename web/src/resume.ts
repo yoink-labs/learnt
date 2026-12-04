@@ -13,13 +13,15 @@ export interface KeyValueStore {
   setItem(key: string, value: string): void;
 }
 
-const CLIENT_KEY = "learnt:client";
+/** Shared with the canvas view state (web/src/canvas/canvasApi.ts), so both are keyed by the same client. */
+export const CLIENT_KEY = "learnt:clientId";
+const VALID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 
 /** One ID per browser profile, kept in localStorage: a closed and reopened tab is the same client. */
 export function clientId(storage: KeyValueStore | null, random: () => string = () => crypto.randomUUID()): string {
   const existing = storage?.getItem(CLIENT_KEY);
-  if (existing && /^[A-Za-z0-9_-]{1,64}$/.test(existing)) return existing;
-  const id = `web-${random().replaceAll("-", "").slice(0, 24)}`;
+  if (existing && VALID.test(existing)) return existing;
+  const id = `web_${random().replaceAll("-", "")}`;
   try {
     storage?.setItem(CLIENT_KEY, id);
   } catch {

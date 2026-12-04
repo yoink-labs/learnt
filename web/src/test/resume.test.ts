@@ -48,7 +48,8 @@ describe("client ID", () => {
   it("is created once per browser and reused after the tab is closed", () => {
     const storage = new MemoryStore();
     const id = clientId(storage, () => "1234-5678-9abc");
-    expect(id).toBe("web-123456789abc");
+    expect(id).toBe("web_123456789abc");
+    expect(storage.getItem("learnt:clientId")).toBe(id); // the same key the canvas view state uses
     expect(clientId(storage, () => "other")).toBe(id);
   });
 });
