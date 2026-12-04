@@ -1,19 +1,22 @@
 /** S11 web: Hint / Show answer / Skip / Ask from the question card, the draft, and the attempt history in plain language. */
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import type {
-  Attempt,
-  CommandReceipt,
-  Evidence,
-  LessonQuestions,
-  QuestionState,
-  RecordEvidenceCommand,
-  RecordEvidenceResult,
-  SubmitAnswerCommand,
-  SubmitAnswerResult,
+import {
+  AnswerStore,
+  currentQuestion,
+  type AnswerTransport,
+  type AnswerView,
+  type Attempt,
+  type CommandReceipt,
+  type Evidence,
+  type LessonQuestions,
+  type QuestionState,
+  type RecordEvidenceCommand,
+  type RecordEvidenceResult,
+  type SubmitAnswerCommand,
+  type SubmitAnswerResult,
 } from "@learnt/protocol";
 import { HttpError } from "../api.ts";
-import { AnswerStore, currentQuestion, type AnswerTransport, type AnswerView } from "../canvas/answerStore.ts";
 import { historyLines, statusLine } from "../canvas/evidenceText.ts";
 import { QuestionCard } from "../canvas/QuestionCard.tsx";
 

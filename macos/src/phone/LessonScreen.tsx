@@ -21,18 +21,22 @@ import {
 import {
   activeTurn,
   composerMode,
+  equationAt,
   errorText,
   HttpError,
   Intents,
+  insertAt,
   layoutObjects,
   newerDraft,
   placedBounds,
   retryableTurn,
   selectionReference,
   timeline,
+  tokenizeMath,
   turnNotice,
   tutorLabel,
   WORLD_LIMIT,
+  type Attempt,
   type LocalDraft,
   type ObjectCommandResult,
   type Point,
@@ -46,6 +50,10 @@ import { useLessonFeed } from '../useLessonFeed';
 import { getJson, setJson } from './store';
 import { colors } from '../theme';
 import { CanvasScreen } from './canvas/CanvasScreen';
+import { EquationEditor, Key } from './math/EquationEditor';
+import { MathText } from './math/MathText';
+import { QuestionCard } from './questions/QuestionCard';
+import { useQuestions } from './questions/useQuestions';
 
 const SIGNED_OUT = '__signed_out__';
 const AT_END_PX = 40;
@@ -69,10 +77,16 @@ export function LessonScreen({ session, lessonId, onBack, onRevoked }: Props) {
   const [selection, setSelection] = useState<Extract<SelectionAttachment, { kind: 'object' }> | null>(null);
   const [pinnedId, setPinnedId] = useState<string | null>(null);
   const [keepError, setKeepError] = useState<string | null>(null);
+  const [markRequest, setMarkRequest] = useState(0);
+  const [attempt, setAttempt] = useState<Attempt | null>(null);
+  const [equation, setEquation] = useState<ReturnType<typeof equationAt> | null>(null);
+  const cursor = useRef<{ start: number; end: number } | null>(null);
+  const [selectionOverride, setSelectionOverride] = useState<{ start: number; end: number }>();
   const pinPositions = useRef(new Map<string, Point>());
   const intents = useRef(new Intents());
   const drafts = useDrafts(session, lessonId, setDraftState);
   const reading = useReading(session, lessonId, state !== null);
+  const questions = useQuestions(conn, lessonId, state?.sequence, onRevoked);
 
   useEffect(() => {
     if (error === SIGNED_OUT) onRevoked();
@@ -85,7 +99,10 @@ export function LessonScreen({ session, lessonId, onBack, onRevoked }: Props) {
   const kept = new Set(Object.values(state?.canvasObjects ?? {})
     .filter((object) => !object.deleted && object.sourceMessageId).map((object) => object.sourceMessageId));
 
+  const marks = Object.values(state?.canvasObjects ?? {}).filter((object) => !object.deleted && object.kind === 'mark').length;
+
   const setDraft = (text: string) => {
+    setSelectionOverride(undefined);
     setDraftState(text);
     drafts.change(text);
   };
@@ -142,6 +159,16 @@ export function LessonScreen({ session, lessonId, onBack, onRevoked }: Props) {
     Keyboard.dismiss();
     if (next === 'canvas') setCanvasOpened(true);
     setPane(next);
+  };
+
+  const openAttempt = (value: Attempt) => {
+    setAttempt(value);
+    showPane('canvas');
+  };
+
+  const openEquation = () => {
+    const { start, end } = cursor.current ?? { start: draft.length, end: draft.length };
+    setEquation(equationAt(draft, start, end));
   };
 
   const keepReply = (messageId: string) => {
@@ -215,6 +242,9 @@ export function LessonScreen({ session, lessonId, onBack, onRevoked }: Props) {
                 )}
               </View>
             ))}
+            <QuestionCard controller={questions} draftScope={session.paired.fingerprint} marks={marks}
+              onMark={() => { setAttempt(null); setMarkRequest((count) => count + 1); showPane('canvas'); }}
+              onAttempt={openAttempt} />
           </ScrollView>
           <View style={styles.composer}>
             {selection && <View style={styles.selection}>
@@ -228,17 +258,23 @@ export function LessonScreen({ session, lessonId, onBack, onRevoked }: Props) {
             ) : streaming ? (
               <Text style={styles.hint}>Tutor is replying. Keep writing; Stop to send sooner.</Text>
             ) : null}
+            {tokenizeMath(draft, true).some((token) => token.kind !== 'text') && (
+              <MathText text={draft} style={styles.mathPreview} provisional />
+            )}
             <View style={styles.composerRow}>
               <TextInput
                 style={styles.input}
                 multiline
                 value={draft}
                 onChangeText={setDraft}
+                onSelectionChange={(event) => { cursor.current = event.nativeEvent.selection; }}
+                selection={selectionOverride}
                 placeholder="Reply to the tutor…"
                 placeholderTextColor={colors.tertiary}
                 accessibilityLabel="Reply"
                 testID="composer"
               />
+              <Key label="Insert or edit equation" glyph="ƒx" onPress={openEquation} />
               {streaming ? (
                 <Pressable style={[styles.button, styles.stop]} onPress={stop} accessibilityRole="button" accessibilityLabel="Stop" testID="stop">
                   <Text style={styles.stopText}>Stop</Text>
@@ -264,11 +300,23 @@ export function LessonScreen({ session, lessonId, onBack, onRevoked }: Props) {
               <CanvasScreen session={session} lessonId={lessonId} state={state} onRevoked={onRevoked}
                 onDiscuss={(attached) => { setSelection(attached); showPane('chat'); }}
                 pinnedId={pinnedId} onRevealPin={() => setPinnedId(null)}
-                onOpenReply={(id) => { showPane('chat'); reading.showMessage(id); }} />
+                onOpenReply={(id) => { showPane('chat'); reading.showMessage(id); }}
+                questions={questions} markRequest={markRequest} attempt={attempt} onAttempt={openAttempt}
+                onCloseAttempt={() => setAttempt(null)} onQuestionDetails={() => showPane('chat')} />
             ) : <Text style={styles.failed}>{error ?? 'Loading canvas…'}</Text>}
           </View>
         )}
       </View>
+      {equation && (
+        <EquationEditor initial={equation.latex} initialDisplay={equation.display} onCancel={() => setEquation(null)}
+          onInsert={(latex) => {
+            const { text, start, end } = insertAt(draft, equation.start, equation.end, latex);
+            setDraft(text);
+            setSelectionOverride({ start, end });
+            cursor.current = { start, end };
+            setEquation(null);
+          }} />
+      )}
     </KeyboardAvoidingView>
   );
 }
@@ -283,14 +331,14 @@ function Item({ item, kept, onKeep }: { item: TimelineItem; kept: boolean; onKee
       return (
         <View style={styles.learner} testID="learner-message">
           {m.selection && <Text style={styles.meta}>{m.selection.preview}</Text>}
-          <Text style={styles.bubbleText} selectable>{m.text}</Text>
+          <MathText text={m.text} style={styles.bubbleText} copy />
         </View>
       );
     }
     return (
       <View style={styles.tutor} testID="tutor-message">
         <Text style={styles.badge}>Tutor</Text>
-        <Text style={styles.tutorText} selectable>{m.text}</Text>
+        <MathText text={m.text} style={styles.tutorText} copy />
         <Pressable accessibilityRole="button" accessibilityState={{ disabled: kept }} disabled={kept} onPress={() => onKeep(m.id)}>
           <Text style={styles.keepReply}>{kept ? 'Kept on canvas' : 'Keep on canvas'}</Text>
         </Pressable>
@@ -301,7 +349,7 @@ function Item({ item, kept, onKeep }: { item: TimelineItem; kept: boolean; onKee
     return (
       <View style={styles.tutor} testID="tutor-provisional" accessibilityLiveRegion="polite">
         <Text style={styles.badge}>Tutor · replying…</Text>
-        <Text style={[styles.tutorText, styles.provisional]}>{item.text || '…'}</Text>
+        <MathText text={item.text || '…'} style={[styles.tutorText, styles.provisional]} provisional />
       </View>
     );
   }
@@ -514,6 +562,7 @@ const styles = StyleSheet.create({
   tab: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 38, borderRadius: 7 },
   activeTab: { backgroundColor: colors.canvas },
   tabText: { color: colors.text, fontSize: 14, fontWeight: '600' },
+  mathPreview: { color: colors.secondary, fontSize: 14 },
   keepReply: { color: colors.tutorInk, fontSize: 13, marginTop: 8, paddingVertical: 6 },
   selection: { flexDirection: 'row', justifyContent: 'space-between', columnGap: 8, padding: 8, backgroundColor: colors.tutorBadgeBg, borderRadius: 8 },
   header: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },

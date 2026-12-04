@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { sanitizeMath } from "../math/render.ts";
 import { typeset } from "../math/typeset.ts";
-import { delimit, displayLatex, equationAt, insertAt, mathAnswer, readDerivation, structures, writeDerivation } from "../math/source.ts";
+import { delimit, displayLatex, equationAt, insertAt, mathAnswer, readDerivation, structures, writeDerivation } from "@learnt/protocol";
 
 describe("equation editor source", () => {
   it("inserts fraction and integral templates with a selected first slot", () => {

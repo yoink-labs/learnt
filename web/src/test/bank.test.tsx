@@ -2,11 +2,10 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import fixture from "@learnt/protocol/fixtures/protocol.json" with { type: "json" };
-import { layoutObjects, type CardRevisit, type QuestionBank, type QuestionState } from "@learnt/protocol";
+import { layoutObjects, type AnswerView, type CardRevisit, type QuestionBank, type QuestionState } from "@learnt/protocol";
 import { BankList, CardDetail } from "../bank/QuestionBank.tsx";
 import { diagramBounds, FrozenDiagram, gradedMarks } from "../bank/FrozenDiagram.tsx";
 import { QuestionCard } from "../canvas/QuestionCard.tsx";
-import type { AnswerView } from "../canvas/answerStore.ts";
 import { parseRoute } from "../router.ts";
 
 const bank = fixture.bank.bank as unknown as QuestionBank;

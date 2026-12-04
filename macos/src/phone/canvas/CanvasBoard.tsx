@@ -26,6 +26,8 @@ interface Props {
   readOnly: boolean;
   hostUrl: string;
   authorization: string;
+  crossings?: boolean;
+  graded?: Record<string, boolean>;
   onLayout: (size: CanvasSize) => void;
   onView: (viewport: Viewport) => void;
   onTap: (point: Point, hit?: PlacedObject) => void;
@@ -149,7 +151,8 @@ export function CanvasBoard(props: Props) {
         </View>
       )}
       <CanvasDrawing objects={shown} viewport={preview.view ?? viewport} selected={preview.id ?? selected} highlight={highlighted}
-        hostUrl={hostUrl} authorization={authorization} trail={preview.path ?? []} arrow={tool === 'arrow'} />
+        hostUrl={hostUrl} authorization={authorization} trail={preview.path ?? []} arrow={tool === 'arrow'}
+        crossings={props.crossings} graded={props.graded} />
     </View>
   );
 }

@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import type { CanvasState } from "@learnt/protocol";
+import { AnswerStore, type AnswerTransport, type AnswerView, type CanvasState } from "@learnt/protocol";
 import { api, HttpError, eventsUrl, newCommandId } from "../api.ts";
 import { canvasApi } from "./canvasApi.ts";
 import { CanvasSync, type CanvasTransport } from "./canvasSync.ts";
 import { HistoryStore, type HistoryTransport, type HistoryView } from "./historyStore.ts";
-import { AnswerStore, type AnswerTransport, type AnswerView } from "./answerStore.ts";
 
 const browserTransport: CanvasTransport = {
   snapshot: (lessonId) => api.snapshot(lessonId),

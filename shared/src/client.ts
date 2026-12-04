@@ -23,7 +23,7 @@ import type { CanvasAtSequence, CanvasHistory, CanvasObject, ObjectRevision, Sav
 import type { PracticeChoice, PracticeDownload, PracticeUpload } from "./offlinePractice.ts";
 import { LessonSync } from "./lessonSync.ts";
 import type { EquationMatch, LibraryEquationMatch } from "./math.ts";
-import type { Attempt, LessonQuestions } from "./questions.ts";
+import type { Attempt, LessonQuestions, Question, QuestionDraft } from "./questions.ts";
 import type { NotebookPage, NotebookPosition } from "./notebook.ts";
 import type { LessonObservations } from "./observations.ts";
 import type { CardRevisit, QuestionBank } from "./bank.ts";
@@ -217,8 +217,15 @@ export function createHostApi(opts: HostApiOptions = {}) {
     equations: (lessonId: string, query: string) =>
       call<{ matches: EquationMatch[] }>(`/lessons/${encodeURIComponent(lessonId)}/equations?q=${encodeURIComponent(query)}`),
     questions: (lessonId: string) => call<LessonQuestions>(`/lessons/${encodeURIComponent(lessonId)}/questions`),
+    saveQuestionDraft: (lessonId: string, questionId: string, text: string) =>
+      call<{ draft: QuestionDraft | null }>(
+        `/lessons/${encodeURIComponent(lessonId)}/questions/${encodeURIComponent(questionId)}/draft`,
+        { method: "PUT", body: JSON.stringify({ text }) },
+      ),
     attempt: (lessonId: string, attemptId: string) =>
-      call<{ attempt: Attempt }>(`/lessons/${encodeURIComponent(lessonId)}/attempts/${encodeURIComponent(attemptId)}`),
+      call<{ attempt: Attempt; question: Question; objects: CanvasObject[] }>(
+        `/lessons/${encodeURIComponent(lessonId)}/attempts/${encodeURIComponent(attemptId)}`,
+      ),
     objectRevisions: (lessonId: string, objectId: string) =>
       call<{ revisions: ObjectRevision[] }>(`/lessons/${encodeURIComponent(lessonId)}/objects/${encodeURIComponent(objectId)}/revisions`),
     snapshot: (lessonId: string) => call<LessonSnapshot>(`/lessons/${encodeURIComponent(lessonId)}/snapshot`),

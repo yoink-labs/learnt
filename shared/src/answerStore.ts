@@ -18,7 +18,6 @@ import {
   activeQuestion,
   questionStatus,
   type Attempt,
-  type CommandReceipt,
   type Evidence,
   type EvidenceInput,
   type LessonQuestions,
@@ -28,9 +27,16 @@ import {
   type RecordEvidenceResult,
   type SubmitAnswerCommand,
   type SubmitAnswerResult,
-} from "@learnt/protocol";
-import { HttpError } from "../api.ts";
-import type { HistoryStore } from "./historyStore.ts";
+} from "./questions.ts";
+import type { CommandReceipt } from "./host.ts";
+import { HttpError } from "./client.ts";
+import { CommandIds } from "./chat.ts";
+
+interface AnswerHistory {
+  readonly state: { preview: { attempt?: Attempt | null } | null };
+  showVersion(sequence: number, attempt: Attempt): Promise<void>;
+  returnToLive(): void;
+}
 
 export interface AnswerTransport {
   questions(lessonId: string): Promise<LessonQuestions>;
@@ -65,14 +71,17 @@ export class AnswerStore {
   private loading: Promise<void> | null = null;
   private again = false;
   private known = -1;
+  private readonly commands: CommandIds;
 
   constructor(
     readonly lessonId: string,
     private readonly transport: AnswerTransport,
     /** Wait for this client's queued canvas edits and pending keyboard moves. */
     private readonly settled: () => Promise<void> = async () => {},
-    private readonly history: Pick<HistoryStore, "showVersion" | "returnToLive" | "state"> | null = null,
-  ) {}
+    private readonly history: AnswerHistory | null = null,
+  ) {
+    this.commands = new CommandIds(() => transport.newId());
+  }
 
   get state(): AnswerView {
     return this.view;
@@ -152,12 +161,16 @@ export class AnswerStore {
     if (this.view.submitting || this.history?.state.preview?.attempt) return null;
     this.set({ submitting: questionId, error: null });
     this.history?.returnToLive();
+    let intent: string | undefined;
     try {
       if (waitForCanvas) await this.settled();
-      const command: SubmitAnswerCommand = { commandId: this.transport.newId(), kind: "question.submit", questionId, questionVersion, ...body() };
+      const payload = { questionId, questionVersion, ...body() };
+      intent = `submit:${JSON.stringify(payload)}`;
+      const command: SubmitAnswerCommand = { commandId: this.commands.for(intent), kind: "question.submit", ...payload };
       for (let attempt = 0; ; attempt++) {
         try {
           const receipt = await this.transport.submit(this.lessonId, command);
+          this.commands.forget(intent);
           const a = receipt.result.attempt;
           this.set({
             last: a,
@@ -180,6 +193,7 @@ export class AnswerStore {
       }
     } catch (err) {
       const e = err as HttpError;
+      if (intent && e.status >= 400 && e.status < 500) this.commands.forget(intent);
       this.set({
         error:
           e.code === "question_version_stale"
@@ -204,7 +218,8 @@ export class AnswerStore {
     if (this.view.recording || !this.transport.record) return null;
     this.set({ recording: evidence.kind, error: null });
     const questionVersion = this.view.questions.find((q) => q.question.id === questionId)?.question.version;
-    const command: RecordEvidenceCommand = { commandId: this.transport.newId(), kind: "question.record", questionId, questionVersion, evidence };
+    const intent = `record:${JSON.stringify({ questionId, questionVersion, evidence })}`;
+    const command: RecordEvidenceCommand = { commandId: this.commands.for(intent), kind: "question.record", questionId, questionVersion, evidence };
     try {
       if (evidence.kind === "thought" || evidence.kind === "clarification") {
         this.cancelDraft(questionId);
@@ -213,6 +228,7 @@ export class AnswerStore {
       for (let attempt = 0; ; attempt++) {
         try {
           const { evidence: e } = (await this.transport.record(this.lessonId, command)).result;
+          this.commands.forget(intent);
           const clearsDraft = e.kind === "clarification" || e.kind === "thought";
           if (clearsDraft && (evidence.kind === "thought" || evidence.kind === "clarification") &&
               this.dirtyDrafts.get(questionId) === evidence.text) this.dirtyDrafts.delete(questionId);
@@ -236,6 +252,7 @@ export class AnswerStore {
       }
     } catch (err) {
       const e = err as HttpError;
+      if (e.status >= 400 && e.status < 500) this.commands.forget(intent);
       if (e.code === "question_version_stale") void this.refresh();
       this.set({ error: e.status ? e.message : "Couldn't reach the host — nothing was recorded. Try again." });
       return null;
@@ -274,7 +291,8 @@ export class AnswerStore {
   }
 
   private cancelDraft(questionId: string): void {
-    clearTimeout(this.draftTimers.get(questionId));
+    const timer = this.draftTimers.get(questionId);
+    if (timer !== undefined) clearTimeout(timer);
     this.draftTimers.delete(questionId);
   }
 
