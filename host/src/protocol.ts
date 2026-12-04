@@ -6,6 +6,14 @@
  * snapshots, receipts) and the shared fixture, so the types and the running
  * host can't drift apart. Objects are strict: unknown keys are rejected.
  */
+import {
+  LABEL_MAX,
+  SIZE_MAX,
+  WORLD_LIMIT,
+  ZOOM_MAX,
+  ZOOM_MIN,
+  type SaveViewStateRequest,
+} from "@learnt/protocol";
 import type {
   CancelTurnCommand,
   RetryTurnCommand,
@@ -52,6 +60,26 @@ function int(opts: { min?: number } = {}): Check {
   };
 }
 
+/** A finite number within [min, max] (and > gt when given). */
+function num(opts: { min?: number; max?: number; gt?: number } = {}): Check {
+  return (v, p) => {
+    if (typeof v !== "number" || !Number.isFinite(v)) return `${p}: expected a finite number`;
+    if (opts.gt !== undefined && !(v > opts.gt)) return `${p}: must be > ${opts.gt}`;
+    if (opts.min !== undefined && v < opts.min) return `${p}: must be ≥ ${opts.min}`;
+    if (opts.max !== undefined && v > opts.max) return `${p}: must be ≤ ${opts.max}`;
+    return null;
+  };
+}
+
+function pattern(re: RegExp, what: string): Check {
+  return (v, p) => (typeof v === "string" && re.test(v) ? null : `${p}: expected ${what}`);
+}
+
+/** At least one key present (a patch that changes nothing is rejected). */
+function nonEmpty(check: Check): Check {
+  return (v, p) => check(v, p) ?? (Object.keys(v as object).length ? null : `${p}: must change at least one field`);
+}
+
 const bool: Check = (v, p) => (typeof v === "boolean" ? null : `${p}: expected a boolean`);
 
 function lit(...values: unknown[]): Check {
@@ -88,9 +116,9 @@ function optional(check: Check): Check {
 function obj(shape: Record<string, Check>): Check {
   return (v, p) => {
     if (!isObject(v)) return `${p}: expected an object`;
-    for (const key of Object.keys(v)) if (!(key in shape)) return `${p}.${key}: unexpected field`;
+    for (const key of Object.keys(v)) if (!Object.hasOwn(shape, key)) return `${p}.${key}: unexpected field`;
     for (const [key, check] of Object.entries(shape)) {
-      if (!(key in v)) {
+      if (!Object.hasOwn(v, key)) {
         if ((check as MaybeOptional)[OPTIONAL]) continue;
         return `${p}.${key}: required`;
       }
@@ -106,7 +134,7 @@ function union(tag: string, variants: Record<string, Check>): Check {
   return (v, p) => {
     if (!isObject(v)) return `${p}: expected an object`;
     const t = v[tag];
-    const check = typeof t === "string" ? variants[t] : undefined;
+    const check = typeof t === "string" && Object.hasOwn(variants, t) ? variants[t] : undefined;
     if (!check) return `${p}.${tag}: expected one of ${Object.keys(variants).join(", ")}`;
     return check(v, p);
   };
@@ -147,6 +175,8 @@ export const lessonSnapshot = obj({
   latestSequence: int(),
   turns: arr(turn),
   messages: arr(message),
+  // Lazy: canvasObject is declared with the canvas validators below.
+  objects: (v, p) => arr(canvasObject)(v, p),
 });
 
 // ---------------------------------------------------------------- commands
@@ -163,10 +193,79 @@ export const cancelTurnCommand = obj({ commandId, kind: lit("turn.cancel"), turn
 
 export const retryTurnCommand = obj({ commandId, kind: lit("turn.retry"), turnId: str() });
 
+// ---------------------------------------------------------------- canvas objects
+
+/** Stable object IDs: host-made `obj_…`, or a client/tutor choice like `ring-a`. */
+export const objectIdCheck = pattern(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/, "an object ID (letters, digits, _ . : -; up to 128)");
+/** Client IDs key view state: one per browser profile or app install. */
+export const clientIdCheck = pattern(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/, "a client ID (letters, digits, _ -; up to 128)");
+
+const objectKind = lit("text", "rect", "ellipse");
+const coord = num({ min: -WORLD_LIMIT, max: WORLD_LIMIT });
+const size = num({ gt: 0, max: SIZE_MAX });
+const label = str({ max: LABEL_MAX });
+const revisionNo = int({ min: 1 });
+const gestureId = optional(str({ min: 1, max: 128 }));
+
+const objectBody = obj({ kind: objectKind, x: coord, y: coord, width: size, height: size, text: optional(label) });
+const objectPatch = nonEmpty(
+  obj({ x: optional(coord), y: optional(coord), width: optional(size), height: optional(size), text: optional(label) }),
+);
+
+export const objectCommands = {
+  "object.create": obj({ commandId, kind: lit("object.create"), objectId: optional(objectIdCheck), object: objectBody, gestureId }),
+  "object.update": obj({ commandId, kind: lit("object.update"), objectId: objectIdCheck, expectedRevision: revisionNo, patch: objectPatch, gestureId }),
+  "object.label": obj({ commandId, kind: lit("object.label"), objectId: objectIdCheck, expectedRevision: revisionNo, text: label, gestureId }),
+  "object.delete": obj({ commandId, kind: lit("object.delete"), objectId: objectIdCheck, expectedRevision: revisionNo, gestureId }),
+  "object.restore": obj({ commandId, kind: lit("object.restore"), objectId: objectIdCheck, expectedRevision: revisionNo, gestureId }),
+} satisfies Record<string, Check>;
+
+export const canvasObject = obj({
+  id: str(),
+  lessonId: str(),
+  kind: objectKind,
+  x: coord,
+  y: coord,
+  width: size,
+  height: size,
+  text: str(),
+  revision: revisionNo,
+  deleted: bool,
+  author,
+  createdAt: str(),
+  updatedAt: str(),
+});
+
+const revisionMeta = obj({
+  revision: revisionNo,
+  parentRevision: nullable(revisionNo),
+  author,
+  turnId: nullable(str()),
+  gestureId: nullable(str()),
+});
+
+const viewport = obj({ x: coord, y: coord, zoom: num({ min: ZOOM_MIN, max: ZOOM_MAX }) });
+const split = nullable(num({ gt: 0, max: 0.999 }));
+
+export const saveViewStateRequest = obj({ viewport, selectedObjectId: nullable(objectIdCheck), split });
+export const viewState = obj({
+  clientId: str(),
+  lessonId: str(),
+  viewport,
+  selectedObjectId: nullable(str()),
+  split,
+  updatedAt: str(),
+});
+
+export const staleRevisionError = obj({
+  error: obj({ code: lit("stale_revision", "object_deleted", "object_not_deleted"), message: str(), current: canvasObject }),
+});
+
 export const lessonCommand = union("kind", {
   "message.send": sendMessageCommand,
   "turn.cancel": cancelTurnCommand,
   "turn.retry": retryTurnCommand,
+  ...objectCommands,
 });
 
 export const createLessonRequest = obj({
@@ -196,6 +295,10 @@ export const lessonEvent = union("type", {
   "turn.completed": event("turn.completed", obj({ turn, message })),
   "turn.interrupted": event("turn.interrupted", obj({ turn, reason: str() })),
   "turn.failed": event("turn.failed", obj({ turn, error: errorBody })),
+  "object.created": event("object.created", obj({ object: canvasObject, revision: revisionMeta })),
+  "object.updated": event("object.updated", obj({ object: canvasObject, revision: revisionMeta })),
+  "object.deleted": event("object.deleted", obj({ object: canvasObject, revision: revisionMeta })),
+  "object.restored": event("object.restored", obj({ object: canvasObject, revision: revisionMeta })),
 });
 
 // ---------------------------------------------------------------- websocket frames
@@ -225,6 +328,7 @@ function parse<T>(check: Check, value: unknown, name: string): T {
 
 export const parseCreateLesson = (v: unknown) => parse<CreateLessonRequest>(createLessonRequest, v, "body");
 export const parseLessonCommand = (v: unknown) => parse<LessonCommand>(lessonCommand, v, "body");
+export const parseSaveViewState = (v: unknown) => parse<SaveViewStateRequest>(saveViewStateRequest, v, "body");
 export const parseClientFrame = (v: unknown) => parse<ClientFrame>(clientFrame, v, "frame");
 
 export type { CancelTurnCommand, RetryTurnCommand, SendMessageCommand };

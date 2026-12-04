@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { AdapterError } from "@learnt/bridge";
 import type { LessonEvent } from "@learnt/protocol";
-import { Database } from "../src/db.ts";
+import { Database, MIGRATIONS } from "../src/db.ts";
 import { REPLY, FakeAdapter } from "./fakes.ts";
 import { cid, startHost, tempDir } from "./harness.ts";
 
@@ -200,9 +200,9 @@ describe("commands", () => {
   it("enforces foreign keys and applies migrations once", () => {
     const db = new Database(join(tempDir(), "x.sqlite3"));
     try {
-      expect(db.migrate()).toEqual(["0001_init.sql", "0002_turn_outcome.sql"]);
+      expect(db.migrate()).toEqual(MIGRATIONS.map(([name]) => name));
       expect(db.migrate()).toEqual([]);
-      expect(db.schemaVersion()).toBe(2);
+      expect(db.schemaVersion()).toBe(MIGRATIONS.length);
       expect(db.get("PRAGMA foreign_keys")?.foreign_keys).toBe(1);
       expect(() =>
         db.write(() =>

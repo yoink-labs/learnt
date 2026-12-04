@@ -5,6 +5,8 @@ import { CommandIds, composerHint, composerMode, isSendKey, turnNotice, tutorLab
 import { useLesson } from "../useLesson.ts";
 import { ClassroomIcon, HomeIcon, NotebookIcon } from "./icons.tsx";
 import { SplitPane } from "./SplitPane.tsx";
+import { CanvasPane } from "../canvas/CanvasPane.tsx";
+import { useViewState } from "../canvas/useViewState.ts";
 
 function time(iso: string) {
   return new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -84,6 +86,7 @@ function errorText(err: unknown): string {
 
 export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean }) {
   const { state, error, connection } = useLesson(lessonId);
+  const view = useViewState(lessonId);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   /** Text whose send failed on the network: Retry resends it with the same command ID. */
@@ -286,17 +289,13 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
   );
 
   const canvas = (
-    <section className="canvas" aria-label="Canvas">
-      <div className="canvas__chip chip">
-        <strong>Canvas</strong>
-        <span className="meta">· empty</span>
-      </div>
-      <div className="canvas__zoom chip">100%</div>
-      <div className="canvas__empty">
-        <p>Nothing on the canvas yet.</p>
-        <p className="meta">Diagrams, equations and notes the tutor or you add will stay here.</p>
-      </div>
-    </section>
+    <CanvasPane
+      lessonId={lessonId}
+      viewport={view.view.viewport}
+      selectedObjectId={view.view.selectedObjectId}
+      onViewport={view.setViewport}
+      onSelect={view.setSelected}
+    />
   );
 
   return (
@@ -339,7 +338,7 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
             {demo ? <span className="pill pill--demo">Demo</span> : tutor?.readiness.provider ? <span className="meta">· {tutor.readiness.provider}</span> : null}
           </div>
         </header>
-        <SplitPane storageKey={`learnt:split:${lessonId}`} left={chat} right={canvas} />
+        <SplitPane storageKey={`learnt:split:${lessonId}`} left={chat} right={canvas} value={view.view.split} onChange={view.setSplit} />
       </main>
     </div>
   );

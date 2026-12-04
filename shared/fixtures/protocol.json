@@ -254,7 +254,8 @@
         "text": "And if I stop it?",
         "createdAt": "2026-12-04T10:00:00Z"
       }
-    ]
+    ],
+    "objects": []
   },
   "clientFrames": [
     {
@@ -309,5 +310,154 @@
       "code": "bad_frame",
       "message": "Unknown frame"
     }
-  ]
+  ],
+  "canvas": {
+    "_comment": "Canvas objects (S07). Commands go to POST /lessons/{id}/commands; view state to GET/PUT /lessons/{id}/views/{clientId}.",
+    "commands": [
+      {
+        "commandId": "c15",
+        "kind": "object.create",
+        "objectId": "ring-a",
+        "object": {
+          "kind": "ellipse",
+          "x": -120,
+          "y": -120,
+          "width": 240,
+          "height": 240,
+          "text": "Satellite A"
+        }
+      },
+      {
+        "commandId": "c16",
+        "kind": "object.update",
+        "objectId": "ring-a",
+        "expectedRevision": 3,
+        "patch": {
+          "x": -100,
+          "y": -120
+        },
+        "gestureId": "g_drag_1"
+      },
+      {
+        "commandId": "c17",
+        "kind": "object.label",
+        "objectId": "ring-a",
+        "expectedRevision": 4,
+        "text": "Distance to receiver"
+      },
+      {
+        "commandId": "c18",
+        "kind": "object.delete",
+        "objectId": "ring-a",
+        "expectedRevision": 5
+      },
+      {
+        "commandId": "c19",
+        "kind": "object.restore",
+        "objectId": "ring-a",
+        "expectedRevision": 6
+      }
+    ],
+    "receipts": [
+      {
+        "commandId": "c16",
+        "lessonId": "lsn_01",
+        "sequence": 12,
+        "result": {
+          "objectId": "ring-a",
+          "revision": 4,
+          "object": {
+            "id": "ring-a",
+            "lessonId": "lsn_01",
+            "kind": "ellipse",
+            "x": -120,
+            "y": -120,
+            "width": 240,
+            "height": 240,
+            "text": "Satellite A",
+            "revision": 4,
+            "deleted": false,
+            "author": "learner",
+            "createdAt": "2026-12-04T10:05:00Z",
+            "updatedAt": "2026-12-04T10:09:00Z"
+          }
+        }
+      }
+    ],
+    "events": [
+      {
+        "schemaVersion": 1,
+        "sequence": 12,
+        "type": "object.updated",
+        "lessonId": "lsn_01",
+        "commandId": "c16",
+        "result": {
+          "object": {
+            "id": "ring-a",
+            "lessonId": "lsn_01",
+            "kind": "ellipse",
+            "x": -120,
+            "y": -120,
+            "width": 240,
+            "height": 240,
+            "text": "Satellite A",
+            "revision": 4,
+            "deleted": false,
+            "author": "learner",
+            "createdAt": "2026-12-04T10:05:00Z",
+            "updatedAt": "2026-12-04T10:09:00Z"
+          },
+          "revision": {
+            "revision": 4,
+            "parentRevision": 3,
+            "author": "learner",
+            "turnId": null,
+            "gestureId": "g_drag_1"
+          }
+        }
+      }
+    ],
+    "staleRevision": {
+      "error": {
+        "code": "stale_revision",
+        "message": "This object changed since you started editing it.",
+        "current": {
+          "id": "ring-a",
+          "lessonId": "lsn_01",
+          "kind": "ellipse",
+          "x": -120,
+          "y": -120,
+          "width": 240,
+          "height": 240,
+          "text": "Range to A",
+          "revision": 5,
+          "deleted": false,
+          "author": "learner",
+          "createdAt": "2026-12-04T10:05:00Z",
+          "updatedAt": "2026-12-04T10:10:00Z"
+        }
+      }
+    },
+    "saveViewState": {
+      "viewport": {
+        "x": -300.5,
+        "y": -180,
+        "zoom": 1.25
+      },
+      "selectedObjectId": "ring-a",
+      "split": 0.38
+    },
+    "viewState": {
+      "clientId": "web_8f2c",
+      "lessonId": "lsn_01",
+      "viewport": {
+        "x": -300.5,
+        "y": -180,
+        "zoom": 1.25
+      },
+      "selectedObjectId": "ring-a",
+      "split": 0.38,
+      "updatedAt": "2026-12-04T10:11:00Z"
+    }
+  }
 }

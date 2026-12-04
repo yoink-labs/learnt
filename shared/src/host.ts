@@ -7,6 +7,7 @@
  */
 
 import type { BridgeErrorBody } from "./tutor.ts";
+import type { CanvasObject, ObjectCommand, ObjectEvent } from "./canvas.ts";
 
 export const SCHEMA_VERSION = 1 as const;
 export const API_PREFIX = "/api/v1" as const;
@@ -57,6 +58,8 @@ export interface LessonSnapshot {
   latestSequence: number;
   turns: Turn[];
   messages: Message[];
+  /** Live (not deleted) canvas objects at latestSequence. */
+  objects: CanvasObject[];
 }
 
 // ---------------------------------------------------------------- commands
@@ -84,7 +87,7 @@ export interface RetryTurnCommand {
   turnId: string;
 }
 
-export type LessonCommand = SendMessageCommand | CancelTurnCommand | RetryTurnCommand;
+export type LessonCommand = SendMessageCommand | CancelTurnCommand | RetryTurnCommand | ObjectCommand;
 export type LessonCommandKind = LessonCommand["kind"];
 
 export interface CreateLessonRequest {
@@ -130,10 +133,15 @@ export type ApiErrorCode =
   | "command_id_reused"
   | "turn_in_progress"
   | "turn_not_retryable"
-  | "tutor_unavailable";
+  | "tutor_unavailable"
+  | "stale_revision"
+  | "object_exists"
+  | "object_deleted"
+  | "object_not_deleted";
 
 export interface ApiError {
-  error: { code: ApiErrorCode; message: string };
+  /** `current` is set for stale_revision / object_deleted / object_not_deleted conflicts. */
+  error: { code: ApiErrorCode; message: string; current?: CanvasObject };
 }
 
 // ---------------------------------------------------------------- events
@@ -163,7 +171,8 @@ export type LessonEvent =
   | TurnStartedEvent
   | TurnCompletedEvent
   | TurnInterruptedEvent
-  | TurnFailedEvent;
+  | TurnFailedEvent
+  | ObjectEvent;
 
 export type LessonEventType = LessonEvent["type"];
 

@@ -24,6 +24,7 @@ function snapshot(seq: number, turns: Turn[], messages: Message[]): LessonSnapsh
     latestSequence: seq,
     turns,
     messages,
+    objects: [],
   };
 }
 

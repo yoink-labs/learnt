@@ -2,8 +2,25 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 
 const MIN_PX = 300;
 
-/** Horizontal resizable split. The left pane's share is kept per `storageKey`. */
-export function SplitPane({ left, right, storageKey, initial = 0.34 }: { left: ReactNode; right: ReactNode; storageKey: string; initial?: number }) {
+/**
+ * Horizontal resizable split. The left pane's share is kept per `storageKey`.
+ * Pass `value`/`onChange` to also follow and report a saved share (per-client view state).
+ */
+export function SplitPane({
+  left,
+  right,
+  storageKey,
+  initial = 0.34,
+  value,
+  onChange,
+}: {
+  left: ReactNode;
+  right: ReactNode;
+  storageKey: string;
+  initial?: number;
+  value?: number | null;
+  onChange?: (fraction: number) => void;
+}) {
   const container = useRef<HTMLDivElement>(null);
   const [fraction, setFraction] = useState(() => {
     const saved = Number(localStorage.getItem(storageKey));
@@ -12,6 +29,19 @@ export function SplitPane({ left, right, storageKey, initial = 0.34 }: { left: R
   const [dragging, setDragging] = useState(false);
 
   useEffect(() => localStorage.setItem(storageKey, fraction.toFixed(4)), [fraction, storageKey]);
+
+  // Follow a restored value; report the learner's own adjustments.
+  useEffect(() => {
+    if (value && value > 0 && value < 1) setFraction(value);
+  }, [value]);
+  const changed = useRef(false);
+  useEffect(() => {
+    if (changed.current) onChange?.(Number(fraction.toFixed(4)));
+  }, [fraction, onChange]);
+  const adjust = (f: number | ((prev: number) => number)) => {
+    changed.current = true;
+    setFraction(f);
+  };
 
   const clamp = useCallback((f: number) => {
     const width = container.current?.clientWidth ?? 1000;
@@ -23,7 +53,7 @@ export function SplitPane({ left, right, storageKey, initial = 0.34 }: { left: R
     if (!dragging) return;
     const move = (e: PointerEvent) => {
       const rect = container.current?.getBoundingClientRect();
-      if (rect) setFraction(clamp((e.clientX - rect.left) / rect.width));
+      if (rect) adjust(clamp((e.clientX - rect.left) / rect.width));
     };
     const up = () => setDragging(false);
     window.addEventListener("pointermove", move);
@@ -53,8 +83,8 @@ export function SplitPane({ left, right, storageKey, initial = 0.34 }: { left: R
           setDragging(true);
         }}
         onKeyDown={(e) => {
-          if (e.key === "ArrowLeft") setFraction((f) => clamp(f - 0.02));
-          if (e.key === "ArrowRight") setFraction((f) => clamp(f + 0.02));
+          if (e.key === "ArrowLeft") adjust((f) => clamp(f - 0.02));
+          if (e.key === "ArrowRight") adjust((f) => clamp(f + 0.02));
         }}
       />
       <div className="split__pane split__pane--fill">{right}</div>

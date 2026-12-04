@@ -19,6 +19,7 @@ import type {
   Turn,
 } from "@learnt/protocol";
 import { type Database, type Row, utcnow } from "./db.ts";
+import { toCanvasObject } from "./canvas.ts";
 import { RECOVERY_ACTIONS, SCHEMA_VERSION } from "./protocol.ts";
 
 export type Receipt = { commandId: string; lessonId: string; sequence: number; result: Record<string, unknown> };
@@ -28,6 +29,8 @@ export class CommandRejected extends Error {
     readonly code: string,
     message: string,
     readonly status: number,
+    /** Extra fields for the error body, e.g. `current` on a stale revision. */
+    readonly details?: Record<string, unknown>,
   ) {
     super(message);
   }
@@ -146,6 +149,9 @@ export class Store {
         latestSequence: Number(lesson.last_sequence),
         turns: turns.map(toTurn),
         messages: messages.map(toMessage),
+        objects: this.db
+          .all("SELECT * FROM canvas_objects WHERE lesson_id = ? AND deleted = 0 ORDER BY created_at, id", lessonId)
+          .map(toCanvasObject),
       };
     });
   }
@@ -212,7 +218,8 @@ export class Store {
     return { schemaVersion: SCHEMA_VERSION, sequence, type, lessonId, commandId, result } as LessonEvent;
   }
 
-  private existingReceipt(commandId: string, digest: string): Receipt | null {
+  /** The stored receipt for a retried command ID, or null. Throws when the ID was used for different content. */
+  existingReceipt(commandId: string, digest: string): Receipt | null {
     const row = this.db.get("SELECT payload_hash, receipt_json FROM command_receipts WHERE command_id = ?", commandId);
     if (!row) return null;
     if (row.payload_hash !== digest) {
@@ -221,7 +228,7 @@ export class Store {
     return JSON.parse(s(row.receipt_json)) as Receipt;
   }
 
-  private saveReceipt(commandId: string, lessonId: string, kind: string, digest: string, receipt: Receipt): void {
+  saveReceipt(commandId: string, lessonId: string, kind: string, digest: string, receipt: Receipt): void {
     this.db.run(
       "INSERT INTO command_receipts (command_id, lesson_id, kind, payload_hash, receipt_json, created_at) VALUES (?, ?, ?, ?, ?, ?)",
       commandId,
@@ -233,7 +240,7 @@ export class Store {
     );
   }
 
-  private lessonRow(lessonId: string): Row {
+  lessonRow(lessonId: string): Row {
     const row = this.db.get("SELECT * FROM lessons WHERE id = ?", lessonId);
     if (!row) throw new CommandRejected("not_found", "Lesson not found", 404);
     return row;
