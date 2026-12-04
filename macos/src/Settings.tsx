@@ -2,8 +2,9 @@ import React, { useCallback, useEffect, useRef, useState, type ReactNode } from 
 import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import {
   ANNOTATION_INKS, chooseDefaultTutor, consultantChoices, DEFAULT_APPEARANCE, editableRouting, handoffLabel, HttpError, moveFallback,
-  newCommandId, withConsultants, SET_BY_LABEL, TEXT_SIZES, type DeviceAppearance, type SettingsSnapshot, type SetBy, type TutorRouting,
+  newCommandId, withConsultants, SET_BY_LABEL, TEXT_SIZES, type DeviceAppearance, type SettingsSnapshot, type SetBy, type TutorRouting, type SettingsEdit,
 } from '@learnt/protocol';
+import { PromptSettings } from './PromptSettings';
 import type { HostConnection } from './host';
 import type { colors } from './theme';
 
@@ -17,7 +18,7 @@ interface Props {
 const lastSeenByHost = new Map<string, { snapshot: SettingsSnapshot; at: string }>();
 
 export function Settings({ conn, appearance, change, colors: palette }: Props) {
-  const [section, setSection] = useState<'models' | 'appearance'>('models');
+  const [section, setSection] = useState<'models' | 'appearance' | 'prompts'>('models');
   const [search, setSearch] = useState('');
   const [cache, setCache] = useState(() => conn ? lastSeenByHost.get(conn.hostUrl) : undefined);
   const [offline, setOffline] = useState(!conn);
@@ -59,22 +60,26 @@ export function Settings({ conn, appearance, change, colors: palette }: Props) {
 
   const snapshot = cache?.snapshot;
   const locked = offline || saving || signedOut;
-  const update = async (routing: TutorRouting) => {
-    if (!conn || !snapshot || locked || pending.current) return;
+  const save = async (edit: SettingsEdit, expectedSequence = snapshot?.sequence): Promise<boolean> => {
+    if (!conn || expectedSequence === undefined || locked || pending.current) return false;
     pending.current = true;
     setSaving(true);
     setError('');
     try {
-      await conn.api.settingsCommand({ kind: 'routing.set', commandId: newCommandId(), expectedSequence: snapshot.sequence, routing });
+      await conn.api.settingsCommand({ ...edit, commandId: newCommandId(), expectedSequence });
       await refresh();
+      return true;
     } catch (failure) {
       if (failure instanceof HttpError && [0, 401, 409].includes(failure.status)) await refresh();
-      setError(failure instanceof Error ? failure.message : 'Could not save routing.');
+      setError(failure instanceof Error ? failure.message : 'Could not save settings.');
+      return false;
     } finally {
       pending.current = false;
       setSaving(false);
     }
   };
+
+  const update = (routing: TutorRouting) => save({ kind: 'routing.set', routing });
 
   const Button = ({ label, act, disabled = false, active = false }: { label: string; act: () => void; disabled?: boolean; active?: boolean }) =>
     <Pressable accessibilityRole="button" accessibilityState={{ disabled, selected: active }} disabled={disabled}
@@ -94,6 +99,7 @@ export function Settings({ conn, appearance, change, colors: palette }: Props) {
   const active = route?.tutors[0]?.modelId;
   const query = search.trim().toLowerCase();
   const showModels = 'models default tutor auto routing reasoning effort fallback triggers consultant provider background connections recent routes'.includes(query);
+  const showPrompts = 'prompts teaching focus import export'.includes(query);
   const showAppearance = 'appearance accessibility text size theme dark light annotation reduced motion keyboard'.includes(query);
 
   return <View style={styles.root}>
@@ -108,11 +114,16 @@ export function Settings({ conn, appearance, change, colors: palette }: Props) {
       {showModels && <Button label={offline ? 'Models · Locked' : 'Models'} active={section === 'models'}
         act={() => { setSection('models'); setSearch(''); }} />}
       {showAppearance && <Button label="Appearance" active={section === 'appearance'} act={() => { setSection('appearance'); setSearch(''); }} />}
-      {!showModels && !showAppearance && <Text style={styles.meta}>No settings match.</Text>}
+      {showPrompts && <Button label={offline ? 'Prompts · Locked' : 'Prompts'} active={section === 'prompts'}
+        act={() => { setSection('prompts'); setSearch(''); }} />}
+      {!showModels && !showAppearance && !showPrompts && <Text style={styles.meta}>No settings match.</Text>}
     </View>
     <ScrollView contentContainerStyle={styles.content}>
-      <Text style={styles.heading}>{section === 'models' ? 'Models & routing' : 'Appearance & accessibility'}</Text>
-      {section === 'appearance' ? <>
+      <Text style={styles.heading}>{section === 'models' ? 'Models & routing' : section === 'prompts' ? 'Prompts' : 'Appearance & accessibility'}</Text>
+      {section === 'prompts' ? <>
+        {error !== '' && <Text style={styles.error} accessibilityRole="alert">{error}</Text>}
+        {snapshot && <PromptSettings conn={conn} snapshot={snapshot} colors={palette} scale={TEXT_SIZES[appearance.textSize]} locked={locked} save={save} />}
+      </> : section === 'appearance' ? <>
         <Row name="Theme" by={localBy('theme')} local>{(['light', 'dark', 'system'] as const).map((theme) =>
           <Button key={theme} label={theme[0]!.toUpperCase() + theme.slice(1)} active={appearance.theme === theme} act={() => change({ theme })} />)}</Row>
         <Row name="Text size" by={localBy('textSize')} local>{(Object.keys(TEXT_SIZES) as (keyof typeof TEXT_SIZES)[]).map((textSize) =>

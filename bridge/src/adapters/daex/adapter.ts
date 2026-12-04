@@ -115,7 +115,7 @@ export class DaexAdapter implements TutorAdapter {
       const role = coaching ? "watch" : consultant ? "consultant" : grant ? "classroom" : "lesson";
       const key = `learnt-${role}-${params.managedInstructions ? "settings-" : ""}${params.lessonId}${params.contextId ? `-${params.contextId}` : ""}`;
       const instructions = params.managedInstructions
-        ? `${DATA_INSTRUCTIONS} Follow the current teaching instructions included with each turn. They replace the teaching instructions supplied on earlier turns.`
+        ? `${DATA_INSTRUCTIONS} Follow the current teaching instructions included with each turn. They replace the teaching instructions supplied on earlier turns. For conflicting teaching preferences, apply the exercise override first, then the focus override, then the library prompt. When the learner explicitly states a new teaching preference in the current message, use set_teaching_guidance before replying, and follow the saved preference in this reply.`
         : `${DEFAULT_PROMPT_TEXT} ${DATA_INSTRUCTIONS}`;
       try {
         const opened = await s.openThread({

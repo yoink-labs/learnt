@@ -54,3 +54,50 @@ export function fitStudy(
     return [id, null];
   }));
 }
+
+/** Keep activity order while working back from the recipient's deadline. */
+export function fitSharedStudy(
+  activities: readonly { id: string; minutes: number }[],
+  start: string,
+  deadline: string,
+  availability: readonly number[],
+  completed: readonly { date: string | null; minutes: number }[] = [],
+): Record<string, string | null> {
+  const first = calendarDay(start);
+  const last = calendarDay(deadline);
+  const used = new Map<number, number>();
+  for (const item of completed) {
+    if (!item.date) continue;
+    const day = calendarDay(item.date);
+    used.set(day, (used.get(day) ?? 0) + item.minutes);
+  }
+  const dates: Record<string, string | null> = {};
+  // First keep the highest priority activities that can fit in order.
+  const available = new Map(used);
+  const largestDay = Math.max(...availability);
+  let earliest = first;
+  const selected = activities.filter(({ id, minutes }) => {
+    dates[id] = null;
+    if (minutes > largestDay) return false;
+    for (let day = earliest; day <= last; day++) {
+      const booked = available.get(day) ?? 0;
+      if (booked + minutes > availability[weekday(day)]!) continue;
+      available.set(day, booked + minutes);
+      earliest = day;
+      return true;
+    }
+    return false;
+  });
+  let latest = last;
+  for (const { id, minutes } of selected.reverse()) {
+    for (let day = latest; day >= first; day--) {
+      const booked = used.get(day) ?? 0;
+      if (booked + minutes > availability[weekday(day)]!) continue;
+      used.set(day, booked + minutes);
+      dates[id] = new Date(day * DAY_MS).toISOString().slice(0, 10);
+      latest = day;
+      break;
+    }
+  }
+  return dates;
+}

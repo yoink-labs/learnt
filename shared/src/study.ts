@@ -76,6 +76,7 @@ export interface StudyPlan extends StudyGoalSummary, StudyTarget {
   items: StudyItem[];
   diagnosticLessonId: string | null;
   availableMinutes: number;
+  sharedSchedule?: StudySchedule;
 }
 
 export interface StudyLibrary {
@@ -83,7 +84,22 @@ export interface StudyLibrary {
   active: StudyPlan | null;
 }
 
+export type StudySchedule = "flexible" | "fixed";
+
+export interface SharedStudyPlan {
+  format: "learnt.study-plan";
+  version: 1;
+  target: Omit<StudyTarget, "availability">;
+  proposal: StudyProposal;
+  timeline: { kind: "flexible" } | { kind: "fixed"; dates: Record<string, string | null> };
+  prompt?: { title: string; text: string };
+  guidance?: string;
+}
+
+export const STUDY_SHARE_MAX_BYTES = 512_000;
+
 export type StudyCommand =
+  | { kind: "study.import"; commandId: string; share: SharedStudyPlan; timing?: StudyTiming }
   | { kind: "study.create"; commandId: string; target: StudyTarget }
   | { kind: "study.research"; commandId: string; goalId: string }
   | { kind: "study.edit"; commandId: string; goalId: string; expectedRevision: number; timing: StudyTiming }
@@ -111,4 +127,12 @@ export function studyDate(timezone: string, instant = new Date()): string {
   }).formatToParts(instant);
   const part = (type: "year" | "month" | "day") => parts.find((p) => p.type === type)!.value;
   return `${part("year").padStart(4, "0")}-${part("month")}-${part("day")}`;
+}
+
+export function initialSharedStudyTiming(share: SharedStudyPlan, timezone: string): StudyTiming {
+  return {
+    deadline: share.target.deadline >= studyDate(timezone) ? share.target.deadline : "",
+    timezone,
+    availability: [0, 30, 30, 30, 30, 30, 0],
+  };
 }

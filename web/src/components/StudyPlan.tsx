@@ -6,6 +6,7 @@ import {
 import { api } from "../api.ts";
 import { navigate } from "../router.ts";
 import { HomeIcon, SettingsIcon, StudyIcon } from "./icons.tsx";
+import { ExportStudy, ImportStudy } from "./StudySharing.tsx";
 import "./study.css";
 
 type WithoutId<T> = T extends unknown ? Omit<T, "commandId"> : never;
@@ -182,6 +183,7 @@ export function HomeStudy() {
 
 export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: string; creating?: boolean }) {
   const { library, plan, error, reload } = useStudy(goalId);
+  const [sharing, setSharing] = useState<"import" | "export" | null>(null);
   const [editing, setEditing] = useState<StudyPlan | null>(null);
   const action = useStudyAction();
   const active = !plan?.archivedAt;
@@ -223,27 +225,40 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
       <main className="study-main">
         <header className="topbar">
           <span className="crumb crumb--current">Study plan</span>
-          <a className="btn btn--secondary btn--small" href="#/study/new">New goal</a>
+          <div className="study-actions">
+            <button className="btn btn--secondary btn--small" onClick={() => setSharing(sharing === "import" ? null : "import")}>Import plan</button>
+            <a className="btn btn--secondary btn--small" href="#/study/new" onClick={() => setSharing(null)}>New goal</a>
+          </div>
         </header>
         <div className="study-body">
           {error && <p className="form-error" role="alert">{error} <button className="link-btn" onClick={reload}>Retry</button></p>}
           {action.error && <p className="form-error" role="alert">{action.error}</p>}
           {!library && !error && <p role="status">Opening your study plan…</p>}
-          {library && (creating || (!plan && !goalId)) && (
+          {sharing === "import" && <ImportStudy busy={action.busy} close={() => setSharing(null)} onImport={(share, timing) => {
+            void action.run({ kind: "study.import", share, timing }).then((result) => {
+              if (!result) return;
+              setSharing(null);
+              setEditing(null);
+              navigate(`/study/${result.goalId}`);
+              reload();
+            });
+          }} />}
+          {sharing !== "import" && library && (creating || (!plan && !goalId)) && (
             <StudyForm busy={action.busy} onSave={(target) => {
               void action.run({ kind: "study.create", target }).then((result) => {
                 if (result) navigate(`/study/${result.goalId}`);
               });
             }} onCancel={creating && library.active ? () => navigate("/study") : undefined} />
           )}
-          {plan && !creating && <>
+          {plan && !creating && sharing !== "import" && <>
             <div className="study-heading">
               <div>
                 <h1>{plan.title}</h1>
-                <p className="meta">Target {dateLabel(plan.deadline)} · {plan.timezone}{!active && " · Archived"}</p>
+                <p className="meta">Target {dateLabel(plan.deadline)} · {plan.timezone}{plan.sharedSchedule === "fixed" && " · Fixed calendar"}{!active && " · Archived"}</p>
               </div>
               <div className="study-actions">
-                {active && !editing && <button className="btn btn--secondary btn--small" onClick={() => setEditing(plan)}>Edit availability</button>}
+                {ready && <button className="btn btn--secondary btn--small" onClick={() => setSharing(sharing === "export" ? null : "export")}>Export plan</button>}
+                {active && plan.sharedSchedule !== "fixed" && !editing && <button className="btn btn--secondary btn--small" onClick={() => setEditing(plan)}>Edit availability</button>}
                 {active && <button className="btn btn--secondary btn--small" disabled={action.busy} onClick={() => {
                   void action.run({ kind: "study.archive", goalId: plan.id, expectedRevision: plan.revision }).then((result) => {
                     if (result) {
@@ -255,6 +270,7 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                 }}>Archive goal</button>}
               </div>
             </div>
+            {ready && sharing === "export" && <ExportStudy key={plan.id} goalId={plan.id} defaultSchedule={plan.sharedSchedule} close={() => setSharing(null)} />}
             {editing && active && (editing.id !== plan.id || editing.revision !== plan.revision) && <p role="alert">
               The plan changed while you were editing. <button className="link-btn" onClick={() => setEditing(plan)}>Load current plan</button>
             </p>}
@@ -287,6 +303,10 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                   </ul>
                 </div>
                 <div className="study-capacity">
+                  {plan.sharedSchedule === "fixed" ? <>
+                    <h2>Shared calendar</h2>
+                    <p className="meta">Activity dates follow the original timeline.</p>
+                  </> : <>
                   <h2>Study capacity</h2>
                   <dl>
                     <div><dt>Planned work left</dt><dd>{remaining} min</dd></div>
@@ -296,6 +316,7 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                     aria-label="Planned minutes against available minutes" />
                   <p className="meta">{untested ? `${untested} of ${plan.items.length} skills still untested` : "Every target skill has been sampled"}</p>
                   {dueStudyItems(plan).some((item) => item.date! < plan.today) && <p className="meta">Overdue sessions keep their date until you refit the plan.</p>}
+                  </>}
                 </div>
               </section>
               <div className="study-actions study-start">
@@ -304,7 +325,7 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                   : active && <button className="btn btn--primary" disabled={action.busy} onClick={() => start(plan)}>Start diagnostic</button>}
                 {active && plan.items.some((item) => !item.completed) && <button className="btn btn--secondary" disabled={action.busy}
                   onClick={() => start(plan, (sessions.find((item) => !item.completed) ?? overflow[0])?.id)}>Practice now</button>}
-                <a className="study-link" href={lessonHref(plan.id)}>Research conversation</a>
+                {!plan.sharedSchedule && <a className="study-link" href={lessonHref(plan.id)}>Research conversation</a>}
               </div>
               {!!overflow.length && <section className="study-panel study-overflow" aria-label="Beyond capacity">
                 <div className="study-overflow__header">

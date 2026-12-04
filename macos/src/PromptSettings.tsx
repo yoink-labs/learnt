@@ -1,0 +1,146 @@
+import React, { useEffect, useState } from 'react';
+import { Clipboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  errorText, newCommandId, readPromptShare,
+  type EffectiveInstructions, type SettingsEdit, type SettingsSnapshot,
+} from '@learnt/protocol';
+import type { HostConnection } from './host';
+import type { colors as themeColors } from './theme';
+
+export function PromptSettings({ conn, snapshot, locked, colors, scale, save }: {
+  conn: HostConnection | null;
+  snapshot: SettingsSnapshot;
+  locked: boolean;
+  colors: typeof themeColors;
+  scale: number;
+  save(edit: SettingsEdit, expectedSequence?: number): Promise<boolean>;
+}) {
+  const styles = makeStyles(colors, scale);
+  const [query, setQuery] = useState('');
+  const [selected, setSelected] = useState(snapshot.defaultPromptId);
+  const [draft, setDraft] = useState<{ title: string; text: string; sequence: number } | null>(null);
+  const [focus, setFocus] = useState('');
+  const [guidance, setGuidance] = useState<{ text: string; sequence: number } | null>(null);
+  const [effective, setEffective] = useState<EffectiveInstructions | null>(null);
+  const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
+  const prompt = snapshot.prompts.find(({ id }) => id === selected) ?? snapshot.prompts[0]!;
+  const setting = snapshot.focusInstructions[focus];
+  const fields = draft ?? { title: prompt.current.title, text: prompt.current.text, sequence: snapshot.sequence };
+
+  useEffect(() => {
+    if (!conn || locked) return;
+    let current = true;
+    void conn.api.effectiveInstructions(undefined, focus || undefined).then(
+      (value) => { if (current) setEffective(value); },
+      (failure: unknown) => { if (current) setError(errorText(failure)); },
+    );
+    return () => { current = false; };
+  }, [conn, focus, locked, snapshot.sequence]);
+
+  const button = (title: string, press: () => void, disabled = locked, active = false) =>
+    <Pressable accessibilityRole="button" accessibilityState={{ selected: active }} disabled={disabled} onPress={press}>
+      <Text style={[styles.link, active && styles.active, disabled && styles.disabled]}>{title}</Text>
+    </Pressable>;
+
+  async function importPrompt() {
+    setNotice('');
+    setError('');
+    try {
+      const text = await Clipboard.getString();
+      if (text.length > 250_000) throw new Error('Choose a prompt export under 250 KB.');
+      const prompts = readPromptShare(text).map((entry) => ({ ...entry, id: newCommandId() }));
+      if (await save({ kind: 'prompt.import', prompts })) {
+        setSelected(prompts[0]!.id);
+        setDraft(null);
+        setQuery('');
+        setNotice('Prompt imported.');
+      }
+    } catch (failure) {
+      setError(errorText(failure));
+    }
+  }
+
+  return <View style={styles.container}>
+    <Text style={styles.heading}>Prompt library</Text>
+    <TextInput accessibilityLabel="Search prompts" placeholder="Search prompts…" placeholderTextColor={colors.tertiary} style={styles.input}
+      value={query} onChangeText={setQuery} />
+    <View style={styles.row}>{snapshot.prompts
+      .filter(({ current }) => `${current.title} ${current.text}`.toLowerCase().includes(query.trim().toLowerCase()))
+      .map((entry) => <React.Fragment key={entry.id}>{button(entry.current.title, () => {
+        setSelected(entry.id); setDraft(null); setNotice('');
+      }, false, entry.id === prompt.id)}</React.Fragment>)}</View>
+    <View style={styles.row}>
+      {button('New prompt', () => {
+        const id = newCommandId();
+        void save({ kind: 'prompt.save', id, title: 'Untitled prompt', text: prompt.current.text }).then((saved) => {
+          if (saved) { setSelected(id); setDraft(null); setQuery(''); }
+        });
+      })}
+      {button('Copy selected prompt', () => {
+        Clipboard.setString(JSON.stringify({ prompts: [{ title: prompt.current.title, text: prompt.current.text }] }, null, 2));
+        setNotice('Prompt copied.');
+      }, false)}
+      {button('Import prompts from clipboard', () => void importPrompt())}
+    </View>
+    <Text style={styles.heading}>Edit prompt</Text>
+    <TextInput accessibilityLabel="Prompt name" style={styles.input} value={fields.title} editable={!locked}
+      maxLength={120} onChangeText={(title) => setDraft({ ...fields, title })} />
+    <TextInput accessibilityLabel="Prompt instructions" style={styles.input} value={fields.text} editable={!locked}
+      multiline maxLength={12000} onChangeText={(text) => setDraft({ ...fields, text })} />
+    <View style={styles.row}>
+      {button('Save prompt', () => {
+        void save({ kind: 'prompt.save', id: prompt.id, title: fields.title, text: fields.text }, fields.sequence).then((saved) => {
+          if (saved) setDraft(null);
+        });
+      }, locked || !draft || !fields.title.trim() || !fields.text.trim())}
+      {draft && button('Discard edits', () => setDraft(null), false)}
+      {prompt.id !== snapshot.defaultPromptId && button('Set as library default', () => void save({ kind: 'prompt.default', id: prompt.id }))}
+    </View>
+    <Text style={styles.meta}>Version {prompt.current.version} · Changes apply wherever this library prompt is used.</Text>
+    <Text style={styles.heading}>Effective instructions</Text>
+    <View style={styles.row}>
+      {button('Library default', () => { setFocus(''); setGuidance(null); }, locked, !focus)}
+      {snapshot.focuses.map((target) => <React.Fragment key={target.id}>{button(target.label, () => {
+        setFocus(target.id); setGuidance(null);
+      }, locked, focus === target.id)}</React.Fragment>)}
+    </View>
+    {!!focus && <>
+      <View style={styles.row}>
+        {button('Use library default', () => void save({ kind: 'focus.set', id: focus, promptId: null, override: setting?.override ?? '' }))}
+        {button(`Use ${prompt.current.title}`, () => void save({ kind: 'focus.set', id: focus, promptId: prompt.id, override: setting?.override ?? '' }))}
+      </View>
+      <TextInput accessibilityLabel="Focus guidance" style={styles.input} value={guidance?.text ?? setting?.override ?? ''} editable={!locked}
+        multiline maxLength={12000} placeholder="Focus guidance…" placeholderTextColor={colors.tertiary}
+        onChangeText={(text) => setGuidance({ text, sequence: guidance?.sequence ?? snapshot.sequence })} />
+      <View style={styles.row}>
+        {button('Save focus guidance', () => {
+          if (!guidance) return;
+          void save({ kind: 'focus.set', id: focus, promptId: setting?.promptId ?? null, override: guidance.text }, guidance.sequence).then((saved) => {
+            if (saved) setGuidance(null);
+          });
+        }, locked || !guidance)}
+        {guidance && button('Discard guidance edits', () => setGuidance(null), false)}
+      </View>
+    </>}
+    {(locked || (effective?.focus ?? '') === focus) && effective?.parts.map((part) => <View key={part.title + part.source} style={styles.part}>
+      <Text style={styles.meta}>{part.source} · {part.title}</Text><Text style={styles.body}>{part.text}</Text>
+    </View>)}
+    {!!notice && <Text style={styles.meta}>{notice}</Text>}
+    {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
+  </View>;
+}
+
+function makeStyles(colors: typeof themeColors, scale: number) { return StyleSheet.create({
+  container: { gap: 10 },
+  row: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
+  heading: { color: colors.text, fontSize: 15 * scale, fontWeight: '600' },
+  body: { color: colors.text, fontSize: 13 * scale },
+  meta: { color: colors.secondary, fontSize: 12 * scale },
+  link: { color: colors.tutorInk, fontSize: 13 * scale },
+  active: { fontWeight: '700' },
+  disabled: { opacity: 0.55 },
+  input: { borderWidth: 1, borderColor: colors.border, borderRadius: 5, padding: 7, color: colors.text },
+  part: { borderTopWidth: 1, borderTopColor: colors.hairline, paddingTop: 6 },
+  error: { color: colors.errorText, fontSize: 12 * scale },
+}); }

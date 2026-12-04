@@ -14,6 +14,7 @@ import {
   type LessonExplorations,
   type DiagramPreview,
   type SearchLocation,
+  type EffectiveInstructions,
   type TimelineItem,
   type CoachingNote,
   type Turn,
@@ -313,6 +314,23 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
   const canSend = !!draft.trim() && mode === 'ready';
   const note = state?.coaching?.note;
 
+  const [guidanceOpen, setGuidanceOpen] = useState(false);
+  const [guidance, setGuidance] = useState<EffectiveInstructions | null>(null);
+  const [guidanceError, setGuidanceError] = useState('');
+  const input = useRef<TextInput>(null);
+  useEffect(() => {
+    if (!guidanceOpen) return;
+    let current = true;
+    void conn.api.effectiveInstructions(lessonId).then((value) => {
+      if (current) { setGuidance(value); setGuidanceError(''); }
+    }, (failure: unknown) => { if (current) setGuidanceError(errorText(failure)); });
+    return () => { current = false; };
+  }, [conn, guidanceOpen, lessonId, state?.sequence]);
+  function draftGuidance(scope: 'focus' | 'exercise') {
+    draftState.change(`/${scope} ${draft.replace(/^\/(?:focus|exercise)\s*/, '')}`);
+    input.current?.focus();
+  }
+
   return (
     <View style={styles.root}>
       <View style={styles.header}>
@@ -449,6 +467,23 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
       </ScrollView>}
       {note && <WatchNote styles={styles} key={note.id} {...{ conn, lessonId, note }} connected={connection === 'live'} replying={!!streaming} />}
       <View style={styles.composer}>
+        <Pressable accessibilityRole="button" accessibilityState={{ expanded: guidanceOpen }} onPress={() => setGuidanceOpen(!guidanceOpen)}>
+          <Text style={styles.retry}>Guidance</Text>
+        </Pressable>
+        {guidanceOpen && <ScrollView style={{ maxHeight: 160 }}>
+          {guidanceError ? <Text style={styles.meta}>{guidanceError}</Text> : guidance ? guidance.parts
+            .filter((part) => part.source === 'library prompt' || part.source === 'focus override' || part.source === 'exercise override')
+            .map((part) => <Text key={part.source} style={styles.body}><Text style={styles.meta}>{part.title} · </Text>{part.text}</Text>)
+            : <Text style={styles.meta}>Loading teaching guidance…</Text>}
+          <View style={styles.composerRow}>
+            <Pressable accessibilityRole="button" disabled={mode !== 'ready'} onPress={() => draftGuidance('focus')}>
+              <Text style={styles.retry}>Change for this focus</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" disabled={mode !== 'ready'} onPress={() => draftGuidance('exercise')}>
+              <Text style={styles.retry}>Change for this exercise</Text>
+            </Pressable>
+          </View>
+        </ScrollView>}
         {sendError && (
           <View style={styles.sendError}>
             <Text style={styles.sendErrorText}>{sendError}</Text>
@@ -465,6 +500,7 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
             <Text style={styles.buttonSecondaryText}>＋</Text>
           </Pressable>
           <TextInput
+            ref={input}
             testID="composer"
             accessibilityLabel="Message"
             style={styles.input}

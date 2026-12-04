@@ -1,7 +1,7 @@
 import { Explorations, useExplorations } from "./Explorations.tsx";
 import { navigate, type LessonTarget } from "../router.ts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { MAX_ATTACHMENT_PAGES, WORLD_LIMIT, screenToWorld, type AssetReference, activeTurn, handoffLabel, retryableTurn, timeline, tokenizeMath, type TimelineItem, type Turn, type SelectionAttachment, type ObjectCommandResult, type Viewport, type Attempt, type LessonObservations, type Message, type SkillStatus, type SaveCardResult, visibleObjects, type NotebookSource } from "@learnt/protocol";
+import { MAX_ATTACHMENT_PAGES, WORLD_LIMIT, screenToWorld, type AssetReference, activeTurn, handoffLabel, retryableTurn, timeline, tokenizeMath, type TimelineItem, type Turn, type SelectionAttachment, type ObjectCommandResult, type Viewport, type Attempt, type LessonObservations, type EffectiveInstructions, type Message, type SkillStatus, type SaveCardResult, visibleObjects, type NotebookSource } from "@learnt/protocol";
 import { api, assetUrl, newCommandId, type HttpError, type TutorInfo } from "../api.ts";
 import { composerHint, composerMode, errorText, Intents, isSendKey, turnNotice, tutorLabel } from "../chat.ts";
 import { useLesson } from "../useLesson.ts";
@@ -734,6 +734,22 @@ export function Classroom({ lessonId, demo, target, files, setFiles, appearance 
     setMessageTarget(null);
   }, [messageTarget, pane, view.restored]);
 
+  const [guidanceOpen, setGuidanceOpen] = useState(false);
+  const [guidance, setGuidance] = useState<EffectiveInstructions | null>(null);
+  const [guidanceError, setGuidanceError] = useState("");
+  useEffect(() => {
+    if (!guidanceOpen) return;
+    let current = true;
+    void api.effectiveInstructions(lessonId).then((value) => {
+      if (current) { setGuidance(value); setGuidanceError(""); }
+    }, (failure: unknown) => { if (current) setGuidanceError(errorText(failure)); });
+    return () => { current = false; };
+  }, [guidanceOpen, lessonId, state?.sequence, streaming?.id]);
+  function draftGuidance(scope: "focus" | "exercise") {
+    updateDraft(`/${scope} ${draft.replace(/^\/(?:focus|exercise)\s*/, "")}`);
+    input.current?.focus();
+  }
+
   const previewText = answer && draft.trim() ? (mathAnswer(draft) || draft) : draft;
   const showPreview = tokenizeMath(previewText, true).some((token) => token.kind === "math");
   const chat = (
@@ -831,6 +847,16 @@ export function Classroom({ lessonId, demo, target, files, setFiles, appearance 
               <button type="button" className="link-btn" aria-label="Remove selection" onClick={() => attach(null)}>×</button>
             </div>
           )}
+          {guidanceOpen && !answer && !attachment && <section className="composer-guidance" aria-label="Teaching guidance">
+            {guidanceError ? <p role="alert">{guidanceError}</p> : guidance ? guidance.parts
+              .filter((part) => part.source === "library prompt" || part.source === "focus override" || part.source === "exercise override")
+              .map((part) => <div key={part.source}><strong>{part.title}</strong><div>{part.text}</div></div>)
+              : <p role="status">Loading teaching guidance…</p>}
+            <div className="composer-guidance__actions">
+              <button className="link-btn" type="button" disabled={mode !== "ready"} onClick={() => draftGuidance("focus")}>Change for this focus</button>
+              <button className="link-btn" type="button" disabled={mode !== "ready"} onClick={() => draftGuidance("exercise")}>Change for this exercise</button>
+            </div>
+          </section>}
           <textarea
             ref={input}
             className="composer__input"
@@ -864,6 +890,8 @@ export function Classroom({ lessonId, demo, target, files, setFiles, appearance 
               )}
             </span>
             <div className="math-composer__actions">
+              {!answer && !attachment && <button className="btn btn--secondary btn--small" type="button"
+                aria-expanded={guidanceOpen} onClick={() => setGuidanceOpen(!guidanceOpen)}>Guidance</button>}
               <button className="btn btn--secondary btn--small" type="button" disabled={!restored} title="Edit the equation at the cursor" onClick={openEditor}>Equation</button>
               <button className="btn btn--secondary btn--small" type="button" disabled={!restored || sending} aria-pressed={answer}
                 onClick={() => { setAnswer(!answer); input.current?.focus(); }}>{answer ? "Use message" : "Math answer"}</button>

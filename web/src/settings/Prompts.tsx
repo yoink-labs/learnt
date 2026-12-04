@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { newCommandId, type EffectiveInstructions, type SettingsEdit, type SettingsSnapshot } from "@learnt/protocol";
+import { newCommandId, readPromptShare, type EffectiveInstructions, type SettingsEdit, type SettingsSnapshot } from "@learnt/protocol";
+import { downloadJson } from "../downloadJson.ts";
 import { api } from "../api.ts";
 import { Attribution, Card, EditField, Row } from "./fields.tsx";
 import { INSTRUCTIONS_CACHE_KEY, type SaveSetting } from "./useSettings.ts";
@@ -12,7 +13,7 @@ export function Prompts({ snapshot, save, offline, saving }: { snapshot: Setting
   const [target, setTarget] = useState(() => {
     try {
       const cached = JSON.parse(sessionStorage.getItem(INSTRUCTIONS_CACHE_KEY) ?? "null") as EffectiveInstructions | null;
-      return cached?.lessonId ? `lesson:${cached.lessonId}` : cached?.focus ?? "";
+      return cached?.focus ?? (cached?.lessonId ? `lesson:${cached.lessonId}` : "");
     } catch { return ""; }
   });
   const [error, setError] = useState("");
@@ -25,7 +26,7 @@ export function Prompts({ snapshot, save, offline, saving }: { snapshot: Setting
   const selected = prompts.find((prompt) => prompt.id === selectedId) ?? prompts[0]!;
   const current = selected.current;
   const lessonId = target.startsWith("lesson:") ? target.slice(7) : undefined;
-  const focusId = target.startsWith("topic:") ? target : undefined;
+  const focusId = target && !lessonId ? target : undefined;
 
   useEffect(() => {
     if (offline) return;
@@ -50,26 +51,13 @@ export function Prompts({ snapshot, save, offline, saving }: { snapshot: Setting
       .then(() => { setSelectedId(id); setFilter(""); setSelectedVersion(null); }, (e: Error) => setError(e.message));
   };
 
-  const exportPrompts = () => {
-    const url = URL.createObjectURL(new Blob([JSON.stringify({
-      prompts: prompts.map(({ current: { title, text } }) => ({ title, text })),
-    }, null, 2)], { type: "application/json" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "learnt-prompts.json";
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
+  const exportPrompts = () => downloadJson("learnt-prompt.json", {
+    prompts: [{ title: current.title, text: current.text }],
+  });
   const importPrompts = async (file: File) => {
     try {
       if (file.size > 250_000) throw new Error("Use a prompt file under 250 KB.");
-      const data = JSON.parse(await file.text()) as { prompts?: unknown[] };
-      if (!Array.isArray(data?.prompts) || !data.prompts.length || data.prompts.length > 100) throw new Error("Choose a learnt prompt export with 1–100 prompts.");
-      const entries = data.prompts.map((prompt) => {
-        if (!prompt || typeof prompt !== "object" || !("title" in prompt) || !("text" in prompt)
-          || typeof prompt.title !== "string" || typeof prompt.text !== "string") throw new Error("Each prompt needs a name and instructions.");
-        return { id: newCommandId(), title: prompt.title, text: prompt.text };
-      });
+      const entries = readPromptShare(await file.text()).map((prompt) => ({ ...prompt, id: newCommandId() }));
       await update({ kind: "prompt.import", prompts: entries });
       setSelectedId(entries[0]!.id);
       setSelectedVersion(null);
@@ -106,7 +94,7 @@ export function Prompts({ snapshot, save, offline, saving }: { snapshot: Setting
             e.currentTarget.value = "";
           }} />
           <button type="button" className="btn btn--secondary btn--small" onClick={() => input.current?.click()} disabled={locked}>Import</button>
-          <button type="button" className="btn btn--secondary btn--small" onClick={exportPrompts}>Export</button>
+          <button type="button" className="btn btn--secondary btn--small" onClick={exportPrompts}>Export selected prompt</button>
         </div>
       </Card>
       <Card title="Prompt editor">
@@ -145,7 +133,7 @@ export function Prompts({ snapshot, save, offline, saving }: { snapshot: Setting
         <select aria-label="Preview focus" disabled={offline} value={target} onChange={(e) => setTarget(e.target.value)}>
           <option value="">Library default</option>
           {lessons.length > 0 && <optgroup label="Lessons">{lessons.map(({ id, label }) => <option key={id} value={`lesson:${id}`}>{label}</option>)}</optgroup>}
-          {focuses.some(({ id }) => id.startsWith("topic:")) && <optgroup label="Focuses">{focuses.filter(({ id }) => id.startsWith("topic:")).map(({ id, label }) =>
+          {focuses.some(({ id }) => !id.startsWith("lesson:")) && <optgroup label="Focuses">{focuses.filter(({ id }) => !id.startsWith("lesson:")).map(({ id, label }) =>
             <option key={id} value={id}>{label}</option>
           )}</optgroup>}
         </select>
@@ -167,7 +155,7 @@ export function Prompts({ snapshot, save, offline, saving }: { snapshot: Setting
       {view ? view.parts.map((part) => <div className="instruction-part" key={part.title + part.source}>
         <div className="setting-label"><strong>{part.title}</strong>
           <span className="instruction-source">{part.source}</span>
-          <Attribution scope={part.source === "focus override" ? focusScope : part.source === "tutor note" ? "Lesson" : "Library"} by={part.setBy} />
+          <Attribution scope={part.source === "exercise override" ? "Exercise" : part.source === "focus override" ? focusScope : part.source === "tutor note" ? "Lesson" : "Library"} by={part.setBy} />
         </div>
         <pre>{part.text}</pre>
       </div>) : <p className="settings-empty">{offline ? "No instructions were cached." : "Loading effective instructions…"}</p>}
