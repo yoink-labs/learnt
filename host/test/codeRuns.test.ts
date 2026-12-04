@@ -198,12 +198,12 @@ describe("code practice attempts", () => {
 
     // 2) A library from an earlier unmerged S32 build recorded 0030_code_runs.sql before chess, study tracking and
     // offline practice existed. Upgrading keeps its table, moves the record to 0034 and applies the rest.
-    const later = new Set(["0022_chess.sql", "0030_study_tracking.sql", "0032_offline_practice.sql", "0034_code_runs.sql"]);
+    const later = new Set(["0022_chess.sql", "0030_study_tracking.sql", "0032_offline_practice.sql", "0033_learning_settings.sql", "0034_code_runs.sql"]);
     const codeRunsSql = MIGRATIONS.find(([name]) => name === "0034_code_runs.sql")![1];
     const legacyDb = new Database(join(tempDir(), "library.sqlite3"));
     legacyDb.migrate([...MIGRATIONS.filter(([name]) => !later.has(name)), ["0030_code_runs.sql", codeRunsSql]]);
     expect(versions(legacyDb)).toEqual([{ version: 30, name: "0030_code_runs.sql" }]);
-    expect(legacyDb.migrate()).toEqual(["0022_chess.sql", "0030_study_tracking.sql", "0032_offline_practice.sql"]);
+    expect(legacyDb.migrate()).toEqual(["0022_chess.sql", "0030_study_tracking.sql", "0032_offline_practice.sql", "0033_learning_settings.sql"]);
     expect(versions(legacyDb)).toEqual(both);
     expect(legacyDb.all("SELECT name FROM sqlite_master WHERE name IN ('code_runs', 'study_time') ORDER BY name")).toHaveLength(2);
     expect(legacyDb.migrate()).toEqual([]);

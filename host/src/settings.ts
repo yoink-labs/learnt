@@ -102,12 +102,12 @@ export class LibrarySettings {
       })),
       targetProgress: studyTargetProgress(db, values),
       time: db.all(
-        `SELECT l.id, l.title, t.active_ms, t.correction_revision,
-            COALESCE(g.lesson_id, s.goal_id, r.goal_id) AS goal_id
+        `SELECT l.id, l.title, t.active_ms, t.correction_revision, g.lesson_id AS goal_id
           FROM lessons l LEFT JOIN study_time t ON t.lesson_id = l.id
-          LEFT JOIN study_goals g ON g.lesson_id = l.id
           LEFT JOIN study_sessions s ON s.lesson_id = l.id
-          LEFT JOIN study_reviews r ON r.lesson_id = l.id ORDER BY l.updated_at DESC`,
+          LEFT JOIN study_reviews r ON r.lesson_id = l.id
+          LEFT JOIN study_goals g ON g.lesson_id = COALESCE(s.goal_id, r.goal_id, l.id) AND g.deleted_at IS NULL
+          ORDER BY l.updated_at DESC`,
       ).map((row) => ({
         lessonId: String(row.id), title: String(row.title), goalId: row.goal_id ? String(row.goal_id) : null,
         topics: this.observations.topics(String(row.id)), activeMs: Number(row.active_ms ?? 0), revision: Number(row.correction_revision ?? 0),
