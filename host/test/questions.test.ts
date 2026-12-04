@@ -126,9 +126,16 @@ describe("the GPS lesson fixture (demo tutor)", () => {
     const m2 = await mark(host, lesson, decoy);
     expect((await history(host, lesson)).steps.at(-1)!.summary).toBe("Marked a candidate");
 
+    const question = (await questions(host, lesson)).questions[0]!.question;
+    const omitted = await cmd(host, lesson, { kind: "question.submit", questionId: question.id, questionVersion: 1, markIds: [m1.id] });
+    expect([omitted.status, omitted.json().error.code]).toEqual([409, "marks_changed"]);
+
     // Check my answer #1: partial. One attempt, graded by the host.
     const q = (await questions(host, lesson)).questions[0]!.question;
     const submit1 = { commandId: cid(), kind: "question.submit", questionId: q.id, questionVersion: q.version, markIds: [m1.id, m2.id] };
+    const expectedRevisions = Object.fromEntries((await live(host, lesson)).map((o) => [o.id, o.revision]));
+    const staleCanvas = await cmd(host, lesson, { ...submit1, expectedRevisions: { ...expectedRevisions, [ringC.id]: 1 } });
+    expect([staleCanvas.status, staleCanvas.json().error.code]).toEqual([409, "canvas_changed"]);
     const before1 = (await host.snapshot(lesson)).latestSequence;
     const r1 = await host.post(`/api/v1/lessons/${lesson}/commands`, submit1);
     expect(r1.status, r1.text).toBe(200);
@@ -143,6 +150,7 @@ describe("the GPS lesson fixture (demo tutor)", () => {
     ]);
 
     // Idempotent: the same command again returns the same receipt and records nothing.
+    expect(a1.objectRevisions).toEqual(expectedRevisions);
     const again = await host.post(`/api/v1/lessons/${lesson}/commands`, submit1);
     expect(again.json()).toEqual(r1.json());
     expect((await questions(host, lesson)).questions[0]!.attempts).toHaveLength(1);
@@ -224,6 +232,20 @@ describe("rings, marks and question rules", () => {
     await mark(host, lesson, { x: 5, y: 5 });
   });
 
+  it("rolls back the attempt and event together when saving its receipt fails", async () => {
+    const { host, lesson } = await gpsLesson();
+    const q = (await questions(host, lesson)).questions[0]!.question;
+    const submit = { commandId: cid(), kind: "question.submit" as const, questionId: q.id, questionVersion: 1, markIds: [] };
+    const before = await host.snapshot(lesson);
+    const db = host.host.db;
+    db.run("CREATE TEMP TRIGGER fail_receipt BEFORE INSERT ON command_receipts BEGIN SELECT RAISE(ABORT, 'receipt failed'); END");
+    expect(() => host.host.questions.apply(lesson, submit, { author: "learner" })).toThrow(/receipt failed/);
+    expect(await host.snapshot(lesson)).toEqual(before);
+    expect((await questions(host, lesson)).questions[0]!.attempts).toEqual([]);
+    db.run("DROP TRIGGER fail_receipt");
+    expect((await cmd(host, lesson, submit)).json().result.attempt.number).toBe(1);
+  });
+
   it("only the tutor asks; the learner submits live marks for the latest version", async () => {
     const { host, lesson, ids } = await gpsLesson();
     const q = (await questions(host, lesson)).questions[0]!.question;
@@ -263,6 +285,10 @@ describe("rings, marks and question rules", () => {
 
     // Criteria must name rings in this lesson.
     expect(() => qs.apply(lesson, { commandId: cid(), kind: "question.open", questionId: "q2", prompt: "?", criteria: { kind: "ring_intersection", ringIds: [ids.ring("a"), ids.label("a")], tolerance: 5 } }, actor)).toThrow(/not a ring/);
+    await ok(host, lesson, { kind: "object.delete", objectId: ids.ring("c"), expectedRevision: 1 });
+    const reduced = await cmd(host, lesson, { kind: "question.submit", questionId: q.id, questionVersion: 2, markIds: [] });
+    expect([reduced.status, reduced.json().error.code]).toEqual([409, "ring_missing"]);
+    expect((await questions(host, lesson)).questions[0]!.attempts).toHaveLength(2);
     // Attempts are append-only evidence.
     expect(() => host.host.db.write(() => host.host.db.run("UPDATE attempts SET number = 9"))).toThrow(/append-only/);
     expect(() => host.host.db.write(() => host.host.db.run("DELETE FROM attempts"))).toThrow(/append-only/);
@@ -276,6 +302,10 @@ describe("migration 0008", () => {
       db.migrate(MIGRATIONS.slice(0, 7));
       db.write(() => {
         db.run("INSERT INTO lessons (id, title, created_at, updated_at, last_sequence) VALUES ('l', 'L', 'a', 'a', 2)");
+        db.run("INSERT INTO reading_state (client_id,lesson_id,draft,updated_at) VALUES ('client','l','my draft','b')");
+        db.run("INSERT INTO view_states VALUES ('client','l',10,20,1.5,'o',0.4,'b')");
+        db.run("INSERT INTO turns (id, lesson_id, status, learner_message_id, adapter, created_at) VALUES ('t','l','completed','m','demo','a')");
+        db.run("INSERT INTO messages (id, lesson_id, turn_id, author, text, created_at, position, purpose) VALUES ('m','l','t','learner','x','a',1,'math_answer')");
         db.run(`INSERT INTO canvas_objects (id, lesson_id, kind, state_json, revision, deleted, author, created_by, created_at, updated_at)
                 VALUES ('o', 'l', 'pen', '{"x":1,"y":2,"width":3,"height":4,"text":"","points":[{"x":0,"y":0},{"x":3,"y":4}]}', 1, 0, 'learner', 'learner', 'a', 'b')`);
         db.run(`INSERT INTO object_revisions (object_id, revision, lesson_id, parent_revision, op, author, turn_id, gesture_id, gesture_key, command_id, sequence, payload_json, state_json, created_at)
@@ -286,6 +316,11 @@ describe("migration 0008", () => {
       expect(db.get("SELECT gesture_key FROM object_revisions WHERE object_id = 'o'")?.gesture_key).toBe("g");
       expect(() => db.write(() => db.run("INSERT INTO canvas_objects (id, lesson_id, kind, state_json, revision, author, created_by, created_at, updated_at) VALUES ('r', 'l', 'ring', '{}', 1, 'learner', 'learner', 'a', 'a')"))).not.toThrow();
       expect(() => db.write(() => db.run("DELETE FROM object_revisions"))).toThrow(/append-only/);
+      expect(db.get("SELECT draft FROM reading_state")?.draft).toBe("my draft");
+      expect(db.get("SELECT * FROM view_states")).toMatchObject({ viewport_x: 10, viewport_y: 20, viewport_zoom: 1.5, selected_object_id: "o" });
+      expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
+      expect(db.get("SELECT purpose FROM messages WHERE id = 'm'")?.purpose).toBe("math_answer");
+      expect(() => db.write(() => db.run("UPDATE object_revisions SET gesture_key = 'changed'"))).toThrow(/append-only/);
       expect(db.all("PRAGMA foreign_key_list(object_revisions)").map((r) => r.table).sort()).toEqual(["canvas_objects", "lessons", "turns"]);
     } finally {
       db.close();

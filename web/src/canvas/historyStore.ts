@@ -19,10 +19,12 @@ import type {
   HistoryCommand,
   HistoryCommandResult,
   HistoryStep,
+  Question,
 } from "@learnt/protocol";
 import { HttpError } from "../api.ts";
 
 export interface HistoryTransport {
+  attempt(lessonId: string, id: string): Promise<{ question: Question; objects: CanvasObject[] }>;
   history(lessonId: string): Promise<CanvasHistory>;
   canvasAt(lessonId: string, sequence: number): Promise<CanvasAtSequence>;
   command(lessonId: string, command: HistoryCommand): Promise<CommandReceipt<HistoryCommandResult>>;
@@ -40,6 +42,7 @@ export interface Preview {
   loading: boolean;
   /** Set when this preview reopens a submitted attempt (the version it was graded on). */
   attempt?: Attempt | null;
+  question?: Question;
 }
 
 export interface HistoryView {
@@ -153,17 +156,19 @@ export class HistoryStore {
   }
 
   private async load(p: number, sequence: number, step: HistoryStep | null, attempt: Attempt | null): Promise<void> {
-    const cached = this.cache.get(sequence) ?? null;
+    const cached = attempt ? null : this.cache.get(sequence) ?? null;
     // While a version loads keep showing the last one, so scrubbing doesn't flash an empty canvas.
-    this.set({ preview: { position: p, sequence, step, objects: cached ?? this.view.preview?.objects ?? null, loading: !cached, attempt }, error: null });
+    this.set({ preview: { position: p, sequence, step, objects: cached ?? (attempt ? null : this.view.preview?.objects ?? null), loading: !cached, attempt }, error: null });
     if (cached) return;
     try {
-      const at = await this.transport.canvasAt(this.lessonId, sequence);
+      const at = attempt
+        ? await this.transport.attempt(this.lessonId, attempt.id)
+        : { ...(await this.transport.canvasAt(this.lessonId, sequence)), question: undefined };
       this.cache.set(sequence, at.objects);
       // Only if the learner is still looking at this position.
-      if (this.view.preview?.sequence === sequence) this.set({ preview: { ...this.view.preview, objects: at.objects, loading: false } });
+      if (this.view.preview?.sequence === sequence && this.view.preview.attempt?.id === attempt?.id) this.set({ preview: { ...this.view.preview, objects: at.objects, question: at.question, loading: false } });
     } catch {
-      if (this.view.preview?.sequence === sequence) this.set({ preview: null, error: "Couldn't load that version of the canvas." });
+      if (this.view.preview?.sequence === sequence && this.view.preview.attempt?.id === attempt?.id) this.set({ preview: null, error: "Couldn't load that version of the canvas." });
     }
   }
 
@@ -186,7 +191,7 @@ export class HistoryStore {
   }
 
   private async send(kind: HistoryCommand["kind"]): Promise<boolean> {
-    if (this.view.busy) return false;
+    if (this.view.busy || this.view.preview?.attempt) return false;
     const target = kind === "canvas.undo" ? this.pendingGesture() ?? this.view.history?.undo?.gestureId : this.view.history?.redo?.gestureId;
     this.set({ busy: true, error: null, preview: null });
     try {

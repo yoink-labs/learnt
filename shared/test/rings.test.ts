@@ -191,6 +191,13 @@ describe("gradeRingAnswer", () => {
     expect(r.feedback).toMatch(/1 more point/);
   });
 
+  it("one mark inside overlapping tolerance regions only identifies one fix", () => {
+    const circles = [{ cx: 0, cy: 0, r: 8 }, { cx: 12, cy: 0, r: 8 }];
+    const middle = { x: 6, y: 0 };
+    expect(gradeRingAnswer(circles, [middle], 8)).toMatchObject({ found: 1, status: "partial" });
+    expect(gradeRingAnswer(circles, [middle, { x: 6, y: -6 }], 8)).toMatchObject({ found: 2, status: "correct" });
+  });
+
   it("incorrect: no marks, or marks off the rings", () => {
     expect(gradeRingAnswer([A, B, C], []).status).toBe("incorrect");
     expect(gradeRingAnswer([A, B, C], [{ x: 0, y: 0 }])).toMatchObject({ status: "incorrect", marks: [false] });

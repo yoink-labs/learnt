@@ -337,6 +337,15 @@ export const answerCriteria = union("kind", {
   }),
 });
 
+const revisionMap: Check = (v, p) => {
+  if (!isObject(v)) return `${p}: expected an object`;
+  for (const [k, r] of Object.entries(v)) {
+    const err = revisionNo(r, `${p}.${k}`);
+    if (err) return err;
+  }
+  return null;
+};
+
 export const questionCommands = {
   "question.open": obj({
     commandId,
@@ -350,6 +359,7 @@ export const questionCommands = {
     kind: lit("question.submit"),
     questionId: questionIdCheck,
     questionVersion: int({ min: 1 }),
+    expectedRevisions: optional(revisionMap),
     markIds: (v, p) => {
       const err = arr(objectIdCheck)(v, p);
       if (err) return err;
@@ -379,16 +389,9 @@ export const attempt = obj({
   questionId: str(),
   questionVersion: int({ min: 1 }),
   number: int({ min: 1 }),
-  selected: arr(obj({ objectId: str(), revision: revisionNo, x: coord, y: coord })),
+  selected: arr(obj({ objectId: str(), revision: revisionNo, x: num(), y: num() })),
   canvasSequence: int({ min: 0 }),
-  objectRevisions: (v, p) => {
-    if (!isObject(v)) return `${p}: expected an object`;
-    for (const [k, r] of Object.entries(v)) {
-      const err = revisionNo(r, `${p}.${k}`);
-      if (err) return err;
-    }
-    return null;
-  },
+  objectRevisions: revisionMap,
   assistance: arr(obj({ kind: lit("feedback"), attemptId: str(), status: answerStatus })),
   result: obj({
     status: answerStatus,

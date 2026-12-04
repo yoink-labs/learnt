@@ -103,6 +103,8 @@ export interface SubmitAnswerCommand {
   questionVersion: number;
   /** The mark objects the learner is submitting (each must be a live mark in this lesson). */
   markIds: string[];
+  /** Reject if any live object differs from the canvas the learner reviewed. */
+  expectedRevisions?: Record<string, number>;
 }
 
 export type QuestionCommand = OpenQuestionCommand | SubmitAnswerCommand;

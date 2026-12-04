@@ -233,6 +233,10 @@ class FakeAnswerHost implements AnswerTransport, HistoryTransport {
       redo: null,
     };
   }
+  async attempt(lessonId: string, id: string) {
+    const submitted = this.questionsState[0]!.attempts.find((a) => a.id === id)!;
+    return { ...(await this.canvasAt(lessonId, submitted.canvasSequence)), question: QUESTION.question };
+  }
   async canvasAt(_l: string, sequence: number): Promise<CanvasAtSequence> {
     this.atCalls.push(sequence);
     return { sequence, objects: [ring("ring-a", { x: 180, y: 170 }, 150)] };
@@ -302,10 +306,15 @@ describe("Check my answer", () => {
     expect(attempt.canvasSequence).toBe(10);
     await store.open(attempt);
     expect(host.atCalls).toEqual([10]);
+    expect(history.state.preview?.question).toEqual(QUESTION.question);
     expect(history.state.preview).toMatchObject({ sequence: 10, position: 3, loading: false, attempt: { id: "att_1" } });
     expect(history.state.preview?.objects?.map((o) => o.id)).toEqual(["ring-a"]);
-    // Checking again from the preview goes back to the live canvas first.
-    await store.submit("q1", 1, () => ["m1"]);
+    expect(await store.submit("q1", 1, () => ["m1"])).toBeNull();
+    expect(await history.undo()).toBe(false);
+    expect(await history.redo()).toBe(false);
+    expect(history.state.preview?.attempt?.id).toBe(attempt.id);
+    expect(host.sent).toHaveLength(1);
+    history.returnToLive();
     expect(history.state.preview).toBeNull();
     // Scrubbing is an ordinary preview (no attempt).
     await history.scrubTo(1);

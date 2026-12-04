@@ -3,6 +3,7 @@ import { clientId as sharedClientId } from "../resume.ts";
 import {
   API_PREFIX,
   type ApiError,
+  type Question,
   type CanvasAtSequence,
   type CanvasHistory,
   type CanvasObject,
@@ -53,6 +54,8 @@ export const canvasApi = {
     send<CommandReceipt<ObjectCommandResult>>(`${lessonPath(lessonId)}/commands`, { method: "POST", body: JSON.stringify(command) }),
   historyCommand: (lessonId: string, command: HistoryCommand) =>
     send<CommandReceipt<HistoryCommandResult>>(`${lessonPath(lessonId)}/commands`, { method: "POST", body: JSON.stringify(command) }),
+  attempt: (lessonId: string, id: string) =>
+    send<{ question: Question; objects: CanvasObject[] }>(`${lessonPath(lessonId)}/attempts/${encodeURIComponent(id)}`, { method: "GET" }),
   questions: (lessonId: string) => send<LessonQuestions>(`${lessonPath(lessonId)}/questions`, { method: "GET" }),
   submitAnswer: (lessonId: string, command: SubmitAnswerCommand) =>
     send<CommandReceipt<SubmitAnswerResult>>(`${lessonPath(lessonId)}/commands`, { method: "POST", body: JSON.stringify(command) }),

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { CanvasState } from "@learnt/protocol";
-import { api, eventsUrl, newCommandId } from "../api.ts";
+import { api, HttpError, eventsUrl, newCommandId } from "../api.ts";
 import { canvasApi } from "./canvasApi.ts";
 import { CanvasSync, type CanvasTransport } from "./canvasSync.ts";
 import { HistoryStore, type HistoryTransport, type HistoryView } from "./historyStore.ts";
@@ -30,6 +30,7 @@ const browserTransport: CanvasTransport = {
 };
 
 const historyTransport: HistoryTransport = {
+  attempt: canvasApi.attempt,
   history: (lessonId) => canvasApi.history(lessonId),
   canvasAt: (lessonId, sequence) => canvasApi.canvasAt(lessonId, sequence),
   command: (lessonId, command) => canvasApi.historyCommand(lessonId, command),
@@ -59,6 +60,10 @@ export function useCanvas(lessonId: string) {
         async () => {
           beforeSubmit.current();
           await sync.idle();
+          if (Object.keys(sync.state.conflicts).length) {
+            throw new HttpError(409, "edit_conflict", "Resolve the conflicting canvas edit before checking your answer.");
+          }
+
         },
         history,
       ),

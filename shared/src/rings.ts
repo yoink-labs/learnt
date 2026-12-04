@@ -197,7 +197,20 @@ export function gradeRingAnswer(circles: readonly Circle[], marks: readonly Poin
   // hand is rarely exact) and the answer tolerance for "mark is at the point".
   const expected = commonIntersections(circles, Math.max(GEOMETRY_EPSILON, tolerance / 4));
   const hits = marks.map((m) => expected.some((e) => Math.hypot(e.x - m.x, e.y - m.y) <= tolerance));
-  const found = expected.filter((e) => marks.some((m) => Math.hypot(e.x - m.x, e.y - m.y) <= tolerance)).length;
+  // Match each distinct candidate to at most one fix. Reassign an ambiguous mark
+  // when a later fix needs it and the earlier fix has another candidate.
+  const owner = new Map<number, Point>();
+  function match(fix: Point, visited: Set<number>): boolean {
+    return marks.some((mark, i) => {
+      if (visited.has(i) || Math.hypot(fix.x - mark.x, fix.y - mark.y) > tolerance) return false;
+      visited.add(i);
+      const previous = owner.get(i);
+      if (previous && !match(previous, visited)) return false;
+      owner.set(i, fix);
+      return true;
+    });
+  }
+  const found = expected.filter((fix) => match(fix, new Set())).length;
   const extra = hits.filter((h) => !h).length;
   const n = expected.length;
   let status: RingAnswerStatus;

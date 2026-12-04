@@ -44,7 +44,7 @@ export class AnswerStore {
     private readonly transport: AnswerTransport,
     /** Wait for this client's queued canvas edits and pending keyboard moves. */
     private readonly settled: () => Promise<void> = async () => {},
-    private readonly history: Pick<HistoryStore, "showVersion" | "returnToLive"> | null = null,
+    private readonly history: Pick<HistoryStore, "showVersion" | "returnToLive" | "state"> | null = null,
   ) {}
 
   get state(): AnswerView {
@@ -96,13 +96,13 @@ export class AnswerStore {
   }
 
   /** Check my answer. Resolves with the recorded attempt, or null when it couldn't be recorded. */
-  async submit(questionId: string, questionVersion: number, markIds: () => string[]): Promise<Attempt | null> {
-    if (this.view.submitting) return null;
+  async submit(questionId: string, questionVersion: number, markIds: () => string[], expectedRevisions?: () => Record<string, number>): Promise<Attempt | null> {
+    if (this.view.submitting || this.history?.state.preview?.attempt) return null;
     this.set({ submitting: questionId, error: null });
     this.history?.returnToLive();
     try {
       await this.settled();
-      const command: SubmitAnswerCommand = { commandId: this.transport.newId(), kind: "question.submit", questionId, questionVersion, markIds: markIds() };
+      const command: SubmitAnswerCommand = { commandId: this.transport.newId(), kind: "question.submit", questionId, questionVersion, markIds: markIds(), ...(expectedRevisions && { expectedRevisions: expectedRevisions() }) };
       for (let attempt = 0; ; attempt++) {
         try {
           const receipt = await this.transport.submit(this.lessonId, command);

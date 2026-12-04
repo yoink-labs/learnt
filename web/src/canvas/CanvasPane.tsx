@@ -383,10 +383,12 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, searchTarget,
       visibleObjects(sync.state)
         .filter((o) => o.kind === "mark")
         .map((o) => o.id),
+      () => Object.fromEntries(visibleObjects(sync.state).map((o) => [o.id, o.revision])),
     );
   };
 
   const chooseTool = (t: Tool) => {
+    if (preview?.attempt) return;
     if (readOnly) history.returnToLive();
     commitEditing();
     flushNudge();
@@ -835,7 +837,7 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, searchTarget,
       )}
 
       <div className="canvas__notices">
-        {conflicts.map((c) => (
+        {!preview?.attempt && conflicts.map((c) => (
           <ConflictNotice
             key={c.objectId}
             conflict={c}
@@ -847,7 +849,7 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, searchTarget,
             }}
           />
         ))}
-        {deleted?.deleted && historyView.history?.undo?.objectIds.includes(deleted.id) && (
+        {!preview?.attempt && deleted?.deleted && historyView.history?.undo?.objectIds.includes(deleted.id) && (
           <div className="canvas-notice" role="status">
             <span>
               Deleted {nameOf(deleted).toLowerCase()}
@@ -877,6 +879,7 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, searchTarget,
             type="button"
             className={`tool${tool === t.id && !readOnly ? " tool--active" : ""}`}
             aria-pressed={tool === t.id && !readOnly}
+            disabled={!!preview?.attempt}
             aria-keyshortcuts={t.key}
             title={`${t.label} (${t.key}) — ${t.hint}`}
             onClick={() => chooseTool(t.id)}
@@ -905,9 +908,10 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, searchTarget,
           <QuestionCard
             view={answerView}
             answers={answers}
-            markCount={live.filter((o) => o.kind === "mark").length}
+            markCount={source.filter((o) => o.kind === "mark").length}
             marking={tool === "mark" && !readOnly}
             viewing={preview?.attempt ?? null}
+            submittedQuestion={preview?.question}
             onMarkTool={() => chooseTool(tool === "mark" ? "select" : "mark")}
             onCheck={checkAnswer}
           />
@@ -950,7 +954,7 @@ function UndoButtons({ history, view, flushNudge }: { history: HistoryStore; vie
       <button
         type="button"
         className="tool"
-        disabled={!undo || view.busy}
+        disabled={!undo || view.busy || !!view.preview?.attempt}
         aria-keyshortcuts="Meta+Z Control+Z"
         title={undo ? `Undo: ${undo.summary} (⌘Z)` : "Nothing to undo"}
         onClick={() => { flushNudge(); void history.undo(); }}
@@ -964,7 +968,7 @@ function UndoButtons({ history, view, flushNudge }: { history: HistoryStore; vie
       <button
         type="button"
         className="tool"
-        disabled={!redo || view.busy}
+        disabled={!redo || view.busy || !!view.preview?.attempt}
         aria-keyshortcuts="Meta+Shift+Z Control+Y"
         title={redo ? `Redo: ${redo.summary} (⇧⌘Z)` : "Nothing to redo"}
         onClick={() => { flushNudge(); void history.redo(); }}
@@ -1233,6 +1237,7 @@ function QuestionCard({
   markCount,
   marking,
   viewing,
+  submittedQuestion,
   onMarkTool,
   onCheck,
 }: {
@@ -1241,13 +1246,16 @@ function QuestionCard({
   markCount: number;
   marking: boolean;
   viewing: Attempt | null;
+  submittedQuestion?: AnswerView["questions"][number]["question"];
   onMarkTool(): void;
   onCheck(): void;
 }) {
-  const state = view.questions.at(-1);
+  const state = viewing ? view.questions.find((q) => q.question.id === viewing.questionId) : view.questions.at(-1);
   if (!state) return null;
-  const { question, attempts } = state;
-  const last = attempts.at(-1);
+  if (viewing && !submittedQuestion) return null;
+  const question = submittedQuestion ?? state.question;
+  const { attempts } = state;
+  const last = viewing ?? attempts.at(-1);
   return (
     <section className="question-card" aria-label="Question" data-testid="question-card">
       <div className="question-card__head">
@@ -1275,10 +1283,10 @@ function QuestionCard({
         </div>
       )}
       <div className="question-card__foot">
-        <button type="button" className="btn btn--secondary btn--small" aria-pressed={marking} aria-keyshortcuts="M" onClick={onMarkTool}>
+        <button type="button" className="btn btn--secondary btn--small" disabled={!!viewing} aria-pressed={marking} aria-keyshortcuts="M" onClick={onMarkTool}>
           {marking ? "Marking — click the canvas" : "Mark candidates"}
         </button>
-        <button type="button" className="btn btn--primary btn--small" disabled={!!view.submitting} onClick={onCheck} data-testid="check-answer">
+        <button type="button" className="btn btn--primary btn--small" disabled={!!view.submitting || !!viewing} onClick={onCheck} data-testid="check-answer">
           {view.submitting ? "Checking…" : "Check my answer"}
         </button>
       </div>

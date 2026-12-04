@@ -90,7 +90,7 @@ export class QuestionStore {
       const rows = this.db.all(
         `SELECT q.* FROM questions q
           WHERE q.lesson_id = ? AND q.version = (SELECT MAX(version) FROM questions WHERE id = q.id)
-          ORDER BY (SELECT MIN(sequence) FROM questions WHERE id = q.id), q.id`,
+          ORDER BY q.sequence, q.id`,
         lessonId,
       );
       return {
@@ -207,6 +207,10 @@ export class QuestionStore {
       const live = this.db
         .all("SELECT * FROM canvas_objects WHERE lesson_id = ? AND deleted = 0 ORDER BY created_at, id", lessonId)
         .map(toCanvasObject);
+      const objectRevisions = Object.fromEntries(live.map((o) => [o.id, o.revision]));
+      if (cmd.expectedRevisions && canonicalJson(cmd.expectedRevisions) !== canonicalJson(objectRevisions)) {
+        throw new CommandRejected("canvas_changed", "The diagram changed. Review the latest canvas and check again.", 409);
+      }
       const byId = new Map(live.map((o) => [o.id, o]));
       const selected: SelectedPosition[] = cmd.markIds.map((id) => {
         const o = byId.get(id);
@@ -215,7 +219,14 @@ export class QuestionStore {
         const p = markPoint(o);
         return { objectId: id, revision: o.revision, x: p.x, y: p.y };
       });
-      const rings = question.criteria.ringIds.map((id) => byId.get(id)).filter((o): o is CanvasObject => o?.kind === "ring");
+      if (selected.length !== live.filter((o) => o.kind === "mark").length) {
+        throw new CommandRejected("marks_changed", "The candidate marks changed. Review the canvas and check again.", 409);
+      }
+      const rings = question.criteria.ringIds.map((id) => {
+        const ring = byId.get(id);
+        if (ring?.kind !== "ring") throw new CommandRejected("ring_missing", "Restore the missing question ring before checking your answer.", 409);
+        return ring;
+      });
       const result = gradeRingAnswer(rings.map(ringCircle), selected, question.criteria.tolerance);
 
       const prior = this.db.all("SELECT id, result_json FROM attempts WHERE question_id = ? ORDER BY number", cmd.questionId);
@@ -233,7 +244,7 @@ export class QuestionStore {
         number: prior.length + 1,
         selected,
         canvasSequence: Number(lesson.last_sequence),
-        objectRevisions: Object.fromEntries(live.map((o) => [o.id, o.revision])),
+        objectRevisions,
         assistance,
         result,
         submittedAt: now,
