@@ -42,6 +42,9 @@ export function useViewState(lessonId: string) {
 
   useEffect(() => {
     let live = true;
+    dirty.current = false;
+    setRestored(false);
+    setView(cached(lessonId) ?? { viewport: DEFAULT_VIEWPORT, selectedObjectId: null, split: null });
     canvasApi
       .view(lessonId, client)
       .then(({ view: saved }) => {

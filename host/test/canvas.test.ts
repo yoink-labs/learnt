@@ -314,6 +314,16 @@ describe("canvas objects", () => {
     const view = (await again.get(`/api/v1/lessons/${lesson}/views/web_a`)).json().view;
     expect(view).toMatchObject({ viewport: { x: -40, y: 12.5, zoom: 1.5 }, selectedObjectId: object.id, split: 0.4 });
   });
+
+  it("rejects missing or malformed atSequence on canvas replay", async () => {
+    const host = await startHost(tempDir());
+    const lesson = await host.createLesson();
+    expect((await host.get(`/api/v1/lessons/${lesson}/canvas`)).status).toBe(400);
+    expect((await host.get(`/api/v1/lessons/${lesson}/canvas?atSequence=`)).status).toBe(400);
+    expect((await host.get(`/api/v1/lessons/${lesson}/canvas?atSequence=-1`)).status).toBe(400);
+    expect((await host.get(`/api/v1/lessons/${lesson}/canvas?atSequence=1.5`)).status).toBe(400);
+    expect((await host.get(`/api/v1/lessons/${lesson}/canvas?atSequence=0`)).status).toBe(200);
+  });
 });
 
 describe("view state", () => {

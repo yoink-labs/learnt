@@ -34,6 +34,7 @@ export function useCanvas(lessonId: string) {
   const [, setTick] = useState(0);
 
   useEffect(() => {
+    setState(sync.state);
     const off = sync.subscribe((s) => {
       setState(s);
       setTick((t) => t + 1); // error / lastDeleted live on the sync object

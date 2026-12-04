@@ -228,6 +228,23 @@ describe("canvas store", () => {
     expect(sync.state.conflicts[id]?.current.revision).toBe(5);
     expect(sync.state.conflicts[id]?.draft).toEqual({ text: "draft" });
   });
+
+  it("reapplying an edit against an object deleted in another window restores then updates it", async () => {
+    const { host, sync } = await started();
+    const id = sync.create("rect", geo, "before");
+    await sync.idle();
+    host.external(id, { deleted: true });
+    sync.update(id, { text: "my draft" }, { baseRevision: 1 });
+    await sync.idle();
+    expect(sync.state.conflicts[id]?.current.deleted).toBe(true);
+    expect(sync.state.conflicts[id]?.draft).toEqual({ text: "my draft" });
+
+    sync.reapply(id);
+    await sync.idle();
+    expect(sync.state.conflicts).toEqual({});
+    expect(visibleObjects(sync.state)).toMatchObject([{ id, revision: 4, text: "my draft", deleted: false }]);
+    expect(host.sent.slice(-2).map((c) => c.kind)).toEqual(["object.restore", "object.update"]);
+  });
 });
 
 describe("client ID", () => {

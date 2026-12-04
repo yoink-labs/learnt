@@ -377,8 +377,9 @@ export async function canvasRoute(
   }
   if (section === "canvas" && sub === undefined) {
     if (!get) return notAllowed;
-    const at = Number(query.get("atSequence"));
-    if (!Number.isInteger(at) || at < 0) throw new InvalidPayload("atSequence: expected an integer ≥ 0");
+    const raw = query.get("atSequence");
+    const at = raw !== null && /^\d+$/.test(raw) ? Number(raw) : NaN;
+    if (!Number.isSafeInteger(at) || at < 0) throw new InvalidPayload("atSequence: expected an integer ≥ 0");
     return { status: 200, body: { sequence: at, objects: canvas.objectsAt(lessonId, at) } };
   }
   if (section === "views" && sub !== undefined && !m[4]) {

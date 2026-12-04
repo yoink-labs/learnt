@@ -203,9 +203,28 @@ export class CanvasSync {
 
   /** Send a kept draft again, now based on the host's current revision. */
   reapply(objectId: string): void {
+    const conflict = this.current.conflicts[objectId];
+    if (!conflict) return;
+    if (conflict.current.deleted && conflict.op === "delete") {
+      this.discard(objectId);
+      return;
+    }
     const { state, edit } = reapplyConflict(this.current, objectId, this.transport.newId("cmd"));
     if (!edit) return;
     this.set(dropEdit(state, edit.commandId));
+    if (conflict.current.deleted && conflict.op === "update") {
+      const restore: PendingEdit = {
+        commandId: this.transport.newId("cmd"),
+        objectId,
+        op: "restore",
+        baseRevision: conflict.current.revision,
+        patch: {},
+      };
+      const update: PendingEdit = { ...edit, baseRevision: conflict.current.revision + 1 };
+      this.enqueue(restore, this.toCommand(restore));
+      this.enqueue(update, this.toCommand(update));
+      return;
+    }
     this.enqueue(edit, this.toCommand(edit));
   }
 

@@ -56,7 +56,7 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, onViewport, o
   const [size, setSize] = useState({ width: 800, height: 600 });
   const [drag, setDrag] = useState<Drag | null>(null);
   const [offsets, setOffsets] = useState<Record<string, Point>>({});
-  const [editing, setEditing] = useState<{ id: string; text: string; base: number } | null>(null);
+  const [editing, setEditing] = useState<{ id: string; text: string; original: string; base: number } | null>(null);
   const nudge = useRef<Nudge | null>(null);
   // Mirrors for handlers that run outside render (timers, blur after unmount).
   const offsetsRef = useRef(offsets);
@@ -130,12 +130,12 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, onViewport, o
     const center = screenToWorld(viewport, { x: size.width / 2, y: size.height / 2 });
     const id = sync.create(kind, { x: Math.round(center.x - width / 2), y: Math.round(center.y - height / 2), width, height }, text);
     onSelect(id);
-    setEditing({ id, text, base: 1 });
+    setEditing({ id, text, original: text, base: 1 });
   };
 
   const startEditing = (o: CanvasObject) => {
     flushNudge();
-    setEditing({ id: o.id, text: o.text, base: sync.baseRevision(o.id) });
+    setEditing({ id: o.id, text: o.text, original: o.text, base: sync.baseRevision(o.id) });
   };
 
   const commitEditing = () => {
@@ -144,7 +144,7 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, onViewport, o
     editingRef.current = null; // once, even if blur follows
     const o = byId.get(editing.id) ?? sync.state.objects[editing.id];
     // A label edit is based on the revision that was showing when editing began.
-    if (o && editing.text !== o.text) sync.update(editing.id, { text: editing.text }, { baseRevision: editing.base });
+    if (o && editing.text !== editing.original) sync.update(editing.id, { text: editing.text }, { baseRevision: editing.base });
     setEditing(null);
     svg.current?.querySelector<SVGGElement>(`[data-object-id="${CSS.escape(editing.id)}"]`)?.focus();
   };
@@ -465,17 +465,19 @@ function ConflictNotice({ conflict, onReapply, onDiscard, onShow }: { conflict: 
   return (
     <div className="canvas-notice canvas-notice--conflict" role="alert" data-testid="canvas-conflict">
       <div>
-        <strong>Changed in another window.</strong>{" "}
+        <strong>{current.deleted ? "Deleted in another window." : "Changed in another window."}</strong>{" "}
         <button type="button" className="link-btn" onClick={onShow}>
           This {KIND_NAME[current.kind].toLowerCase()}
         </button>{" "}
-        is now revision {current.revision}
+        {current.deleted ? `was deleted at revision ${current.revision}` : `is now revision ${current.revision}`}
         {current.text ? ` (“${current.text}”)` : ""}. Your {what} wasn't applied and is kept here.
       </div>
       <div className="canvas-notice__actions">
-        <button type="button" className="btn btn--primary btn--small" onClick={onReapply}>
-          Reapply mine
-        </button>
+        {!(current.deleted && conflict.op === "delete") && (
+          <button type="button" className="btn btn--primary btn--small" onClick={onReapply}>
+            {current.deleted && conflict.op === "update" ? "Restore & reapply" : "Reapply mine"}
+          </button>
+        )}
         <button type="button" className="btn btn--secondary btn--small" onClick={onDiscard}>
           Discard mine
         </button>
