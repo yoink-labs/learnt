@@ -35,6 +35,7 @@ import {
   parseStudyCommand,
   parseSharedStudy,
   parseSettingsCommand,
+  parseAssessmentCommand,
   parseTutorRouting,
   parseRenameAsset,
   pyStrip,
@@ -49,6 +50,7 @@ import { CommandRejected, newId, tutorMessageText, Store } from "./store.ts";
 import { LibrarySearch } from "./search.ts";
 import { loadAdapter } from "./tutor.ts";
 import { ExplorationStore } from "./explorations.ts";
+import { AssessmentStore } from "./assessment.ts";
 import { StudyStore } from "./study.ts";
 import { LibrarySettings } from "./settings.ts";
 import { TurnService } from "./turns.ts";
@@ -191,6 +193,8 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   turns.librarySettings = librarySettings;
   const study = new StudyStore(store, questions, librarySettings);
   turns.study = study;
+  const assessments = new AssessmentStore(db, canvas, study);
+  turns.assessments = assessments;
   const explorations = new ExplorationStore(store, canvas, study);
   const guard = new HostOriginGuard(loopbackHosts(settings.port, settings.extraHosts));
   const lanGuard = new LanGuard(settings.port);
@@ -463,6 +467,16 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     }
     if (route === "/continue" && get) {
       return sendJson(res, 200, reading.continuePreview(parseClientId(query.get("client"))));
+    }
+    if (route === "/assessments" && get) {
+      return sendJson(res, 200, assessments.library(), { "cache-control": "private, no-store" });
+    }
+    if (route === "/assessments/commands" && method === "POST") {
+      return sendJson(res, 200, assessments.apply(parseAssessmentCommand(await readJson(req))), { "cache-control": "private, no-store" });
+    }
+    const assessmentRun = /^\/assessments\/runs\/([^/]+)$/.exec(route);
+    if (assessmentRun && get) {
+      return sendJson(res, 200, assessments.run(decodeURIComponent(assessmentRun[1]!)), { "cache-control": "private, no-store" });
     }
     if (route === "/study" && get) return sendJson(res, 200, study.library());
     if (route === "/study/commands" && method === "POST") {

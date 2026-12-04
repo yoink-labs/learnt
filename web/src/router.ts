@@ -12,6 +12,7 @@ export type Route =
   | { name: "study"; goalId?: string; creating?: boolean }
   | { name: "lesson"; lessonId: string; target?: LessonTarget }
   | { name: "bank"; cardId?: string }
+  | { name: "assessments"; runId?: string }
   | { name: "library"; query: string; filter: SearchFilter };
 
 /** The Library search page, keeping its query and filter in the address. */
@@ -32,6 +33,11 @@ function decodeId(segment: string): string | undefined {
 }
 
 export function parseRoute(hash: string): Route {
+  const assessment = /^#\/assessments(?:\/runs\/([^/?#]+))?$/.exec(hash.split("?")[0]!);
+  if (assessment) {
+    const runId = assessment[1] && decodeId(assessment[1]);
+    return { name: "assessments", runId: runId || undefined };
+  }
   const study = /^#\/study(?:\/([^/?#]+))?$/.exec(hash);
   if (study) {
     if (!study[1]) return { name: "study" };

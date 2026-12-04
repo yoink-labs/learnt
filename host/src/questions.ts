@@ -75,7 +75,7 @@ export const DEFAULT_RING_HINTS = [
 /** General hints for a typed-answer question that brings none of its own. */
 export const DEFAULT_NUMERIC_HINTS = ["Write down what the question gives you and what it asks for, then do one step at a time."];
 
-function hintsOf(row: Row): string[] {
+export function hintsOf(row: Row): string[] {
   const own = JSON.parse(s(row.hints_json ?? "[]")) as string[];
   if (own.length) return own;
   return row.kind === "numeric" ? DEFAULT_NUMERIC_HINTS : DEFAULT_RING_HINTS;

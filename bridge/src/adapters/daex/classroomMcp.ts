@@ -39,6 +39,12 @@ const coachTool = {
   }, ["kind", "issue", "message", "quote"]),
 };
 
+const assessmentType = { type: "string", maxLength: 8000 };
+const assessmentLabel = { type: "string", maxLength: 160 };
+const assessmentPrompt = {
+  prompt: assessmentType, skill: shape({ id: assessmentLabel, label: assessmentLabel }, ["id", "label"]),
+  hint: assessmentType, solution: assessmentType,
+};
 const tools = [
   {
     name: "suggest_exploration",
@@ -217,6 +223,27 @@ const tools = [
       },
       ["observationId", "said"],
     ),
+  },
+  {
+    name: "list_saved_questions",
+    description: "List saved prompts from the current lesson, with card IDs and skill IDs for a questionnaire.",
+    inputSchema: shape({}),
+  },
+  {
+    name: "save_questionnaire",
+    description: "When the learner asks for an assessment, draft an ordered questionnaire and save it in Assessments for the learner to preview and start. Use bank references or author prompts. Keep answer keys, solutions, hints and private evaluation criteria out of the chat reply. Only link a goal from this lesson, and use null when no goal was requested.",
+    inputSchema: shape({
+      title: assessmentLabel, objective: assessmentType, format: { enum: ["independent", "pair"] }, goalId: ref,
+      items: { type: "array", maxItems: 40, items: { anyOf: [
+        shape({ kind: { const: "bank" }, cardId: id }, ["kind", "cardId"]),
+        shape({ kind: { enum: ["single", "multiple"] }, ...assessmentPrompt,
+          options: { type: "array", minItems: 2, maxItems: 12, items: assessmentLabel },
+          key: { type: "array", minItems: 1, maxItems: 12, items: { type: "integer", minimum: 0, maximum: 11 },
+            description: "Zero-based positions of the correct choices" },
+        }, ["kind", "prompt", "skill", "options", "key"]),
+        shape({ kind: { enum: ["text", "code"] }, ...assessmentPrompt, rubric: assessmentType }, ["kind", "prompt", "skill", "rubric"]),
+      ] } },
+    }, ["title", "objective", "format", "goalId", "items"]),
   },
   // Question bank (S13).
   {

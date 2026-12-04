@@ -1,0 +1,355 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  ASSESSMENT_FORMATS, Intents, SKILL_STATUS_TEXT, errorText, type AssessmentAction, type AssessmentAnswer,
+  type AssessmentAttempt, type AssessmentCommand, type AssessmentItem, type AssessmentLibrary, type AssessmentNote,
+  type AssessmentResponse, type AssessmentResult, type AssessmentRun, type AssessmentVersion, type Point,
+} from '@learnt/protocol';
+import { Diagram } from './QuestionBankView';
+import type { HostConnection } from './host';
+import { colors } from './theme';
+
+type WithoutId<T> = T extends unknown ? Omit<T, 'commandId'> : never;
+type Act = (action: AssessmentAction, draft?: AssessmentAnswer) => Promise<boolean>;
+
+export function AssessmentView({ conn, target, onOpenLesson }: {
+  conn: HostConnection; target: { runId: string; index: number } | null; onOpenLesson: (id: string) => void;
+}) {
+  const [runId, setRunId] = useState(target?.runId ?? null);
+  const [selected, setSelected] = useState(target?.index ?? 0);
+  const [library, setLibrary] = useState<AssessmentLibrary | null>(null);
+  const [run, setRun] = useState<AssessmentRun | null>(null);
+  const [preview, setPreview] = useState<AssessmentVersion | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const intents = useRef(new Intents());
+  const lock = useRef(false);
+  const accept = (next: AssessmentRun) => setRun((previous) =>
+    !previous || next.id !== previous.id || next.revision >= previous.revision ? next : previous);
+
+  useEffect(() => {
+    let closed = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function load() {
+      try {
+        if (runId) {
+          const next = await conn.api.assessmentRun(runId);
+          if (!closed) accept(next);
+        } else {
+          const next = await conn.api.assessments();
+          if (!closed) setLibrary(next);
+        }
+        if (!closed) setLoadError(null);
+      } catch (err) {
+        if (!closed) setLoadError(errorText(err));
+      } finally {
+        if (!closed) timer = setTimeout(load, runId ? 1500 : 5000);
+      }
+    }
+    void load();
+    return () => { closed = true; clearTimeout(timer); };
+  }, [conn, runId]);
+
+  async function execute(work: (send: (command: WithoutId<AssessmentCommand>) => Promise<AssessmentResult>) => Promise<void>) {
+    if (lock.current) return false;
+    lock.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      await work(async (command) => {
+        let result: AssessmentResult | undefined;
+        await intents.current.once(JSON.stringify(command), async (commandId) => {
+          result = await conn.api.assessmentCommand({ ...command, commandId });
+        });
+        return result!;
+      });
+      return true;
+    } catch (err) {
+      setError(errorText(err));
+      return false;
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  }
+
+  const act: Act = async (action, draft) => {
+    if (!run) return false;
+    return execute(async (send) => {
+      let expectedRevision = run.revision;
+      try {
+        if (draft !== undefined) {
+          const result = await send({ kind: 'act', id: run.id, expectedRevision, action: { kind: 'draft', answer: draft } });
+          if (result.kind === 'run') expectedRevision = result.revision;
+        }
+        await send({ kind: 'act', id: run.id, expectedRevision, action });
+      } finally {
+        const refreshed = await conn.api.assessmentRun(run.id).catch(() => null);
+        if (refreshed) accept(refreshed);
+      }
+    });
+  };
+  function open(id: string | null) {
+    setRun(null); setRunId(id); setSelected(0); setError(null);
+  }
+  const current = run?.questionnaire.items[run.index];
+  const response = run?.responses[run.index];
+
+  return <ScrollView contentContainerStyle={styles.page}>
+    {(error || loadError) && <Text accessibilityRole="alert" style={styles.error}>{error ?? loadError}</Text>}
+    {runId ? <>
+      <Button label="Back to assessments" disabled={busy} onPress={() => open(null)} />
+      {run ? <>
+        <Text accessibilityRole="header" style={styles.title}>{run.title}</Text>
+        <Text style={styles.body}>{run.questionnaire.objective}</Text>
+        <Text style={styles.meta}>{ASSESSMENT_FORMATS[run.questionnaire.format].label} · Version {run.version}</Text>
+        <Text style={styles.meta}>{run.completed} completed · {run.skipped} skipped · {run.remaining} remaining</Text>
+        {run.state === 'paused' ? <View style={styles.card}>
+          <Text style={styles.heading}>Round paused at question {run.index + 1}</Text>
+          <Button label="Resume round" primary disabled={busy} onPress={() => act({ kind: 'resume' })} />
+        </View> : run.state === 'finished' ? <Debrief run={run} selected={selected} select={setSelected}
+          act={act} busy={busy} onOpenLesson={onOpenLesson} /> : current && response && <Pending
+          key={`${run.id}/${run.index}/${response.state}`} item={current} response={response} index={run.index}
+          last={run.index === run.responses.length - 1} pair={run.questionnaire.format === 'pair'} busy={busy} act={act} />}
+      </> : <Text style={styles.meta}>Opening round…</Text>}
+    </> : <>
+      <Text accessibilityRole="header" style={styles.title}>Assessments</Text>
+      <Text style={styles.meta}>Create or revise questionnaires in the browser.</Text>
+      <View style={styles.card}>
+        <Text style={styles.heading}>Questionnaires</Text>
+        {library?.questionnaires.map((questionnaire) => <View key={questionnaire.id} style={styles.item}>
+          <Text style={styles.body}>{questionnaire.title}</Text>
+          <Text style={styles.meta}>Version {questionnaire.version} · {questionnaire.items.length} questions</Text>
+          <Button label={preview?.id === questionnaire.id ? 'Close preview' : 'Preview'} onPress={() => setPreview(preview?.id === questionnaire.id ? null : questionnaire)} />
+        </View>)}
+        {preview && <View style={styles.item}>
+          <Text style={styles.heading}>{preview.title}</Text>
+          <Text style={styles.body}>{preview.objective}</Text>
+          <Text style={styles.meta}>{ASSESSMENT_FORMATS[preview.format].rules}</Text>
+          {preview.items.map((item, i) => <View key={i} style={styles.item}>
+            <Text style={styles.body}>{i + 1}. {item.prompt}</Text>
+            {item.diagram && <Text style={styles.meta}>Canvas revision {item.diagram.sequence}</Text>}
+          </View>)}
+          <Button label="Start round" primary disabled={busy || !preview.items.length} onPress={() => {
+            void execute(async (send) => {
+              const result = await send({ kind: 'start', id: preview.id, version: preview.version });
+              open(result.id);
+            });
+          }} />
+        </View>}
+      </View>
+      <View style={styles.card}>
+        <Text style={styles.heading}>Rounds</Text>
+        {library?.runs.map((entry) => <View key={entry.id} style={styles.item}>
+          <Text style={styles.body}>{entry.title}</Text>
+          <Text style={styles.meta}>Version {entry.version} · {entry.completed} completed · {entry.skipped} skipped · {entry.remaining} remaining</Text>
+          <Button label={entry.state === 'finished' ? 'Open debrief' : entry.state === 'paused' ? 'Open paused round' : 'Open round'}
+            onPress={() => open(entry.id)} />
+        </View>)}
+      </View>
+    </>}
+  </ScrollView>;
+}
+
+function Button({ label, onPress, disabled, primary }: { label: string; onPress: () => void; disabled?: boolean; primary?: boolean }) {
+  return <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress}
+    style={[styles.button, primary && styles.primary, disabled && styles.disabled]}>
+    <Text style={primary ? styles.primaryText : styles.body}>{label}</Text>
+  </Pressable>;
+}
+
+function marks(answer: AssessmentAnswer): Point[] { return Array.isArray(answer) ? answer as Point[] : []; }
+
+function DiagramAnswer({ item, answer, change }: { item: AssessmentItem; answer: AssessmentAnswer; change?: (next: AssessmentAnswer) => void }) {
+  const [width, setWidth] = useState(1);
+  const [x, setX] = useState('');
+  const [y, setY] = useState('');
+  const points = marks(answer);
+  const add = (point: Point) => { if (points.length < 32) change?.([...points, point]); };
+  return <View style={styles.item} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
+    {change && <Text style={styles.meta}>Mark each shared intersection. Submit with zero marks if there are none.</Text>}
+    <Diagram objects={item.diagram!.objects} attempt={null} width={Math.min(640, width)} points={points} onMark={change ? add : undefined} />
+    {change && <View style={styles.actions}>
+      <Text style={styles.meta}>{points.length} marks</Text>
+      <Button label="Undo mark" disabled={!points.length} onPress={() => change(points.slice(0, -1))} />
+      <TextInput style={styles.coord} accessibilityLabel="X coordinate" placeholder="X" value={x} onChangeText={setX} />
+      <TextInput style={styles.coord} accessibilityLabel="Y coordinate" placeholder="Y" value={y} onChangeText={setY} />
+      <Button label="Add mark" disabled={!x.trim() || !y.trim() || !Number.isFinite(Number(x)) || !Number.isFinite(Number(y))}
+        onPress={() => { add({ x: Number(x), y: Number(y) }); setX(''); setY(''); }} />
+    </View>}
+  </View>;
+}
+
+function Attempt({ item, attempt, deferred }: { item: AssessmentItem; attempt: AssessmentAttempt; deferred?: boolean }) {
+  return <View style={styles.item}>
+    {item.diagram ? <DiagramAnswer item={item} answer={attempt.answer} />
+      : <Text selectable style={[styles.body, item.kind === 'code' && styles.code]}>
+        {item.options ? (attempt.answer as number[]).map((index) => item.options![index]).join('\n') : attempt.answer as string}
+      </Text>}
+    <Text style={styles.meta}>{attempt.grade?.feedback ?? (deferred ? 'Answer recorded. Feedback is held for the debrief.' : 'Open response recorded for review.')}</Text>
+    {!!attempt.support.length && <Text style={styles.meta}>At submission · {attempt.support.map(({ kind }) => kind).join(', ')}</Text>}
+  </View>;
+}
+
+function Pending({ item, response, index, last, pair, busy, act }: {
+  item: AssessmentItem; response: AssessmentResponse; index: number; last: boolean; pair: boolean; busy: boolean; act: Act;
+}) {
+  const [local, setLocal] = useState<AssessmentAnswer | undefined>();
+  const [support, setSupport] = useState('');
+  const [open, setOpen] = useState(false);
+  const [finish, setFinish] = useState(false);
+  const answer = local ?? response.draft ?? (item.options || item.diagram ? [] : '');
+  const submission = response.state === 'submitted' ? response.attempts.at(-1) : undefined;
+  return <View style={styles.card}>
+    <Text style={styles.meta}>Question {index + 1} · {item.skill.label}</Text>
+    <Text accessibilityRole="header" style={styles.heading}>{item.prompt}</Text>
+    {submission ? <Attempt item={item} attempt={submission} deferred={!pair} /> : item.diagram
+      ? <DiagramAnswer item={item} answer={answer} change={setLocal} /> : item.options
+        ? <View style={styles.item}>{item.options.map((option, i) => {
+          const choices = answer as number[];
+          const checked = choices.includes(i);
+          return <Pressable key={i} accessibilityRole={item.kind === 'single' ? 'radio' : 'checkbox'} accessibilityState={{ checked }}
+            onPress={() => setLocal(item.kind === 'single' ? [i] : checked ? choices.filter((n) => n !== i) : [...choices, i])}
+            style={[styles.button, checked && styles.checked]}><Text style={styles.body}>{checked ? '✓ ' : ''}{option}</Text></Pressable>;
+        })}</View>
+        : <TextInput multiline={item.kind !== 'numeric'} style={[styles.input, item.kind === 'code' && styles.code]}
+          maxLength={8000} accessibilityLabel={item.unit ? `Answer in ${item.unit}` : 'Your answer'}
+          value={answer as string} onChangeText={setLocal} />}
+    <View style={styles.actions}>
+      {submission ? <>
+        <Button label={last ? 'Finish and debrief' : 'Next question'} primary disabled={busy} onPress={() => act({ kind: 'advance' })} />
+        <Button label="Revise answer" disabled={busy} onPress={() => act({ kind: 'revise' })} />
+      </> : <>
+        <Button label="Submit answer" primary disabled={busy || (!item.diagram && !answer.length)} onPress={() => act({ kind: 'submit', answer })} />
+        <Button label="Save draft" disabled={busy || local === undefined || JSON.stringify(local) === JSON.stringify(response.draft)}
+          onPress={() => act({ kind: 'draft', answer })} />
+        {!response.attempts.length && <Button label="Skip question" disabled={busy} onPress={() => act({ kind: 'skip' })} />}
+      </>}
+      <Button label="Pause round" disabled={busy} onPress={() => act({ kind: 'pause' }, submission ? undefined : local)} />
+      <Button label={finish ? 'Cancel finish' : 'Finish early'} disabled={busy} onPress={() => setFinish(!finish)} />
+    </View>
+    {finish && <Button label="Finish round and open debrief" disabled={busy} onPress={() => act({ kind: 'finish' })} />}
+    <Button label={open ? 'Hide clarification and help' : 'Clarification and help'} onPress={() => setOpen(!open)} />
+    {open && <View style={styles.item}>
+      <Text style={styles.meta}>{ASSESSMENT_FORMATS[pair ? 'pair' : 'independent'].rules}</Text>
+      <Support response={response} />
+      <TextInput style={styles.input} maxLength={8000} accessibilityLabel="Clarification or collaboration notes" value={support} onChangeText={setSupport} multiline />
+      <View style={styles.actions}>
+        <Button label="Record clarification" disabled={busy || !support.trim()} onPress={() => void act({ kind: 'clarification', text: support }).then((saved) => { if (saved) setSupport(''); })} />
+        {pair && <>
+          <Button label="Record collaboration" disabled={busy || !support.trim()} onPress={() => void act({ kind: 'collaboration', text: support }).then((saved) => { if (saved) setSupport(''); })} />
+          <Button label="Show hint" disabled={busy || response.support.filter(({ kind }) => kind === 'hint').length >= item.hintCount} onPress={() => act({ kind: 'hint', index })} />
+          {item.canReveal && <Button label="Reveal solution" disabled={busy || response.support.some(({ kind }) => kind === 'reveal')}
+            onPress={() => act({ kind: 'reveal', index })} />}
+        </>}
+      </View>
+    </View>}
+    <Notes response={response} index={index} busy={busy} act={act} />
+  </View>;
+}
+
+const supportLabel = { clarification: 'Requirements clarification', collaboration: 'Collaboration', hint: 'Hint',
+  reveal: 'Revealed solution', feedback: 'Earlier feedback' };
+
+function Support({ response }: { response: AssessmentResponse }) {
+  return <>{response.support.map(({ kind, text }, index) => <View key={index} style={styles.item}>
+    <Text style={styles.heading}>{supportLabel[kind]}</Text><Text style={styles.body}>{text}</Text>
+  </View>)}</>;
+}
+
+function Notes({ response, index, busy, act, debrief = false }: { response: AssessmentResponse; index: number; busy: boolean; act: Act; debrief?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [kind, setKind] = useState<AssessmentNote['kind']>('note');
+  const vocabulary = kind === 'vocabulary';
+  const [term, setTerm] = useState('');
+  const [text, setText] = useState('');
+  const [example, setExample] = useState('');
+  const [attemptId, setAttemptId] = useState<string | null>(null);
+  return <View style={styles.item}>
+    <Button label={open ? 'Hide notes and vocabulary' : `Notes and vocabulary (${response.notes.length})`} onPress={() => setOpen(!open)} />
+    {open && <>
+      {response.notes.map(({ id, note, attemptId: related }) => <View key={id} style={styles.item}>
+        <Text style={styles.heading}>{note.kind === 'vocabulary' ? note.term : note.kind === 'feedback' ? 'Review feedback' : 'Note'}</Text>
+        <Text style={styles.body}>{note.text}</Text>
+        {note.kind === 'vocabulary' && <Text style={styles.meta}>Example · {note.example}</Text>}
+        {related && <Text style={styles.meta}>Submission {response.attempts.findIndex(({ id: submission }) => submission === related) + 1}</Text>}
+      </View>)}
+      <View style={styles.actions}>
+        <Button label={kind === 'note' ? '✓ Freeform note' : 'Freeform note'} onPress={() => setKind('note')} />
+        <Button label={vocabulary ? '✓ Explained term' : 'Explained term'} onPress={() => setKind('vocabulary')} />
+        {debrief && !!response.attempts.length && <Button label={kind === 'feedback' ? '✓ Review feedback' : 'Review feedback'} onPress={() => setKind('feedback')} />}
+      </View>
+      {!!response.attempts.length && <View style={styles.actions}>
+        <Button label={attemptId === null ? '✓ Question exchange' : 'Question exchange'} onPress={() => setAttemptId(null)} />
+        {response.attempts.map(({ id }, i) => <Button key={id} label={`${attemptId === id ? '✓ ' : ''}Submission ${i + 1}`} onPress={() => setAttemptId(id)} />)}
+      </View>}
+      {vocabulary && <TextInput style={styles.input} accessibilityLabel="Term" placeholder="Term" value={term} maxLength={160} onChangeText={setTerm} />}
+      <TextInput style={styles.input} accessibilityLabel={vocabulary ? 'Definition' : kind === 'feedback' ? 'Feedback' : 'Note'}
+        placeholder={vocabulary ? 'Definition' : kind === 'feedback' ? 'Feedback' : 'Note'}
+        value={text} maxLength={8000} onChangeText={setText} multiline />
+      {vocabulary && <TextInput style={styles.input} accessibilityLabel="Example" placeholder="Example" value={example} maxLength={8000} onChangeText={setExample} />}
+      <Button label={vocabulary ? 'Save term' : `Save ${kind}`} disabled={busy || !text.trim() ||
+        (vocabulary && (!term.trim() || !example.trim())) || (kind === 'feedback' && !attemptId)}
+        onPress={() => { void act({ kind: 'note', index, attemptId, note: kind === 'vocabulary' ? { kind, term, text, example } : { kind, text } })
+          .then((saved) => { if (saved) { setTerm(''); setText(''); setExample(''); } }); }} />
+    </>}
+  </View>;
+}
+
+function Debrief({ run, selected, select, act, busy, onOpenLesson }: {
+  run: AssessmentRun; selected: number; select: (index: number) => void; act: Act; busy: boolean; onOpenLesson: (id: string) => void;
+}) {
+  const item = run.questionnaire.items[selected]!;
+  const response = run.responses[selected]!;
+  return <>
+    <View style={styles.card}>
+      <Text accessibilityRole="header" style={styles.heading}>Debrief</Text>
+      {run.readiness && <>
+        <Text style={styles.heading}>{run.readiness.judgment}</Text>
+        <Text style={styles.meta}>{run.readiness.remainingMinutes} min planned · {run.readiness.availableMinutes} min available</Text>
+        <Text style={styles.meta}>{run.readiness.missing.length ? `Still untested: ${run.readiness.missing.join(', ')}` : 'No target skills marked untested.'}</Text>
+      </>}
+      {run.skills.map(({ skill, status, index }) => <Button key={skill.id} label={`${skill.label} · ${SKILL_STATUS_TEXT[status]}`} onPress={() => select(index)} />)}
+    </View>
+    <View style={styles.card}>
+      <View style={styles.actions}>
+        <Button label="Previous question" disabled={selected === 0} onPress={() => select(selected - 1)} />
+        <Text style={styles.meta}>Question {selected + 1} of {run.responses.length}</Text>
+        <Button label="Next question" disabled={selected === run.responses.length - 1} onPress={() => select(selected + 1)} />
+      </View>
+      <Text style={styles.heading}>{item.prompt}</Text>
+      {response.attempts.map((attempt, i) => <View key={attempt.id} style={styles.item}>
+        <Text style={styles.heading}>Submission {i + 1}{attempt.revisionOf ? ' · Revision' : ''}</Text>
+        <Attempt item={item} attempt={attempt} />
+      </View>)}
+      {!response.attempts.length && <Text style={styles.meta}>{response.state === 'skipped' ? 'Skipped' : 'Unsubmitted'}</Text>}
+      {response.rubric && <View style={styles.item}><Text style={styles.heading}>Evaluation criteria</Text><Text style={styles.body}>{response.rubric}</Text></View>}
+      <Support response={response} />
+      {item.canReveal && !response.support.some(({ kind }) => kind === 'reveal') &&
+        <Button label="Reveal solution" disabled={busy} onPress={() => act({ kind: 'reveal', index: selected })} />}
+      {item.source && <Button label="Open source lesson" onPress={() => onOpenLesson(item.source!.lessonId)} />}
+      <Notes key={selected} response={response} index={selected} act={act} busy={busy} debrief />
+    </View>
+  </>;
+}
+
+const styles = StyleSheet.create({
+  page: { padding: 24, gap: 12 },
+  card: { backgroundColor: colors.canvas, borderWidth: 1, borderColor: colors.border, padding: 14, borderRadius: 8, gap: 9 },
+  item: { gap: 7, borderTopWidth: 1, borderColor: colors.hairline, paddingTop: 8 },
+  title: { fontSize: 24, fontWeight: '600', color: colors.text },
+  heading: { fontSize: 15, fontWeight: '600', color: colors.text },
+  meta: { fontSize: 12, color: colors.secondary },
+  body: { fontSize: 13, color: colors.text },
+  error: { fontSize: 13, color: colors.errorText },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center' },
+  button: { alignSelf: 'flex-start', borderWidth: 1, borderColor: colors.border, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 6 },
+  checked: { backgroundColor: colors.active },
+  primary: { backgroundColor: colors.primary, borderColor: colors.primary },
+  primaryText: { color: colors.onPrimary, fontWeight: '600', fontSize: 13 },
+  disabled: { opacity: 0.5 },
+  input: { color: colors.text, borderWidth: 1, borderColor: colors.border, padding: 7, borderRadius: 6, fontSize: 13 },
+  coord: { color: colors.text, width: 56, borderWidth: 1, borderColor: colors.border, padding: 5, borderRadius: 6 },
+  code: { fontFamily: 'Menlo', minHeight: 85 },
+});

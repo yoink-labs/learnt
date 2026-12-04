@@ -1,7 +1,8 @@
 import type { TutorToolCall, TutorToolOutcome } from "@learnt/bridge";
 import { LABEL_MAX, type CanvasObject, type LessonEvent } from "@learnt/protocol";
 import { resolveSelection, type CanvasStore } from "./canvas.ts";
-import { InvalidPayload, parseExplorationSuggestion, parseLessonCommand, parseTutorComposition, parseTutorCorrection, parseTutorEvidence, parseTutorObservation, parseTutorSave, parseTutorTarget } from "./protocol.ts";
+import { InvalidPayload, parseAssessmentDefinition, parseExplorationSuggestion, parseLessonCommand, parseTutorComposition, parseTutorCorrection, parseTutorEvidence, parseTutorObservation, parseTutorSave, parseTutorTarget } from "./protocol.ts";
+import type { AssessmentStore } from "./assessment.ts";
 import type { BankStore } from "./bank.ts";
 import type { NotebookStore } from "./notebook.ts";
 import type { ObservationStore } from "./observations.ts";
@@ -52,6 +53,7 @@ export function runClassroomTool(
   bank: BankStore | null = null,
   notebook: NotebookStore | null = null,
   settings: LibrarySettings | null = null,
+  assessments?: AssessmentStore,
 ): { result: TutorToolOutcome; events: LessonEvent[] } {
   const { store } = canvas;
   const { db } = store;
@@ -67,7 +69,7 @@ export function runClassroomTool(
     const publishesEvent = editKind || call.name === "highlight" || call.name === "move_view"
       || call.name === "record_evidence" || call.name === "write_transcription"
       || call.name === "place_photo" || call.name === "propose_study_plan" || call.name === "ask_question" || call.name === "record_observation" || call.name === "correct_observation"
-      || call.name === "save_to_bank" || call.name === "compose_notebook";
+      || call.name === "save_to_bank" || call.name === "compose_notebook" || call.name === "save_questionnaire";
     const actionScope = publishesEvent ? String(turn.learner_message_id) : turnId;
     const digest = payloadHash(`tool:${lessonId}:${actionScope}`, { name: call.name, args });
     const commandId = `tool_${payloadHash(attemptId, { actionId: call.actionId })}`;
@@ -224,6 +226,24 @@ export function runClassroomTool(
         const recorded = observations.correctIn(lessonId, parseTutorCorrection(args), { author: "tutor", turnId }, commandId);
         value = recorded.observation;
         events.push(recorded.event);
+      } else if (assessments && call.name === "list_saved_questions") {
+        if (Object.keys(args).length) throw new InvalidPayload("This tool takes no arguments.");
+        value = db.all(
+          `SELECT c.id AS cardId, q.prompt, q.skill_id AS skillId, q.kind, q.version FROM bank_cards c
+             JOIN questions q ON q.id = c.question_id AND q.version = c.question_version
+             WHERE c.lesson_id = ? ORDER BY c.sequence DESC LIMIT 40`, lessonId,
+        );
+      } else if (assessments && call.name === "save_questionnaire") {
+        const draft = parseAssessmentDefinition(args);
+        const visibleCards = new Set(db.all("SELECT id FROM bank_cards WHERE lesson_id = ?", lessonId).map((row) => row.id));
+        if (draft.items.some((item) => item.kind === "bank" && !visibleCards.has(item.cardId))) {
+          throw new CommandRejected("card_not_found", "Use a saved question in the current lesson.", 404);
+        }
+        if (draft.goalId && draft.goalId !== lessonId &&
+          !db.get("SELECT 1 FROM study_sessions WHERE goal_id = ? AND lesson_id = ?", draft.goalId, lessonId)) {
+          throw new CommandRejected("forbidden", "Only link this lesson's study goal.", 403);
+        }
+        value = assessments.saveIn(draft);
       } else if (bank && call.name === "save_to_bank") {
         const input = parseTutorSave(args);
         const saved = bank.saveIn(lessonId, input, { author: "tutor", turnId }, commandId);

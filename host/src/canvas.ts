@@ -198,36 +198,38 @@ export class CanvasStore {
 
   /** The canvas as it was at a lesson sequence: each object's latest revision committed by then. */
   objectsAt(lessonId: string, sequence: number): CanvasObject[] {
-    return this.db.read(() => {
-      this.store.lessonRow(lessonId);
-      const rows = this.db.all(
-        `SELECT r.*, o.kind, o.created_by, o.created_at AS object_created_at FROM object_revisions r
-           JOIN canvas_objects o ON o.id = r.object_id
-          WHERE r.lesson_id = ? AND r.sequence <= ?
-            AND r.revision = (SELECT MAX(revision) FROM object_revisions WHERE object_id = r.object_id AND sequence <= ?)
-          ORDER BY o.created_at, o.id`,
-        lessonId,
-        sequence,
-        sequence,
-      );
-      return rows
-        .map((row): CanvasObject => {
-          const rev = toRevision(row);
-          return {
-            id: rev.objectId,
-            lessonId,
-            kind: rev.state.kind,
-            ...props(rev.state),
-            revision: rev.revision,
-            deleted: rev.state.deleted,
-            author: rev.author,
-            createdBy: s(row.created_by) as EditAuthor,
-            createdAt: s(row.object_created_at),
-            updatedAt: rev.createdAt,
-          };
-        })
-        .filter((o) => !o.deleted);
-    });
+    return this.db.read(() => this.objectsAtIn(lessonId, sequence));
+  }
+
+  objectsAtIn(lessonId: string, sequence: number): CanvasObject[] {
+    this.store.lessonRow(lessonId);
+    const rows = this.db.all(
+      `SELECT r.*, o.kind, o.created_by, o.created_at AS object_created_at FROM object_revisions r
+         JOIN canvas_objects o ON o.id = r.object_id
+        WHERE r.lesson_id = ? AND r.sequence <= ?
+          AND r.revision = (SELECT MAX(revision) FROM object_revisions WHERE object_id = r.object_id AND sequence <= ?)
+        ORDER BY o.created_at, o.id`,
+      lessonId,
+      sequence,
+      sequence,
+    );
+    return rows
+      .map((row): CanvasObject => {
+        const rev = toRevision(row);
+        return {
+          id: rev.objectId,
+          lessonId,
+          kind: rev.state.kind,
+          ...props(rev.state),
+          revision: rev.revision,
+          deleted: rev.state.deleted,
+          author: rev.author,
+          createdBy: s(row.created_by) as EditAuthor,
+          createdAt: s(row.object_created_at),
+          updatedAt: rev.createdAt,
+        };
+      })
+      .filter((o) => !o.deleted);
   }
 
   /** Fork the retained object revisions through the anchor into an independent canvas. */

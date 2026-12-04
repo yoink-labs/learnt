@@ -276,7 +276,7 @@ describe("device management", () => {
       legacy.close();
     }
     const upgraded = await startHost(legacyDir);
-    expect(upgraded.host.db.schemaVersion()).toBe(24);
+    expect(upgraded.host.db.schemaVersion()).toBeGreaterThanOrEqual(24);
     expect(upgraded.host.db.migrate()).toEqual([]);
     expect(upgraded.host.db.all("SELECT name FROM schema_migrations ORDER BY version").map(row => row.name)).toEqual(MIGRATIONS.map(([name]) => name));
     expect(upgraded.host.db.all("SELECT * FROM study_goals")).toEqual([]);

@@ -40,13 +40,14 @@ const TONE: Record<ReturnType<typeof cardBadge>['tone'], { bg: string; fg: strin
 };
 
 /** The frozen diagram with views: rings and marks scaled into `width`. S14 search previews outline `focusId`. */
-export function Diagram({ objects, attempt, width, maxHeight = 320, focusId, testID = 'frozen-diagram' }: {
+export function Diagram({ objects, attempt, width, maxHeight = 320, focusId, testID = 'frozen-diagram', points = [], onMark }: {
   objects: CanvasObject[];
   attempt: Attempt | null;
   width: number;
   maxHeight?: number;
   focusId?: string;
   testID?: string;
+  points?: readonly import('@learnt/protocol').Point[]; onMark?: (point: import('@learnt/protocol').Point) => void;
 }) {
   const placed = layoutObjects(objects.filter((o) => !o.deleted));
   const box = diagramBounds(placed);
@@ -91,6 +92,12 @@ export function Diagram({ objects, attempt, width, maxHeight = 320, focusId, tes
         }
         return <View key={o.id} style={[styles.box, { ...p, width: o.width * fit, height: o.height * fit }, focus]} />;
       })}
+      {points.map(({ x, y }, index) => <Text pointerEvents="none" key={index} style={{ position: 'absolute',
+        ...at(x - 7 / fit, y - 7 / fit), color: '#c2410c', fontWeight: '700' }}>✚</Text>)}
+      {onMark && <Pressable accessibilityLabel="Place a mark on the assessment diagram" style={StyleSheet.absoluteFill}
+        onPress={({ nativeEvent: { locationX, locationY } }) => {
+          if (locationX >= dx && locationX <= width - dx) onMark({ x: box.x + (locationX - dx) / fit, y: box.y + locationY / fit });
+        }} />}
     </View>
   );
 }

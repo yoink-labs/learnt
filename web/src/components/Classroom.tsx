@@ -7,7 +7,7 @@ import { composerHint, composerMode, errorText, Intents, isSendKey, turnNotice, 
 import { useLesson } from "../useLesson.ts";
 import { anchorScrollTop, captureAnchor, type MessageTop } from "../resume.ts";
 import { CLIENT_ID, useResume } from "../useResume.ts";
-import { BankIcon, ClassroomIcon, HomeIcon, NotebookIcon, SettingsIcon } from "./icons.tsx";
+import { BankIcon, ClassroomIcon, HomeIcon, NotebookIcon, SettingsIcon, StudyIcon } from "./icons.tsx";
 import { SplitPane } from "./SplitPane.tsx";
 import { CanvasPane } from "../canvas/CanvasPane.tsx";
 import { hasFileDrop, pastedPhotos } from "../canvas/photoImport.ts";
@@ -1009,6 +1009,9 @@ export function Classroom({ lessonId, demo, target, files, setFiles, appearance 
         </span>
         <a className="rail__item" href="#/bank" title="Question bank" aria-label="Question bank">
           <BankIcon />
+        </a>
+        <a className="rail__item" href="#/assessments" title="Assessments" aria-label="Assessments">
+          <StudyIcon />
         </a>
         <a className="rail__item rail__settings" href="#/settings" title="Settings" aria-label="Settings"><SettingsIcon /></a>
       </nav>}

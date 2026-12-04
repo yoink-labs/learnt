@@ -1,16 +1,17 @@
 import React, { useRef, useState } from 'react';
 import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { errorText, Intents, SKILL_STATUS_TEXT, STUDY_SOURCE_LABEL, type StudyPlan } from '@learnt/protocol';
+import { assessmentReadiness, errorText, Intents, SKILL_STATUS_TEXT, STUDY_SOURCE_LABEL, type StudyPlan } from '@learnt/protocol';
 import { StudySharing } from './StudySharing';
 import type { HostConnection } from './host';
 
-export function StudyPlanView({ conn, plan, onOpen, refresh, colors, scale }: {
+export function StudyPlanView({ conn, plan, onOpen, onAssessment, refresh, colors, scale }: {
   conn: HostConnection;
   plan: StudyPlan | null;
   onOpen: (lessonId: string) => void;
   refresh(): void;
   colors: typeof import('./theme').colors;
   scale: number;
+  onAssessment: (target: { runId: string; index: number }) => void;
 }) {
   const styles = makeStyles(colors, scale);
   const intents = useRef(new Intents());
@@ -22,6 +23,7 @@ export function StudyPlanView({ conn, plan, onOpen, refresh, colors, scale }: {
     {sharing}<Text style={styles.meta}>Create a study goal in the browser to see it here.</Text>
   </ScrollView>;
 
+  const readiness = assessmentReadiness(plan);
   const start = (lessonId: string | null, activityId?: string) => {
     if (lessonId) return onOpen(lessonId);
     const intent = JSON.stringify([plan.id, activityId]);
@@ -54,13 +56,18 @@ export function StudyPlanView({ conn, plan, onOpen, refresh, colors, scale }: {
         </View>
         <View style={styles.card}>
           <Text accessibilityRole="header" style={styles.heading}>{plan.sharedSchedule === 'fixed' ? 'Shared calendar' : 'Study capacity'}</Text>
-          {plan.sharedSchedule !== 'fixed' && <Text style={styles.meta}>{plan.availableMinutes} min available before the deadline</Text>}
+          <Text style={styles.body}>{readiness.judgment}</Text>
+          {plan.sharedSchedule !== 'fixed' && <Text style={styles.meta}>{readiness.remainingMinutes} min planned · {plan.availableMinutes} min available before the deadline</Text>}
+          {!!readiness.missing.length && <Text style={styles.meta}>Still untested: {readiness.missing.join(', ')}</Text>}
           {plan.items.map((item) => (
             <View key={item.id} style={styles.item}>
               <Text style={styles.body}>{item.title}</Text>
               <Text style={styles.meta}>
                 {item.completed ? 'Completed' : item.date ?? 'Beyond capacity'} · {item.minutes} min · {SKILL_STATUS_TEXT[item.evidence.status]}
               </Text>
+              {item.evidence.assessment && <Pressable accessibilityRole="link" onPress={() => onAssessment(item.evidence.assessment!)}>
+                <Text style={styles.link}>View assessment submission</Text>
+              </Pressable>}
               <Pressable accessibilityRole="button" disabled={busy} onPress={() => start(item.lessonId, item.id)}>
                 <Text style={styles.link}>{item.lessonId ? 'Open lesson' : 'Practice'}</Text>
               </Pressable>

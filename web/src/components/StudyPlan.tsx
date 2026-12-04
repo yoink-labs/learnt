@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
-  dueStudyItems, errorText, Intents, SKILL_STATUS_TEXT, STUDY_DAYS, STUDY_SOURCE_LABEL, studyDate,
+  assessmentReadiness, dueStudyItems, errorText, Intents, SKILL_STATUS_TEXT, STUDY_DAYS, STUDY_SOURCE_LABEL, studyDate,
   type StudyCommand, type StudyCommandResult, type StudyItem, type StudyLibrary, type StudyPlan, type StudyTarget, type StudyTiming,
 } from "@learnt/protocol";
 import { api } from "../api.ts";
 import { navigate } from "../router.ts";
-import { HomeIcon, SettingsIcon, StudyIcon } from "./icons.tsx";
+import { BankIcon, HomeIcon, SettingsIcon, StudyIcon } from "./icons.tsx";
 import { ExportStudy, ImportStudy } from "./StudySharing.tsx";
 import "./study.css";
 
@@ -190,7 +190,7 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
   const ready = plan?.proposal;
   const overflow = plan?.items.filter((item) => !item.date && !item.completed) ?? [];
   const remaining = plan?.items.filter((item) => !item.completed).reduce((total, item) => total + item.minutes, 0) ?? 0;
-  const untested = plan?.items.filter((item) => item.evidence.status === "unknown").length ?? 0;
+  const readiness = plan ? assessmentReadiness(plan) : null;
   const sessions = plan?.items.filter((item) => item.date || item.completed).sort((a, b) =>
     Number(a.completed) - Number(b.completed) || (a.date ?? "").localeCompare(b.date ?? "")) ?? [];
 
@@ -205,6 +205,7 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
         <nav className="sidebar__nav" aria-label="Main">
           <a className="nav-item" href="#/"><HomeIcon /> Home</a>
           <a className="nav-item nav-item--active" href="#/study" aria-current="page"><StudyIcon /> Study plan</a>
+          <a className="nav-item" href="#/assessments"><BankIcon /> Assessments</a>
         </nav>
         {!!library?.goals.length && <>
           <div className="sidebar__label">Goals</div>
@@ -308,13 +309,14 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                     <p className="meta">Activity dates follow the original timeline.</p>
                   </> : <>
                   <h2>Study capacity</h2>
+                  <strong>{readiness?.judgment}</strong>
                   <dl>
                     <div><dt>Planned work left</dt><dd>{remaining} min</dd></div>
                     <div><dt>Available through {dateLabel(plan.deadline)}</dt><dd>{plan.availableMinutes} min</dd></div>
                   </dl>
                   <meter min={0} max={Math.max(1, remaining, plan.availableMinutes)} value={Math.min(remaining, plan.availableMinutes)}
                     aria-label="Planned minutes against available minutes" />
-                  <p className="meta">{untested ? `${untested} of ${plan.items.length} skills still untested` : "Every target skill has been sampled"}</p>
+                  <p className="meta">{readiness?.missing.length ? `Still untested: ${readiness.missing.join(", ")}` : "Every target skill has been sampled"}</p>
                   {dueStudyItems(plan).some((item) => item.date! < plan.today) && <p className="meta">Overdue sessions keep their date until you refit the plan.</p>}
                   </>}
                 </div>
@@ -325,6 +327,7 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                   : active && <button className="btn btn--primary" disabled={action.busy} onClick={() => start(plan)}>Start diagnostic</button>}
                 {active && plan.items.some((item) => !item.completed) && <button className="btn btn--secondary" disabled={action.busy}
                   onClick={() => start(plan, (sessions.find((item) => !item.completed) ?? overflow[0])?.id)}>Practice now</button>}
+                <a className="btn btn--secondary" href={`#/assessments?goal=${encodeURIComponent(plan.id)}`}>Create assessment</a>
                 {!plan.sharedSchedule && <a className="study-link" href={lessonHref(plan.id)}>Research conversation</a>}
               </div>
               {!!overflow.length && <section className="study-panel study-overflow" aria-label="Beyond capacity">
@@ -342,6 +345,8 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                   <h2 className="study-panel__heading">Per-skill evidence</h2>
                   {plan.items.map((item) => <div className="study-row study-skill" key={item.id}>
                     <div><strong>{item.title}</strong><div className="meta">{SKILL_STATUS_TEXT[item.evidence.status]}</div></div>
+                    {item.evidence.assessment && <a className="study-link"
+                      href={`#/assessments/runs/${encodeURIComponent(item.evidence.assessment.runId)}?attempt=${encodeURIComponent(item.evidence.attemptId!)}`}>View assessment submission</a>}
                     {item.evidence.lessonId && item.evidence.attemptId && <a className="study-link"
                       href={`${lessonHref(item.evidence.lessonId)}?attempt=${encodeURIComponent(item.evidence.attemptId)}`}>View attempt</a>}
                   </div>)}
