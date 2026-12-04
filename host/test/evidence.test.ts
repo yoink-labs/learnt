@@ -438,7 +438,7 @@ describe("migration 0010", () => {
           );
         }
       });
-      expect(db.migrate()).toEqual(["0010_learner_evidence.sql"]);
+      expect(db.migrate()).toEqual(["0010_learner_evidence.sql", "0011_image_assets.sql"]);
       for (const [id, expected] of [
         ["c0", { question: { skill: { id: "q", label: "Where?" }, hintCount: 2 } }],
         ["c2", { attempt: { sequence: 4, revisionOf: "att1" } }],
