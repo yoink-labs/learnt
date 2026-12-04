@@ -1,0 +1,129 @@
+import type { BridgeErrorCode, BridgeErrorPayload, RecoveryAction } from "./contract.js";
+
+/** A typed, JSON-serializable bridge error. Never thrown for a turn that started. */
+export class BridgeError extends Error {
+  readonly payload: BridgeErrorPayload;
+
+  constructor(payload: BridgeErrorPayload) {
+    super(payload.message);
+    this.name = "BridgeError";
+    this.payload = payload;
+  }
+
+  get code(): BridgeErrorCode {
+    return this.payload.code;
+  }
+
+  get retryable(): boolean {
+    return this.payload.retryable;
+  }
+
+  toJSON(): BridgeErrorPayload {
+    return this.payload;
+  }
+}
+
+type Context = { provider?: string | null; model?: string | null };
+
+const POLICY: Record<BridgeErrorCode, { retryable: boolean; recovery: RecoveryAction }> = {
+  model_unavailable: { retryable: true, recovery: "choose_model" },
+  provider_auth: { retryable: true, recovery: "sign_in" },
+  provider_missing: { retryable: false, recovery: "install" },
+  rate_limited: { retryable: true, recovery: "retry" },
+  budget_exceeded: { retryable: false, recovery: "choose_model" },
+  network: { retryable: true, recovery: "retry" },
+  provider_busy: { retryable: true, recovery: "retry" },
+  provider_error: { retryable: true, recovery: "retry" },
+  turn_in_flight: { retryable: true, recovery: "wait_for_turn" },
+  runtime_unavailable: { retryable: false, recovery: "install" },
+  runtime_disconnected: { retryable: true, recovery: "retry" },
+  invalid_request: { retryable: false, recovery: "none" },
+  disposed: { retryable: false, recovery: "none" },
+};
+
+export function bridgeError(
+  code: BridgeErrorCode,
+  message: string,
+  ctx: Context & { upstream?: string | null } = {},
+): BridgeError {
+  return new BridgeError({
+    code,
+    message,
+    ...POLICY[code],
+    provider: ctx.provider ?? null,
+    model: ctx.model ?? null,
+    upstream: ctx.upstream ?? null,
+  });
+}
+
+/** DAEX SDK `DaexError.code` → bridge code. */
+const SDK_CODES: Record<string, BridgeErrorCode> = {
+  binary_not_found: "runtime_unavailable",
+  runtime_unavailable: "runtime_unavailable",
+  download_failed: "runtime_unavailable",
+  checksum_mismatch: "runtime_unavailable",
+  spawn_failed: "runtime_unavailable",
+  runtime_incompatible: "runtime_unavailable",
+  connect_failed: "runtime_disconnected",
+  handshake_failed: "runtime_disconnected",
+  transport_closed: "runtime_disconnected",
+  rpc_timeout: "runtime_disconnected",
+  turn_in_flight: "turn_in_flight",
+  invalid_option: "invalid_request",
+  thread_not_found: "invalid_request",
+  unsupported: "invalid_request",
+  approval_not_found: "invalid_request",
+  unauthorized: "invalid_request",
+  disposed: "disposed",
+  sign_in_failed: "provider_auth",
+  rpc_error: "provider_error",
+  protocol_error: "provider_error",
+  invalid_output: "provider_error",
+};
+
+/** Map anything thrown by the SDK to a `BridgeError`. Idempotent. */
+export function fromSdkError(err: unknown, ctx: Context = {}): BridgeError {
+  if (err instanceof BridgeError) return err;
+  const code = typeof (err as { code?: unknown })?.code === "string" ? (err as { code: string }).code : null;
+  const message = err instanceof Error ? err.message : String(err);
+  const mapped = (code && SDK_CODES[code]) || classifyMessage(message) || "provider_error";
+  return bridgeError(mapped, message, { ...ctx, upstream: code });
+}
+
+/** Runtime `error` event `errorInfo.category` → bridge code. */
+const CATEGORY_CODES: Record<string, BridgeErrorCode> = {
+  auth: "provider_auth",
+  agent_cli_auth: "provider_auth",
+  agent_cli_missing: "provider_missing",
+  rate_limit: "rate_limited",
+  budget: "budget_exceeded",
+  network: "network",
+  busy: "provider_busy",
+};
+
+/** Map a runtime `{ type: "error" }` chat event. */
+export function fromRuntimeErrorEvent(event: Record<string, unknown>, ctx: Context = {}): BridgeError {
+  const message = typeof event.message === "string" ? event.message : "The provider reported an error.";
+  const info = event.errorInfo;
+  const category =
+    info && typeof info === "object" && typeof (info as { category?: unknown }).category === "string"
+      ? (info as { category: string }).category
+      : null;
+  const code = (category && CATEGORY_CODES[category]) || classifyMessage(message) || "provider_error";
+  return bridgeError(code, message, { ...ctx, upstream: category ?? "error_event" });
+}
+
+/**
+ * Some provider failures arrive only as transcript text plus a failed turn
+ * (an unknown model on Claude does this). Recognise the common shapes.
+ */
+export function classifyMessage(message: string): BridgeErrorCode | null {
+  if (/\bmodel\b[\s\S]{0,80}?\b(not exist|not found|not available|unavailable|no access|not have access|unknown|invalid)/i.test(message)) {
+    return "model_unavailable";
+  }
+  if (/rate.?limit|usage limit|too many requests|\b429\b/i.test(message)) return "rate_limited";
+  if (/not (logged|signed) in|unauthori[sz]ed|authenticat|\b401\b|invalid api key/i.test(message)) return "provider_auth";
+  if (/overloaded|\b529\b|\b503\b/i.test(message)) return "provider_busy";
+  if (/ECONNRESET|ENOTFOUND|ETIMEDOUT|network/i.test(message)) return "network";
+  return null;
+}

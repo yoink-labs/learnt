@@ -1,0 +1,212 @@
+import type {
+  CatalogModel,
+  OpenThreadOptions,
+  ProviderReadiness,
+  Readiness,
+  ThreadInfo,
+  TurnStream,
+  TutorAdapter,
+} from "./contract.js";
+import { bridgeError, fromSdkError } from "./errors.js";
+import { TESTED_RUNTIME_VERSION, type SdkClientLike, type SdkThreadLike } from "./sdk.js";
+import { TurnRecorder } from "./turn.js";
+
+export type DaexAdapterOptions = {
+  /** Working directory for provider sessions. Must be outside the SDK home. */
+  cwd: string;
+  cancelGraceMs?: number;
+  doneGraceMs?: number;
+};
+
+type OpenThread = {
+  thread: SdkThreadLike;
+  provider: string;
+  model: string;
+  active: TurnRecorder | null;
+};
+
+/**
+ * Tutor adapter backed by the DAEX SDK. Threads are deny-by-default: the
+ * classroom tools arrive later as lesson-scoped MCP servers (S04+), and the
+ * provider's own file, shell and web tools are never offered to a tutor.
+ */
+export class DaexTutorAdapter implements TutorAdapter {
+  readonly name = "daex";
+  private threads = new Map<string, OpenThread>();
+  private disposed = false;
+
+  constructor(
+    private readonly client: SdkClientLike,
+    private readonly opts: DaexAdapterOptions,
+  ) {}
+
+  async catalog(): Promise<CatalogModel[]> {
+    this.assertLive();
+    try {
+      const models = await this.client.models.list();
+      return models.map((m) => ({
+        id: m.id,
+        provider: m.provider,
+        displayName: m.displayName,
+        available: m.isAvailable && m.connected,
+        isDefault: m.isDefault,
+        reasoningEfforts: m.reasoningEfforts ?? [],
+        defaultReasoningEffort: m.defaultReasoningEffort ?? null,
+      }));
+    } catch (err) {
+      throw fromSdkError(err);
+    }
+  }
+
+  async readiness(): Promise<Readiness> {
+    this.assertLive();
+    try {
+      const [doctor, status] = await Promise.all([this.client.doctor(), this.client.providers.status()]);
+      const providers: ProviderReadiness[] = Object.values(status).map((p) => ({
+        provider: p.provider,
+        displayName: p.displayName,
+        installed: p.installed,
+        authenticated: p.authenticated,
+        available: p.available,
+        modelCount: p.modelCount,
+        source: p.source,
+        loginCommand: p.loginCommand,
+        capabilities: p.capabilities
+          ? {
+              reasoningEfforts: p.capabilities.reasoningEfforts,
+              fastMode: p.capabilities.fastMode,
+              mcp: p.capabilities.mcp,
+              signIn: p.capabilities.signIn,
+            }
+          : null,
+      }));
+      const version = doctor.runtime?.compatibility?.version ?? doctor.runtime?.version ?? null;
+      return {
+        ready: providers.some((p) => p.authenticated && p.available),
+        sdkVersion: doctor.sdkVersion,
+        runtime: {
+          version,
+          source: doctor.runtime?.source ?? null,
+          supported: doctor.runtime?.compatibility?.supported ?? false,
+          tested: version === TESTED_RUNTIME_VERSION,
+        },
+        providers,
+      };
+    } catch (err) {
+      throw fromSdkError(err);
+    }
+  }
+
+  async openThread(options: OpenThreadOptions): Promise<ThreadInfo> {
+    this.assertLive();
+    const provider = await this.resolveModel(options.model, options.provider, options.skipCatalogCheck);
+    try {
+      const thread = await this.client.threads.open(options.key, {
+        provider,
+        model: options.model,
+        cwd: this.opts.cwd,
+        permissions: { fallback: "deny" },
+        ...(options.instructions ? { instructions: { mode: "append", text: options.instructions } } : {}),
+      });
+      const entry: OpenThread = { thread, provider, model: options.model, active: null };
+      this.threads.set(options.key, entry);
+      return this.info(entry);
+    } catch (err) {
+      throw fromSdkError(err, { provider, model: options.model });
+    }
+  }
+
+  async send(key: string, text: string): Promise<TurnStream> {
+    const entry = this.entry(key);
+    if (entry.active) {
+      throw bridgeError("turn_in_flight", "A turn is already running on this thread.", entry);
+    }
+    const recorder = new TurnRecorder({
+      thread: entry.thread,
+      provider: entry.provider,
+      model: entry.model,
+      cancelGraceMs: this.opts.cancelGraceMs,
+      doneGraceMs: this.opts.doneGraceMs,
+    });
+    entry.active = recorder;
+    void recorder.outcome.then(() => {
+      if (entry.active === recorder) entry.active = null;
+    });
+    try {
+      await entry.thread.send(text);
+    } catch (err) {
+      const error = fromSdkError(err, entry);
+      recorder.abort(error);
+      throw error;
+    }
+    return recorder;
+  }
+
+  async cancel(key: string): Promise<void> {
+    const entry = this.entry(key);
+    await entry.active?.cancel();
+  }
+
+  async switchModel(key: string, model: string): Promise<ThreadInfo> {
+    const entry = this.entry(key);
+    if (entry.active) {
+      throw bridgeError("turn_in_flight", "Cancel or finish the running turn before switching models.", entry);
+    }
+    await this.resolveModel(model, undefined, false);
+    try {
+      const next = await entry.thread.setModel(model);
+      entry.provider = next.provider;
+      entry.model = next.modelId;
+      return this.info(entry);
+    } catch (err) {
+      throw fromSdkError(err, { provider: entry.provider, model });
+    }
+  }
+
+  async dispose(): Promise<void> {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.threads.clear();
+    await this.client.dispose();
+  }
+
+  /** Check `model` against the live catalog; return its provider. */
+  private async resolveModel(model: string, provider: string | undefined, skip?: boolean): Promise<string> {
+    if (skip) {
+      if (!provider) throw bridgeError("invalid_request", "provider is required when skipping the catalog check.");
+      return provider;
+    }
+    const catalog = await this.catalog();
+    const entry = catalog.find((m) => m.id === model);
+    if (!entry || !entry.available || (provider && entry.provider !== provider)) {
+      const reason = !entry ? "is not in this Mac's model catalog" : !entry.available ? "is not available (sign in or enable it)" : `belongs to ${entry.provider}, not ${provider}`;
+      throw bridgeError("model_unavailable", `Model ${model} ${reason}.`, {
+        provider: provider ?? entry?.provider ?? null,
+        model,
+        upstream: "catalog",
+      });
+    }
+    return entry.provider;
+  }
+
+  private entry(key: string): OpenThread {
+    this.assertLive();
+    const entry = this.threads.get(key);
+    if (!entry) throw bridgeError("invalid_request", `Thread ${key} is not open.`);
+    return entry;
+  }
+
+  private info(entry: OpenThread): ThreadInfo {
+    return {
+      key: entry.thread.key,
+      threadId: entry.thread.id,
+      provider: entry.provider,
+      model: entry.model,
+      displayName: entry.thread.model?.displayName ?? null,
+    };
+  }
+
+  private assertLive(): void {
+    if (this.disposed) throw bridgeError("disposed", "The DAEX adapter was disposed.");
+  }
+}
