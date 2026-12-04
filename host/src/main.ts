@@ -7,6 +7,8 @@ import { backupLibrary } from "./backup.ts";
 import { createHost } from "./app.ts";
 import { macLaunchCommand } from "./launchFile.ts";
 import { defaultDataDir, makeSettings } from "./config.ts";
+import { runTerminal } from "./terminal.ts";
+import { connectTerminal, listenForTerminal } from "./terminalLaunch.ts";
 
 const DEV_WEB_PORT = 5173;
 const ADAPTERS = ["demo", "daex"];
@@ -20,6 +22,8 @@ Run the learnt host on 127.0.0.1.
   --adapter <name>    Tutor adapter: demo or daex (default demo, LEARNT_ADAPTER)
   --backup <new-dir>  Save a library snapshot and referenced assets, then exit
   --no-open           Print the sign-in link instead of opening a browser
+  --terminal-access   Let this OS account open a terminal classroom on the running host
+  --terminal          Join a host started with --terminal-access, using its port and library folder
   --dev               Also accept the Vite dev server origin (127.0.0.1:${DEV_WEB_PORT}) and point the sign-in link at it
   --web-dist <dir>    Built web UI folder (default web/dist)
   --mac-app <app>     Also open the native Mac client (a built .app) signed in with a single-use launch
@@ -84,6 +88,8 @@ async function main(argv: string[]): Promise<void> {
         adapter: { type: "string" },
         backup: { type: "string" },
         "no-open": { type: "boolean", default: false },
+        "terminal-access": { type: "boolean", default: false },
+        terminal: { type: "boolean", default: false },
         dev: { type: "boolean", default: false },
         "web-dist": { type: "string" },
         "mac-app": { type: "string" },
@@ -112,6 +118,19 @@ async function main(argv: string[]): Promise<void> {
     ...(values["web-dist"] ? { webDist: resolve(values["web-dist"]) } : {}),
   });
 
+  if (values.terminal) {
+    if (values.backup !== undefined || values["terminal-access"] || values["mac-app"] || values.dev) {
+      fail("--terminal joins a running host and only needs its port and library folder.");
+    }
+    try {
+      await runTerminal(await connectTerminal(settings.dataDir, port));
+    } catch (err) {
+      console.error("learnt: " + (err instanceof Error ? err.message : String(err)));
+      process.exitCode = 1;
+    }
+    return;
+  }
+
   if (values.backup !== undefined) {
     try {
       if (!values.backup) throw new Error("Choose a new backup directory.");
@@ -129,8 +148,16 @@ async function main(argv: string[]): Promise<void> {
   const token = host.auth.issueBootstrap();
   const link = `http://127.0.0.1:${values.dev ? DEV_WEB_PORT : port}/auth/bootstrap?token=${token}`;
 
+  let closeTerminal: (() => Promise<void>) | undefined;
   try {
     await host.listen();
+    if (values["terminal-access"]) {
+      try {
+        closeTerminal = await listenForTerminal(settings.dataDir, port, host.auth);
+      } catch (err) {
+        throw new Error("Could not enable terminal sign-in: " + (err instanceof Error ? err.message : String(err)));
+      }
+    }
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
     console.error(code === "EADDRINUSE" ? `learnt: port ${port} is already in use (is learnt already running?)` : err);
@@ -160,7 +187,7 @@ async function main(argv: string[]): Promise<void> {
   const stop = () => {
     if (stopping) return;
     stopping = true;
-    void host.close().then(() => process.exit(0));
+    void Promise.all([host.close(), closeTerminal?.()]).then(() => process.exit(0));
   };
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);

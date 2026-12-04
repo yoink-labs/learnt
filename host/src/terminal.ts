@@ -1,0 +1,286 @@
+import { stdin, stdout } from "node:process";
+import { clearLine, createInterface, cursorTo } from "node:readline";
+import type { Readable, Writable } from "node:stream";
+import WebSocket from "ws";
+import {
+  activeQuestion, HttpError, markBox, MARK_SIZE, newCommandId, openLessonFeed, WORLD_LIMIT,
+  type Lesson, type LessonCommand, type LessonFeedState, type LessonSnapshot, type QuestionState, type ReadingState,
+  type SubmitAnswerResult, type Turn,
+} from "@learnt/protocol";
+import { MAX_MESSAGE } from "./protocol.ts";
+import type { connectTerminal } from "./terminalLaunch.ts";
+import { diagramDescription, questionDescription, terminalText, textBlock, transcriptLine } from "./terminalView.ts";
+
+const CLIENT_ID = "terminal";
+const HELP = `Terminal classroom
+  :lessons          List lessons
+  :open <number>    Open a lesson from the list
+  :resume           Continue the most recent lesson
+  :show             Refresh transcript, question, draft, and diagram
+  <text>            Save text as your message draft
+  :draft <text>     Set the draft explicitly; :draft clears it
+  :send             Send your message draft to the tutor
+  :check <answer>   Submit a number, fraction, or LaTeX answer
+  :mark <x> <y>     Add a candidate mark for a diagram question
+  :unmark <id>      Remove a candidate mark shown in the diagram
+  :check            Submit the candidate marks you last reviewed
+  :retry            Retry a command whose receipt was lost
+  :help             Show commands
+  :quit             Leave the classroom`;
+
+function turnLine(turn: Turn): string {
+  switch (turn.status) {
+    case "streaming": return "The tutor is replying…";
+    case "interrupted": return "The tutor reply was interrupted.";
+    case "failed": return textBlock("The tutor could not reply.", turn.error?.message ?? "See the host for details.");
+    case "completed": return "";
+  }
+}
+
+interface OpenLesson {
+  snapshot: LessonSnapshot;
+  question: QuestionState | null;
+  draft: Pick<ReadingState, "draft" | "draftAt">;
+}
+
+export async function runTerminal(
+  { api, headers, eventsUrl }: Awaited<ReturnType<typeof connectTerminal>>,
+  source: Readable & { isTTY?: boolean } = stdin,
+  output: Writable & { isTTY?: boolean } = stdout,
+): Promise<void> {
+  const start = await api.continuePreview(CLIENT_ID);
+  const interactive = Boolean(source.isTTY && output.isTTY);
+  const write = (text: string) => output.write(text + "\n");
+  const input = createInterface({ input: source, output, terminal: interactive, prompt: "learnt> ", crlfDelay: Infinity });
+  const lines = input[Symbol.asyncIterator]();
+  const prompt = () => { if (interactive) input.prompt(true); };
+  let lessons: Lesson[] = [];
+  let current: OpenLesson | undefined;
+  let pending: LessonCommand | undefined;
+  let stopFeed: (() => void) | undefined;
+  let busy = true;
+  let feed: LessonFeedState | undefined;
+  let feedError: string | null = null;
+  let reviewedSequence = 0;
+  let seenMessages = new Set<string>();
+  let seenTurns = new Map<string, Turn["status"]>();
+
+  function flushUpdates(): boolean {
+    if (!feed) return false;
+    const { state, error } = feed;
+    const updates: string[] = [];
+    if (error && error !== feedError) updates.push(terminalText(error));
+    feedError = error;
+    if (state && state.sequence >= reviewedSequence) {
+      for (const message of state.messages) {
+        if (seenMessages.has(message.id)) continue;
+        seenMessages.add(message.id);
+        updates.push(transcriptLine(message));
+      }
+      let completed = false;
+      for (const turn of Object.values(state.turns)) {
+        if (seenTurns.get(turn.id) === turn.status) continue;
+        seenTurns.set(turn.id, turn.status);
+        if (turn.status !== "completed") updates.push(turnLine(turn));
+        else completed = true;
+      }
+      if (completed) updates.push("Use :show to refresh the question and diagram.");
+    }
+    if (!updates.length) return false;
+    if (interactive) {
+      clearLine(output, 0);
+      cursorTo(output, 0);
+    }
+    write(updates.join("\n"));
+    return true;
+  }
+
+  async function review(lessonId: string, draft: OpenLesson["draft"]): Promise<OpenLesson> {
+    const [snapshot, questions] = await Promise.all([api.snapshot(lessonId), api.questions(lessonId)]);
+    return { snapshot, question: activeQuestion(questions.questions), draft };
+  }
+
+  function display(view: OpenLesson): void {
+    const { snapshot, question, draft } = view;
+    reviewedSequence = snapshot.latestSequence;
+    seenMessages = new Set(snapshot.messages.map((message) => message.id));
+    seenTurns = new Map(snapshot.turns.map((turn) => [turn.id, turn.status]));
+    write(`\n${terminalText(snapshot.lesson.title)}\n\nTranscript`);
+    if (!snapshot.messages.length) write("  No messages yet.");
+    for (const message of snapshot.messages) write(transcriptLine(message));
+    const last = snapshot.turns.at(-1);
+    if (last && last.status !== "completed") write(turnLine(last));
+    write("\n" + questionDescription(question));
+    write(textBlock("\nMessage draft", draft.draft || "Empty."));
+    write("\n" + diagramDescription(snapshot.objects, question) + "\n");
+  }
+
+  async function open(lessonId: string): Promise<void> {
+    if (pending) throw new Error("Resolve the pending command with :retry before opening another lesson.");
+    const reading = await api.saveReading(lessonId, { clientId: CLIENT_ID, opened: true });
+    const next = await review(lessonId, reading);
+    stopFeed?.();
+    feed = undefined;
+    feedError = null;
+    current = next;
+    display(next);
+    stopFeed = openLessonFeed({
+      lessonId,
+      loadSnapshot: api.snapshot,
+      openSocket: () => {
+        const socket = new WebSocket(eventsUrl, { headers, handshakeTimeout: 10000 });
+        socket.on("error", () => { /* the shared feed reconnects on close */ });
+        return socket;
+      },
+      signedOutMessage: "Signed out. Reopen the terminal classroom.",
+      onChange: (nextFeed) => {
+        feed = nextFeed;
+        if (!busy && flushUpdates()) prompt();
+      },
+    });
+  }
+
+  async function dispatch(view: OpenLesson, command: LessonCommand): Promise<void> {
+    pending = command;
+    const lessonId = view.snapshot.lesson.id;
+    let result: unknown;
+    try {
+      ({ result } = await api.command(lessonId, command));
+    } catch (err) {
+      if (err instanceof HttpError && err.status === 0) {
+        throw new Error(`${err.message} Use :retry to resend the same command.`);
+      }
+      pending = undefined;
+      throw err;
+    }
+    pending = undefined;
+    if (command.kind === "message.send") {
+      if (view.draft.draftAt === command.draftAt) view.draft.draft = "";
+      write("Message sent.");
+    } else if (command.kind === "question.submit") {
+      write(textBlock("Answer checked", (result as SubmitAnswerResult).attempt.result.feedback));
+    } else {
+      write(command.kind === "object.create" ? "Candidate mark added." : "Candidate mark removed.");
+      current = await review(lessonId, view.draft);
+      write(questionDescription(current.question));
+      write(diagramDescription(current.snapshot.objects, current.question));
+    }
+  }
+
+  async function command(line: string): Promise<boolean> {
+    const [verb, ...rest] = line.trim().split(/\s+/);
+    const arg = rest.join(" ");
+    switch (verb) {
+      case ":quit": return false;
+      case ":help": write(HELP); return true;
+      case ":lessons":
+        ({ lessons } = await api.lessons());
+        write(lessons.length ? lessons.map((lesson, index) => `${index + 1}. ${terminalText(lesson.title)}`).join("\n") : "No lessons yet. Start one in the graphical classroom.");
+        return true;
+      case ":open": {
+        const lesson = /^[1-9]\d*$/.test(arg) ? lessons[Number(arg) - 1] : undefined;
+        if (!lesson) throw new Error("Use :lessons, then :open with a lesson number.");
+        await open(lesson.id);
+        return true;
+      }
+      case ":resume": {
+        const { lesson } = await api.continuePreview(CLIENT_ID);
+        if (lesson) await open(lesson.id);
+        else write("No lessons yet. Start one in the graphical classroom.");
+        return true;
+      }
+    }
+    if (!current) throw new Error("Open a lesson with :resume or :lessons and :open.");
+    const view = current;
+    const lessonId = view.snapshot.lesson.id;
+    if (verb === ":show") {
+      current = await review(lessonId, view.draft);
+      display(current);
+      return true;
+    }
+    if (verb === ":retry") {
+      if (!pending) throw new Error("There is no command to retry.");
+      await dispatch(view, pending);
+      return true;
+    }
+    if (pending) throw new Error("Use :retry to resolve the pending command first.");
+    const question = view.question?.question;
+    switch (verb) {
+      case ":send":
+        if (!view.draft.draft.trim()) throw new Error("Type a message before sending.");
+        await dispatch(view, { commandId: newCommandId(), kind: "message.send", text: view.draft.draft.trim(), clientId: CLIENT_ID, draftAt: view.draft.draftAt });
+        break;
+      case ":check": {
+        if (!question) throw new Error("No question is open. Use :show to refresh.");
+        if (question.kind === "numeric" && !arg) throw new Error("Use :check followed by your answer.");
+        if (question.kind === "diagram_selection" && arg) throw new Error("Use :mark to position candidates, then :check.");
+        const objects = view.snapshot.objects;
+        await dispatch(view, {
+          commandId: newCommandId(), kind: "question.submit", questionId: question.id, questionVersion: question.version,
+          ...(question.kind === "numeric" ? { answer: arg } : {
+            markIds: objects.filter((object) => object.kind === "mark").map((object) => object.id),
+            expectedRevisions: Object.fromEntries(objects.map((object) => [object.id, object.revision])),
+          }),
+        });
+        break;
+      }
+      case ":mark": {
+        if (question?.kind !== "diagram_selection") throw new Error("Open a diagram question with :show first.");
+        const [x, y] = rest.map(Number);
+        if (rest.length !== 2 || x === undefined || y === undefined || ![x, y].every((n) => Number.isInteger(n) && Math.abs(n) <= WORLD_LIMIT - MARK_SIZE / 2)) {
+          throw new Error("Use :mark followed by whole-number coordinates, for example :mark 360 260.");
+        }
+        await dispatch(view, { commandId: newCommandId(), kind: "object.create", object: { kind: "mark", ...markBox({ x, y }) } });
+        break;
+      }
+      case ":unmark": {
+        const mark = view.snapshot.objects.find((object) => object.kind === "mark" && object.id === arg);
+        if (!mark) throw new Error("Use :unmark followed by a candidate mark ID from the diagram.");
+        await dispatch(view, { commandId: newCommandId(), kind: "object.delete", objectId: mark.id, expectedRevision: mark.revision });
+        break;
+      }
+      default: {
+        if (verb?.startsWith(":") && verb !== ":draft") throw new Error("Unknown command. Use :help.");
+        const draft = verb === ":draft" ? line.trimStart().slice(":draft".length).trimStart() : line;
+        if (draft.length > MAX_MESSAGE) throw new Error(`Message drafts can be up to ${MAX_MESSAGE} characters.`);
+        const draftAt = Math.max(Date.now(), view.draft.draftAt + 1);
+        view.draft = { draft, draftAt };
+        try {
+          view.draft = await api.saveReading(lessonId, { clientId: CLIENT_ID, draft, draftAt });
+          write(view.draft.draft ? "Draft saved. Use :send to submit it." : "Draft cleared.");
+        } catch (err) {
+          throw new Error(`${(err as Error).message} Your draft is still here. Use :show to read it.`);
+        }
+      }
+    }
+    return true;
+  }
+
+  try {
+    write("Terminal classroom. Use :help for commands.");
+    if (start.lesson) await open(start.lesson.id);
+    else write("No lessons yet. Start one in the graphical classroom.");
+    busy = false;
+    flushUpdates();
+    prompt();
+    for await (const line of { [Symbol.asyncIterator]: () => lines }) {
+      if (!line.trim()) {
+        prompt();
+        continue;
+      }
+      busy = true;
+      try {
+        if (!await command(line)) break;
+      } catch (err) {
+        write(textBlock("learnt", (err as Error).message));
+      } finally {
+        busy = false;
+      }
+      flushUpdates();
+      prompt();
+    }
+  } finally {
+    stopFeed?.();
+    input.close();
+  }
+}

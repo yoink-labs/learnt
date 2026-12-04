@@ -1,0 +1,181 @@
+import { execFileSync } from "node:child_process";
+import { lstatSync, mkdirSync, symlinkSync } from "node:fs";
+import { createServer } from "node:net";
+import { dirname, join } from "node:path";
+import { Readable, Writable } from "node:stream";
+import { DemoAdapter, FRACTIONS_FIXTURE, GPS_FIXTURE } from "@learnt/bridge";
+import { commonIntersections, HttpError, type LessonQuestions } from "@learnt/protocol";
+import { expect, it } from "vitest";
+import { runTerminal } from "../src/terminal.ts";
+import { connectTerminal, listenForTerminal, terminalSocketPath } from "../src/terminalLaunch.ts";
+import { startHost, tempDir } from "./harness.ts";
+
+async function classroom() {
+  const dir = tempDir();
+  const browser = await startHost(dir, { adapter: "demo", tutor: new DemoAdapter(0) });
+  const close = await listenForTerminal(dir, browser.port, browser.host.auth);
+  async function terminal(script: string) {
+    let transcript = "";
+    const output = new Writable({ write(chunk, _encoding, done) { transcript += chunk.toString(); done(); } });
+    await runTerminal(await connectTerminal(dir, browser.port), Readable.from([script]), output);
+    return transcript;
+  }
+  return { browser, close, terminal };
+}
+
+it("resumes a browser lesson, restores an SSH draft, and records the same tutor and diagram commands", async () => {
+  const { browser, close, terminal } = await classroom();
+  try {
+    const lesson = await browser.createLesson("\x1b[31mHow GPS finds you\x1b[0m");
+    await browser.send(lesson, "How does GPS find my position?");
+    await browser.waitSettled(lesson);
+    const first = await terminal(":draft Why does the third ring help?\n:quit\n");
+    expect(first).toContain("How GPS finds you");
+    expect(first).not.toContain("\x1b");
+    expect(first).toContain("How does GPS find my position?");
+    expect(first).toContain("Mark every point where rings A and B cross");
+    expect(first).toContain('Distance ring "Satellite A", center (180, 170), radius 150');
+    expect(first).toContain("Draft saved");
+
+    const crossings = commonIntersections(GPS_FIXTURE.rings.slice(0, 2).map(({ center, r }) => ({ cx: center.x, cy: center.y, r })));
+    const marks = crossings.map(({ x, y }) => `:mark ${Math.round(x)} ${Math.round(y)}`).join("\n");
+    const second = await terminal(`${marks}\n:check\n:send\n:quit\n`);
+    expect(second).toContain("Message draft\n  Why does the third ring help?");
+    expect(second).toContain("Candidate mark added");
+    expect(second).toContain("Correct — you found all 2 points");
+    expect(second).toContain("Message sent");
+    const state = await browser.waitSettled(lesson);
+    expect(state.messages.filter((message) => message.author === "learner").map((message) => message.text))
+      .toEqual(["How does GPS find my position?", "Why does the third ring help?"]);
+    expect((await terminal(":quit\n"))).toContain("Message draft\n  Empty.");
+  } finally {
+    await close();
+  }
+});
+
+it("checks a typed answer against the browser-created question and keeps LaTeX in the terminal", async () => {
+  const { browser, close, terminal } = await classroom();
+  try {
+    const lesson = await browser.createLesson("Adding fractions");
+    await browser.send(lesson, "Teach me how to add fractions");
+    await browser.waitSettled(lesson);
+    const before = (await browser.get(`/api/v1/lessons/${lesson}/questions`)).json() as LessonQuestions;
+    const question = before.questions[0]!.question;
+    expect(question.criteria.kind).toBe("numeric");
+
+    const transcript = await terminal(":check \\frac{12}{1}\n:quit\n");
+    expect(transcript).toContain(FRACTIONS_FIXTURE.sum);
+    expect(transcript).toContain("Answer checked");
+    const after = (await browser.get(`/api/v1/lessons/${lesson}/questions`)).json() as LessonQuestions;
+    expect(after.questions[0]?.attempts[0]).toMatchObject({
+      questionId: question.id, questionVersion: question.version, answer: "\\frac{12}{1}", result: { correct: true },
+    });
+  } finally {
+    await close();
+  }
+});
+
+it("refuses terminal sign-in unless --terminal-access is enabled", async () => {
+  const dir = tempDir();
+  const browser = await startHost(dir, { adapter: "demo", tutor: new DemoAdapter(0) });
+  await expect(connectTerminal(dir, browser.port)).rejects.toThrow("Start the host with --terminal-access");
+});
+
+it("retries a command with the same commandId after a lost receipt", async () => {
+  const { browser, close } = await classroom();
+  try {
+    const lesson = await browser.createLesson("Retry test");
+    const conn = await connectTerminal(browser.host.settings.dataDir, browser.port);
+    const originalCommand = conn.api.command;
+    const seenIds: string[] = [];
+    let droppedOnce = false;
+    conn.api.command = async (lessonId, cmd) => {
+      seenIds.push(cmd.commandId);
+      if (!droppedOnce) {
+        droppedOnce = true;
+        // Deliver to the host, then simulate a lost receipt (network error, status 0).
+        await originalCommand(lessonId, cmd);
+        throw new HttpError(0, "network", "Connection lost.");
+      }
+      return originalCommand(lessonId, cmd);
+    };
+    let transcript = "";
+    const output = new Writable({ write(chunk, _encoding, done) { transcript += chunk.toString(); done(); } });
+    await runTerminal(conn, Readable.from([":draft Hello retry\n:send\n:retry\n:quit\n"]), output);
+    expect(transcript).toContain("Use :retry to resend the same command.");
+    expect(transcript).toContain("Message sent.");
+    expect(seenIds).toHaveLength(2);
+    expect(seenIds[0]).toBe(seenIds[1]);
+    const state = await browser.waitSettled(lesson);
+    expect(state.messages.filter((m) => m.author === "learner").map((m) => m.text)).toEqual(["Hello retry"]);
+  } finally {
+    await close();
+  }
+});
+
+it("keeps one listener during concurrent stale recovery and releases it on close", async () => {
+  const dir = tempDir();
+  const browser = await startHost(dir);
+  const port = browser.port;
+  const socketPath = terminalSocketPath(dir, port);
+  // A process that exits without closing leaves a real stale Unix socket.
+  execFileSync(process.execPath, ["-e",
+    "require('node:net').createServer().listen(process.argv[1], () => process.exit(0))", socketPath]);
+  const start = () => listenForTerminal(dir, port, browser.host.auth);
+  const results = await Promise.allSettled([start(), start()]);
+  const winners = results.filter(result => result.status === "fulfilled");
+  try {
+    expect(winners).toHaveLength(1);
+    expect(lstatSync(socketPath).mode & 0o777).toBe(0o600);
+    await connectTerminal(dir, port);
+  } finally {
+    await Promise.all(winners.map(result => result.value()));
+  }
+  const close = await start();
+  try {
+    await winners[0]!.value();
+    await connectTerminal(dir, port);
+  } finally {
+    await close();
+  }
+});
+
+it("signs in through an owner-only short socket for a long library path", async () => {
+  const dir = join(tempDir(), "library".repeat(24));
+  mkdirSync(dir, { mode: 0o700 });
+  const browser = await startHost(dir);
+  const path = terminalSocketPath(dir, browser.port);
+  expect(dirname(path)).toBe(`/tmp/learnt-${process.getuid!()}`);
+  const parent = lstatSync(dirname(path));
+  expect(parent.uid).toBe(process.getuid!());
+  expect(parent.mode & 0o777).toBe(0o700);
+  const close = await listenForTerminal(dir, browser.port, browser.host.auth);
+  try {
+    await connectTerminal(dir, browser.port);
+  } finally {
+    await close();
+  }
+});
+
+it("rejects a symlink in place of the private terminal directory", () => {
+  const dir = tempDir();
+  symlinkSync(tempDir(), join(dir, "terminal"));
+  expect(() => terminalSocketPath(dir, 8765)).toThrow("is not a directory");
+});
+
+it("preserves an existing listener that predates the startup lock", async () => {
+  const dir = tempDir();
+  const browser = await startHost(dir);
+  const path = terminalSocketPath(dir, browser.port);
+  const server = createServer(socket => {
+    socket.on("error", () => socket.destroy());
+    socket.end(browser.host.auth.issueBootstrap("native"));
+  });
+  await new Promise<void>((resolve, reject) => server.once("error", reject).listen(path, resolve));
+  try {
+    await expect(listenForTerminal(dir, browser.port, browser.host.auth)).rejects.toThrow("already running");
+    await connectTerminal(dir, browser.port);
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});

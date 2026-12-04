@@ -1,0 +1,71 @@
+import { stripVTControlCharacters } from "node:util";
+import { layoutObjects, markPoint, ringCircle, type CanvasObject, type Message, type PlacedObject, type QuestionState } from "@learnt/protocol";
+
+// Learner and tutor text can contain terminal escape codes. Preserve line breaks and LaTeX source.
+export function terminalText(text: string): string {
+  return stripVTControlCharacters(text).replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, "");
+}
+
+export function textBlock(label: string, text: string): string {
+  return `${label}\n  ${terminalText(text).replaceAll("\n", "\n  ")}`;
+}
+
+export function transcriptLine(message: Message): string {
+  return textBlock(message.author === "tutor" ? "Tutor" : "You", message.text);
+}
+
+export function questionDescription(state: QuestionState | null): string {
+  if (!state) return "Question\n  No question has been asked.";
+  const { question, attempts, evidence, draft } = state;
+  const kind = question.criteria.kind === "numeric"
+    ? `typed answer${question.criteria.unit ? ` in ${terminalText(question.criteria.unit)}` : ""}`
+    : "diagram answer";
+  const last = attempts.filter((attempt) => attempt.questionVersion === question.version).at(-1);
+  const help = evidence.filter((entry) => entry.questionVersion === question.version);
+  const hint = help.filter((entry) => entry.kind === "hint").at(-1);
+  const reveal = help.filter((entry) => entry.kind === "reveal").at(-1);
+  const sections = [textBlock(`Question (${kind}, version ${question.version})`, question.prompt)];
+  if (hint) sections.push(textBlock("Latest hint", hint.text));
+  if (reveal) sections.push(textBlock("Revealed answer", reveal.text));
+  if (last) sections.push(textBlock("Last check", last.result.feedback));
+  if (help.some((entry) => entry.kind === "skip")) sections.push("Question skipped.");
+  if (draft?.text) sections.push(textBlock("Question discussion draft", draft.text));
+  return sections.join("\n");
+}
+
+const point = ({ x, y }: { x: number; y: number }) => `(${x}, ${y})`;
+const label = (object: CanvasObject) => object.text.trim() ? ` "${terminalText(object.text).replaceAll("\n", " ")}"` : "";
+
+export function diagramDescription(objects: readonly CanvasObject[], question: QuestionState | null): string {
+  const visible = layoutObjects(objects.filter((object) => !object.deleted));
+  if (!visible.length) return "Diagram\n  Empty.";
+  const byId = new Map(visible.map((object, index) => [object.id, { object, number: index + 1 }]));
+  const criteria = question?.question.criteria;
+  const relevantRings = criteria?.kind === "ring_intersection" ? new Set(criteria.ringIds) : new Set<string>();
+  const attachment = (id: string | null | undefined) => {
+    const entry = id ? byId.get(id) : undefined;
+    return entry ? ` #${entry.number}${label(entry.object)}` : "";
+  };
+  const describe = (object: PlacedObject): string => {
+    const name = label(object);
+    switch (object.kind) {
+      case "ring": {
+        const { cx, cy, r } = ringCircle(object);
+        return `Distance ring${name}, center ${point({ x: cx, y: cy })}, radius ${r}${relevantRings.has(object.id) ? " (used in the question)" : ""}`;
+      }
+      case "mark":
+        return `Candidate mark${name} at ${point(markPoint(object))} [${terminalText(object.id)}]`;
+      case "arrow": {
+        const [start, end] = object.ends!;
+        return `Arrow${name} from ${point(start)}${attachment(object.fromId)} to ${point(end)}${attachment(object.toId)}`;
+      }
+      case "text":
+        return `Note${name} at ${point(object)}${object.anchorId ? `, attached to${attachment(object.anchorId)}` : ""}`;
+      default: {
+        const kind = { rect: "Rectangle", ellipse: "Ellipse", image: "Image", pen: "Freehand stroke" }[object.kind];
+        return `${kind}${name} at ${point(object)}, ${object.width} × ${object.height}`;
+      }
+    }
+  };
+  return ["Diagram (x increases right, y increases down)", ...visible.map((object, index) => `  #${index + 1} ${describe(object)}`)].join("\n");
+}
