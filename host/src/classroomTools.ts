@@ -1,8 +1,9 @@
 import type { TutorToolCall, TutorToolOutcome } from "@learnt/bridge";
 import { LABEL_MAX, type CanvasObject, type LessonEvent } from "@learnt/protocol";
 import { resolveSelection, type CanvasStore } from "./canvas.ts";
-import { InvalidPayload, parseLessonCommand, parseTutorCorrection, parseTutorEvidence, parseTutorObservation, parseTutorSave, parseTutorTarget } from "./protocol.ts";
+import { InvalidPayload, parseLessonCommand, parseTutorComposition, parseTutorCorrection, parseTutorEvidence, parseTutorObservation, parseTutorSave, parseTutorTarget } from "./protocol.ts";
 import type { BankStore } from "./bank.ts";
+import type { NotebookStore } from "./notebook.ts";
 import type { ObservationStore } from "./observations.ts";
 import type { QuestionStore } from "./questions.ts";
 import type { StudyStore } from "./study.ts";
@@ -48,6 +49,7 @@ export function runClassroomTool(
   attemptId = turnId,
   study?: StudyStore,
   bank: BankStore | null = null,
+  notebook: NotebookStore | null = null,
 ): { result: TutorToolOutcome; events: LessonEvent[] } {
   const { store } = canvas;
   const { db } = store;
@@ -63,7 +65,7 @@ export function runClassroomTool(
     const publishesEvent = editKind || call.name === "highlight" || call.name === "move_view"
       || call.name === "record_evidence" || call.name === "write_transcription"
       || call.name === "propose_study_plan" || call.name === "ask_question" || call.name === "record_observation" || call.name === "correct_observation"
-      || call.name === "save_to_bank";
+      || call.name === "save_to_bank" || call.name === "compose_notebook";
     const actionScope = publishesEvent ? String(turn.learner_message_id) : turnId;
     const digest = payloadHash(`tool:${lessonId}:${actionScope}`, { name: call.name, args });
     const commandId = `tool_${payloadHash(attemptId, { actionId: call.actionId })}`;
@@ -178,6 +180,13 @@ export function runClassroomTool(
         const recorded = questions.recordIn(lessonId, questionId, input.evidence, { author: "tutor", turnId }, commandId);
         value = recorded.evidence;
         events.push(recorded.event);
+      } else if (notebook && call.name === "read_notebook") {
+        if (Object.keys(args).length) throw new InvalidPayload("This tool takes no arguments.");
+        value = notebook.pages(lessonId);
+      } else if (notebook && call.name === "compose_notebook") {
+        const event = notebook.compose(lessonId, parseTutorComposition(args, commandId), { author: "tutor", turnId });
+        value = event.result.page;
+        events.push(event);
       } else if (observations && call.name === "read_learner_context") {
         if (Object.keys(args).length) throw new InvalidPayload("This tool takes no arguments.");
         const practice = bank?.practiceForIn(turnId) ?? null;

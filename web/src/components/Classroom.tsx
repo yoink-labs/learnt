@@ -1,6 +1,6 @@
 import type { LessonTarget } from "../router.ts";
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { activeTurn, handoffLabel, retryableTurn, timeline, tokenizeMath, type TimelineItem, type Turn, type SelectionAttachment, type ObjectCommandResult, type Viewport, type Attempt, type LessonObservations, type Message, type SkillStatus, type SaveCardResult } from "@learnt/protocol";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { activeTurn, handoffLabel, retryableTurn, timeline, tokenizeMath, type TimelineItem, type Turn, type SelectionAttachment, type ObjectCommandResult, type Viewport, type Attempt, type LessonObservations, type Message, type SkillStatus, type SaveCardResult, visibleObjects, type NotebookSource } from "@learnt/protocol";
 import { api, newCommandId, type HttpError, type TutorInfo } from "../api.ts";
 import { composerHint, composerMode, errorText, Intents, isSendKey, turnNotice, tutorLabel } from "../chat.ts";
 import { useLesson } from "../useLesson.ts";
@@ -10,6 +10,10 @@ import { BankIcon, ClassroomIcon, HomeIcon, NotebookIcon } from "./icons.tsx";
 import { SplitPane } from "./SplitPane.tsx";
 import { CanvasPane } from "../canvas/CanvasPane.tsx";
 import { exchangeTop, keepReplyCommand, quotedPassage, replySelectionRange, selectionReference } from "../discussion.ts";
+import { useCanvas } from "../canvas/useCanvas.ts";
+import { canvasApi } from "../canvas/canvasApi.ts";
+import { NotebookPane, type NotebookIntent, type NotebookTarget } from "../notebook/NotebookPane.tsx";
+import { pageForObject } from "../notebook/model.ts";
 import { useViewState } from "../canvas/useViewState.ts";
 import { EquationEditor } from "../math/EquationEditor.tsx";
 import { EquationSearch } from "../math/EquationSearch.tsx";
@@ -145,6 +149,17 @@ function Item({ item, model, onAsk, onKeep, kept, attemptPreview, why }: {
 export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: boolean; target?: LessonTarget }) {
   const { state, error, connection } = useLesson(lessonId);
   const view = useViewState(lessonId);
+  const work = useCanvas(lessonId);
+  const workspaceKey = `learnt:workspace:${lessonId}`;
+  const [notebook, setNotebook] = useState(() => localStorage.getItem(workspaceKey) === "notebook");
+  const [notebookTarget, setNotebookTarget] = useState<NotebookTarget | null>(null);
+  const [notebookBusy, setNotebookBusy] = useState(false);
+  const [notebookError, setNotebookError] = useState<string | null>(null);
+  const notebookPending = useRef(false);
+  useEffect(() => { localStorage.setItem(workspaceKey, notebook ? "notebook" : "canvas"); }, [notebook, workspaceKey]);
+  const pages = state?.notebook;
+  const tutorEdit = pages?.filter((page) => page.author === "tutor").sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+  const objects = visibleObjects(work.state);
   const [draft, setDraft] = useState("");
   const [pane, setPane] = useState<"chat" | "canvas">("chat");
   const [editor, setEditor] = useState<ReturnType<typeof equationAt> | null>(null);
@@ -323,6 +338,49 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
   /** Run one learner intent at most once at a time, under a stable command ID (shared Intents). */
   const once = (key: string, run: (commandId: string) => Promise<unknown>) => intents.current.once(key, run);
 
+  const notebookCommand = async (command: NotebookIntent | { kind: "object.label"; objectId: string; expectedRevision: number; text: string }) => {
+    if (notebookPending.current) return false;
+    notebookPending.current = true;
+    setNotebookBusy(true);
+    setNotebookError(null);
+    try {
+      return await once(JSON.stringify(command), async (commandId) => {
+        if (command.kind === "object.label") {
+          await work.sync.idle();
+          const receipt = await canvasApi.command(lessonId, { commandId, ...command });
+          work.sync.adopt([receipt.result.object]);
+        } else {
+          await api.command(lessonId, { commandId, ...command });
+        }
+      });
+    } catch (err) {
+      setNotebookError(errorText(err));
+      return false;
+    } finally {
+      notebookPending.current = false;
+      setNotebookBusy(false);
+    }
+  };
+
+  const openNotebook = (pageId: string, objectId?: string) => {
+    setNotebookTarget({ pageId, objectId });
+    setNotebook(true);
+  };
+
+  const openCanvasObject = (objectId: string) => {
+    setNotebook(false);
+    setPane("canvas");
+    setCanvasTarget({ id: objectId });
+  };
+
+  const openNotebookSource = (source: NotebookSource) => {
+    setNotebook(false);
+    const message = state?.messages.find((entry) => entry.id === source.messageId);
+    if (message) showMessage(message);
+    else setPane("canvas");
+    void work.history.showVersion(source.canvasSequence);
+  };
+
   const attach = (value: SelectionAttachment | null) => {
     setAttachment(value);
     if (value) localStorage.setItem(attachmentKey, JSON.stringify(value));
@@ -466,6 +524,7 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
 
   function showMatch(match: LessonTarget) {
     setSearching(false);
+    setNotebook(false);
     if (match.kind === "attempt") {
       void api.attempt(lessonId, match.id).then(({ attempt }) => {
         setPane("canvas");
@@ -616,9 +675,22 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
     }
   }, [target, state]);
 
+  const onAttemptPreview = useCallback((active: boolean) => {
+    setAttemptPreview(active);
+    if (active) {
+      setNotebook(false);
+      setPane("canvas");
+    }
+  }, []);
+
   const canvas = (
     <CanvasPane
       lessonId={lessonId}
+      work={work}
+      notebookLinks={view.view.selectedObjectId && pageForObject(pages ?? [], view.view.selectedObjectId).map((page) => (
+        <button key={page.id} type="button" className="btn btn--secondary btn--small"
+          onClick={() => openNotebook(page.id, view.view.selectedObjectId!)}>Notebook · {page.title} ↗</button>
+      ))}
       viewport={view.view.viewport}
       selectedObjectId={view.view.selectedObjectId}
       onViewport={view.setViewport}
@@ -635,11 +707,30 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
       canTranscribe={mode === "ready" && !notReady}
       onOpenReply={openReply}
       onKeptReplies={setKept}
-      onAttemptPreview={setAttemptPreview}
+      onAttemptPreview={onAttemptPreview}
       tutorFocus={state?.tutorFocus}
       tutorHighlight={state?.tutorHighlight}
       restored={view.restored}
     />
+  );
+
+  const workspace = (
+    <div className="classroom__workspace">
+      <div className="classroom__surface" hidden={notebook}>
+        {canvas}
+        {tutorEdit && !work.historyView.preview && <div className="chip notebook-canvas-notice">
+          <button type="button" className="link-btn" onClick={() => openNotebook(tutorEdit.id)}>Tutor notebook edit ↗</button>
+          <button type="button" className="link-btn" disabled={notebookBusy}
+            onClick={() => void notebookCommand({ kind: "notebook.undo", pageId: tutorEdit.id, expectedRevision: tutorEdit.revision })}>Undo</button>
+        </div>}
+        {!notebook && notebookError && <div className="notebook-canvas-notice turn-status turn-status--failed" role="alert">{notebookError}</div>}
+      </div>
+      <div className="classroom__surface" hidden={!notebook}>
+        <NotebookPane active={notebook} lessonId={lessonId} pages={pages} objects={objects} target={notebookTarget}
+          busy={notebookBusy} error={notebookError} run={notebookCommand} openCanvas={openCanvasObject} openSource={openNotebookSource}
+          label={(objectId, expectedRevision, text) => notebookCommand({ kind: "object.label", objectId, expectedRevision, text })} />
+      </div>
+    </div>
   );
 
   return (
@@ -658,7 +749,7 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
           <BankIcon />
         </a>
       </nav>
-      <main className={`classroom classroom--${pane}`}>
+      <main className={`classroom classroom--${pane}${notebook ? " classroom--notebook" : ""}`}>
         <header className="topbar">
           <nav className="crumbs" aria-label="Breadcrumb">
             <a className="crumb" href="#/">
@@ -667,13 +758,14 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
             <span className="crumb-sep">/</span>
             <span className="crumb crumb--current">{state?.title ?? "…"}</span>
           </nav>
-          <div className="segmented" role="tablist">
-            <span className="segmented__item segmented__item--active" role="tab" aria-selected="true">
-              Canvas
-            </span>
-            <span className="segmented__item segmented__item--disabled" role="tab" aria-selected="false" aria-disabled="true" title="Notebook arrives later">
+          <div className="segmented" role="tablist" aria-label="Lesson view">
+            <button type="button" className={`segmented__item${notebook ? "" : " segmented__item--active"}`}
+              role="tab" aria-selected={!notebook} onClick={() => setNotebook(false)}>Canvas</button>
+            <button type="button" className={`segmented__item${notebook ? " segmented__item--active" : ""}`}
+              role="tab" aria-selected={notebook} onClick={() => setNotebook(true)}>
               <NotebookIcon /> Notebook
-            </span>
+              {tutorEdit && <span className="notebook-tab__dot" title="Tutor edit available" aria-hidden="true" />}
+            </button>
           </div>
           <button type="button" className="classroom__pane-switch btn btn--secondary btn--small"
             onClick={() => setPane(pane === "chat" ? "canvas" : "chat")}>{pane === "chat" ? "Canvas" : "Chat"}</button>
@@ -696,7 +788,7 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
           </button>
         </header>
         {saveError && <p className="form-error" role="alert">Couldn’t confirm the save. {saveError}</p>}
-        <SplitPane storageKey={`learnt:split:${lessonId}`} left={chat} right={canvas} value={view.view.split} onChange={view.setSplit} />
+        <SplitPane storageKey={`learnt:split:${lessonId}`} left={chat} right={workspace} compactChat={notebook} value={view.view.split} onChange={view.setSplit} />
       </main>
       {modelRoutingOpen && tutor && <ModelRouting tutor={tutor} onClose={() => setModelRoutingOpen(false)}
         onSave={async (routing) => {
@@ -727,6 +819,7 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
           onShowMessage={showMessage}
           onOpenAttempt={(attempt) => {
             setWhy(null);
+            setNotebook(false);
             setPane("canvas");
             setAttemptTarget({ attempt });
           }}

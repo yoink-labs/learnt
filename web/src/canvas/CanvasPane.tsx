@@ -149,6 +149,8 @@ function describe(o: CanvasObject, markName?: string): string {
 
 export interface CanvasPaneProps {
   lessonId: string;
+  work: ReturnType<typeof useCanvas>;
+  notebookLinks?: ReactNode;
   viewport: Viewport;
   selectedObjectId: string | null;
   searchTarget?: { id: string } | null;
@@ -176,13 +178,13 @@ export interface CanvasPaneProps {
 }
 
 export function CanvasPane({
-  lessonId, viewport: workViewport, selectedObjectId, searchTarget, onViewport: saveViewport, onSelect, onTranscribe, canTranscribe,
+  lessonId, work, notebookLinks, viewport: workViewport, selectedObjectId, searchTarget, onViewport: saveViewport, onSelect, onTranscribe, canTranscribe,
   onAsk, onOpenReply, onKeptReplies, onAttemptPreview, tutorFocus, tutorHighlight, restored, questionSlot, attemptTarget, onWhy, savedCards, onSaveQuestion, savingQuestion,
 }: CanvasPaneProps) {
   const [follow, setFollow] = useState<TutorFollow>({ mode: "idle" });
   const handledFocus = useRef(0);
   const blockedHighlight = useRef(0);
-  const { sync, state, history, historyView, answers, answerView, beforeSubmit } = useCanvas(lessonId);
+  const { sync, state, history, historyView, answers, answerView, beforeSubmit } = work;
   useEffect(() => {
     if (attemptTarget) void answers.open(attemptTarget.attempt);
   }, [attemptTarget, answers]);
@@ -1056,6 +1058,7 @@ export function CanvasPane({
               onClick={() => onTranscribe({ kind: "object", intent: "transcribe", objectId: selected.id,
                 revision: selected.revision, preview: objectPreview(selected) })}>Transcribe</button>
           )}
+          {selected && notebookLinks}
           {selected?.transcription && (
             <button type="button" className="btn btn--secondary btn--small" onClick={() => startEditing(selected)}>
               Edit line {selected.transcription.line}</button>

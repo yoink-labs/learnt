@@ -11,6 +11,7 @@ export function SplitPane({
   right,
   storageKey,
   initial = 0.34,
+  compactChat = false,
   value,
   onChange,
 }: {
@@ -18,6 +19,7 @@ export function SplitPane({
   right: ReactNode;
   storageKey: string;
   initial?: number;
+  compactChat?: boolean;
   value?: number | null;
   onChange?: (fraction: number) => void;
 }) {
@@ -67,7 +69,7 @@ export function SplitPane({
 
   return (
     <div className={`split${dragging ? " split--dragging" : ""}`} ref={container}>
-      <div className="split__pane" style={{ flexBasis: `${visibleFraction * 100}%` }}>
+      <div className="split__pane" style={compactChat ? undefined : { flexBasis: `${visibleFraction * 100}%` }}>
         {left}
       </div>
       <div
