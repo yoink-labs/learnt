@@ -14,22 +14,27 @@ export function registerAsset(db: Database, lessonId: string, attachment: Attach
   lessonId, attachment.hash, attachment.name, attachment.source, attachment.page ?? 0, addedAt);
 }
 
-function references(db: Database, lessonId: string, hash: string): AssetReference[] {
+function references(db: Database, lessonId: string, hash: string, page: number): AssetReference[] {
   const canvas = db.all(`SELECT c.id, c.deleted, MIN(r.sequence) AS sequence FROM object_revisions r
-    JOIN canvas_objects c ON c.id = r.object_id WHERE r.asset_hash = ? AND r.lesson_id = ?
-    GROUP BY c.id ORDER BY sequence`, hash, lessonId);
+    JOIN canvas_objects c ON c.id = r.object_id
+    JOIN object_revisions origin ON origin.object_id = r.object_id AND origin.revision = 1
+    WHERE r.asset_hash = ? AND r.lesson_id = ? AND COALESCE(json_extract(origin.payload_json, '$.importSource.page'), 0) = ?
+    GROUP BY c.id ORDER BY sequence`, hash, lessonId, page);
   const messages = db.all(`SELECT m.id, m.position FROM messages m
-    WHERE m.lesson_id = ? AND (EXISTS (SELECT 1 FROM json_each(m.attachments_json) a WHERE json_extract(a.value, '$.hash') = ?)
-      OR EXISTS (SELECT 1 FROM object_revisions r WHERE r.asset_hash = ?
+    WHERE m.lesson_id = ? AND (EXISTS (SELECT 1 FROM json_each(m.attachments_json) a WHERE json_extract(a.value, '$.hash') = ?
+      AND COALESCE(json_extract(a.value, '$.page'), 0) = ?)
+      OR EXISTS (SELECT 1 FROM object_revisions r JOIN object_revisions origin ON origin.object_id = r.object_id AND origin.revision = 1
+        WHERE r.asset_hash = ? AND COALESCE(json_extract(origin.payload_json, '$.importSource.page'), 0) = ?
         AND r.object_id = json_extract(m.selection_json, '$.objectId')
         AND r.revision = json_extract(m.selection_json, '$.revision')))
-    ORDER BY m.position`, lessonId, hash, hash);
+    ORDER BY m.position`, lessonId, hash, page, hash, page);
   const attempts = db.all(`SELECT a.id, a.number, a.canvas_sequence, q.prompt FROM attempts a
     JOIN questions q ON q.id = a.question_id AND q.version = a.question_version
     WHERE a.lesson_id = ? AND EXISTS (
       SELECT 1 FROM json_each(a.object_revisions_json) item JOIN object_revisions r
-      ON r.object_id = item.key AND r.revision = item.value WHERE r.asset_hash = ?
-    ) ORDER BY a.sequence`, lessonId, hash);
+      ON r.object_id = item.key AND r.revision = item.value JOIN object_revisions origin ON origin.object_id = r.object_id AND origin.revision = 1
+      WHERE r.asset_hash = ? AND COALESCE(json_extract(origin.payload_json, '$.importSource.page'), 0) = ?
+    ) ORDER BY a.sequence`, lessonId, hash, page);
   return [
     ...messages.map((row): AssetReference => ({
       kind: "message", id: String(row.id), label: `Chat message ${Number(row.position) + 1}`,
@@ -47,7 +52,7 @@ function references(db: Database, lessonId: string, hash: string): AssetReferenc
 
 function toLessonAsset(db: Database, lessonId: string, row: Row): LessonAsset {
   const hash = String(row.hash);
-  const refs = references(db, lessonId, hash);
+  const refs = references(db, lessonId, hash, Number(row.page));
   return {
     hash, name: String(row.name), source: row.source as LessonAsset["source"],
     ...(Number(row.page) === 0 ? {} : { page: Number(row.page) }),
@@ -73,7 +78,7 @@ export function removeLessonAsset(store: Store, lessonId: string, hash: string, 
     const asset = store.db.get("SELECT removed_at FROM lesson_assets WHERE lesson_id = ? AND asset_hash = ? AND page = ?", lessonId, hash, page);
     if (!asset) throw new CommandRejected("not_found", "Asset not found in this lesson.", 404);
     if (asset.removed_at) return;
-    const refs = references(store.db, lessonId, hash);
+    const refs = references(store.db, lessonId, hash, page);
     if (refs.length && confirmation !== payloadHash(lessonId, { hash, page, refs })) {
       throw new CommandRejected("asset_referenced", "Review where this asset is used before deleting it.", 409);
     }

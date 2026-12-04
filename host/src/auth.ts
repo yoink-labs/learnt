@@ -30,7 +30,14 @@ export class AuthManager {
   /** hash → expiry (seconds) and who may redeem it; in memory only, single use. */
   private bootstrap = new Map<string, { expiry: number; kind: BootstrapKind }>();
   /** Native bearer sessions: hash → idle expiry (seconds). In memory only: a host restart signs the app out. */
-  private native = new Map<string, number>();
+  private native = new Map<string, { expiry: number; cookie: string }>();
+  private embedded = new Map<string, string>(); // cookie hash → parent native session hash
+
+  private dropNative(key: string) {
+    const session = this.native.get(key);
+    if (session) this.embedded.delete(hash(session.cookie));
+    this.native.delete(key);
+  }
 
   constructor(
     private readonly db: Database,
@@ -63,7 +70,7 @@ export class AuthManager {
     return this.issueBrowserSession();
   }
 
-  issueBrowserSession(): string {
+  private issueBrowserSession(): string {
     const session = token();
     this.db.write(() => {
       this.db.run("DELETE FROM sessions WHERE expires_at < ?", now());
@@ -87,22 +94,31 @@ export class AuthManager {
   redeemNativeLaunch(launch: string | null | undefined): NativeSession | null {
     if (!this.consume(launch, "native")) return null;
     const at = now();
-    for (const [h, exp] of this.native) if (exp <= at) this.native.delete(h);
+    for (const [h, session] of this.native) if (session.expiry <= at) this.dropNative(h);
     const session = token();
-    this.native.set(hash(session), at + this.nativeIdleTtl);
+    const cookie = token();
+    this.native.set(hash(session), { expiry: at + this.nativeIdleTtl, cookie });
+    this.embedded.set(hash(cookie), hash(session));
     return { token: session, expiresIn: this.nativeIdleTtl };
   }
 
   validNativeSession(session: string | null | undefined): boolean {
     if (!session) return false;
-    const h = hash(session);
-    const expiry = this.native.get(h);
+    return this.touchNative(hash(session));
+  }
+
+  embeddedCookie(session: string | null | undefined): string | null {
+    return session && this.validNativeSession(session) ? this.native.get(hash(session))!.cookie : null;
+  }
+
+  private touchNative(h: string): boolean {
+    const entry = this.native.get(h);
     const at = now();
-    if (expiry === undefined || expiry <= at) {
-      this.native.delete(h);
+    if (!entry || entry.expiry <= at) {
+      this.dropNative(h);
       return false;
     }
-    this.native.set(h, at + this.nativeIdleTtl); // sliding: an open window stays signed in
+    entry.expiry = at + this.nativeIdleTtl; // sliding: an open window stays signed in
     return true;
   }
 
@@ -110,7 +126,9 @@ export class AuthManager {
   authenticate(req: Pick<IncomingMessage, "rawHeaders" | "headers">): boolean {
     const bearer = bearerToken(req);
     if (bearer !== undefined) return this.validNativeSession(bearer);
-    return this.validSession(sessionCookie(req));
+    const cookie = sessionCookie(req);
+    const parent = cookie && this.embedded.get(hash(cookie));
+    return parent ? this.touchNative(parent) : this.validSession(cookie);
   }
 }
 

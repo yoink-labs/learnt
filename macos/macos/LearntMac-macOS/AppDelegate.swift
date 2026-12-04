@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import UniformTypeIdentifiers
 import React
 import React_RCTAppDelegate
 import ReactAppDependencyProvider
@@ -80,6 +81,7 @@ struct LaunchHandoff {
 @objc(LearntLaunch)
 final class LearntLaunch: NSObject {
   fileprivate static var browserSession: String?
+  fileprivate static let hostUrl = handoff.hostUrl
   private static var handoff = LaunchHandoff.take()
   static let properties = handoff.initialProperties
 
@@ -115,10 +117,10 @@ final class LearntClassroom: NSView, WKNavigationDelegate, WKUIDelegate, WKDownl
   }
 
   private func openClassroom() {
-    guard let request, let rawOrigin = request["origin"] as? String,
+    guard let request, let rawOrigin = LearntLaunch.hostUrl,
           let origin = URL(string: rawOrigin), origin.scheme == "http",
           origin.host == "127.0.0.1" || origin.host == "localhost",
-          origin.port != nil, origin.path.isEmpty, origin.user == nil, origin.password == nil,
+          origin.port != nil, (origin.path.isEmpty || origin.path == "/"), origin.user == nil, origin.password == nil,
           origin.query == nil, origin.fragment == nil,
           let lesson = request["lessonId"] as? String,
           let credential = LearntLaunch.browserSession else { return }
@@ -153,6 +155,7 @@ final class LearntClassroom: NSView, WKNavigationDelegate, WKUIDelegate, WKDownl
       "draft": request["draft"] as? String ?? "",
       "id": request["id"] as? Int ?? 0,
     ]), let json = String(data: data, encoding: .utf8) else { return }
+    guard allowed(web?.url), web?.url?.path == "/" else { return }
     web?.evaluateJavaScript("window.learntMacRequest = " + json + "; window.dispatchEvent(new Event('learnt:mac-request'));")
   }
 
@@ -173,6 +176,21 @@ final class LearntClassroom: NSView, WKNavigationDelegate, WKUIDelegate, WKDownl
     if action.shouldPerformDownload { return decisionHandler(.download) }
     guard action.targetFrame?.isMainFrame == true else { return decisionHandler(.cancel) }
     decisionHandler(.allow)
+  }
+
+  func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+               decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+    decisionHandler(allowed(response.response.url) ? .allow : .cancel)
+  }
+
+  func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+               initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+    guard frame.isMainFrame, allowed(frame.request.url), let window else { return completionHandler(nil) }
+    let panel = NSOpenPanel()
+    panel.canChooseDirectories = false
+    panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+    panel.allowedContentTypes = [.image, .pdf]
+    panel.beginSheetModal(for: window) { result in completionHandler(result == .OK ? panel.urls : nil) }
   }
 
   func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {

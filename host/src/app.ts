@@ -199,12 +199,12 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
 
   /** Upgrade the Mac window’s authenticated loopback navigation to a WebKit cookie session. */
   function embeddedExchange(req: IncomingMessage, res: ServerResponse, url: URL): void {
-    if (req.headers.origin !== undefined || !auth.validNativeSession(bearerToken(req))) {
+    const session = req.headers.origin === undefined ? auth.embeddedCookie(bearerToken(req)) : null;
+    if (!session) {
       return sendError(res, 401, "unauthorized", "Open the Mac app from the learnt launcher.");
     }
     const lessonId = url.searchParams.get("lesson") ?? "";
     store.lessonRow(lessonId);
-    const session = auth.issueBrowserSession();
     res.writeHead(303, {
       location: "/?mac=1#/lessons/" + encodeURIComponent(lessonId),
       "set-cookie": `${SESSION_COOKIE}=${session}; HttpOnly; Path=/; SameSite=strict`,

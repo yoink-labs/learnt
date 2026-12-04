@@ -109,7 +109,7 @@ interface ClassroomRequest {
 }
 /** The legacy AppKit view takes layout styles. Interaction belongs to the RN wrapper. */
 export interface NativeClassroomProps {
-  request: ClassroomRequest & { origin: string; lessonId: string };
+  request: ClassroomRequest & { lessonId: string };
   pointerEvents?: never;
   style?: StyleProp<Omit<ViewStyle, 'pointerEvents'> & { pointerEvents?: never }>;
 }
@@ -303,7 +303,7 @@ export function LessonView({ conn, lessonId }: { conn: HostConnection; lessonId:
       </View>
       {state && <View style={[styles.embedded, !embedded && styles.concealed]}
         accessibilityElementsHidden={!embedded} pointerEvents={embedded ? 'auto' : 'none'}>
-        <EmbeddedClassroom style={styles.content} request={{ ...request, origin: conn.hostUrl, lessonId }} />
+        <EmbeddedClassroom style={styles.content} request={{ ...request, lessonId }} />
       </View>}
       </View>
     </View>
@@ -315,7 +315,7 @@ const styles = StyleSheet.create({
   content: { flex: 1 },
   nativeChat: { flex: 1 },
   embedded: { ...StyleSheet.absoluteFillObject },
-  concealed: { opacity: 0 },
+  concealed: { display: 'none' },
   headerActions: { flexDirection: 'row', gap: 14, marginRight: 18 },
   attachment: { marginTop: 6, gap: 3 },
   photo: { width: 210, height: 158 },

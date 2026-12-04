@@ -96,9 +96,11 @@ export class DemoAdapter implements TutorAdapter {
     const selection = params.context?.selection;
     if (hasAttachments && sink.tool) {
       const text = params.text.toLowerCase();
-      const readOnly = /(?:don['’]t|do not|without|no) (?:place|transcrib)|(?:just|only) (?:read|answer)/.test(text);
-      const transcribe = !readOnly && /transcrib|handwrit/.test(text);
-      const place = !readOnly && /(?:put|place|keep|add).*canvas/.test(text);
+      const readOnly = /(?:just|only) (?:read|answer)/.test(text);
+      const noTranscription = /(?:don['’]t|do not|without|no) transcri/.test(text);
+      const noPlacement = /(?:don['’]t|do not|without|no) (?:plac|put|keep|add)/.test(text);
+      const place = !readOnly && !noPlacement && /(?:put|place|keep|add).*canvas/.test(text);
+      const transcribe = !readOnly && !noTranscription && (/transcrib/.test(text) || (!place && /handwrit/.test(text)));
       if (transcribe) {
         const written = sink.tool({ name: "write_transcription", actionId: "demo-attachment-transcription", args: { lines: [
           { latex: "2x+5=17" }, { latex: "2x=13", uncertainty: "The last digit looks like a 3." }, { latex: "x=6" },

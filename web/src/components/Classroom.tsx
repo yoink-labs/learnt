@@ -9,7 +9,6 @@ import { CLIENT_ID, useResume } from "../useResume.ts";
 import { BankIcon, ClassroomIcon, HomeIcon, NotebookIcon } from "./icons.tsx";
 import { SplitPane } from "./SplitPane.tsx";
 import { CanvasPane } from "../canvas/CanvasPane.tsx";
-import { canvasApi } from "../canvas/canvasApi.ts";
 import { hasFileDrop, pastedPhotos } from "../canvas/photoImport.ts";
 import { AttachButton, type AttachPicker } from "../attachments/AttachButton.tsx";
 import { AssetsPanel, attachmentTitle } from "../attachments/AssetsPanel.tsx";
@@ -32,6 +31,7 @@ import { whyByTurn } from "../evidence/whyText.ts";
 
 const MESSAGE_LIMIT = 20_000;
 type MacRequest = { mode: "attach" | "canvas" | "assets"; draft: string; id: number };
+const embeddedMac = new URLSearchParams(location.search).get("mac") === "1";
 const macWindow = window as Window & { learntMacRequest?: MacRequest };
 
 function time(iso: string) {
@@ -874,7 +874,7 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
 
   return (
     <div className="app-shell app-shell--rail">
-      <nav className="rail" aria-label="Main">
+      {!embeddedMac && <nav className="rail" aria-label="Main">
         <a className="brand-dot" href="#/" title="learnt home">
           l
         </a>
@@ -887,14 +887,14 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
         <a className="rail__item" href="#/bank" title="Question bank" aria-label="Question bank">
           <BankIcon />
         </a>
-      </nav>
+      </nav>}
       <main className={`classroom classroom--${pane}${notebook ? " classroom--notebook" : ""}`}>
         <header className="topbar">
           <nav className="crumbs" aria-label="Breadcrumb">
-            <a className="crumb" href="#/">
+            {!embeddedMac && <><a className="crumb" href="#/">
               Library
             </a>
-            <span className="crumb-sep">/</span>
+            <span className="crumb-sep">/</span></>}
             <span className="crumb crumb--current">{state?.title ?? "…"}</span>
           </nav>
           <div className="segmented" role="tablist" aria-label="Lesson view">

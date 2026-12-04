@@ -161,7 +161,8 @@ it("lets the tutor inspect only the current chat attachments, place them, or tra
 });
 
 it("exchanges only a valid native bearer for the loopback embedded classroom cookie", async () => {
-  const host = await startHost(tempDir());
+  const dir = tempDir();
+  const host = await startHost(dir);
   const lesson = await host.createLesson();
   const path = "/auth/embedded?lesson=" + lesson;
   expect((await host.get(path)).status).toBe(401);
@@ -171,7 +172,12 @@ it("exchanges only a valid native bearer for the loopback embedded classroom coo
   expect(response.status).toBe(303);
   expect(response.headers.location).toBe("/?mac=1#/lessons/" + lesson);
   expect(response.headers["set-cookie"]?.[0]).toContain("HttpOnly; Path=/; SameSite=strict");
-  expect((await host.get("/api/v1/session", { cookie: response.headers["set-cookie"]![0]!.split(";")[0]! })).status).toBe(200);
+  const cookie = response.headers["set-cookie"]![0]!.split(";")[0]!;
+  expect((await host.get("/api/v1/session", { cookie })).status).toBe(200);
+  expect((await host.get(path, { authorization: "Bearer " + cookie.split("=")[1] })).status).toBe(401);
+  await host.stop();
+  const restarted = await startHost(dir);
+  expect((await restarted.get("/api/v1/session", { cookie })).status).toBe(401);
 });
 
 it("backfills S42 canvas-only assets and keeps existing message rows valid", () => {
@@ -199,7 +205,9 @@ it("lists separately selected PDF pages with identical bytes and archives only t
   const { hash } = await upload(host);
   const attachments = [2, 4].map((page) => ({ hash, page, name: "Worksheet.pdf", source: "phone" }));
   expect((await host.post(commands(lesson), { kind: "message.send", commandId: cid(), text: "", attachments })).status).toBe(200);
+  expect((await host.post(commands(lesson), { kind: "asset.place", commandId: cid(), hash, page: 2, x: 1, y: 1 })).status).toBe(200);
   const listed = (await host.get(files(lesson))).json().assets as LessonAsset[];
+  expect(listed.map((item) => item.references.filter((ref) => ref.kind === "canvas").length)).toEqual([1, 0]);
   expect(listed.map((item) => item.page)).toEqual([2, 4]);
   expect(listed[0]?.confirmation).not.toBe(listed[1]?.confirmation);
   const remove = (confirmation: string) => host.request("DELETE", files(lesson) + "/" + hash + "?page=4&confirmation=" + confirmation, {
@@ -222,7 +230,7 @@ it("follows a learner’s words to answer, place and transcribe in the demo less
   const answered = await send("This is handwritten. Just read it, don't transcribe.");
   expect(answered.objects).toHaveLength(0);
   expect(answered.messages.at(-1)?.text).toContain("here in chat");
-  const placed = await send("Put this on the canvas.");
+  const placed = await send("Place the handwritten work on the canvas without transcribing it.");
   expect(placed.objects).toMatchObject([{ kind: "image", assetHash: hash }]);
   expect(placed.messages.at(-1)?.text).toContain("placed");
   const transcribed = await send("Transcribe this handwritten work.");
