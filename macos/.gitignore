@@ -1,6 +1,8 @@
 node_modules/
 macos/Pods/
 macos/build/
+ios/Pods/
+ios/build/
 *.xcuserstate
 xcuserdata/
 .xcode.env.local

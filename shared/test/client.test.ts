@@ -150,6 +150,20 @@ describe("lesson feed", () => {
     expect(h.timers).toEqual([]);
   });
 
+  it("uses the same sign-out message if snapshot authorization fails before the socket opens", async () => {
+    let state: LessonFeedState | undefined;
+    const stop = openLessonFeed({
+      lessonId: LESSON,
+      loadSnapshot: async () => { throw new HttpError(401, "unauthorized", "Sign in"); },
+      openSocket: () => { throw new Error("Unexpected connection"); },
+      signedOutMessage: "Pair again",
+      onChange: (next) => { state = next; },
+    });
+    await tick();
+    expect(state?.error).toBe("Pair again");
+    stop();
+  });
+
   it("retries a failed snapshot load, reports not-found, and ignores events after stop", async () => {
     let calls = 0;
     const timers: Array<() => void> = [];

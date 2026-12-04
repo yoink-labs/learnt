@@ -270,7 +270,8 @@ export function openLessonFeed(opts: LessonFeedOptions): () => void {
       })
       .catch((err: Error & { status?: number }) => {
         if (closed) return;
-        if (err.status === 404 || err.status === 401) return emit({ error: err.message });
+        if (err.status === 401) return emit({ error: opts.signedOutMessage ?? err.message });
+        if (err.status === 404) return emit({ error: err.message });
         emit({ connection: "reconnecting" });
         later(load);
       });

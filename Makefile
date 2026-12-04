@@ -5,7 +5,7 @@ SHELL := /bin/bash
 DATA_DIR ?= $(CURDIR)/.learnt-data
 ARGS ?=
 
-.PHONY: install build test typecheck check dev run clean mac-install mac mac-typecheck run-mac
+.PHONY: install build test typecheck check dev run clean mac-install mac mac-typecheck run-mac ios-install ios
 
 install: ## Install the npm workspaces (shared, bridge, host, web)
 	npm install
@@ -51,6 +51,19 @@ mac: ## Build the Mac client (Release, JS bundled in) into Xcode DerivedData
 
 run-mac: build ## Host plus the browser and the Mac window, both signed in, on one library
 	node host/dist/learnt.mjs --mac-app "$(MAC_APP)" $(ARGS)
+
+# ---------------------------------------------------------------- iOS client (same JS app, macos/ios)
+# Shares macos/node_modules and macos/Gemfile with the Mac client. Not part of `make check` either.
+
+IOS_CONFIG ?= Release
+
+ios-install: ## Install the iOS client's locked gems and CocoaPods (and macos/node_modules if missing)
+	[ -d macos/node_modules ] || (cd macos && npm ci)
+	cd macos && PATH="$(MAC_RUBY_BIN):$$PATH" bundle install
+	cd macos/ios && LANG=en_US.UTF-8 PATH="$(MAC_RUBY_BIN):$$PATH" bundle exec pod install --deployment
+
+ios: ## Build the iOS client for the Simulator (IOS_CONFIG=Release bundles the JS; Debug uses Metro)
+	scripts/build-ios.sh $(IOS_CONFIG)
 
 clean:
 	rm -rf web/dist host/dist
