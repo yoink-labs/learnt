@@ -701,6 +701,7 @@ export const lessonObservations = obj({
   observations: arr(
     obj({
       current: observation,
+      settingsEdited: optional(bool),
       history: arr(observation),
       local: bool,
       lessonTitle: str(),

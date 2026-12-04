@@ -563,6 +563,72 @@ describe("pilot acceptance in demo: solve part, hint on the next step, fresh exe
 });
 
 describe("learning and study-time Settings", () => {
+  it("retires replaced pace evidence and refuses fresh targets after a dismissal or reset", async () => {
+    const host = await startHost(tempDir(), { tutor: new FakeAdapter() });
+    const lesson = await host.createLesson("Arithmetic");
+    const first = await heldTurn(host, lesson, "I tried two methods.");
+    const note = (turn: typeof first, skill: string, pace: "faster" | "step-by-step") => {
+      const result = observe(turn.sink, {
+        topic: "arithmetic", skill: { id: skill, label: skill }, interpretation: "Review the method.",
+        status: "difficulty", unresolvedStep: "Compare the methods", pace,
+        evidence: [{ kind: "message", id: turn.messageId }],
+      });
+      if (!result.ok) throw new Error(result.message);
+      return result.observation;
+    };
+    const earlier = note(first, "arithmetic.earlier", "faster");
+    const latest = note(first, "arithmetic.latest", "step-by-step");
+    first.finish();
+    await host.waitSettled(lesson);
+    const read = async () => (await host.get("/api/v1/settings")).json() as SettingsSnapshot;
+    const change = async (edit: SettingsEdit) => {
+      const { sequence } = await read();
+      const result = await host.post("/api/v1/settings/commands", { ...edit, commandId: cid(), expectedSequence: sequence });
+      expect(result.status, result.text).toBe(200);
+    };
+    expect((await read()).learning!.topics[0]).toMatchObject({
+      pace: "step-by-step", paceEvidence: { current: { id: latest.id } },
+    });
+
+    const next = await heldTurn(host, lesson, "I understood it and just copied the wrong number.");
+    const corrected = next.sink.tool!({
+      name: "correct_observation", actionId: cid(),
+      args: { observationId: latest.id, said: "I understood it and just copied the wrong number." },
+    });
+    expect(corrected).toMatchObject({ ok: true, value: { supersedes: latest.id } });
+    expect((await read()).learning!.topics[0]).toMatchObject({
+      pace: "faster", paceEvidence: { current: { id: earlier.id } },
+      observations: expect.arrayContaining([expect.objectContaining({
+        history: [expect.objectContaining({ id: latest.id, pace: "step-by-step" })],
+      })]),
+    });
+
+    await change({ kind: "learning.observation_edit", id: earlier.id, interpretation: "I prefer another example." });
+    expect((await observations(host, lesson)).observations).toContainEqual(expect.objectContaining({
+      settingsEdited: true, current: expect.objectContaining({ id: earlier.id, interpretation: "I prefer another example." }),
+    }));
+    expect((await host.get(`/api/v1/lessons/${lesson}/context`)).json().observations).toContainEqual(expect.objectContaining({
+      settingsEdited: true, id: earlier.id, interpretation: "I prefer another example.",
+    }));
+
+    const ask = (questionId: string, observationId: string) => next.sink.question!({
+      questionId, topic: "arithmetic", prompt: "2 + 2?", criteria: { kind: "numeric", value: 4, tolerance: 0 },
+      target: { observationId, step: "Compare the methods" },
+    });
+    expect(ask("q-replaced", latest.id)).toMatchObject({ ok: false, code: "observation_not_found" });
+    expect(ask("q-kept", earlier.id)).toMatchObject({ ok: true });
+    await change({ kind: "learning.observation_revert", id: earlier.id });
+    await change({ kind: "learning.observation_revert", id: earlier.id });
+    expect(ask("q-dismissed", earlier.id)).toMatchObject({ ok: false, code: "observation_not_found" });
+    const beforeReset = note(next, "arithmetic.more-evidence", "step-by-step");
+    await change({ kind: "learning.topic_reset", topic: "arithmetic" });
+    expect(ask("q-pre-reset", beforeReset.id)).toMatchObject({ ok: false, code: "observation_not_found" });
+    expect((await host.get(`/api/v1/lessons/${lesson}/context`)).json().activeQuestion.target).toBeNull();
+    expect((await byQuestion(host, lesson, "q-kept")).question.target?.observationId).toBe(earlier.id);
+    next.finish();
+    await host.waitSettled(lesson);
+  });
+
   it("honors pace, edits, reverts, and resets in subsequent turns without replacing attempts", async () => {
     const dir = tempDir();
     const tutor = new SpyDemo();

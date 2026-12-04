@@ -23,6 +23,7 @@
  * correction) without touching the attempt. Drafts are separate: latest only,
  * no event, never evidence.
  */
+import { CURRENT_OBSERVATION } from "./observationState.ts";
 import {
   activeQuestion,
   commonIntersections,
@@ -784,7 +785,7 @@ export class QuestionStore {
    */
   private checkTarget(lessonId: string, target: { observationId: string; step: string; freshFor?: string }, topic: string | null): void {
     const obs = this.db.get(`SELECT lesson_id, topic, unresolved_step FROM observations o WHERE id = ?
-      AND NOT EXISTS (SELECT 1 FROM observations n WHERE n.supersedes_id = o.id)`, target.observationId);
+      AND ${CURRENT_OBSERVATION}`, target.observationId);
     if (!obs) throw new CommandRejected("observation_not_found", "target.observationId: no such observation", 404);
     if (obs.lesson_id !== lessonId) {
       const sameTopic = this.db.get(

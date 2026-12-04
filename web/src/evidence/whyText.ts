@@ -45,7 +45,7 @@ export function originText(v: ObservationView): string {
 export function revisionLines(v: ObservationView): Array<{ id: string; who: "tutor" | "learner"; text: string; replaced: boolean }> {
   return [...v.history, v.current].map((o, i, all) => ({
     id: o.id,
-    who: o.kind === "correction" ? "learner" : "tutor",
+    who: o.kind === "correction" || (o.id === v.current.id && v.settingsEdited) ? "learner" : "tutor",
     text: o.kind === "correction" ? `corrected: “${o.said}” — now read as: ${o.interpretation}` : o.interpretation,
     replaced: i < all.length - 1,
   }));

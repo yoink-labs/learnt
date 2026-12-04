@@ -40,6 +40,7 @@ import {
 } from "@learnt/protocol";
 import type { Actor } from "./canvas.ts";
 import { utcnow, type Row } from "./db.ts";
+import { CURRENT_OBSERVATION } from "./observationState.ts";
 import { InvalidPayload, parseLessonCommand } from "./protocol.ts";
 import { toAttempt, toEvidence, toQuestion, type QuestionStore } from "./questions.ts";
 import { CommandRejected, newId, payloadHash, toMessage, type Outcome, type Receipt, type Store } from "./store.ts";
@@ -82,17 +83,6 @@ function modelText(text: string): string {
 
 const modelSkill = (skill: Observation["skill"]) => ({ ...skill, label: modelText(skill.label) });
 
-/** Current interpretations: observations no correction has replaced. */
-const EFFECTIVE = `o.generation = COALESCE((SELECT generation FROM learning_topics WHERE topic = o.topic), 0)
-  AND NOT EXISTS (SELECT 1 FROM learning_observation_edits WHERE observation_id = o.id AND dismissed = 1)`;
-const HEAD = `${EFFECTIVE} AND NOT EXISTS (
-  WITH RECURSIVE successors(id) AS (
-    SELECT id FROM observations WHERE supersedes_id = o.id
-    UNION ALL SELECT n.id FROM observations n JOIN successors s ON n.supersedes_id = s.id
-  )
-  SELECT 1 FROM successors s
-  WHERE NOT EXISTS (SELECT 1 FROM learning_observation_edits WHERE observation_id = s.id AND dismissed = 1)
-)`;
 const EDITED = `EXISTS (SELECT 1 FROM learning_observation_edits WHERE observation_id = o.id AND interpretation IS NOT NULL)`;
 const EFFECTIVE_TEXT = `COALESCE((SELECT interpretation FROM learning_observation_edits WHERE observation_id = o.id), o.interpretation)`;
 
@@ -209,7 +199,7 @@ export class ObservationStore {
       || this.db.get("SELECT 1 FROM learning_observation_edits WHERE observation_id = ? AND dismissed = 1", input.observationId)) {
       throw new CommandRejected("observation_not_found", "That observation isn't one this lesson uses.", 404);
     }
-    if (!this.db.get(`SELECT 1 FROM observations o WHERE o.id = ? AND ${HEAD}`, input.observationId)) {
+    if (!this.db.get(`SELECT 1 FROM observations o WHERE o.id = ? AND ${CURRENT_OBSERVATION}`, input.observationId)) {
       throw new CommandRejected("observation_superseded", "That interpretation was already corrected. Correct the current one.", 409, {
         current: toObservation(this.head(input.observationId)),
       });
@@ -309,14 +299,14 @@ export class ObservationStore {
    */
   private retrieve(lessonId: string, topics: string[], all = false): { local: Row[]; cross: Row[] } {
     const local = this.latestPerSkill(
-      this.db.all(`SELECT o.*, ${EFFECTIVE_TEXT} AS effective_interpretation, ${EDITED} AS edited FROM observations o WHERE o.lesson_id = ? AND ${HEAD} ORDER BY o.sequence DESC`, lessonId),
+      this.db.all(`SELECT o.*, ${EFFECTIVE_TEXT} AS effective_interpretation, ${EDITED} AS edited FROM observations o WHERE o.lesson_id = ? AND ${CURRENT_OBSERVATION} ORDER BY o.sequence DESC`, lessonId),
     );
     let cross: Row[] = [];
     if (topics.length) {
       cross = this.latestPerSkill(
         this.db.all(
           `SELECT o.*, ${EFFECTIVE_TEXT} AS effective_interpretation, ${EDITED} AS edited FROM observations o
-            WHERE o.lesson_id <> ? AND o.topic IN (${topics.map(() => "?").join(", ")}) AND ${HEAD}
+            WHERE o.lesson_id <> ? AND o.topic IN (${topics.map(() => "?").join(", ")}) AND ${CURRENT_OBSERVATION}
             ORDER BY o.created_at DESC, o.sequence DESC`,
           lessonId,
           ...topics,
@@ -336,9 +326,10 @@ export class ObservationStore {
   topicPace(topic: string) {
     const manual = this.db.get("SELECT pace FROM learning_topics WHERE topic = ?", topic)?.pace as TopicPace | null | undefined;
     const evidence = this.db.get(
-      `SELECT o.* FROM observations o WHERE o.topic = ? AND o.pace IS NOT NULL AND o.generation = ?
-        AND NOT EXISTS (SELECT 1 FROM learning_observation_edits WHERE observation_id = o.id AND (pace_dismissed = 1 OR dismissed = 1))
-        ORDER BY o.created_at DESC, o.rowid DESC LIMIT 1`, topic, this.generation(topic),
+      `SELECT o.*, ${EFFECTIVE_TEXT} AS effective_interpretation, ${EDITED} AS edited FROM observations o
+        WHERE o.topic = ? AND o.pace IS NOT NULL AND ${CURRENT_OBSERVATION}
+        AND NOT EXISTS (SELECT 1 FROM learning_observation_edits WHERE observation_id = o.id AND pace_dismissed = 1)
+        ORDER BY o.created_at DESC, o.rowid DESC LIMIT 1`, topic,
     );
     return { manual, evidence, pace: manual ?? (evidence?.pace as TopicPace | undefined) ?? null };
   }
@@ -346,7 +337,7 @@ export class ObservationStore {
   private libraryRows(topic: string): Row[] {
     return this.latestPerSkill(this.db.all(
       `SELECT o.*, ${EFFECTIVE_TEXT} AS effective_interpretation, ${EDITED} AS edited
-        FROM observations o WHERE o.topic = ? AND ${HEAD} ORDER BY o.created_at DESC, o.rowid DESC`, topic,
+        FROM observations o WHERE o.topic = ? AND ${CURRENT_OBSERVATION} ORDER BY o.created_at DESC, o.rowid DESC`, topic,
     ));
   }
 
@@ -364,10 +355,7 @@ export class ObservationStore {
       return {
         topic, pace, setBy: manual ? "learner" : evidence ? "tutor" : "default",
         paceEvidence: evidence ? this.view(s(evidence.lesson_id), evidence, true) : null,
-        observations: this.libraryRows(topic).map((row) => ({
-          ...this.view(s(row.lesson_id), row, true),
-          ...(row.edited ? { settingsEdited: true } : {}),
-        })),
+        observations: this.libraryRows(topic).map((row) => this.view(s(row.lesson_id), row, true)),
       };
     });
   }
@@ -451,7 +439,8 @@ export class ObservationStore {
         ...all.map((o) => o.id),
       )
       .map((r) => ({ questionId: s(r.id), turnId: sn(r.turn_id), prompt: s(r.prompt) }));
-    return { current, history, local, lessonTitle: this.lessonTitle(current.lessonId), evidence, exchanges, exercises };
+    return { current, history, local, lessonTitle: this.lessonTitle(current.lessonId), evidence, exchanges, exercises,
+      ...(head.edited ? { settingsEdited: true } : {}) };
   }
 
   /** GET /lessons/{id}/observations: every current interpretation in this lesson and those retrieved from other lessons on its topics. */
@@ -508,6 +497,7 @@ export class ObservationStore {
           skill: modelSkill(o.skill),
           status: o.status,
           interpretation: modelText(o.interpretation),
+          ...(row.edited ? { settingsEdited: true } : {}),
           unresolvedStep: o.unresolvedStep && modelText(o.unresolvedStep),
           evidence: o.evidence.slice(0, 6).flatMap((r) => this.resolve(r)?.summary ?? []).map(modelText),
           refs: o.evidence.slice(0, 24),
@@ -518,7 +508,7 @@ export class ObservationStore {
       const placeholders = topics.map(() => "?").join(", ");
       const correctionRows = this.db.all(
         `SELECT o.*, ${EFFECTIVE_TEXT} AS effective_interpretation, ${EDITED} AS edited FROM observations o
-          WHERE o.kind = 'correction' AND ${HEAD} AND (o.lesson_id = ?${topics.length ? ` OR o.topic IN (${placeholders})` : ""})
+          WHERE o.kind = 'correction' AND ${CURRENT_OBSERVATION} AND (o.lesson_id = ?${topics.length ? ` OR o.topic IN (${placeholders})` : ""})
           ORDER BY o.created_at DESC, o.sequence DESC LIMIT ?`,
         lessonId,
         ...topics,
@@ -546,7 +536,7 @@ export class ObservationStore {
               status: active.status.status,
               attempts: active.attempts.length,
               hintsSeen: active.evidence.filter((e) => e.kind === "hint").length,
-              target: active.question.target && this.db.get(`SELECT 1 FROM observations o WHERE o.id = ? AND ${EFFECTIVE}`, active.question.target.observationId) ? { observationId: active.question.target.observationId, step: modelText(active.question.target.step) } : null,
+              target: active.question.target && this.db.get(`SELECT 1 FROM observations o WHERE o.id = ? AND ${CURRENT_OBSERVATION}`, active.question.target.observationId) ? { observationId: active.question.target.observationId, step: modelText(active.question.target.step) } : null,
             }
           : null,
         skills: skillList,

@@ -166,6 +166,7 @@ export interface LessonObservations {
 export const CONTEXT_LIMITS = { local: 8, crossLesson: 4, corrections: 3 } as const;
 
 export interface ContextObservation {
+  settingsEdited?: boolean;
   id: string;
   lessonId: string;
   local: boolean;
@@ -255,7 +256,7 @@ export function renderLearnerContext(ctx: TutorLearnerContext | null | undefined
   if (ctx.observations.length) {
     lines.push("Observations:");
     for (const o of ctx.observations) {
-      const where = o.local ? "this lesson" : `earlier lesson “${o.lessonTitle}”`;
+      const where = o.settingsEdited ? "learner-edited" : o.local ? "this lesson" : `earlier lesson “${o.lessonTitle}”`;
       lines.push(`  - [${where}] ${o.skill.label} — ${STATUS_WORDS[o.status]}: ${o.interpretation}${o.unresolvedStep ? ` Unresolved step: ${o.unresolvedStep}.` : ""}`);
       if (o.evidence.length) lines.push(`    evidence: ${o.evidence.join("; ")}`);
     }

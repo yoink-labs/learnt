@@ -447,7 +447,13 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       if (prior) return sendJson(res, 200, prior);
       const models = command.kind === "routing.set" && (command.routing.tutors.length || command.routing.backgroundModel)
         ? await withTimeout(adapter.catalog(), TUTOR_TIMEOUT_MS, "catalog") : [];
-      const receipt = librarySettings.apply(command, models);
+      const coachingChanged = command.kind === "learning.preference" &&
+        (command.key === "watchAlong" || command.key === "hardPauses");
+      const events: ReturnType<CoachingService["releaseDisabledNotesIn"]> = [];
+      const receipt = librarySettings.apply(command, models, () => {
+        if (coachingChanged) events.push(...coaching.releaseDisabledNotesIn(command.commandId));
+      });
+      bus.publish(events);
       if (command.kind === "learning.preference" && command.key === "tracking") studyTime.trackingChanged();
       return sendJson(res, 200, receipt);
     }

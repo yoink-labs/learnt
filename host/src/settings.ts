@@ -328,8 +328,12 @@ export class LibrarySettings {
     return this.store.existingReceipt<SettingsReceipt>(commandId, payloadHash("settings", content));
   }
 
-  apply(command: SettingsCommand, models: CatalogModel[]): SettingsReceipt {
-    return this.store.db.write(() => this.applyIn(command, models));
+  apply(command: SettingsCommand, models: CatalogModel[], afterEdit?: () => void): SettingsReceipt {
+    return this.store.db.write(() => {
+      const receipt = this.applyIn(command, models);
+      afterEdit?.();
+      return receipt;
+    });
   }
 
   private applyIn(command: SettingsCommand, models: CatalogModel[]): SettingsReceipt {

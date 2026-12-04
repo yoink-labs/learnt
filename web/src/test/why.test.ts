@@ -60,6 +60,12 @@ describe("Why does the tutor think this?", () => {
     expect(whyByTurn(null).size).toBe(0);
   });
 
+  it("labels a Settings-edited reading as the learner's while preserving the tutor record", () => {
+    expect(revisionLines(view(obs("edited", { interpretation: "I prefer another example." }), [], { settingsEdited: true }))).toEqual([
+      { id: "edited", who: "learner", text: "I prefer another example.", replaced: false },
+    ]);
+  });
+
   it("focuses on current or replaced IDs", () => {
     expect(focused(data, ["o1"]).map((v) => v.current.id)).toEqual(["c1"]);
     expect(focused(data, null)).toHaveLength(3);

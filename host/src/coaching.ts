@@ -247,9 +247,26 @@ export class CoachingService {
     }, actor, true);
   }
 
+  /** Release active notes in the Settings transaction, preserving the draft and per-lesson choices. */
+  releaseDisabledNotesIn(commandId: string): LessonEvent[] {
+    const prefs = learningPreferences(this.store.db).values;
+    if (prefs.watchAlong && prefs.hardPauses) return [];
+    const rows = this.store.db.all(`SELECT lesson_id FROM coaching_sessions
+      WHERE json_extract(state_json, '$.note.kind') IS NOT NULL
+        AND (? = 0 OR json_extract(state_json, '$.note.kind') = 'pause')`, Number(prefs.watchAlong));
+    return rows.map(({ lesson_id }) => {
+      const lessonId = String(lesson_id);
+      const session = this.session(lessonId)!;
+      session.state.note = null;
+      session.memory.deferred = null;
+      return this.changed(lessonId, commandId, session);
+    });
+  }
+
   private async review(lessonId: string, revision: number): Promise<void> {
+    const prefs = learningPreferences(this.store.db).values;
     const session = this.session(lessonId);
-    if (!session || !session.state.watching || session.state.note || !learningPreferences(this.store.db).values.watchAlong) return;
+    if (!session || !session.state.watching || session.state.note || !prefs.watchAlong) return;
     const draft = this.canvas.current(lessonId, session.state.objectId);
     if (draft.revision !== revision) return;
     const run: Review = { id: newId("watch"), abort: new AbortController(), cancelTimeout: () => {} };
@@ -272,7 +289,7 @@ export class CoachingService {
       run.threadId = threadId;
       const coaching: CoachingReview = {
         mode: session.state.mode, objective: session.state.objective, draft,
-        allowPause: session.state.allowPause, deferred: session.memory.deferred?.note ?? null,
+        allowPause: prefs.hardPauses && session.state.allowPause, deferred: session.memory.deferred?.note ?? null,
         replies: session.memory.replies, undoneIssues: session.memory.undoneIssues, dismissedIssues: session.memory.dismissedIssues,
       };
       await this.adapter.send({
