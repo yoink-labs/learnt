@@ -5,6 +5,8 @@
  */
 import type { LessonEvent, LessonSnapshot, Message, ServerFrame, Turn, TutorViewEvent } from "./host.ts";
 
+import { applyNotebookPage, orderNotebookPages, type NotebookPage } from "./notebook.ts";
+
 export interface Provisional {
   turnId: string;
   index: number;
@@ -18,6 +20,7 @@ export interface LessonViewState {
   sequence: number;
   turns: Record<string, Turn>;
   messages: Message[];
+  notebook: NotebookPage[];
   /** Streaming previews keyed by turn ID; removed when the turn settles. */
   provisional: Record<string, Provisional>;
   /** Set when an event gap was detected; the client should reload the snapshot. */
@@ -35,6 +38,7 @@ export function fromSnapshot(snapshot: LessonSnapshot): LessonViewState {
     sequence: snapshot.latestSequence,
     turns,
     messages: [...snapshot.messages],
+    notebook: snapshot.notebook ?? [],
     provisional: {},
     needsSnapshot: false,
   };
@@ -60,6 +64,12 @@ export function applyEvent(state: LessonViewState, event: LessonEvent): LessonVi
 
   let next: LessonViewState = { ...state, sequence: event.sequence };
   switch (event.type) {
+    case "notebook.page_changed":
+      next.notebook = applyNotebookPage(state.notebook, event.result);
+      break;
+    case "notebook.reordered":
+      next.notebook = orderNotebookPages(state.notebook, event.result);
+      break;
     case "canvas.focus":
       next.tutorFocus = event;
       break;

@@ -7,6 +7,12 @@ type SearchScope =
   | { lessonId: string; onSelect: (match: EquationMatch) => void }
   | { lessonId?: undefined; onSelect: (match: LibraryEquationMatch) => void };
 
+const sourceLabels = {
+  message: ["Chat", "Go to message"],
+  canvas: ["Canvas", "Go to canvas object"],
+  notebook: ["Notebook", "Go to notebook page"],
+} as const;
+
 export function EquationSearch({ onClose, ...scope }: SearchScope & {
   onClose: () => void;
 }) {
@@ -61,8 +67,8 @@ export function EquationSearch({ onClose, ...scope }: SearchScope & {
                   else if ("lessonId" in match) scope.onSelect(match);
                 }}>
                   {"lessonTitle" in match
-                    ? match.lessonTitle + (match.kind === "canvas" ? " · Canvas" : " · Chat")
-                    : match.kind === "message" ? "Go to message" : "Go to canvas object"}
+                    ? match.lessonTitle + " · " + sourceLabels[match.kind][0]
+                    : sourceLabels[match.kind][1]}
                 </button>
                 {" "}<Equation latex={match.latex} display={match.display} />
               </li>

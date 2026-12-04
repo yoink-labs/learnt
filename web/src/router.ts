@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-export type LessonTarget = { kind: "canvas" | "message" | "attempt"; id: string };
+export type LessonTarget = { kind: "canvas" | "message" | "attempt" | "notebook"; id: string };
 
 export type Route = { name: "home" } | { name: "study"; goalId?: string; creating?: boolean } | { name: "lesson"; lessonId: string; target?: LessonTarget } | { name: "bank"; cardId?: string };
 
@@ -30,11 +30,11 @@ export function parseRoute(hash: string): Route {
   const lessonId = m?.[1] && decodeId(m[1]);
   if (!lessonId) return { name: "home" };
   const query = new URLSearchParams(hash.split("?")[1]);
-  const object = query.get("object");
-  const message = query.get("message");
-  const attempt = query.get("attempt");
-  const target: LessonTarget | undefined = attempt ? { kind: "attempt", id: attempt } : object ? { kind: "canvas", id: object } : message ? { kind: "message", id: message } : undefined;
-  return { name: "lesson", lessonId, target };
+  for (const [param, kind] of [["attempt", "attempt"], ["object", "canvas"], ["notebook", "notebook"], ["message", "message"]] as const) {
+    const id = query.get(param);
+    if (id) return { name: "lesson", lessonId, target: { kind, id } };
+  }
+  return { name: "lesson", lessonId };
 }
 
 export function navigate(path: string): void {

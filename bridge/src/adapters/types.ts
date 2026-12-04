@@ -38,6 +38,8 @@ export type TutorToolOutcome =
   | { ok: false; code: string; message: string; current?: CanvasObject | Observation };
 
 export interface TutorPrompt {
+  /** Stable across retries of the same learner message. */
+  learnerMessageId?: string;
   threadId: string;
   turnId: string;
   text: string;

@@ -18,6 +18,8 @@ import studyPlans0013 from "./migrations/0013_study_plans.sql";
 import tutorRouting0014 from "./migrations/0014_tutor_routing.sql";
 import questionBank0015 from "./migrations/0015_question_bank.sql";
 
+import notebook0016 from "./migrations/0016_notebook.sql";
+
 /** Migrations in order. Add new files here; names are `NNNN_snake_case.sql`, numbered without gaps. */
 export const MIGRATIONS: ReadonlyArray<readonly [name: string, sql: string]> = [
   ["0001_init.sql", init0001],
@@ -35,6 +37,7 @@ export const MIGRATIONS: ReadonlyArray<readonly [name: string, sql: string]> = [
   ["0013_study_plans.sql", studyPlans0013],
   ["0014_tutor_routing.sql", tutorRouting0014],
   ["0015_question_bank.sql", questionBank0015],
+  ["0016_notebook.sql", notebook0016],
 ];
 
 /**
