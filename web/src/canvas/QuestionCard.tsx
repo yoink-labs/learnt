@@ -5,6 +5,7 @@
  * answer, Skip, Ask about the question and Share my thinking, with the first
  * answer, revisions and help used listed in plain language.
  */
+import { REVEAL_ORDER_LABEL } from "@learnt/protocol";
 import { useState } from "react";
 import type { Attempt, EvidenceInput, Question } from "@learnt/protocol";
 import { MathText } from "../math/MathText.tsx";
@@ -270,6 +271,7 @@ export function QuestionCard({ view, answers, markCount, marking, viewing, submi
                   <span className={`attempt-list__status attempt-list__status--${line.attempt.result.status}`}>{STATUS_TEXT[line.attempt.result.status]}</span>
                   <span className="meta">
                     {line.detail.split(" · ").slice(1).join(" · ")} · {clock(line.attempt.submittedAt)}
+                    {line.attempt.offline && ` · Downloaded practice · ${REVEAL_ORDER_LABEL[line.attempt.offline.revealOrder]}`}
                   </span>
                   <button
                     type="button"

@@ -558,6 +558,7 @@ export const attempt = obj({
           feedback: str(),
         })(v, p),
   submittedAt: str(),
+  offline: optional(obj({ downloadId: objectIdCheck, revealOrder: lit("never", "before", "after") })),
   answer: nullable(str()),
   revisionOf: nullable(str()),
   sequence: int({ min: 1 }),
