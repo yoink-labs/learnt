@@ -12,23 +12,25 @@
  * the client keeps its draft and resubmits it against the current revision
  * with a new command ID.
  */
-import type {
-  CanvasHistory,
-  CanvasObject,
-  EditAuthor,
-  HistoryCommand,
-  HistoryCommandResult,
-  HistoryStep,
-  LessonEvent,
-  ObjectCommand,
-  ObjectCommandResult,
-  ObjectKind,
-  ObjectProps,
-  ObjectRevision,
-  RevisionMeta,
-  RevisionOp,
-  SaveViewStateRequest,
-  ViewState,
+import {
+  isHistoryCommand,
+  isObjectCommand,
+  type CanvasHistory,
+  type CanvasObject,
+  type EditAuthor,
+  type HistoryCommand,
+  type HistoryCommandResult,
+  type HistoryStep,
+  type LessonEvent,
+  type ObjectCommand,
+  type ObjectCommandResult,
+  type ObjectKind,
+  type ObjectProps,
+  type ObjectRevision,
+  type RevisionMeta,
+  type RevisionOp,
+  type SaveViewStateRequest,
+  type ViewState,
 } from "@learnt/protocol";
 import { utcnow, type Row } from "./db.ts";
 import { InvalidPayload, objectIdCheck, parseLessonCommand, parseSaveViewState, clientIdCheck } from "./protocol.ts";
@@ -182,7 +184,9 @@ export class CanvasStore {
   // ------------------------------------------------------------ commands
 
   apply(lessonId: string, cmd: ObjectCommand, actor: Actor): Outcome {
-    parseLessonCommand(cmd); // Internal tutor callers share the HTTP bounds and payload checks.
+    if (!isObjectCommand(parseLessonCommand(cmd))) {
+      throw new InvalidPayload("body.kind: expected an object command");
+    } // Internal tutor callers share the HTTP bounds and payload checks.
     const turnId = actor.author === "tutor" ? actor.turnId : null;
     // The actor is part of the payload identity: the same command ID from a different author is a different command.
     const digest = payloadHash(`lesson:${lessonId}`, { ...cmd, author: actor.author, turnId });
@@ -419,7 +423,9 @@ export class CanvasStore {
    * (409 `history_conflict`).
    */
   applyHistory(lessonId: string, cmd: HistoryCommand, actor: Actor): Outcome {
-    parseLessonCommand(cmd);
+    if (!isHistoryCommand(parseLessonCommand(cmd))) {
+      throw new InvalidPayload("body.kind: expected a history command");
+    }
     const digest = payloadHash(`lesson:${lessonId}`, { ...cmd, author: actor.author });
     return this.db.write(() => {
       const existing = this.store.existingReceipt(cmd.commandId, digest);

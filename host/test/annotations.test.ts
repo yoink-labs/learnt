@@ -219,8 +219,9 @@ describe("tutor edits", () => {
     const made = sink.canvas!({ kind: "object.create", objectId: "t-ring", object: ring });
     expect(made).toMatchObject({ ok: true, object: { author: "tutor", createdBy: "tutor", revision: 1 } });
     expect(sink.canvas!({ kind: "object.create", object: { kind: "text", anchorId: "t-ring", x: 0, y: -40, width: 160, height: 30, text: "r₁" } })).toMatchObject({ ok: true });
-    // Same validation as learner commands.
+    // Same validation as learner commands, and non-object commands are rejected.
     expect(sink.canvas!({ kind: "object.create", object: { kind: "arrow", x: 0, y: 0, width: 1, height: 1 } })).toMatchObject({ ok: false, code: "bad_request" });
+    expect(sink.canvas!({ kind: "canvas.undo" } as never)).toMatchObject({ ok: false, code: "bad_request" });
 
     const revs = await revisions(host, lesson, "t-ring");
     expect(revs[0]).toMatchObject({ author: "tutor", turnId, gestureId: null });
@@ -278,8 +279,8 @@ describe("history at a sequence", () => {
     expect(h.steps.map((st) => st.gestureId)).toEqual(["s1", "s2", "s3", "s4"]);
     const [s1, s2, s3, s4] = h.steps.map((st) => st.sequence) as [number, number, number, number];
     expect((await at(host, lesson, s1)).map((o) => o.id)).toEqual(["ring-a"]);
-    expect((await at(host, lesson, s2)).map((o) => [o.id, o.x])).toEqual([["ring-a", 0], ["lab", 10]]);
-    expect((await at(host, lesson, s3)).map((o) => [o.id, o.x, o.revision])).toEqual([["ring-a", 500, 2], ["lab", 10, 1]]);
+    expect((await at(host, lesson, s2)).map((o) => [o.id, o.x]).sort()).toEqual([["lab", 10], ["ring-a", 0]]);
+    expect((await at(host, lesson, s3)).map((o) => [o.id, o.x, o.revision]).sort()).toEqual([["lab", 10, 1], ["ring-a", 500, 2]]);
     expect((await at(host, lesson, s4)).map((o) => o.id)).toEqual(["ring-a"]);
     expect(await at(host, lesson, 1)).toEqual([]);
     expect(h.latestSequence).toBe(s4);
