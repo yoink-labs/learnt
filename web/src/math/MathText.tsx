@@ -25,7 +25,12 @@ export const Equation = memo(function Equation({ latex, display, unclosed = fals
   return (
     <span className={display ? "equation equation--block" : "equation"}>
       {tree ? (
-        <span className="equation__typeset" tabIndex={display ? 0 : undefined}>{mathNode(tree, 0)}</span>
+        <span
+          className="equation__typeset"
+          tabIndex={display ? 0 : undefined}
+          role={display ? "region" : undefined}
+          aria-label={display ? latex : undefined}
+        >{mathNode(tree, 0)}</span>
       ) : (
         <span className="equation__error">
           <code>{source}</code> <span>{unclosed ? "Unclosed equation" : "Invalid equation"}</span>

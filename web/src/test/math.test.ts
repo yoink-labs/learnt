@@ -39,6 +39,9 @@ describe("safe MathML", () => {
   it("rejects malformed math and blocks trusted-only TeX", () => {
     expect(typeset(String.raw`\frac{1}{`, false)).toBeNull();
     expect(typeset(String.raw`\href{https://example.test}{x}`, false)).toBeNull();
+    expect(typeset(String.raw`\url{https://example.test}`, false)).toBeNull();
+    expect(typeset(String.raw`\htmlClass{x}{y}`, false)).toBeNull();
+    expect(typeset(String.raw`\htmlStyle{color:red}{y}`, false)).toBeNull();
     expect(typeset(String.raw`\includegraphics{https://example.test/a.png}`, true)).toBeNull();
     expect(typeset(String.raw`\text{<script>}`, false)).toContain("&lt;script&gt;");
   });

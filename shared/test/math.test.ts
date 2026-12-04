@@ -50,4 +50,35 @@ describe("math tokens", () => {
     ]);
     expect(normalizeEquation(" x \n +\u00a0y ")).toBe("x+y");
   });
+
+  it("treats currency as plain text while keeping numeric math expressions", () => {
+    expect(tokenizeMath("$5 and $10")).toEqual([{ kind: "text", text: "$5 and $10" }]);
+    expect(tokenizeMath("It costs $5.")).toEqual([{ kind: "text", text: "It costs $5." }]);
+    expect(tokenizeMath("The ticket is $5 and $10, so $x = 15$.")).toEqual([
+      { kind: "text", text: "The ticket is $5 and $10, so " },
+      { kind: "math", latex: "x = 15", display: false, start: 29, end: 37 },
+      { kind: "text", text: "." },
+    ]);
+    expect(tokenizeMath("Answer: $5$ and $5 + x$")).toMatchObject([
+      { kind: "text", text: "Answer: " },
+      { kind: "math", latex: "5", display: false },
+      { kind: "text", text: " and " },
+      { kind: "math", latex: "5 + x", display: false },
+    ]);
+    expect(tokenizeMath("$ 5 + 5 $")).toEqual([{ kind: "text", text: "$ 5 + 5 $" }]);
+  });
+
+  it("ignores dollar signs inside inline code spans and fenced code blocks", () => {
+    expect(tokenizeMath("Use `$x$` and ``$a + b$`` with $y$.")).toMatchObject([
+      { kind: "text", text: "Use `$x$` and ``$a + b$`` with " },
+      { kind: "math", latex: "y", display: false },
+      { kind: "text", text: "." },
+    ]);
+    expect(tokenizeMath("```bash\necho $HOME and $PATH\n```\nThen $z$.")).toMatchObject([
+      { kind: "text", text: "```bash\necho $HOME and $PATH\n```\nThen " },
+      { kind: "math", latex: "z", display: false },
+      { kind: "text", text: "." },
+    ]);
+    expect(tokenizeMath("Code `$x$", true)).toEqual([{ kind: "text", text: "Code `$x$" }]);
+  });
 });
