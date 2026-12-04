@@ -6,6 +6,7 @@ import init0001 from "./migrations/0001_init.sql";
 import turnOutcome0002 from "./migrations/0002_turn_outcome.sql";
 import revisionRetention0004 from "./migrations/0004_revision_retention.sql";
 import canvas0003 from "./migrations/0003_canvas.sql";
+import readingState0005 from "./migrations/0005_reading_state.sql";
 
 /** Migrations in order. Add new files here; names are `NNNN_snake_case.sql`, numbered without gaps. */
 export const MIGRATIONS: ReadonlyArray<readonly [name: string, sql: string]> = [
@@ -13,6 +14,7 @@ export const MIGRATIONS: ReadonlyArray<readonly [name: string, sql: string]> = [
   ["0002_turn_outcome.sql", turnOutcome0002],
   ["0003_canvas.sql", canvas0003],
   ["0004_revision_retention.sql", revisionRetention0004],
+  ["0005_reading_state.sql", readingState0005],
 ];
 
 // Loaded with require: Vite 5 (vitest) predates node:sqlite and can't resolve a static import of it.

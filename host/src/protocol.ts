@@ -42,7 +42,7 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 /** Length in code points, as the protocol limits are defined. */
 const length = (s: string) => [...s].length;
 
-function str(opts: { min?: number; max?: number; nonBlank?: string } = {}): Check {
+export function str(opts: { min?: number; max?: number; nonBlank?: string } = {}): Check {
   return (v, p) => {
     if (typeof v !== "string") return `${p}: expected a string`;
     if (opts.min !== undefined && length(v) < opts.min) return `${p}: must have at least ${opts.min} character(s)`;
@@ -52,7 +52,7 @@ function str(opts: { min?: number; max?: number; nonBlank?: string } = {}): Chec
   };
 }
 
-function int(opts: { min?: number } = {}): Check {
+export function int(opts: { min?: number } = {}): Check {
   return (v, p) => {
     if (typeof v !== "number" || !Number.isInteger(v)) return `${p}: expected an integer`;
     if (opts.min !== undefined && v < opts.min) return `${p}: must be ≥ ${opts.min}`;
@@ -80,13 +80,13 @@ function nonEmpty(check: Check): Check {
   return (v, p) => check(v, p) ?? (Object.keys(v as object).length ? null : `${p}: must change at least one field`);
 }
 
-const bool: Check = (v, p) => (typeof v === "boolean" ? null : `${p}: expected a boolean`);
+export const bool: Check = (v, p) => (typeof v === "boolean" ? null : `${p}: expected a boolean`);
 
 function lit(...values: unknown[]): Check {
   return (v, p) => (values.includes(v) ? null : `${p}: expected ${values.map((x) => JSON.stringify(x)).join(" or ")}`);
 }
 
-function nullable(check: Check): Check {
+export function nullable(check: Check): Check {
   return (v, p) => (v === null ? null : check(v, p));
 }
 
@@ -109,11 +109,11 @@ function record(): Check {
 const OPTIONAL = Symbol("optional");
 type MaybeOptional = Check & { [OPTIONAL]?: true };
 
-function optional(check: Check): Check {
+export function optional(check: Check): Check {
   return Object.assign((v: unknown, p: string) => check(v, p), { [OPTIONAL]: true as const });
 }
 
-function obj(shape: Record<string, Check>): Check {
+export function obj(shape: Record<string, Check>): Check {
   return (v, p) => {
     if (!isObject(v)) return `${p}: expected an object`;
     for (const key of Object.keys(v)) if (!Object.hasOwn(shape, key)) return `${p}.${key}: unexpected field`;
@@ -183,10 +183,18 @@ export const lessonSnapshot = obj({
 
 const commandId = str({ min: 1, max: 128 });
 
+/** A client's own ID for per-client view state (drafts, reading position). */
+export const CLIENT_ID = /^[A-Za-z0-9_-]{1,64}$/;
+export const clientId: Check = (v, p) => (typeof v === "string" && CLIENT_ID.test(v) ? null : `${p}: expected a client ID (1–64 letters, digits, _ or -)`);
+
+export const MAX_MESSAGE = 20_000;
+
 export const sendMessageCommand = obj({
   commandId,
   kind: lit("message.send"),
-  text: str({ min: 1, max: 20_000, nonBlank: "Message text must not be blank" }),
+  text: str({ min: 1, max: MAX_MESSAGE, nonBlank: "Message text must not be blank" }),
+  // Optional, outside the payload hash: the sending client's saved draft is cleared on commit.
+  clientId: optional(clientId),
 });
 
 export const cancelTurnCommand = obj({ commandId, kind: lit("turn.cancel"), turnId: str() });

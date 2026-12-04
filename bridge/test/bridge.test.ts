@@ -55,6 +55,21 @@ describe("demo adapter (in-process TutorAdapter contract)", () => {
     expect(joined).toBe(demoReply("Why is the sky blue?", 1));
   });
 
+  it("a follow-up on a thread reopened from saved history builds on the earlier question", async () => {
+    const adapter = new DemoAdapter(0);
+    const history = [
+      { author: "learner" as const, text: "Why does a spinning wheel resist tilting?" },
+      { author: "tutor" as const, text: "Angular momentum." },
+      { author: "learner" as const, text: "Unanswered (interrupted)" },
+    ];
+    const { threadId } = await adapter.openThread({ lessonId: "l1", model: null, history });
+    const r = recorder();
+    adapter.send({ threadId, turnId: "t2", text: "And if it spins faster?" }, r.sink);
+    const done = await r.waitFor((m) => m.type === "completed");
+    expect(done.type === "completed" && done.text).toBe(demoReply("And if it spins faster?", 2, "Why does a spinning wheel resist tilting?"));
+    expect(done.type === "completed" && done.text).toContain("Earlier you asked “Why does a spinning wheel resist tilting?”");
+  });
+
   it("cancels an in-flight turn with no completion", async () => {
     const adapter = new DemoAdapter(20);
     const { threadId } = await adapter.openThread({ lessonId: "l1", model: null, history: [] });
