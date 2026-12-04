@@ -11,23 +11,29 @@ export const structures = [
 
 const ALIGNED = /^(\s*\\begin\{aligned\})([\s\S]*)(\\end\{aligned\}\s*)$/;
 
+/** Ignore markers inside groups and nested environments such as matrices. */
+function* topLevelMarkers(latex: string) {
+  let depth = 0;
+  let environments = 0;
+  for (const match of latex.matchAll(/\\(?:begin\{[^{}]+\}|end\{[^{}]+\}|[\s\S])|[{}&=]/g)) {
+    const marker = match[0];
+    if (marker === "{") depth++;
+    else if (marker === "}") depth--;
+    else if (marker.startsWith("\\begin{")) environments++;
+    else if (marker.startsWith("\\end{")) environments--;
+    else if (depth === 0 && environments === 0) yield { marker, index: match.index };
+  }
+}
+
 export function readDerivation(latex: string) {
   const aligned = ALIGNED.exec(latex);
   const body = aligned?.[2] ?? latex;
-  let depth = 0;
-  let environments = 0;
   let start = 0;
   const lines: string[] = [];
-  for (const match of body.matchAll(/\\(?:begin\{[^{}]+\}|end\{[^{}]+\}|[\s\S])|[{}]/g)) {
-    const value = match[0];
-    if (value === "{") depth++;
-    if (value === "}") depth--;
-    if (value.startsWith("\\begin{")) environments++;
-    if (value.startsWith("\\end{")) environments--;
-    if (value === "\\\\" && depth === 0 && environments === 0) {
-      lines.push(body.slice(start, match.index));
-      start = match.index + value.length;
-    }
+  for (const { marker, index } of topLevelMarkers(body)) {
+    if (marker !== "\\\\") continue;
+    lines.push(body.slice(start, index));
+    start = index + marker.length;
   }
   lines.push(body.slice(start));
   return { lines, prefix: aligned?.[1] ?? "", suffix: aligned?.[3] ?? "" };
@@ -41,7 +47,14 @@ export function displayLatex(latex: string, display: boolean): string {
   if (!display) return latex;
   const parts = readDerivation(latex);
   if (parts.prefix || parts.lines.length === 1) return latex;
-  const lines = parts.lines.map((line) => line.includes("&") ? line : line.replace(/(?<!\\)=/, "&="));
+  const lines = parts.lines.map((line) => {
+    let equals: number | undefined;
+    for (const { marker, index } of topLevelMarkers(line)) {
+      if (marker === "&") return line;
+      if (marker === "=") equals ??= index;
+    }
+    return equals === undefined ? line : line.slice(0, equals) + "&" + line.slice(equals);
+  });
   return "\\begin{aligned}" + lines.join("\\\\") + "\\end{aligned}";
 }
 

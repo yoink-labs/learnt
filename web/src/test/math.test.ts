@@ -23,6 +23,7 @@ describe("equation editor source", () => {
     const saved = whole.slice(0, edit.start) + delimit(writeDerivation(parts), true) + whole.slice(edit.end);
     expect(saved).toBe(whole.replace("y &= 4", "y &= 2"));
     expect(displayLatex(String.raw`x=1\\y=2\\z=3`, true)).toBe(String.raw`\begin{aligned}x&=1\\y&=2\\z&=3\end{aligned}`);
+    expect(displayLatex(String.raw`\frac{x=y}{2}=3\\z&=4`, true)).toBe(String.raw`\begin{aligned}\frac{x=y}{2}&=3\\z&=4\end{aligned}`);
     expect(typeset(writeDerivation(parts), true)?.match(/<mtr>/g)).toHaveLength(3);
     expect(readDerivation(String.raw`\begin{matrix}1\\2\end{matrix}\\x=3`).lines).toHaveLength(2);
   });
