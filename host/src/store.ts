@@ -14,6 +14,7 @@ import type {
   LessonEvent,
   LessonSnapshot,
   Message,
+  RetryTurnCommand,
   SendMessageCommand,
   Turn,
 } from "@learnt/protocol";
@@ -133,7 +134,7 @@ export class Store {
     return this.db.read(() => {
       const lesson = this.db.get("SELECT * FROM lessons WHERE id = ?", lessonId);
       if (!lesson) throw new CommandRejected("not_found", "Lesson not found", 404);
-      const turns = this.db.all("SELECT * FROM turns WHERE lesson_id = ? ORDER BY created_at, id", lessonId);
+      const turns = this.db.all("SELECT * FROM turns WHERE lesson_id = ? ORDER BY created_at, rowid", lessonId);
       const messages = this.db.all("SELECT * FROM messages WHERE lesson_id = ? ORDER BY position", lessonId);
       return {
         schemaVersion: SCHEMA_VERSION,
@@ -158,14 +159,20 @@ export class Store {
       .map(toEvent);
   }
 
-  /** Committed conversation for (re)opening a model thread. */
-  history(lessonId: string, excludeTurn: string | null = null): HistoryEntry[] {
-    const rows = this.db.read(() =>
-      this.db.all("SELECT author, text, turn_id FROM messages WHERE lesson_id = ? ORDER BY position", lessonId),
-    );
-    return rows
-      .filter((r) => r.turn_id !== excludeTurn)
-      .map((r) => ({ author: s(r.author) as HistoryEntry["author"], text: s(r.text) }));
+  /**
+   * Committed conversation of this lesson only, for (re)opening a model thread
+   * (PRD "Model context"). The learner message the turn is answering is sent as
+   * the turn itself, so it is left out here, including when a retry reuses it.
+   * Only stored message text goes out: no paths, settings or credentials.
+   */
+  history(lessonId: string, turnId: string | null = null): HistoryEntry[] {
+    return this.db.read(() => {
+      const current = turnId ? this.db.get("SELECT learner_message_id FROM turns WHERE id = ?", turnId) : undefined;
+      const rows = this.db.all("SELECT id, author, text, turn_id FROM messages WHERE lesson_id = ? ORDER BY position", lessonId);
+      return rows
+        .filter((r) => r.turn_id !== turnId && r.id !== current?.learner_message_id)
+        .map((r) => ({ author: s(r.author) as HistoryEntry["author"], text: s(r.text) }));
+    });
   }
 
   turn(turnId: string): Turn | null {
@@ -331,6 +338,54 @@ export class Store {
       const receipt: Receipt = { commandId: cmd.commandId, lessonId, sequence, result: { turnId: cmd.turnId, status } };
       this.saveReceipt(cmd.commandId, lessonId, cmd.kind, digest, receipt);
       return { receipt, events, fresh: true };
+    });
+  }
+
+  /**
+   * Retry an interrupted or failed turn: a new turn for the same learner
+   * message. No learner message is written, so a retry can never duplicate it.
+   * Only the lesson's latest turn is retryable, which also makes a second
+   * retry (another command ID, e.g. from a second client) a 409 instead of a
+   * second reply.
+   */
+  retryTurn(lessonId: string, cmd: RetryTurnCommand): Outcome & { text: string } {
+    const digest = payloadHash(`lesson:${lessonId}`, { commandId: cmd.commandId, kind: cmd.kind, turnId: cmd.turnId });
+    return this.db.write(() => {
+      const existing = this.existingReceipt(cmd.commandId, digest);
+      if (existing) return { receipt: existing, events: [], fresh: false, text: "" };
+      this.lessonRow(lessonId);
+      const row = this.db.get("SELECT * FROM turns WHERE id = ? AND lesson_id = ?", cmd.turnId, lessonId);
+      if (!row) throw new CommandRejected("not_found", "Turn not found in this lesson", 404);
+      if (this.db.get("SELECT id FROM turns WHERE lesson_id = ? AND status = 'streaming'", lessonId)) {
+        throw new CommandRejected("turn_in_progress", "The tutor is still replying. Stop it or wait.", 409);
+      }
+      if (row.status !== "interrupted" && row.status !== "failed") {
+        throw new CommandRejected("turn_not_retryable", "Only an interrupted or failed reply can be retried.", 409);
+      }
+      const latest = this.db.get("SELECT id FROM turns WHERE lesson_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1", lessonId);
+      if (latest?.id !== cmd.turnId) {
+        throw new CommandRejected("turn_not_retryable", "Only the latest reply can be retried.", 409);
+      }
+      const messageId = s(row.learner_message_id);
+      const learner = this.db.get("SELECT text FROM messages WHERE id = ?", messageId);
+      const turnId = newId("turn");
+      this.db.run(
+        "INSERT INTO turns (id, lesson_id, status, learner_message_id, adapter, created_at) VALUES (?, ?, 'streaming', ?, ?, ?)",
+        turnId,
+        lessonId,
+        messageId,
+        this.adapter,
+        utcnow(),
+      );
+      const event = this.appendEvent(lessonId, "turn.started", cmd.commandId, { turn: this.turnRow(turnId) });
+      const receipt: Receipt = {
+        commandId: cmd.commandId,
+        lessonId,
+        sequence: event.sequence,
+        result: { turnId, messageId, retryOf: cmd.turnId },
+      };
+      this.saveReceipt(cmd.commandId, lessonId, cmd.kind, digest, receipt);
+      return { receipt, events: [event], fresh: true, text: s(learner!.text) };
     });
   }
 

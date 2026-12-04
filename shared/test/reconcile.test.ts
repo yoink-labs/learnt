@@ -6,6 +6,7 @@ import {
   applyEvent,
   applyFrame,
   fromSnapshot,
+  retryableTurn,
   timeline,
   type LessonEvent,
   type LessonSnapshot,
@@ -80,5 +81,34 @@ describe("reconciliation", () => {
     const s = empty();
     expect(applyFrame(s, { kind: "delta", lessonId: "other", turnId: "x", index: 0, text: "x" })).toBe(s);
     expect(applyFrame(s, { kind: "reset", lessonId: L, reason: "replay_unavailable" }).needsSnapshot).toBe(true);
+  });
+
+  it("a retry supersedes the interrupted turn without a second learner message", () => {
+    let s = events.reduce(applyEvent, empty());
+    const interrupted = s.turns["turn_02"]!;
+    expect(retryableTurn(s)?.id).toBe("turn_02");
+    const seq = s.sequence;
+    const retry = { ...interrupted, id: "turn_03", status: "streaming" as const, completedAt: null, createdAt: "2026-12-04T10:05:00Z" };
+    const started: LessonEvent = {
+      schemaVersion: 1, sequence: seq + 1, type: "turn.started", lessonId: L, commandId: "cmd_retry_3", result: { turn: retry },
+    };
+    s = applyEvent(s, started);
+    expect(retryableTurn(s)).toBeNull();
+    expect(activeTurn(s)?.id).toBe("turn_03");
+    s = applyDelta(s, { lessonId: L, turnId: "turn_03", index: 0, text: "Again" });
+    expect(timeline(s).at(-1)).toEqual({ kind: "provisional", turnId: "turn_03", text: "Again" });
+    expect(timeline(s).filter((i) => i.kind === "status")).toEqual([]);
+
+    const message = { id: "msg_99", lessonId: L, turnId: "turn_03", author: "tutor" as const, text: "Again, fully.", createdAt: "2026-12-04T10:05:02Z" };
+    const done: LessonEvent = {
+      schemaVersion: 1, sequence: seq + 2, type: "turn.completed", lessonId: L, commandId: "cmd_retry_3",
+      result: { turn: { ...retry, status: "completed", completedAt: message.createdAt }, message },
+    };
+    s = applyEvent(applyEvent(s, done), done);
+    const items = timeline(s);
+    const learner = items.filter((i) => i.kind === "message" && i.message.author === "learner");
+    expect(learner).toHaveLength(2); // one per send, none added by the retry
+    expect(items.at(-1)).toEqual({ kind: "message", message });
+    expect(items.some((i) => i.kind === "status" || i.kind === "provisional")).toBe(false);
   });
 });

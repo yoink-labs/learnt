@@ -10,6 +10,11 @@
       "commandId": "cmd_cancel_2",
       "kind": "turn.cancel",
       "turnId": "turn_02"
+    },
+    {
+      "commandId": "cmd_retry_3",
+      "kind": "turn.retry",
+      "turnId": "turn_02"
     }
   ],
   "createLesson": {

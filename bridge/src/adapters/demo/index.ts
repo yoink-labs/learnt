@@ -31,7 +31,7 @@ export class DemoAdapter implements TutorAdapter {
   }
 
   async readiness(): Promise<Readiness> {
-    return { ready: true, adapter: this.name, provider: "demo", detail: null };
+    return { ready: true, adapter: this.name, provider: "demo", detail: null, model: { id: DEMO_MODEL, label: "Demo tutor" } };
   }
 
   async openThread(params: { lessonId: string; model: string | null; history: HistoryEntry[] }) {

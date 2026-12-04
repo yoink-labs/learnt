@@ -69,7 +69,18 @@ export interface CancelTurnCommand {
   turnId: string;
 }
 
-export type LessonCommand = SendMessageCommand | CancelTurnCommand;
+/**
+ * Run an interrupted or failed turn again for the same learner message. The
+ * host starts a new turn whose learnerMessageId is the original message; no
+ * learner message is added. Only the lesson's latest turn can be retried.
+ */
+export interface RetryTurnCommand {
+  commandId: string;
+  kind: "turn.retry";
+  turnId: string;
+}
+
+export type LessonCommand = SendMessageCommand | CancelTurnCommand | RetryTurnCommand;
 export type LessonCommandKind = LessonCommand["kind"];
 
 export interface CreateLessonRequest {
@@ -95,6 +106,14 @@ export interface CancelTurnResult {
   status: TurnStatus;
 }
 
+export interface RetryTurnResult {
+  /** The new turn. */
+  turnId: string;
+  /** The original learner message, reused. */
+  messageId: string;
+  retryOf: string;
+}
+
 export interface CreateLessonResult {
   lesson: Lesson;
 }
@@ -106,6 +125,7 @@ export type ApiErrorCode =
   | "not_found"
   | "command_id_reused"
   | "turn_in_progress"
+  | "turn_not_retryable"
   | "tutor_unavailable";
 
 export interface ApiError {

@@ -8,6 +8,7 @@
  */
 import type {
   CancelTurnCommand,
+  RetryTurnCommand,
   ClientFrame,
   CreateLessonRequest,
   LessonCommand,
@@ -149,9 +150,12 @@ export const sendMessageCommand = obj({
 
 export const cancelTurnCommand = obj({ commandId, kind: lit("turn.cancel"), turnId: str() });
 
+export const retryTurnCommand = obj({ commandId, kind: lit("turn.retry"), turnId: str() });
+
 export const lessonCommand = union("kind", {
   "message.send": sendMessageCommand,
   "turn.cancel": cancelTurnCommand,
+  "turn.retry": retryTurnCommand,
 });
 
 export const createLessonRequest = obj({
@@ -221,4 +225,4 @@ export const parseCreateLesson = (v: unknown) => parse<CreateLessonRequest>(crea
 export const parseLessonCommand = (v: unknown) => parse<LessonCommand>(lessonCommand, v, "body");
 export const parseClientFrame = (v: unknown) => parse<ClientFrame>(clientFrame, v, "frame");
 
-export type { CancelTurnCommand, SendMessageCommand };
+export type { CancelTurnCommand, RetryTurnCommand, SendMessageCommand };

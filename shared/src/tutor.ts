@@ -19,6 +19,8 @@ export interface Readiness {
   provider: string | null;
   /** Human-readable reason when not ready (signed out, missing SDK, …). */
   detail: string | null;
+  /** The model new turns will use, so clients can show it before the first live turn. Optional: older adapters omit it. */
+  model?: { id: string; label: string } | null;
 }
 
 export interface HistoryEntry {

@@ -38,7 +38,7 @@ describe("demo adapter (in-process TutorAdapter contract)", () => {
   it("announces readiness and catalog", async () => {
     const adapter = new DemoAdapter(0);
     expect(await adapter.catalog()).toMatchObject([{ id: "demo-tutor", demo: true }]);
-    expect(await adapter.readiness()).toEqual({ ready: true, adapter: "demo", provider: "demo", detail: null });
+    expect(await adapter.readiness()).toEqual({ ready: true, adapter: "demo", provider: "demo", detail: null, model: { id: "demo-tutor", label: "Demo tutor" } });
   });
 
   it("streams deterministic deltas that join to the completed text", async () => {
