@@ -261,7 +261,11 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
   const [savingQuestion, setSavingQuestion] = useState<string | null>(null);
   const saveIds = useRef(new Map<string, string>());
   useEffect(() => {
-    api.lessonCards(lessonId).then((b) => setSavedCards(new Map(b.cards.map((c) => [c.card.questionId, c.card.id]))), () => {});
+    let live = true;
+    api.lessonCards(lessonId).then((b) => live && setSavedCards(new Map(b.cards.map((c) => [c.card.questionId, c.card.id]))), () => {});
+    return () => {
+      live = false;
+    };
   }, [lessonId, sequence]);
   const saveQuestion = (questionId: string) => {
     const commandId = saveIds.current.get(questionId) ?? newCommandId();

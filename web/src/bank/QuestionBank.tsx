@@ -255,6 +255,11 @@ export function QuestionBank({ cardId, demo }: { cardId?: string; demo: boolean 
   }, []);
 
   const selected = useMemo(() => bank?.cards.find((c) => c.card.id === cardId) ?? bank?.cards[0] ?? null, [bank, cardId]);
+  const selectedPracticeAttempts = selected?.practice.reduce((n, p) => n + p.attempts.length, 0) ?? 0;
+
+  useEffect(() => {
+    setPracticeError(null);
+  }, [selected?.card.id]);
 
   useEffect(() => {
     if (!selected) return setRevisit(null);
@@ -266,7 +271,7 @@ export function QuestionBank({ cardId, demo }: { cardId?: string; demo: boolean 
     return () => {
       live = false;
     };
-  }, [selected?.card.id, selected?.practice.length, selected?.attempts]);
+  }, [selected?.card.id, selected?.practice.length, selectedPracticeAttempts, selected?.attempts]);
 
   const practice = async (c: BankEntry) => {
     if (practicing) return;
