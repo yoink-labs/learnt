@@ -9,7 +9,7 @@ function adapterName(argv: string[]): string {
 
 let adapter;
 try {
-  adapter = makeAdapter(adapterName(process.argv.slice(2)));
+  adapter = makeAdapter(adapterName(process.argv.slice(2)), process.env, (line) => process.stderr.write(`[daex] ${line}\n`));
 } catch (err) {
   process.stderr.write(`[bridge] ${err instanceof Error ? err.message : String(err)}\n`);
   process.exit(2);
@@ -23,7 +23,12 @@ const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
 rl.on("line", (line) => {
   void server.handleLine(line);
 });
-// The host owns our lifetime: exit when stdin closes.
-rl.on("close", () => process.exit(0));
+// The host owns our lifetime: dispose the adapter and exit when stdin closes.
+rl.on("close", () => {
+  const done = () => process.exit(0);
+  const timer = setTimeout(done, 2_000);
+  timer.unref();
+  void Promise.resolve(adapter.dispose?.()).finally(done);
+});
 process.stderr.write(`[bridge] adapter=${adapter.name}\n`);
 server.start();

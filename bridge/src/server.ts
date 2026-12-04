@@ -9,7 +9,7 @@ import { AdapterError, type TutorAdapter } from "./adapters/types.ts";
 export type Emit = (message: BridgeOutbound) => void;
 
 function toError(err: unknown): BridgeErrorBody {
-  if (err instanceof AdapterError) return { code: err.code, message: err.message, recoverable: err.recoverable };
+  if (err instanceof AdapterError) return err.toBody();
   return { code: "internal", message: err instanceof Error ? err.message : String(err), recoverable: false };
 }
 

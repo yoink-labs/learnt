@@ -1,5 +1,8 @@
 import type { TutorAdapter } from "./types.ts";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { DemoAdapter } from "./demo/index.ts";
+import { DaexAdapter, createDaexClient, sanitizeText } from "./daex/index.ts";
 
 export type { TutorAdapter, TurnSink } from "./types.ts";
 export { AdapterError } from "./types.ts";
@@ -9,21 +12,31 @@ export type AdapterName = (typeof ADAPTERS)[number];
 
 /**
  * Adapter registry.
- *
- * ===========================================================================
- *  S01 SEAM: the real DAEX SDK adapter lives in ./daex/ and implements
- *  TutorAdapter (./types.ts): catalog, readiness, thread open/send with
- *  streaming deltas, cancel, and recoverable provider errors. Wire it in
- *  the "daex" case below. Until then, `--adapter daex` fails to start and
- *  the host reports the tutor as unavailable.
- * ===========================================================================
+ *  - demo: deterministic, offline.
+ *  - daex: the learner's own provider sign-ins through the DAEX SDK (S01).
+ *    Env: LEARNT_DATA_DIR (set by the host), LEARNT_DAEX_HOME (SDK state,
+ *    default <data dir>/daex), LEARNT_DAEX_MODEL (default model),
+ *    LEARNT_DAEX_RUNTIME (pin a runtime binary).
  */
-export function makeAdapter(name: string, env: NodeJS.ProcessEnv = process.env): TutorAdapter {
+export function makeAdapter(name: string, env: NodeJS.ProcessEnv = process.env, logger?: (line: string) => void): TutorAdapter {
   switch (name) {
     case "demo":
       return new DemoAdapter(Number(env.LEARNT_DEMO_DELAY_MS ?? 45));
-    case "daex":
-      throw new Error("The DAEX SDK adapter is not wired in yet (story S01). Use --adapter demo.");
+    case "daex": {
+      const dataDir = env.LEARNT_DATA_DIR || join(homedir(), "Library", "Application Support", "learnt");
+      const log = (line: string) => logger?.(sanitizeText(line));
+      return new DaexAdapter({
+        connect: () =>
+          createDaexClient({
+            home: env.LEARNT_DAEX_HOME || join(dataDir, "daex"),
+            binaryPath: env.LEARNT_DAEX_RUNTIME || undefined,
+            logger: log,
+          }),
+        cwd: join(dataDir, "tutor-work"),
+        defaultModel: env.LEARNT_DAEX_MODEL || null,
+        log,
+      });
+    }
     default:
       throw new Error(`Unknown adapter "${name}" (expected ${ADAPTERS.join(" or ")})`);
   }

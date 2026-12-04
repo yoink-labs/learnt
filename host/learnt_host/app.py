@@ -51,7 +51,12 @@ def create_app(settings: Settings, bridge: Bridge | None = None) -> FastAPI:
         log.info("marked %d incomplete turn(s) interrupted after restart", len(restarted))
     auth = AuthManager(db, settings.bootstrap_ttl, settings.session_ttl)
     bus = EventBus()
-    bridge = bridge or BridgeProcess(default_bridge_command(settings.adapter), settings.adapter)
+    bridge = bridge or BridgeProcess(
+        default_bridge_command(settings.adapter),
+        settings.adapter,
+        # The daex adapter keeps its SDK state and provider workspace beside the library.
+        env={"LEARNT_DATA_DIR": str(settings.data_dir)},
+    )
     turns = TurnService(store, bus, bridge)
     if isinstance(bridge, BridgeProcess):
         bridge.on_exit = turns.bridge_exited

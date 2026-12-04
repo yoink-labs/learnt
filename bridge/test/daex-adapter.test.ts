@@ -1,0 +1,262 @@
+import { homedir } from "node:os";
+import { describe, expect, it } from "vitest";
+import type { BridgeOutbound } from "@learnt/protocol";
+import { DaexAdapter } from "../src/adapters/daex/index.ts";
+import { BridgeServer } from "../src/server.ts";
+import { FakeClient } from "./fake-daex.ts";
+
+const MODEL = "anthropic/claude-haiku-5-5";
+
+/** The real BridgeServer over the DAEX adapter, with the fake SDK underneath. */
+function harness(opts: { defaultModel?: string | null; connect?: () => Promise<FakeClient> } = {}) {
+  const client = new FakeClient();
+  const adapter = new DaexAdapter({
+    connect: opts.connect ?? (async () => client),
+    cwd: "/tmp/learnt-test-work",
+    defaultModel: opts.defaultModel ?? null,
+    cancelGraceMs: 30,
+    doneGraceMs: 10,
+  });
+  const out: BridgeOutbound[] = [];
+  const server = new BridgeServer(adapter, (m) => out.push(m));
+  let id = 0;
+  const call = async (method: string, params: unknown) => {
+    const reqId = ++id;
+    await server.handleLine(JSON.stringify({ type: "request", id: reqId, method, params }));
+    return out.find((m) => m.type === "response" && m.id === reqId) as Extract<BridgeOutbound, { type: "response" }>;
+  };
+  const waitFor = (pred: (m: BridgeOutbound) => boolean) =>
+    new Promise<BridgeOutbound>((resolve, reject) => {
+      const started = Date.now();
+      const tick = () => {
+        const hit = out.find(pred);
+        if (hit) return resolve(hit);
+        if (Date.now() - started > 2000) return reject(new Error("timeout"));
+        setTimeout(tick, 2);
+      };
+      tick();
+    });
+  const terminal = (turnId: string) =>
+    waitFor((m) => (m.type === "turn.completed" || m.type === "turn.cancelled" || m.type === "turn.error") && m.turnId === turnId);
+  const open = async (lessonId = "L1", model: string | null = null, history: unknown[] = []) => {
+    const res = await call("thread.open", { lessonId, model, history });
+    if (!res.ok) throw new Error(JSON.stringify(res.error));
+    return res.result as { threadId: string; model: string };
+  };
+  return { client, adapter, out, call, waitFor, terminal, open };
+}
+
+describe("daex adapter over the bridge protocol", () => {
+  it("reports readiness and only available models in the protocol shape", async () => {
+    const h = harness();
+    const ready = await h.call("readiness", {});
+    expect(ready).toMatchObject({ ok: true, result: { ready: true, adapter: "daex", provider: "claude" } });
+    expect((ready as { result: { detail: string } }).result.detail).toContain("Opus");
+    const cat = await h.call("catalog", {});
+    expect(cat).toMatchObject({
+      ok: true,
+      result: {
+        models: [
+          { id: MODEL, provider: "claude", label: "Haiku", efforts: ["low"], demo: false },
+          { id: "anthropic/claude-opus-5-5", provider: "claude", label: "Opus", efforts: [], demo: false },
+        ],
+      },
+    });
+  });
+
+  it("offers model selection when the configured default is missing on a signed-in machine", async () => {
+    const h = harness({ defaultModel: "missing" });
+    expect(await h.call("readiness", {})).toMatchObject({ result: { ready: false, detail: expect.stringContaining("Choose an available model") } });
+    expect(await h.call("thread.open", { lessonId: "L1", model: null, history: [] })).toMatchObject({
+      ok: false, error: { code: "model_unavailable", recoverable: true, recovery: "choose_model" },
+    });
+    expect((await h.open("L1", MODEL)).model).toBe(MODEL);
+  });
+
+  it("opens one DAEX thread per lesson on the default model when the host passes none", async () => {
+    const h = harness();
+    expect(await h.open("L1")).toEqual({ threadId: "learnt-lesson-L1", model: "anthropic/claude-opus-5-5" });
+    expect(h.client.openCalls[0]).toMatchObject({
+      key: "learnt-lesson-L1",
+      opts: { provider: "claude", permissions: { fallback: "deny" } },
+    });
+    const h2 = harness({ defaultModel: MODEL });
+    expect((await h2.open("L2")).model).toBe(MODEL);
+  });
+
+  it("seeds a new thread with the lesson's history, but not a resumed one", async () => {
+    const h = harness();
+    const history = [
+      { author: "learner", text: "What is entropy?" },
+      { author: "tutor", text: "A count of microstates." },
+    ];
+    await h.open("L1", MODEL, history);
+    const created = h.client.openCalls[0]?.opts as { instructions: { text: string } };
+    expect(created.instructions.text).toContain("Learner: What is entropy?");
+    expect(created.instructions.text).toContain("Tutor: A count of microstates.");
+    await h.open("L1", MODEL, history);
+    const resumed = h.client.openCalls[1]?.opts as { instructions: { text: string } };
+    expect(resumed.instructions.text).not.toContain("Earlier in this lesson");
+  });
+
+  it("reports a turn as finished inside its terminal sink callback", async () => {
+    const h = harness();
+    const { threadId } = await h.open();
+    const params = { threadId, turnId: "t1", text: "hi" };
+    const accepted = await new Promise<boolean>((resolve, reject) => h.adapter.send(params, {
+      delta() {},
+      completed: () => resolve(h.adapter.cancel(params)),
+      cancelled: () => reject(new Error("Unexpected cancellation")),
+      error: reject,
+    }));
+    expect(accepted).toBe(false);
+  });
+
+  it("streams indexed deltas and a completed message", async () => {
+    const h = harness();
+    const { threadId } = await h.open();
+    expect(await h.call("thread.send", { threadId, turnId: "t1", text: "hi" })).toMatchObject({ ok: true, result: { accepted: true } });
+    await h.terminal("t1");
+    expect(h.out.filter((m) => m.type.startsWith("turn."))).toEqual([
+      { type: "turn.delta", threadId, turnId: "t1", index: 0, text: "Hello" },
+      { type: "turn.delta", threadId, turnId: "t1", index: 1, text: " world" },
+      { type: "turn.completed", threadId, turnId: "t1", text: "Hello world", model: "anthropic/claude-opus-5-5" },
+    ]);
+  });
+
+  it("cancels mid-stream: interrupt reaches the SDK and the turn ends cancelled", async () => {
+    const h = harness();
+    const { threadId } = await h.open();
+    const thread = h.client.threadsByKey.get(threadId)!;
+    thread.script = () => "hold";
+    await h.call("thread.send", { threadId, turnId: "t1", text: "long essay" });
+    await h.waitFor((m) => m.type === "response" && m.id === 2);
+    await new Promise((r) => setTimeout(r, 5));
+    thread.emit({ type: "text", text: "Once", turnId: "turn-1" });
+    await h.waitFor((m) => m.type === "turn.delta");
+    expect(await h.call("thread.cancel", { threadId, turnId: "t1" })).toMatchObject({ ok: true, result: { cancelled: true } });
+    expect(await h.terminal("t1")).toEqual({ type: "turn.cancelled", threadId, turnId: "t1" });
+    expect(thread.interrupts).toBe(1);
+    expect(await h.call("thread.cancel", { threadId, turnId: "t1" })).toMatchObject({ result: { cancelled: false } });
+  });
+
+  it("cancels a turn whose send has not been accepted yet", async () => {
+    const h = harness();
+    const { threadId } = await h.open();
+    const thread = h.client.threadsByKey.get(threadId)!;
+    thread.script = () => "hold";
+    const send = thread.send.bind(thread);
+    let release!: () => void;
+    thread.send = (text: string) => new Promise<void>((r) => (release = r)).then(() => send(text));
+    await h.call("thread.send", { threadId, turnId: "t1", text: "x" });
+    expect(await h.call("thread.cancel", { threadId, turnId: "t1" })).toMatchObject({ result: { cancelled: true } });
+    release();
+    expect(await h.terminal("t1")).toMatchObject({ type: "turn.cancelled" });
+  });
+
+  it("an unknown model is a recoverable protocol error with a recovery hint", async () => {
+    const h = harness();
+    const res = await h.call("thread.open", { lessonId: "L1", model: "anthropic/claude-nope-9", history: [] });
+    expect(res).toMatchObject({
+      ok: false,
+      error: { code: "model_unavailable", recoverable: true, recovery: "choose_model" },
+    });
+  });
+
+  it("a provider failure mid-turn becomes turn.error, and the thread keeps working", async () => {
+    const h = harness();
+    const { threadId } = await h.open();
+    const thread = h.client.threadsByKey.get(threadId)!;
+    thread.script = (turnId) => [
+      { type: "error", message: "You hit your usage limit", errorInfo: { category: "rate_limit" }, turnId },
+      { type: "done", turnId, status: "failed" },
+    ];
+    await h.call("thread.send", { threadId, turnId: "t1", text: "hi" });
+    expect(await h.terminal("t1")).toEqual({
+      type: "turn.error",
+      threadId,
+      turnId: "t1",
+      error: { code: "rate_limited", message: "You hit your usage limit", recoverable: true, recovery: "retry" },
+    });
+    thread.script = (turnId) => [{ type: "done", turnId, status: "completed" }];
+    await h.call("thread.send", { threadId, turnId: "t2", text: "again" });
+    expect(await h.terminal("t2")).toMatchObject({ type: "turn.completed" });
+  });
+
+  it("a send the runtime refuses becomes turn.error, not a crash", async () => {
+    const h = harness();
+    const { threadId } = await h.open();
+    h.client.threadsByKey.get(threadId)!.sendError = Object.assign(new Error("socket closed"), { code: "transport_closed" });
+    expect(await h.call("thread.send", { threadId, turnId: "t1", text: "hi" })).toMatchObject({ ok: true });
+    expect(await h.terminal("t1")).toMatchObject({
+      type: "turn.error",
+      error: { code: "runtime_disconnected", recoverable: true, recovery: "retry" },
+    });
+  });
+
+  it("rejects sends to unknown threads and duplicate turn ids", async () => {
+    const h = harness();
+    expect(await h.call("thread.send", { threadId: "nope", turnId: "t1", text: "hi" })).toMatchObject({
+      ok: false,
+      error: { code: "unknown_thread", recoverable: false },
+    });
+    const { threadId } = await h.open();
+    h.client.threadsByKey.get(threadId)!.script = () => "hold";
+    await h.call("thread.send", { threadId, turnId: "t1", text: "a" });
+    expect(await h.call("thread.send", { threadId, turnId: "t1", text: "b" })).toMatchObject({
+      ok: false,
+      error: { code: "duplicate_turn" },
+    });
+  });
+
+  it("a runtime that fails to start leaves the bridge answering, not ready", async () => {
+    const h = harness({ connect: () => Promise.reject(Object.assign(new Error("no daex"), { code: "binary_not_found" })) });
+    expect(await h.call("readiness", {})).toMatchObject({ ok: true, result: { ready: false, detail: "no daex" } });
+    expect(await h.call("thread.open", { lessonId: "L1", model: null, history: [] })).toMatchObject({
+      ok: false,
+      error: { code: "runtime_unavailable", recoverable: false, recovery: "install" },
+    });
+    await expect(h.adapter.dispose()).resolves.toBeUndefined();
+  });
+
+  it("dispose aborts in-flight turns, unsubscribes listeners, and disposes the SDK client", async () => {
+    const h = harness();
+    const { threadId } = await h.open();
+    const thread = h.client.threadsByKey.get(threadId)!;
+    thread.script = () => "hold";
+    await h.call("thread.send", { threadId, turnId: "t1", text: "hold" });
+    await h.waitFor((m) => m.type === "response" && m.id === 2);
+    await new Promise((r) => setTimeout(r, 5));
+    await h.adapter.dispose();
+    expect(h.client.disposed).toBe(true);
+    expect(thread.listeners.event.size).toBe(0);
+    expect(await h.terminal("t1")).toMatchObject({
+      type: "turn.error",
+      error: { code: "disposed", recoverable: false },
+    });
+  });
+
+  it("refuses to reopen a thread while a turn is in flight", async () => {
+    const h = harness();
+    const { threadId } = await h.open("L1");
+    h.client.threadsByKey.get(threadId)!.script = () => "hold";
+    await h.call("thread.send", { threadId, turnId: "t1", text: "hold" });
+    await new Promise((r) => setTimeout(r, 5));
+    const res = await h.call("thread.open", { lessonId: "L1", model: null, history: [] });
+    expect(res).toMatchObject({ ok: false, error: { code: "turn_in_flight", recoverable: true } });
+    await h.adapter.dispose();
+  });
+
+  it("redacts home paths and provider credentials from error messages", async () => {
+    const home = homedir();
+    const raw = `Invalid API key: sk-ant-secret1234567890 (Bearer tok_abcdef1234567890) at ${home}/Library/learnt/daex`;
+    const h = harness({ connect: () => Promise.reject(Object.assign(new Error(raw), { code: "sign_in_failed" })) });
+    const ready = await h.call("readiness", {});
+    const detail = (ready as { result: { detail: string } }).result.detail;
+    expect(detail).not.toContain("sk-ant-secret1234567890");
+    expect(detail).not.toContain("tok_abcdef1234567890");
+    expect(detail).not.toContain(home);
+    expect(detail).toContain("[REDACTED]");
+    expect(detail).toContain("~/Library/learnt/daex");
+  });
+});

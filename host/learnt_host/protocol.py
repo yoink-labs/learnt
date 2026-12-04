@@ -139,10 +139,15 @@ class TurnInterruptedResult(Wire):
     reason: str
 
 
+RecoveryAction = Literal["retry", "choose_model", "sign_in", "install", "wait_for_turn", "none"]
+
+
 class ErrorBody(Wire):
     code: str
     message: str
     recoverable: bool
+    # Optional hint for the learner; omitted from the wire when unknown.
+    recovery: RecoveryAction | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class TurnFailedResult(Wire):

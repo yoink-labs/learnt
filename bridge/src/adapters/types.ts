@@ -1,4 +1,4 @@
-import type { BridgeErrorBody, CatalogModel, HistoryEntry, Readiness } from "@learnt/protocol";
+import type { BridgeErrorBody, CatalogModel, HistoryEntry, Readiness, RecoveryAction } from "@learnt/protocol";
 
 /** Receives the streamed outcome of one turn. Exactly one terminal call. */
 export interface TurnSink {
@@ -26,6 +26,8 @@ export interface TutorAdapter {
   send(params: { threadId: string; turnId: string; text: string }, sink: TurnSink): void;
   /** Cancel an in-flight turn. Returns false when the turn is unknown or already finished. */
   cancel(params: { threadId: string; turnId: string }): boolean;
+  /** Release underlying resources (e.g. embedded SDK runtime). Optional for stateless adapters. */
+  dispose?(): Promise<void>;
 }
 
 export class AdapterError extends Error {
@@ -33,7 +35,14 @@ export class AdapterError extends Error {
     readonly code: string,
     message: string,
     readonly recoverable = false,
+    readonly recovery?: RecoveryAction,
   ) {
     super(message);
+  }
+
+  toBody(): BridgeErrorBody {
+    const body: BridgeErrorBody = { code: this.code, message: this.message, recoverable: this.recoverable };
+    if (this.recovery) body.recovery = this.recovery;
+    return body;
   }
 }

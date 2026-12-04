@@ -10,7 +10,7 @@ This is the pilot foundation:
 
 - **S02 · Start the local classroom**: done. The launcher binds `127.0.0.1`, exchanges a short-lived bootstrap link for an HTTP-only session cookie, checks Host and Origin, and serves the UI and API from one origin.
 - **S03 · Persist a lesson**: done. SQLite library with migrations, command receipts, sequenced events, snapshot, commands and the replaying event stream.
-- **S01 · Connect a real tutor**: seam only. The bridge runs the deterministic **demo** adapter. The real DAEX SDK adapter goes in `bridge/src/adapters/daex/` (see `bridge/src/adapters/index.ts`).
+- **S01 · Connect a real tutor**: done. `--adapter daex` runs the tutor on this Mac's own provider sign-ins (Claude, Codex, …) through the DAEX SDK (`@daex-dev/sdk` 0.8.2, pinned): catalog, readiness, streamed replies, cancel, and typed recoverable errors. See [`bridge/src/adapters/daex/README.md`](bridge/src/adapters/daex/README.md). The deterministic **demo** adapter stays the default.
 - **S04 · Chat in the browser**: thin. Send, streamed preview replaced by the committed reply, Stop, and Retry with the same command ID all work against the demo adapter. Retrying an interrupted turn and real-provider turns come later.
 
 ## Quick start
@@ -31,11 +31,11 @@ Launcher options (pass through `ARGS`, for example `make run ARGS="--no-open"`):
 |---|---|---|
 | `--port` | `8765` (`LEARNT_PORT`) | Loopback port. The host never binds a public interface. |
 | `--data-dir` | macOS `~/Library/Application Support/learnt`, Linux `~/.local/share/learnt` (`LEARNT_DATA_DIR`) | Library folder (`library.sqlite3`). `make dev` uses `./.learnt-data`. |
-| `--adapter` | `demo` (`LEARNT_ADAPTER`) | `daex` is reserved for S01 and fails to start until then. |
+| `--adapter` | `demo` (`LEARNT_ADAPTER`) | `daex` uses the Mac's signed-in providers through the DAEX runtime (`daex` on `PATH`). Without one signed in, the tutor shows as unavailable. |
 | `--no-open` | off | Print the sign-in link without opening a browser. |
 | `--dev` | off | Also accept the Vite origin `127.0.0.1:5173` and point the link there. |
 
-`LEARNT_DEMO_DELAY_MS` sets the demo tutor's delay between chunks (default 45 ms).
+`LEARNT_DEMO_DELAY_MS` sets the demo tutor's delay between chunks (default 45 ms). For `daex`: `LEARNT_DAEX_MODEL` picks the tutor model (default: the first signed-in provider's default, Claude first), `LEARNT_DAEX_RUNTIME` pins a runtime binary, `LEARNT_DAEX_HOME` moves the SDK state (default `<data dir>/daex`). `npm run probe:daex -w bridge` checks a real provider end to end.
 
 ## Checks
 
@@ -77,7 +77,7 @@ Every API call, and the WebSocket, needs the session cookie, a loopback `Host` a
 
 ### Bridge protocol
 
-The host starts `node bridge/dist/bridge.mjs --adapter <name>` and exchanges newline-delimited JSON. The host sends `request` messages (`catalog`, `readiness`, `thread.open`, `thread.send`, `thread.cancel`). The bridge answers each with a `response`, and emits `ready`, `turn.delta`, `turn.completed`, `turn.cancelled` and `turn.error` events. The types live in `shared/src/bridge.ts`, with a Python mirror in `host/learnt_host/protocol.py`. Adapters implement `TutorAdapter` in `bridge/src/adapters/types.ts`.
+The host starts `node bridge/dist/bridge.mjs --adapter <name>` and exchanges newline-delimited JSON. The host sends `request` messages (`catalog`, `readiness`, `thread.open`, `thread.send`, `thread.cancel`). The bridge answers each with a `response`, and emits `ready`, `turn.delta`, `turn.completed`, `turn.cancelled` and `turn.error` events. Errors carry `code`, `message`, `recoverable` and an optional `recovery` hint (`retry`, `choose_model`, `sign_in`, `install`, `wait_for_turn`, `none`). The types live in `shared/src/bridge.ts`, with a Python mirror in `host/learnt_host/protocol.py`. Adapters implement `TutorAdapter` in `bridge/src/adapters/types.ts`.
 
 ### Protocol fixture
 

@@ -1,3 +1,6 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { BridgeOutbound } from "@learnt/protocol";
 import { makeAdapter, type TutorAdapter } from "../src/adapters/index.ts";
@@ -85,9 +88,18 @@ describe("demo adapter over the bridge protocol", () => {
     expect(chunk(text).join("")).toBe(text);
   });
 
-  it("registry builds demo and refuses the unwired daex seam clearly", () => {
+  it("registry builds demo and refuses unknown adapters", () => {
     expect(makeAdapter("demo", {}).name).toBe("demo");
-    expect(() => makeAdapter("daex", {})).toThrow(/S01/);
     expect(() => makeAdapter("nope", {})).toThrow(/Unknown adapter/);
+  });
+
+  it("registry builds daex; a missing runtime reports not-ready instead of crashing", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "learnt-daex-"));
+    const adapter = makeAdapter("daex", { LEARNT_DATA_DIR: dataDir, LEARNT_DAEX_RUNTIME: join(dataDir, "no-such-daex") });
+    expect(adapter.name).toBe("daex");
+    const readiness = await adapter.readiness();
+    expect(readiness).toMatchObject({ ready: false, adapter: "daex", provider: null });
+    expect(readiness.detail).toBeTruthy();
+    await expect(adapter.catalog()).rejects.toMatchObject({ code: "runtime_unavailable", recoverable: false, recovery: "install" });
   });
 });

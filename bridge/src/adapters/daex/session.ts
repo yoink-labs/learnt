@@ -1,0 +1,253 @@
+import type {
+  CatalogModel,
+  OpenThreadOptions,
+  ProviderReadiness,
+  Readiness,
+  ThreadInfo,
+  TurnStream,
+  DaexSessionApi,
+} from "./contract.ts";
+import { bridgeError, fromSdkError } from "./errors.ts";
+import { TESTED_RUNTIME_VERSION, type SdkClientLike, type SdkThreadLike } from "./sdk.ts";
+import { TurnRecorder } from "./turn.ts";
+
+export type DaexSessionOptions = {
+  /** Working directory for provider sessions. Must be outside the SDK home. */
+  cwd: string;
+  cancelGraceMs?: number;
+  doneGraceMs?: number;
+};
+
+type OpenThread = {
+  thread: SdkThreadLike;
+  provider: string;
+  model: string;
+  active: TurnRecorder | null;
+};
+
+/**
+ * DAEX SDK session layer (used by DaexAdapter and the probe). Threads are deny-by-default: the
+ * classroom tools arrive later as lesson-scoped MCP servers (S04+), and the
+ * provider's own file, shell and web tools are never offered to a tutor.
+ */
+export class DaexSession implements DaexSessionApi {
+  readonly name = "daex";
+  private threads = new Map<string, OpenThread>();
+  private readonly updating = new Set<string>();
+  private disposed = false;
+
+  constructor(
+    private readonly client: SdkClientLike,
+    private readonly opts: DaexSessionOptions,
+  ) {}
+
+  async catalog(): Promise<CatalogModel[]> {
+    this.assertLive();
+    try {
+      const models = await this.client.models.list();
+      return models.map((m) => ({
+        id: m.id,
+        provider: m.provider,
+        displayName: m.displayName,
+        available: m.isAvailable && m.connected,
+        isDefault: m.isDefault,
+        reasoningEfforts: m.reasoningEfforts ?? [],
+        defaultReasoningEffort: m.defaultReasoningEffort ?? null,
+      }));
+    } catch (err) {
+      throw fromSdkError(err);
+    }
+  }
+
+  async readiness(): Promise<Readiness> {
+    this.assertLive();
+    try {
+      const [doctor, status] = await Promise.all([this.client.doctor(), this.client.providers.status()]);
+      const providers: ProviderReadiness[] = Object.values(status).map((p) => ({
+        provider: p.provider,
+        displayName: p.displayName,
+        installed: p.installed,
+        authenticated: p.authenticated,
+        available: p.available,
+        modelCount: p.modelCount,
+        source: p.source,
+        loginCommand: p.loginCommand,
+        capabilities: p.capabilities
+          ? {
+              reasoningEfforts: p.capabilities.reasoningEfforts,
+              fastMode: p.capabilities.fastMode,
+              mcp: p.capabilities.mcp,
+              signIn: p.capabilities.signIn,
+            }
+          : null,
+      }));
+      const version = doctor.runtime?.compatibility?.version ?? doctor.runtime?.version ?? null;
+      return {
+        ready: providers.some((p) => p.authenticated && p.available),
+        sdkVersion: doctor.sdkVersion,
+        runtime: {
+          version,
+          source: doctor.runtime?.source ?? null,
+          supported: doctor.runtime?.compatibility?.supported ?? false,
+          tested: version === TESTED_RUNTIME_VERSION,
+        },
+        providers,
+      };
+    } catch (err) {
+      throw fromSdkError(err);
+    }
+  }
+
+  async openThread(options: OpenThreadOptions): Promise<ThreadInfo> {
+    this.assertLive();
+    this.beginUpdate(options.key);
+    try {
+      return await this.open(options);
+    } finally {
+      this.updating.delete(options.key);
+    }
+  }
+
+  private async open(options: OpenThreadOptions): Promise<ThreadInfo> {
+    const provider = await this.resolveModel(options.model, options.provider, options.skipCatalogCheck);
+    try {
+      // `open` resumes an existing key with its stored settings. Instructions
+      // (and any prior conversation) only take effect when the key is new.
+      const existing = options.priorConversation ? await this.client.threads.get(options.key) : null;
+      const text = [options.instructions, existing ? null : options.priorConversation].filter(Boolean).join("\n\n");
+      const thread = await this.client.threads.open(options.key, {
+        provider,
+        model: options.model,
+        cwd: this.opts.cwd,
+        permissions: { fallback: "deny" },
+        ...(text ? { instructions: { mode: "append", text } } : {}),
+      });
+      const entry: OpenThread = {
+        thread,
+        provider: thread.model?.provider ?? provider,
+        model: thread.model?.modelId ?? options.model,
+        active: null,
+      };
+      this.assertLive();
+      this.threads.set(options.key, entry);
+      return this.info(entry);
+    } catch (err) {
+      throw fromSdkError(err, { provider, model: options.model });
+    }
+  }
+
+  /** The running turn on `key`, if any. */
+  activeTurn(key: string): TurnStream | null {
+    return this.threads.get(key)?.active ?? null;
+  }
+
+  async send(key: string, text: string): Promise<TurnStream> {
+    const entry = this.entry(key);
+    if (entry.active || this.updating.has(key)) {
+      throw bridgeError("turn_in_flight", "A thread operation is already in progress.", entry);
+    }
+    const recorder = new TurnRecorder({
+      thread: entry.thread,
+      provider: entry.provider,
+      model: entry.model,
+      cancelGraceMs: this.opts.cancelGraceMs,
+      doneGraceMs: this.opts.doneGraceMs,
+    });
+    entry.active = recorder;
+    void recorder.outcome.then(() => {
+      if (entry.active === recorder) entry.active = null;
+    });
+    try {
+      await entry.thread.send(text);
+    } catch (err) {
+      const error = fromSdkError(err, entry);
+      if (entry.active === recorder) entry.active = null;
+      recorder.abort(error);
+      throw error;
+    }
+    return recorder;
+  }
+
+  async cancel(key: string): Promise<void> {
+    const entry = this.entry(key);
+    await entry.active?.cancel();
+  }
+
+  async switchModel(key: string, model: string): Promise<ThreadInfo> {
+    const entry = this.entry(key);
+    this.beginUpdate(key);
+    try {
+      await this.resolveModel(model, undefined, false);
+      const next = await entry.thread.setModel(model);
+      entry.provider = next.provider;
+      entry.model = next.modelId;
+      return this.info(entry);
+    } catch (err) {
+      throw fromSdkError(err, { provider: entry.provider, model });
+    } finally {
+      this.updating.delete(key);
+    }
+  }
+
+  async dispose(): Promise<void> {
+    if (this.disposed) return;
+    this.disposed = true;
+    for (const entry of this.threads.values()) {
+      if (entry.active) {
+        const active = entry.active;
+        entry.active = null;
+        active.abort(bridgeError("disposed", "The DAEX adapter was disposed.", entry));
+      }
+    }
+    this.threads.clear();
+    await this.client.dispose();
+  }
+
+  /** Check `model` against the live catalog; return its provider. */
+  private async resolveModel(model: string, provider: string | undefined, skip?: boolean): Promise<string> {
+    if (skip) {
+      if (!provider) throw bridgeError("invalid_request", "provider is required when skipping the catalog check.");
+      return provider;
+    }
+    const catalog = await this.catalog();
+    const entry = catalog.find((m) => m.id === model);
+    if (!entry || !entry.available || (provider && entry.provider !== provider)) {
+      const reason = !entry ? "is not in this Mac's model catalog" : !entry.available ? "is not available (sign in or enable it)" : `belongs to ${entry.provider}, not ${provider}`;
+      throw bridgeError("model_unavailable", `Model ${model} ${reason}.`, {
+        provider: provider ?? entry?.provider ?? null,
+        model,
+        upstream: "catalog",
+      });
+    }
+    return entry.provider;
+  }
+
+  private beginUpdate(key: string): void {
+    const entry = this.threads.get(key);
+    if (entry?.active || this.updating.has(key)) {
+      throw bridgeError("turn_in_flight", "Wait for the current thread operation to finish.", entry);
+    }
+    this.updating.add(key);
+  }
+
+  private entry(key: string): OpenThread {
+    this.assertLive();
+    const entry = this.threads.get(key);
+    if (!entry) throw bridgeError("invalid_request", `Thread ${key} is not open.`);
+    return entry;
+  }
+
+  private info(entry: OpenThread): ThreadInfo {
+    return {
+      key: entry.thread.key,
+      threadId: entry.thread.id,
+      provider: entry.provider,
+      model: entry.model,
+      displayName: entry.thread.model?.displayName ?? null,
+    };
+  }
+
+  private assertLive(): void {
+    if (this.disposed) throw bridgeError("disposed", "The DAEX adapter was disposed.");
+  }
+}

@@ -55,12 +55,23 @@ def test_bridge_process_streams_and_cancels():
     asyncio.run(run())
 
 
-def test_unwired_daex_adapter_fails_cleanly():
+def test_daex_adapter_without_runtime_reports_not_ready(tmp_path):
+    """The daex bridge starts even when the DAEX runtime is missing; readiness says why."""
+
     async def run() -> None:
-        bridge = BridgeProcess(default_bridge_command("daex"), "daex")
-        with pytest.raises(BridgeError) as err:
-            await bridge.start()
-        assert err.value.code == "bridge_unavailable"
+        env = {"LEARNT_DATA_DIR": str(tmp_path), "LEARNT_DAEX_RUNTIME": str(tmp_path / "no-such-daex")}
+        bridge = BridgeProcess(default_bridge_command("daex"), "daex", env=env)
+        await bridge.start()
+        try:
+            readiness = await bridge.request("readiness", {}, timeout=10)
+            assert readiness["ready"] is False and readiness["adapter"] == "daex"
+            assert "no-such-daex" in readiness["detail"]
+            with pytest.raises(BridgeError) as err:
+                await bridge.request("thread.open", {"lessonId": "L1", "model": None, "history": []}, timeout=10)
+            assert err.value.code == "runtime_unavailable"
+            assert err.value.recoverable is False
+        finally:
+            await bridge.close()
 
     asyncio.run(run())
 
