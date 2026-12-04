@@ -1,12 +1,12 @@
 import type { LessonTarget } from "../router.ts";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { activeTurn, handoffLabel, retryableTurn, timeline, tokenizeMath, type TimelineItem, type Turn, type SelectionAttachment, type ObjectCommandResult, type Viewport, type Attempt, type LessonObservations, type Message, type SkillStatus } from "@learnt/protocol";
-import { api, type HttpError, type TutorInfo } from "../api.ts";
+import { activeTurn, handoffLabel, retryableTurn, timeline, tokenizeMath, type TimelineItem, type Turn, type SelectionAttachment, type ObjectCommandResult, type Viewport, type Attempt, type LessonObservations, type Message, type SkillStatus, type SaveCardResult } from "@learnt/protocol";
+import { api, newCommandId, type HttpError, type TutorInfo } from "../api.ts";
 import { composerHint, composerMode, errorText, Intents, isSendKey, turnNotice, tutorLabel } from "../chat.ts";
 import { useLesson } from "../useLesson.ts";
 import { anchorScrollTop, captureAnchor, type MessageTop } from "../resume.ts";
 import { CLIENT_ID, useResume } from "../useResume.ts";
-import { ClassroomIcon, HomeIcon, NotebookIcon } from "./icons.tsx";
+import { BankIcon, ClassroomIcon, HomeIcon, NotebookIcon } from "./icons.tsx";
 import { SplitPane } from "./SplitPane.tsx";
 import { CanvasPane } from "../canvas/CanvasPane.tsx";
 import { exchangeTop, keepReplyCommand, quotedPassage, replySelectionRange, selectionReference } from "../discussion.ts";
@@ -256,6 +256,31 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
   useEffect(() => {
     void loadObservations();
   }, [lessonId, sequence]);
+  // S13: which questions are saved to the bank (a save may also come from the tutor, so refresh with the lesson).
+  const [savedCards, setSavedCards] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [savingQuestion, setSavingQuestion] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const saveIds = useRef(new Map<string, string>());
+  useEffect(() => {
+    let live = true;
+    api.lessonCards(lessonId).then((b) => live && setSavedCards(new Map(b.cards.map((c) => [c.card.questionId, c.card.id]))), () => {});
+    return () => {
+      live = false;
+    };
+  }, [lessonId, sequence]);
+  const saveQuestion = (questionId: string) => {
+    const commandId = saveIds.current.get(questionId) ?? newCommandId();
+    saveIds.current.set(questionId, commandId);
+    setSavingQuestion(questionId);
+    setSaveError(null);
+    api.command<SaveCardResult>(lessonId, { commandId, kind: "card.save", questionId }).then(
+      (r) => {
+        saveIds.current.delete(questionId);
+        setSavedCards((m) => new Map(m).set(questionId, r.result.card.id));
+      },
+      (err: unknown) => setSaveError(errorText(err)),
+    ).finally(() => setSavingQuestion(null));
+  };
   const whyTurns = whyByTurn(observations);
   const whyFor = (turnId: string) => {
     const ids = whyTurns.get(turnId);
@@ -601,6 +626,9 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
       searchTarget={canvasTarget}
       attemptTarget={attemptTarget}
       onWhy={(id) => setWhy({ focus: [id] })}
+      savedCards={savedCards}
+      onSaveQuestion={saveQuestion}
+      savingQuestion={savingQuestion}
       questionSlot={questionSlot}
       onAsk={askAbout}
       onTranscribe={(photo) => void transcribe(photo)}
@@ -626,6 +654,9 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
         <span className="rail__item rail__item--active" title="Classroom" aria-current="page">
           <ClassroomIcon />
         </span>
+        <a className="rail__item" href="#/bank" title="Question bank" aria-label="Question bank">
+          <BankIcon />
+        </a>
       </nav>
       <main className={`classroom classroom--${pane}`}>
         <header className="topbar">
@@ -648,6 +679,9 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
             onClick={() => setPane(pane === "chat" ? "canvas" : "chat")}>{pane === "chat" ? "Canvas" : "Chat"}</button>
           <button type="button" className="btn btn--secondary btn--small classroom__find"
             onClick={() => setSearching(true)}>Find equation</button>
+          <a className="btn btn--secondary btn--small" href="#/bank" data-testid="open-bank" title="Saved cards: Revisit and Practice">
+            Question bank{savedCards.size ? ` · ${savedCards.size}` : ""}
+          </a>
           <button type="button" className="btn btn--secondary btn--small" aria-pressed={why !== null} title="Why does the tutor think this?"
             onClick={() => setWhy(why ? null : { focus: null })} data-testid="open-evidence">
             Evidence{observations?.observations.length ? ` · ${observations.observations.length}` : ""}
@@ -661,6 +695,7 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
             {lastSwitch && <span className="model-chip__reason">{handoffLabel(lastSwitch.reason)}</span>}
           </button>
         </header>
+        {saveError && <p className="form-error" role="alert">Couldn’t confirm the save. {saveError}</p>}
         <SplitPane storageKey={`learnt:split:${lessonId}`} left={chat} right={canvas} value={view.view.split} onChange={view.setSplit} />
       </main>
       {modelRoutingOpen && tutor && <ModelRouting tutor={tutor} onClose={() => setModelRoutingOpen(false)}

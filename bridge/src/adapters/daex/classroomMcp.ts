@@ -117,7 +117,7 @@ const tools = [
   },
   {
     name: "ask_question",
-    description: "Open a structured question. For fresh practice use a new questionId and link the observation and unresolved step in target.",
+    description: "Open a structured question. For fresh practice use a new questionId and link the observation and unresolved step in target. When the learner chose Practice on a saved card, set practiceOf to that card.",
     inputSchema: shape({
       questionId: id, prompt: { type: "string" }, topic: { type: "string" },
       skill: shape({ id, label: { type: "string" } }, ["id", "label"]),
@@ -127,6 +127,7 @@ const tools = [
       ] },
       hints: { type: "array", items: { type: "string" } }, solution: { type: "string" },
       target: shape({ observationId: id, step: { type: "string" }, freshFor: id }, ["observationId", "step"]),
+      practiceOf: { ...id, description: "On a Practice turn: the saved card ID from the classroom notes. Use a new questionId; skill and topic default to the card's." },
     }, ["questionId", "prompt", "criteria"]),
   },
   // Observations (S12).
@@ -171,6 +172,20 @@ const tools = [
         unresolvedStep: { anyOf: [{ type: "string", minLength: 1, maxLength: 300 }, { type: "null" }] },
       },
       ["observationId", "said"],
+    ),
+  },
+  // Question bank (S13).
+  {
+    name: "save_to_bank",
+    description:
+      "Save an exchange worth revisiting to the learner's question bank: a wrong first answer, a misconception you corrected, or a step that needed a hint. Routine questions stay in the lesson history. Give why it is worth revisiting and, if you corrected the learner, the correction in a sentence or two. The card keeps the prompt, the diagram as asked and the first answer. Saving a saved question returns its card.",
+    inputSchema: shape(
+      {
+        questionId: id,
+        reason: { type: "string", minLength: 1, maxLength: 500 },
+        note: { type: "string", minLength: 1, maxLength: 2000 },
+      },
+      ["questionId", "reason"],
     ),
   },
 ];

@@ -28,8 +28,10 @@ import {
 } from "./adapt.ts";
 
 import { demoStudy } from "./study.ts";
+import { beforeFooter, demoAutoSave, demoPractice, savedLine } from "./bank.ts";
 
 export * from "./adapt.ts";
+export * from "./bank.ts";
 
 export const DEMO_MODEL = "demo-tutor";
 
@@ -131,10 +133,20 @@ export class DemoAdapter implements TutorAdapter {
    */
   private compose(thread: DemoThread, params: TutorPrompt, sink: TurnSink): string {
     if (params.study) return demoStudy(thread.lessonId, params.study, sink);
+    // S13: keep exchanges worth revisiting in the question bank (first answer wrong, or solved only with help).
+    const t = demoTools(sink, params.turnId);
+    const saved = t ? demoAutoSave(t, t.ok<LessonQuestions>("read_questions")) : [];
+    return beforeFooter(this.reply(thread, params, sink, t), savedLine(saved));
+  }
+
+  /** One DemoTools per turn: its action IDs are numbered, so a second instance would reuse them. */
+  private reply(thread: DemoThread, params: TutorPrompt, sink: TurnSink, t: ReturnType<typeof demoTools>): string {
     const { text, turnId } = params;
     const learner = params.learner ?? null;
     // Observations, corrections and context go through the same classroom tools a real model calls.
-    const t = demoTools(sink, turnId);
+    // S13: Practice on a saved card opens a fresh question testing the same idea.
+    const practiced = learner?.practice ? demoPractice(thread.lessonId, learner.practice, t?.ok<LessonQuestions>("read_questions") ?? null, sink) : null;
+    if (practiced) return practiced;
     const observe = () => demoObserve(t);
     const ctx = () => t?.ok<TutorLearnerContext>("read_learner_context") ?? learner;
     if (t && isObservationCorrection(text)) {

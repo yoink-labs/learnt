@@ -7,7 +7,7 @@ import { navigate } from "../router.ts";
 import { continueCard, type ContinueCard } from "../resume.ts";
 import { CLIENT_ID } from "../useResume.ts";
 import { HomeStudy } from "./StudyPlan.tsx";
-import { ClassroomIcon, HomeIcon, StudyIcon } from "./icons.tsx";
+import { BankIcon, ClassroomIcon, HomeIcon, StudyIcon } from "./icons.tsx";
 
 import { useCanvas } from "../canvas/useCanvas.ts";
 
@@ -123,6 +123,9 @@ export function Home({ demo }: { demo: boolean }) {
             <ClassroomIcon /> Classroom
           </a>
           <a className="nav-item" href="#/study"><StudyIcon /> Study plan</a>
+          <a className="nav-item" href="#/bank" data-testid="nav-bank">
+            <BankIcon /> Question bank
+          </a>
         </nav>
         {lessons && lessons.length > 0 && (
           <>
