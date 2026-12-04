@@ -11,6 +11,9 @@ import {
   type HistoryCommand,
   type HistoryCommandResult,
   type LessonQuestions,
+  type QuestionDraft,
+  type RecordEvidenceCommand,
+  type RecordEvidenceResult,
   type SubmitAnswerCommand,
   type SubmitAnswerResult,
   type ObjectCommand,
@@ -59,6 +62,13 @@ export const canvasApi = {
   questions: (lessonId: string) => send<LessonQuestions>(`${lessonPath(lessonId)}/questions`, { method: "GET" }),
   submitAnswer: (lessonId: string, command: SubmitAnswerCommand) =>
     send<CommandReceipt<SubmitAnswerResult>>(`${lessonPath(lessonId)}/commands`, { method: "POST", body: JSON.stringify(command) }),
+  recordEvidence: (lessonId: string, command: RecordEvidenceCommand) =>
+    send<CommandReceipt<RecordEvidenceResult>>(`${lessonPath(lessonId)}/commands`, { method: "POST", body: JSON.stringify(command) }),
+  saveQuestionDraft: (lessonId: string, questionId: string, text: string) =>
+    send<{ draft: QuestionDraft | null }>(`${lessonPath(lessonId)}/questions/${encodeURIComponent(questionId)}/draft`, {
+      method: "PUT",
+      body: JSON.stringify({ text }),
+    }),
   history: (lessonId: string) => send<CanvasHistory>(`${lessonPath(lessonId)}/history`, { method: "GET" }),
   canvasAt: (lessonId: string, sequence: number) =>
     send<CanvasAtSequence>(`${lessonPath(lessonId)}/canvas?atSequence=${sequence}`, { method: "GET" }),

@@ -1,7 +1,8 @@
 import type { TutorToolCall, TutorToolOutcome } from "@learnt/bridge";
 import type { LessonEvent } from "@learnt/protocol";
 import { resolveSelection, type CanvasStore } from "./canvas.ts";
-import { InvalidPayload, parseTutorTarget } from "./protocol.ts";
+import { InvalidPayload, parseTutorEvidence, parseTutorTarget } from "./protocol.ts";
+import type { QuestionStore } from "./questions.ts";
 import { CommandRejected, payloadHash } from "./store.ts";
 
 const editKinds = {
@@ -10,11 +11,23 @@ const editKinds = {
   add_label: "object.label",
 } as const;
 
+/**
+ * One tutor tool call, in one write transaction with its receipt. Canvas tools
+ * (S09) and learner-evidence tools (S11):
+ *  - read_questions: the lesson's questions with attempts, evidence and status
+ *    (hint text only once shown; solutions never);
+ *  - read_skills: each skill's status, "unknown" until tested;
+ *  - record_evidence: what the learner asked for or said in chat (hint,
+ *    reveal, skip, clarification, thought, correction), linked to this turn's
+ *    learner message. Without questionId it applies to the question the learner
+ *    is on. Hint and reveal text comes back in the result, already recorded.
+ */
 export function runClassroomTool(
   canvas: CanvasStore,
   lessonId: string,
   turnId: string,
   call: TutorToolCall,
+  questions: QuestionStore | null = null,
 ): { result: TutorToolOutcome; events: LessonEvent[] } {
   const { store } = canvas;
   const { db } = store;
@@ -26,7 +39,8 @@ export function runClassroomTool(
     const args = call.args;
     // A retried learner message can run on a new provider turn. An identical
     // edit reuses the original command receipt even when the transport ID changes.
-    const publishesEvent = editKind || call.name === "highlight" || call.name === "move_view";
+    // A retried learner message must not record the same hint or skip twice either.
+    const publishesEvent = editKind || call.name === "highlight" || call.name === "move_view" || call.name === "record_evidence";
     const actionScope = publishesEvent ? String(turn.learner_message_id) : turnId;
     const digest = payloadHash(`tool:${lessonId}:${actionScope}`, { name: call.name, args });
     const commandId = `tool_${payloadHash(turnId, { actionId: call.actionId })}`;
@@ -83,6 +97,16 @@ export function runClassroomTool(
         events.push(store.appendEvent(lessonId, call.name === "highlight" ? "canvas.highlight" : "canvas.focus", commandId, {
           objectId, revision: object.revision, turnId,
         }));
+      } else if (questions && (call.name === "read_questions" || call.name === "read_skills")) {
+        if (Object.keys(args).length) throw new InvalidPayload("This tool takes no arguments.");
+        value = call.name === "read_questions" ? questions.listIn(lessonId) : questions.skillsIn(lessonId);
+      } else if (questions && call.name === "record_evidence") {
+        const input = parseTutorEvidence(args);
+        const questionId = input.questionId ?? questions.activeQuestionIdIn(lessonId);
+        if (!questionId) throw new CommandRejected("question_not_found", "There is no question in this lesson yet.", 404);
+        const recorded = questions.recordIn(lessonId, questionId, input.evidence, { author: "tutor", turnId }, commandId);
+        value = recorded.evidence;
+        events.push(recorded.event);
       } else {
         throw new InvalidPayload("Unknown classroom tool.");
       }

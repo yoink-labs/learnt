@@ -12,16 +12,39 @@
  * ordered `attempt.submitted` event. The grade is computed here from the
  * rings' parameters, never taken from the client. A retried command ID
  * returns the stored receipt, so a double-clicked or retried submit records
- * one attempt.
+ * one attempt. Every attempt after the first is a revision linked to the one
+ * before it; earlier attempts never change.
+ *
+ * `question.record` (S11) appends one learner-evidence record — clarification,
+ * thought, hint, reveal, skip or correction — with its ordered
+ * `evidence.recorded` event. Hint and reveal text is chosen here and stored
+ * in the record, so it is recorded before any client can show it. A
+ * correction re-reads an attempt (superseding the attempt's previous
+ * correction) without touching the attempt. Drafts are separate: latest only,
+ * no event, never evidence.
  */
 import {
+  activeQuestion,
+  commonIntersections,
   gradeRingAnswer,
+  questionStatus,
+  strongest,
+  type Evidence,
+  type EvidenceInput,
+  type LessonSkills,
+  type QuestionDraft,
+  type QuestionSkill,
+  type QuestionState,
+  type RecordEvidenceCommand,
+  type RecordEvidenceResult,
+  type SkillState,
   markPoint,
   ringCircle,
   type AnswerCriteria,
   type AssistanceSeen,
   type Attempt,
   type CanvasObject,
+  type LessonEvent,
   type LessonQuestions,
   type OpenQuestionCommand,
   type OpenQuestionResult,
@@ -35,13 +58,29 @@ import {
 import type { Actor, CanvasStore } from "./canvas.ts";
 import { toCanvasObject } from "./canvas.ts";
 import { utcnow, type Row } from "./db.ts";
-import { InvalidPayload, objectIdCheck, parseLessonCommand } from "./protocol.ts";
+import { InvalidPayload, objectIdCheck, parseLessonCommand, parseSaveDraft } from "./protocol.ts";
 import { canonicalJson, CommandRejected, newId, payloadHash, type Outcome, type Receipt, type Store } from "./store.ts";
 
 const s = (v: unknown) => v as string;
 const sn = (v: unknown) => (v ?? null) as string | null;
 
+/** General progressive hints for a ring question that brings none of its own. */
+export const DEFAULT_RING_HINTS = [
+  "A position that fits must be the measured distance from every satellite at once, so it lies on every ring in the question.",
+  "Start where two rings cross — two rings meet at most twice. Keep only the crossings that also lie on any other ring.",
+];
+
+function hintsOf(row: Row): string[] {
+  const own = JSON.parse(s(row.hints_json ?? "[]")) as string[];
+  return own.length ? own : DEFAULT_RING_HINTS;
+}
+
+const fmt = (n: number) => String(Math.round(n));
+
 function toQuestion(row: Row): Question {
+  const skill: QuestionSkill = row.skill_id
+    ? { id: s(row.skill_id), label: s(row.skill_label) }
+    : { id: s(row.id), label: s(row.prompt).length > 80 ? `${s(row.prompt).slice(0, 77)}…` : s(row.prompt) };
   return {
     id: s(row.id),
     lessonId: s(row.lesson_id),
@@ -52,7 +91,44 @@ function toQuestion(row: Row): Question {
     author: s(row.author) as Question["author"],
     turnId: sn(row.turn_id),
     createdAt: s(row.created_at),
+    skill,
+    hintCount: hintsOf(row).length,
   };
+}
+
+function toEvidence(row: Row): Evidence {
+  const base = {
+    id: s(row.id),
+    lessonId: s(row.lesson_id),
+    questionId: s(row.question_id),
+    questionVersion: Number(row.question_version),
+    author: s(row.author) as Evidence["author"],
+    turnId: sn(row.turn_id),
+    messageId: sn(row.message_id),
+    sequence: Number(row.sequence),
+    createdAt: s(row.created_at),
+  };
+  switch (s(row.kind) as Evidence["kind"]) {
+    case "clarification":
+      return { ...base, kind: "clarification", text: s(row.text) };
+    case "thought":
+      return { ...base, kind: "thought", text: s(row.text) };
+    case "hint":
+      return { ...base, kind: "hint", level: Number(row.hint_level), text: s(row.text) };
+    case "reveal":
+      return { ...base, kind: "reveal", text: s(row.text) };
+    case "skip":
+      return { ...base, kind: "skip", reason: sn(row.reason) };
+    case "correction":
+      return {
+        ...base,
+        kind: "correction",
+        attemptId: s(row.attempt_id),
+        text: s(row.text),
+        interpretation: s(row.interpretation) as SkillState["status"],
+        supersedes: sn(row.supersedes_id),
+      };
+  }
 }
 
 function toAttempt(row: Row): Attempt {
@@ -68,6 +144,8 @@ function toAttempt(row: Row): Attempt {
     assistance: JSON.parse(s(row.assistance_json)) as AssistanceSeen[],
     result: JSON.parse(s(row.result_json)) as RingAnswerResult,
     submittedAt: s(row.submitted_at),
+    revisionOf: sn(row.revision_of),
+    sequence: Number(row.sequence),
   };
 }
 
@@ -85,7 +163,12 @@ export class QuestionStore {
 
   /** Each question's latest version with all of its attempts, in the order the questions were asked. */
   list(lessonId: string): LessonQuestions {
-    return this.db.read(() => {
+    return this.db.read(() => this.listIn(lessonId));
+  }
+
+  /** `list` inside the caller's transaction (the classroom tools run in one). */
+  listIn(lessonId: string): LessonQuestions {
+    {
       this.store.lessonRow(lessonId);
       const rows = this.db.all(
         `SELECT q.* FROM questions q
@@ -95,26 +178,108 @@ export class QuestionStore {
       );
       return {
         lessonId,
-        questions: rows.map((r) => ({
-          question: toQuestion(r),
-          attempts: this.db.all("SELECT * FROM attempts WHERE question_id = ? ORDER BY number", s(r.id)).map(toAttempt),
-        })),
+        questions: rows.map((r): QuestionState => {
+          const attempts = this.db.all("SELECT * FROM attempts WHERE question_id = ? ORDER BY number", s(r.id)).map(toAttempt);
+          const evidence = this.db.all("SELECT * FROM question_evidence WHERE question_id = ? ORDER BY sequence", s(r.id)).map(toEvidence);
+          const d = this.db.get("SELECT * FROM question_drafts WHERE question_id = ?", s(r.id));
+          const draft: QuestionDraft | null = d ? { questionId: s(r.id), text: s(d.text), updatedAt: s(d.updated_at) } : null;
+          return { question: toQuestion(r), attempts, evidence, status: questionStatus(attempts, evidence), draft };
+        }),
       };
-    });
+    }
   }
 
   /** The latest exercise and its recent submissions for this lesson's tutor. */
   tutorExercise(lessonId: string) {
-    const row = this.db.get("SELECT * FROM questions WHERE lesson_id = ? ORDER BY sequence DESC LIMIT 1", lessonId);
-    if (!row) return;
-    const question = toQuestion(row);
-    const recentAttempts = this.db.all(
-      "SELECT * FROM attempts WHERE lesson_id = ? AND question_id = ? ORDER BY number DESC LIMIT 3", lessonId, question.id,
-    ).reverse().map((r) => {
-      const { id, number, selected, result, questionVersion } = toAttempt(r);
-      return { id, number, selected, result, questionVersion };
+    // The question the learner is on (S11: the first not yet answered or skipped), its recent
+    // submissions with the help seen before each, what else happened on it, and every skill's status.
+    return this.db.read(() => this.tutorExerciseIn(lessonId));
+  }
+
+  private tutorExerciseIn(lessonId: string) {
+    const { questions } = this.listIn(lessonId);
+    const active = activeQuestion(questions);
+    if (!active) return;
+    const recentAttempts = active.attempts.slice(-3).map(({ id, number, selected, result, questionVersion, assistance, revisionOf }) => ({
+      id, number, selected, result, questionVersion, assistance, revisionOf,
+    }));
+    const evidence = active.evidence.slice(-6);
+    const skills = this.skillsIn(lessonId).skills.map(({ skill, status, questionIds }) => ({ skill, status, questionIds }));
+    return { question: active.question, recentAttempts, evidence, status: active.status, skills };
+  }
+
+  /**
+   * Per skill: unknown until an attempt assesses it (a skip or a reveal alone
+   * leaves it unknown), then the strongest reading across its questions.
+   * The tutor reads this before a turn; S12's observations build on it.
+   */
+  skills(lessonId: string): LessonSkills {
+    return this.db.read(() => this.skillsIn(lessonId));
+  }
+
+  /** `skills` inside the caller's transaction. */
+  skillsIn(lessonId: string): LessonSkills {
+    const { questions } = this.listIn(lessonId);
+    const bySkill = new Map<string, SkillState>();
+    for (const q of questions) {
+      const cur = bySkill.get(q.question.skill.id);
+      const count = (k: Evidence["kind"]) => q.evidence.filter((e) => e.kind === k).length;
+      if (!cur) {
+        bySkill.set(q.question.skill.id, {
+          skill: q.question.skill,
+          status: q.status.status,
+          questionIds: [q.question.id],
+          attemptId: q.status.attemptId,
+          correctionId: q.status.correctionId,
+          attempts: q.attempts.length,
+          hints: count("hint"),
+          reveals: count("reveal"),
+          skips: count("skip"),
+        });
+        continue;
+      }
+      const best = strongest(cur, q.status);
+      Object.assign(cur, {
+        status: best.status,
+        attemptId: best.attemptId,
+        correctionId: best.correctionId,
+        questionIds: [...cur.questionIds, q.question.id],
+        attempts: cur.attempts + q.attempts.length,
+        hints: cur.hints + count("hint"),
+        reveals: cur.reveals + count("reveal"),
+        skips: cur.skips + count("skip"),
+      });
+    }
+    return { lessonId, skills: [...bySkill.values()] };
+  }
+
+  /** The question a chat request ("can I have a hint?") applies to, inside the caller's transaction. */
+  activeQuestionIdIn(lessonId: string): string | null {
+    return activeQuestion(this.listIn(lessonId).questions)?.question.id ?? null;
+  }
+
+  /** Save (or, with empty text, clear) the learner's unsent text on a question. Latest only; not evidence, no event. */
+  saveDraft(lessonId: string, questionId: string, text: string): QuestionDraft | null {
+    return this.db.write(() => {
+      this.store.lessonRow(lessonId);
+      if (!this.db.get("SELECT 1 FROM questions WHERE id = ? AND lesson_id = ?", questionId, lessonId)) {
+        throw new CommandRejected("question_not_found", "Question not found in this lesson", 404);
+      }
+      if (!text) {
+        this.db.run("DELETE FROM question_drafts WHERE question_id = ?", questionId);
+        return null;
+      }
+      const now = utcnow();
+      this.db.run(
+        `INSERT INTO question_drafts (question_id, lesson_id, text, updated_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT(question_id) DO UPDATE SET text = excluded.text, updated_at = excluded.updated_at`,
+        questionId,
+        lessonId,
+        text,
+        now,
+      );
+      return { questionId, text, updatedAt: now };
     });
-    return { question, recentAttempts };
   }
 
   /** One attempt with the canvas exactly as it was submitted. */
@@ -133,6 +298,7 @@ export class QuestionStore {
 
   apply(lessonId: string, cmd: QuestionCommand, actor: Actor): Outcome {
     parseLessonCommand(cmd); // tutor callers share the HTTP checks
+    if (cmd.kind === "question.record") return this.record(lessonId, cmd, actor);
     return cmd.kind === "question.open" ? this.open(lessonId, cmd, actor) : this.submit(lessonId, cmd, actor);
   }
 
@@ -156,7 +322,17 @@ export class QuestionStore {
       if (latest && latest.lesson_id !== lessonId) {
         throw new CommandRejected("question_exists", "A question with this ID belongs to another lesson.", 409);
       }
-      const same = latest && s(latest.prompt) === cmd.prompt && canonicalJson(JSON.parse(s(latest.criteria_json))) === canonicalJson(cmd.criteria);
+      const content = (prompt: string, criteria: unknown, skill: unknown, hints: unknown, solution: unknown) =>
+        canonicalJson({ prompt, criteria, skill: skill ?? null, hints: hints ?? [], solution: solution ?? null });
+      const same =
+        latest &&
+        content(
+          s(latest.prompt),
+          JSON.parse(s(latest.criteria_json)),
+          latest.skill_id ? { id: latest.skill_id, label: latest.skill_label } : null,
+          JSON.parse(s(latest.hints_json)),
+          latest.solution,
+        ) === content(cmd.prompt, cmd.criteria, cmd.skill, cmd.hints, cmd.solution);
       let question: Question;
       let events: Outcome["events"] = [];
       let sequence = Number(lesson.last_sequence);
@@ -165,23 +341,28 @@ export class QuestionStore {
       } else {
         const now = utcnow();
         const version = latest ? Number(latest.version) + 1 : 1;
-        question = {
+        const row: Row = {
           id: cmd.questionId,
-          lessonId,
+          lesson_id: lessonId,
           version,
           kind: "diagram_selection",
           prompt: cmd.prompt,
-          criteria: cmd.criteria,
+          criteria_json: JSON.stringify(cmd.criteria),
           author: actor.author,
-          turnId,
-          createdAt: now,
+          turn_id: turnId,
+          created_at: now,
+          skill_id: cmd.skill?.id ?? null,
+          skill_label: cmd.skill?.label ?? null,
+          hints_json: JSON.stringify(cmd.hints ?? []),
         };
+        question = toQuestion(row);
         const event = this.store.appendEvent(lessonId, "question.opened", cmd.commandId, { question }, now);
         sequence = event.sequence;
         events = [event];
         this.db.run(
-          `INSERT INTO questions (id, version, lesson_id, kind, prompt, criteria_json, author, turn_id, command_id, sequence, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO questions (id, version, lesson_id, kind, prompt, criteria_json, author, turn_id, command_id, sequence, created_at,
+             skill_id, skill_label, hints_json, solution)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           question.id,
           version,
           lessonId,
@@ -193,6 +374,10 @@ export class QuestionStore {
           cmd.commandId,
           sequence,
           now,
+          row.skill_id ?? null,
+          row.skill_label ?? null,
+          row.hints_json ?? "[]",
+          cmd.solution ?? null,
         );
       }
       const result: OpenQuestionResult = { question };
@@ -243,12 +428,26 @@ export class QuestionStore {
       });
       const result = gradeRingAnswer(rings.map(ringCircle), selected, question.criteria.tolerance);
 
-      const prior = this.db.all("SELECT id, result_json FROM attempts WHERE question_id = ? ORDER BY number", cmd.questionId);
-      const assistance: AssistanceSeen[] = prior.map((r) => ({
-        kind: "feedback",
-        attemptId: s(r.id),
-        status: (JSON.parse(s(r.result_json)) as RingAnswerResult).status,
-      }));
+      const prior = this.db.all("SELECT id, result_json, sequence FROM attempts WHERE question_id = ? ORDER BY number", cmd.questionId);
+      const help = this.db.all(
+        "SELECT * FROM question_evidence WHERE question_id = ? AND kind IN ('hint', 'reveal', 'clarification') ORDER BY sequence",
+        cmd.questionId,
+      );
+      // Everything seen before this submission, in the order it was seen.
+      const assistance: AssistanceSeen[] = [
+        ...prior.map((r) => ({
+          seq: Number(r.sequence),
+          seen: { kind: "feedback", attemptId: s(r.id), status: (JSON.parse(s(r.result_json)) as RingAnswerResult).status } as AssistanceSeen,
+        })),
+        ...help.map((r) => ({
+          seq: Number(r.sequence),
+          seen: (r.kind === "hint"
+            ? { kind: "hint", evidenceId: s(r.id), level: Number(r.hint_level) }
+            : { kind: s(r.kind), evidenceId: s(r.id) }) as AssistanceSeen,
+        })),
+      ]
+        .sort((a, b) => a.seq - b.seq)
+        .map((x) => x.seen);
       const now = utcnow();
       const attempt: Attempt = {
         id: newId("att"),
@@ -262,12 +461,15 @@ export class QuestionStore {
         assistance,
         result,
         submittedAt: now,
+        revisionOf: prior.length ? s(prior.at(-1)!.id) : null,
+        sequence: Number(lesson.last_sequence) + 1,
       };
       const event = this.store.appendEvent(lessonId, "attempt.submitted", cmd.commandId, { attempt }, now);
+      if (event.sequence !== attempt.sequence) throw new Error("attempt sequence out of order");
       this.db.run(
         `INSERT INTO attempts (id, lesson_id, question_id, question_version, number, canvas_sequence, object_revisions_json,
-           selected_json, assistance_json, result_json, command_id, sequence, submitted_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           selected_json, assistance_json, result_json, command_id, sequence, submitted_at, revision_of)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         attempt.id,
         lessonId,
         attempt.questionId,
@@ -281,6 +483,7 @@ export class QuestionStore {
         cmd.commandId,
         event.sequence,
         now,
+        attempt.revisionOf,
       );
       const body: SubmitAnswerResult = { attempt };
       const receipt: Receipt = { commandId: cmd.commandId, lessonId, sequence: event.sequence, result: body as unknown as Record<string, unknown> };
@@ -288,14 +491,146 @@ export class QuestionStore {
       return { receipt, events: [event], fresh: true };
     });
   }
+
+  private record(lessonId: string, cmd: RecordEvidenceCommand, actor: Actor): Outcome {
+    const turnId = actor.author === "tutor" ? actor.turnId : null;
+    const digest = payloadHash(`lesson:${lessonId}`, { ...cmd, author: actor.author, turnId });
+    return this.db.write(() => {
+      const existing = this.store.existingReceipt(cmd.commandId, digest);
+      if (existing) return { receipt: existing, events: [], fresh: false };
+      const { evidence, event } = this.recordIn(lessonId, cmd.questionId, cmd.evidence, actor, cmd.commandId);
+      const body: RecordEvidenceResult = { evidence };
+      const receipt: Receipt = { commandId: cmd.commandId, lessonId, sequence: event.sequence, result: body as unknown as Record<string, unknown> };
+      this.store.saveReceipt(cmd.commandId, lessonId, cmd.kind, digest, receipt);
+      return { receipt, events: [event], fresh: true };
+    });
+  }
+
+  /**
+   * Validate and append one evidence record with its event, inside the
+   * caller's write transaction. The caller owns the receipt: `question.record`
+   * saves a command receipt, the tutor's `record_evidence` tool a tool receipt.
+   */
+  recordIn(lessonId: string, questionId: string, input: EvidenceInput, actor: Actor, commandId: string): { evidence: Evidence; event: LessonEvent } {
+    const turnId = actor.author === "tutor" ? actor.turnId : null;
+    const lesson = this.store.lessonRow(lessonId);
+    let messageId: string | null = null;
+    if (turnId !== null) {
+      const turn = this.db.get("SELECT learner_message_id FROM turns WHERE id = ? AND lesson_id = ?", turnId, lessonId);
+      if (!turn) throw new CommandRejected("not_found", "Turn not found in this lesson", 404);
+      messageId = s(turn.learner_message_id);
+    }
+    const qrow = this.db.get("SELECT * FROM questions WHERE id = ? AND lesson_id = ? ORDER BY version DESC LIMIT 1", questionId, lessonId);
+    if (!qrow) throw new CommandRejected("question_not_found", "Question not found in this lesson", 404);
+    const fields = this.evidenceFields(lessonId, qrow, input);
+    const now = utcnow();
+    const row: Row = {
+      id: newId("evd"),
+      lesson_id: lessonId,
+      question_id: questionId,
+      question_version: Number(qrow.version),
+      kind: input.kind,
+      author: actor.author,
+      turn_id: turnId,
+      message_id: messageId,
+      text: fields.text ?? null,
+      hint_level: fields.hint_level ?? null,
+      reason: fields.reason ?? null,
+      attempt_id: fields.attempt_id ?? null,
+      interpretation: fields.interpretation ?? null,
+      supersedes_id: fields.supersedes_id ?? null,
+      command_id: commandId,
+      sequence: Number(lesson.last_sequence) + 1,
+      created_at: now,
+    };
+    const evidence = toEvidence(row);
+    const event = this.store.appendEvent(lessonId, "evidence.recorded", commandId, { evidence }, now);
+    if (event.sequence !== evidence.sequence) throw new Error("evidence sequence out of order");
+    const cols = Object.keys(row);
+    this.db.run(`INSERT INTO question_evidence (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`, ...cols.map((c) => row[c] ?? null));
+    // Text the learner sent from the card is no longer a draft.
+    if (actor.author === "learner" && (input.kind === "clarification" || input.kind === "thought")) {
+      this.db.run("DELETE FROM question_drafts WHERE question_id = ?", questionId);
+    }
+    return { evidence, event };
+  }
+
+  /** Validate one evidence input and choose what the host adds (hint level and text, reveal text, superseded correction). */
+  private evidenceFields(lessonId: string, qrow: Row, input: EvidenceInput): Row {
+    const questionId = s(qrow.id);
+    switch (input.kind) {
+      case "clarification":
+      case "thought":
+        return { text: input.text.trim() };
+      case "skip":
+        return { reason: input.reason?.trim() || null };
+      case "hint": {
+        const hints = hintsOf(qrow);
+        const shown = Number(this.db.get("SELECT COUNT(*) AS n FROM question_evidence WHERE question_id = ? AND kind = 'hint'", questionId)!.n);
+        if (shown >= hints.length) {
+          throw new CommandRejected("no_more_hints", "That was the last hint. Show answer reveals the solution.", 409);
+        }
+        return { hint_level: shown + 1, text: hints[shown]! };
+      }
+      case "reveal":
+        return { text: sn(qrow.solution) ?? this.computedSolution(lessonId, qrow) };
+      case "correction": {
+        const attempt = this.db.get("SELECT 1 FROM attempts WHERE id = ? AND question_id = ?", input.attemptId, questionId);
+        if (!attempt) throw new CommandRejected("attempt_not_found", "That attempt isn't on this question.", 404);
+        const previous = this.db.get(
+          "SELECT id FROM question_evidence WHERE attempt_id = ? AND kind = 'correction' ORDER BY sequence DESC LIMIT 1",
+          input.attemptId,
+        );
+        return { text: input.text.trim(), attempt_id: input.attemptId, interpretation: input.interpretation, supersedes_id: previous?.id ?? null };
+      }
+    }
+  }
+
+  /** The reveal for a ring question without an authored solution: where its rings meet on the canvas now. */
+  private computedSolution(lessonId: string, qrow: Row): string {
+    const criteria = JSON.parse(s(qrow.criteria_json)) as AnswerCriteria;
+    const rings = criteria.ringIds
+      .map((id) => this.db.get("SELECT * FROM canvas_objects WHERE id = ? AND lesson_id = ? AND deleted = 0", id, lessonId))
+      .filter((r): r is Row => !!r)
+      .map(toCanvasObject);
+    if (rings.length !== criteria.ringIds.length || rings.some((r) => r.kind !== "ring")) {
+      throw new CommandRejected("ring_missing", "A ring in this question was removed, so its answer can't be shown. Restore it first.", 409);
+    }
+    const names = rings.map((r) => r.text || r.id).join(", ");
+    const points = commonIntersections(rings.map(ringCircle), Math.max(1e-6, criteria.tolerance / 4));
+    if (!points.length) return `${names} don't all meet, so no position is on every ring.`;
+    const list = points.map((p) => `(${fmt(p.x)}, ${fmt(p.y)})`).join(" and ");
+    return `${names} all meet at ${points.length === 1 ? "one point" : `${points.length} points`}: ${list}. Mark ${points.length === 1 ? "it" : "each of them"}.`;
+  }
 }
 
 /**
  * Question reads. Returns null when the route isn't a question route.
  *   GET /lessons/{id}/questions
+ *   GET /lessons/{id}/skills                 → per-skill status (S11)
  *   GET /lessons/{id}/attempts/{attemptId}   → { attempt, question, objects } (the submitted canvas)
+ *   PUT /lessons/{id}/questions/{qid}/draft  → { draft } (latest only; empty text clears it)
  */
-export function questionRoute(questions: QuestionStore, method: string, route: string): { status: number; body: unknown } | null {
+export async function questionRoute(
+  questions: QuestionStore,
+  method: string,
+  route: string,
+  body: () => Promise<unknown>,
+): Promise<{ status: number; body: unknown } | null> {
+  const d = /^\/lessons\/([^/]+)\/questions\/([^/]+)\/draft$/.exec(route);
+  if (d) {
+    if (method !== "PUT") return { status: 405, body: { error: { code: "bad_request", message: "Method not allowed" } } };
+    const qid = decodeURIComponent(d[2]!);
+    const err = objectIdCheck(qid, "questionId");
+    if (err) throw new InvalidPayload(err);
+    const { text } = parseSaveDraft(await body());
+    return { status: 200, body: { draft: questions.saveDraft(decodeURIComponent(d[1]!), qid, text) } };
+  }
+  const k = /^\/lessons\/([^/]+)\/skills$/.exec(route);
+  if (k) {
+    if (method !== "GET" && method !== "HEAD") return { status: 405, body: { error: { code: "bad_request", message: "Method not allowed" } } };
+    return { status: 200, body: questions.skills(decodeURIComponent(k[1]!)) };
+  }
   const m = /^\/lessons\/([^/]+)\/(questions|attempts)(?:\/([^/]+))?$/.exec(route);
   if (!m) return null;
   const lessonId = decodeURIComponent(m[1]!);

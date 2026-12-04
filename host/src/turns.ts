@@ -208,7 +208,7 @@ export class TurnService {
     const live = this.live.get(turnId);
     if (this.closed || !live || !this.canvas) return { ok: false, code: "turn_ended", message: "This turn has ended." };
     try {
-      const { result, events } = runClassroomTool(this.canvas, live.lessonId, turnId, call);
+      const { result, events } = runClassroomTool(this.canvas, live.lessonId, turnId, call, this.questions);
       this.bus.publish(events);
       live.idleTimer?.refresh();
       return result;

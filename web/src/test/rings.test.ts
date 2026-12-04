@@ -166,8 +166,13 @@ const QUESTION: QuestionState = {
     author: "tutor",
     turnId: "t1",
     createdAt: "a",
+    skill: { id: "q1", label: "Where is the receiver?" },
+    hintCount: 2,
   },
   attempts: [],
+  evidence: [],
+  status: { status: "unknown", attemptId: null, correctionId: null },
+  draft: null,
 };
 
 const attemptFor = (cmd: SubmitAnswerCommand, number: number, canvasSequence: number): Attempt => ({
@@ -182,6 +187,8 @@ const attemptFor = (cmd: SubmitAnswerCommand, number: number, canvasSequence: nu
   assistance: [],
   result: { status: "correct", correct: true, expected: [{ x: 300, y: 260 }], found: 1, extra: 0, marks: cmd.markIds.map(() => true), tolerance: 12, feedback: "Correct." },
   submittedAt: "2026-12-04T10:00:00Z",
+  revisionOf: number > 1 ? `att_${number - 1}` : null,
+  sequence: canvasSequence + 1,
 });
 
 class FakeAnswerHost implements AnswerTransport, HistoryTransport {

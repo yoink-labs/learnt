@@ -45,6 +45,46 @@ const tools = [
   },
   { name: "highlight", description: "Highlight an object without moving the learner's view.", inputSchema: shape(target, Object.keys(target)) },
   { name: "move_view", description: "Guide the learner's canvas view to an object at its current revision.", inputSchema: shape(target, Object.keys(target)) },
+  // Learner evidence (S11).
+  {
+    name: "read_questions",
+    description: "Read this lesson's questions with the learner's attempts (first answer and revisions, with the help seen before each), hints shown, reveals, skips, clarifications, shared working and corrections, and each question's status.",
+    inputSchema: shape({}),
+  },
+  {
+    name: "read_skills",
+    description: "Read each skill's status: unknown (not tested; a skip or a reveal alone stays unknown), difficulty, with_help or independent, with the attempt it rests on.",
+    inputSchema: shape({}),
+  },
+  {
+    name: "record_evidence",
+    description:
+      "Record what the learner just asked for or said about a question, before you respond: hint (returns the next hint's text, which you then give), reveal (returns the solution), skip, clarification (their question about the question), thought (their working), or correction (they say an attempt should be read differently, e.g. they guessed). Without questionId it applies to the question the learner is on. Never invent hints yourself when one is available here.",
+    inputSchema: shape(
+      {
+        questionId: id,
+        evidence: {
+          oneOf: [
+            shape({ kind: { const: "hint" } }, ["kind"]),
+            shape({ kind: { const: "reveal" } }, ["kind"]),
+            shape({ kind: { const: "skip" }, reason: { type: "string", maxLength: 4000 } }, ["kind"]),
+            shape({ kind: { const: "clarification" }, text: { type: "string", minLength: 1, maxLength: 4000 } }, ["kind", "text"]),
+            shape({ kind: { const: "thought" }, text: { type: "string", minLength: 1, maxLength: 4000 } }, ["kind", "text"]),
+            shape(
+              {
+                kind: { const: "correction" },
+                attemptId: id,
+                text: { type: "string", minLength: 1, maxLength: 4000 },
+                interpretation: { enum: ["unknown", "difficulty", "with_help", "independent"] },
+              },
+              ["kind", "attemptId", "text", "interpretation"],
+            ),
+          ],
+        },
+      },
+      ["evidence"],
+    ),
+  },
 ];
 
 export const CLASSROOM_MCP_NAME = "classroom";

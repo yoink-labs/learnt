@@ -225,7 +225,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     }
     const canvasResult = await canvasRoute(canvas, method, route, query, () => readJson(req));
     if (canvasResult) return sendJson(res, canvasResult.status, canvasResult.body);
-    const questionResult = questionRoute(questions, method, route);
+    const questionResult = await questionRoute(questions, method, route, () => readJson(req));
     if (questionResult) return sendJson(res, questionResult.status, questionResult.body);
     const lessonRoute = /^\/lessons\/([^/]+)\/(snapshot|commands|reading|equations)$/.exec(route);
     if (lessonRoute) {
@@ -250,7 +250,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
           return sendJson(res, 200, outcome.receipt);
         }
         if (isQuestionCommand(cmd)) {
-          // An HTTP session is the learner: it can submit, and question.open is refused (tutor only).
+          // An HTTP session is the learner: it can submit and record evidence; question.open is refused (tutor only).
           const outcome = questions.apply(lessonId, cmd, LEARNER);
           bus.publish(outcome.events); // after commit
           return sendJson(res, 200, outcome.receipt);

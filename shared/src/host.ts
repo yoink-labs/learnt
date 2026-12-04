@@ -159,7 +159,9 @@ export type ApiErrorCode =
   | "object_not_deleted"
   | "question_not_found"
   | "question_version_stale"
-  | "not_a_mark";
+  | "not_a_mark"
+  | "no_more_hints"
+  | "attempt_not_found";
 
 export interface ApiError {
   /** `current` is set for stale_revision / object_deleted / object_not_deleted conflicts. */

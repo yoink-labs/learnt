@@ -357,6 +357,21 @@ const revisionMap: Check = (v, p) => {
   return null;
 };
 
+export const EVIDENCE_TEXT_MAX = 4_000;
+export const HINTS_MAX = 8;
+const skillStatus = lit("unknown", "difficulty", "with_help", "independent");
+const questionSkill = obj({ id: objectIdCheck, label: str({ min: 1, max: 200, nonBlank: "Skill label must not be blank" }) });
+const evidenceText = str({ min: 1, max: EVIDENCE_TEXT_MAX, nonBlank: "Say something first" });
+
+export const evidenceInput = union("kind", {
+  clarification: obj({ kind: lit("clarification"), text: evidenceText }),
+  thought: obj({ kind: lit("thought"), text: evidenceText }),
+  hint: obj({ kind: lit("hint") }),
+  reveal: obj({ kind: lit("reveal") }),
+  skip: obj({ kind: lit("skip"), reason: optional(str({ max: EVIDENCE_TEXT_MAX })) }),
+  correction: obj({ kind: lit("correction"), attemptId: objectIdCheck, text: evidenceText, interpretation: skillStatus }),
+});
+
 export const questionCommands = {
   "question.open": obj({
     commandId,
@@ -364,6 +379,18 @@ export const questionCommands = {
     questionId: questionIdCheck,
     prompt: str({ min: 1, max: QUESTION_PROMPT_MAX, nonBlank: "Question prompt must not be blank" }),
     criteria: answerCriteria,
+    skill: optional(questionSkill),
+    hints: optional((v, p) => {
+      const err = arr(str({ min: 1, max: QUESTION_PROMPT_MAX, nonBlank: "A hint must not be blank" }))(v, p);
+      return err ?? ((v as unknown[]).length > HINTS_MAX ? `${p}: at most ${HINTS_MAX} hints` : null);
+    }),
+    solution: optional(str({ min: 1, max: QUESTION_PROMPT_MAX, nonBlank: "The solution must not be blank" })),
+  }),
+  "question.record": obj({
+    commandId,
+    kind: lit("question.record"),
+    questionId: questionIdCheck,
+    evidence: evidenceInput,
   }),
   "question.submit": obj({
     commandId,
@@ -390,6 +417,8 @@ export const question = obj({
   author,
   turnId: nullable(str()),
   createdAt: str(),
+  skill: obj({ id: str(), label: str() }),
+  hintCount: int({ min: 0 }),
 });
 
 const answerStatus = lit("correct", "partial", "incorrect");
@@ -403,7 +432,14 @@ export const attempt = obj({
   selected: arr(obj({ objectId: str(), revision: revisionNo, x: num(), y: num() })),
   canvasSequence: int({ min: 0 }),
   objectRevisions: revisionMap,
-  assistance: arr(obj({ kind: lit("feedback"), attemptId: str(), status: answerStatus })),
+  assistance: arr(
+    union("kind", {
+      feedback: obj({ kind: lit("feedback"), attemptId: str(), status: answerStatus }),
+      hint: obj({ kind: lit("hint"), evidenceId: str(), level: int({ min: 1 }) }),
+      reveal: obj({ kind: lit("reveal"), evidenceId: str() }),
+      clarification: obj({ kind: lit("clarification"), evidenceId: str() }),
+    }),
+  ),
   result: obj({
     status: answerStatus,
     correct: bool,
@@ -415,12 +451,72 @@ export const attempt = obj({
     feedback: str(),
   }),
   submittedAt: str(),
+  revisionOf: nullable(str()),
+  sequence: int({ min: 1 }),
 });
+
+const evidenceBase = {
+  id: str(),
+  lessonId: str(),
+  questionId: str(),
+  questionVersion: int({ min: 1 }),
+  author,
+  turnId: nullable(str()),
+  messageId: nullable(str()),
+  sequence: int({ min: 1 }),
+  createdAt: str(),
+};
+
+export const evidence = union("kind", {
+  clarification: obj({ ...evidenceBase, kind: lit("clarification"), text: str() }),
+  thought: obj({ ...evidenceBase, kind: lit("thought"), text: str() }),
+  hint: obj({ ...evidenceBase, kind: lit("hint"), level: int({ min: 1 }), text: str() }),
+  reveal: obj({ ...evidenceBase, kind: lit("reveal"), text: str() }),
+  skip: obj({ ...evidenceBase, kind: lit("skip"), reason: nullable(str()) }),
+  correction: obj({
+    ...evidenceBase,
+    kind: lit("correction"),
+    attemptId: str(),
+    text: str(),
+    interpretation: skillStatus,
+    supersedes: nullable(str()),
+  }),
+});
+
+const statusBasis = obj({ status: skillStatus, attemptId: nullable(str()), correctionId: nullable(str()) });
 
 export const lessonQuestions = obj({
   lessonId: str(),
-  questions: arr(obj({ question, attempts: arr(attempt) })),
+  questions: arr(
+    obj({
+      question,
+      attempts: arr(attempt),
+      evidence: arr(evidence),
+      status: statusBasis,
+      draft: nullable(obj({ questionId: str(), text: str(), updatedAt: str() })),
+    }),
+  ),
 });
+
+export const lessonSkills = obj({
+  lessonId: str(),
+  skills: arr(
+    obj({
+      skill: obj({ id: str(), label: str() }),
+      status: skillStatus,
+      questionIds: arr(str()),
+      attemptId: nullable(str()),
+      correctionId: nullable(str()),
+      attempts: int({ min: 0 }),
+      hints: int({ min: 0 }),
+      reveals: int({ min: 0 }),
+      skips: int({ min: 0 }),
+    }),
+  ),
+});
+
+export const QUESTION_DRAFT_MAX = EVIDENCE_TEXT_MAX;
+export const saveDraftRequest = obj({ text: str({ max: QUESTION_DRAFT_MAX }) });
 
 export const lessonCommand = union("kind", {
   "message.send": sendMessageCommand,
@@ -467,6 +563,7 @@ export const lessonEvent = union("type", {
   "object.restored": event("object.restored", obj({ object: canvasObject, revision: revisionMeta })),
   "question.opened": event("question.opened", obj({ question })),
   "attempt.submitted": event("attempt.submitted", obj({ attempt })),
+  "evidence.recorded": event("evidence.recorded", obj({ evidence })),
 });
 
 // ---------------------------------------------------------------- websocket frames
@@ -505,10 +602,15 @@ export function parseLessonCommand(value: unknown): LessonCommand {
   }
   return command;
 }
+export const parseSaveDraft = (v: unknown) => parse<{ text: string }>(saveDraftRequest, v, "body");
 export const parseSaveViewState = (v: unknown) => parse<SaveViewStateRequest>(saveViewStateRequest, v, "body");
 export const parseClientFrame = (v: unknown) => parse<ClientFrame>(clientFrame, v, "frame");
 
 export type { CancelTurnCommand, RetryTurnCommand, SendMessageCommand };
+
+export const tutorEvidenceArgs = obj({ questionId: optional(objectIdCheck), evidence: evidenceInput });
+export const parseTutorEvidence = (v: unknown) =>
+  parse<{ questionId?: string; evidence: import("@learnt/protocol").EvidenceInput }>(tutorEvidenceArgs, v, "args");
 
 export function parseTutorTarget(value: unknown): { objectId: string; expectedRevision: number } {
   return parse(obj({ objectId: objectIdCheck, expectedRevision: revisionNo }), value, "target");

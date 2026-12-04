@@ -11,6 +11,7 @@ import mathAnswers0007 from "./migrations/0007_math_answers.sql";
 import discussion0009 from "./migrations/0009_discussion.sql";
 import annotations0006 from "./migrations/0006_annotations.sql";
 import ringsQuestions0008 from "./migrations/0008_rings_questions.sql";
+import learnerEvidence0010 from "./migrations/0010_learner_evidence.sql";
 
 /** Migrations in order. Add new files here; names are `NNNN_snake_case.sql`, numbered without gaps. */
 export const MIGRATIONS: ReadonlyArray<readonly [name: string, sql: string]> = [
@@ -23,6 +24,7 @@ export const MIGRATIONS: ReadonlyArray<readonly [name: string, sql: string]> = [
   ["0007_math_answers.sql", mathAnswers0007],
   ["0008_rings_questions.sql", ringsQuestions0008],
   ["0009_discussion.sql", discussion0009],
+  ["0010_learner_evidence.sql", learnerEvidence0010],
 ];
 
 // Loaded with require: Vite 5 (vitest) predates node:sqlite and can't resolve a static import of it.

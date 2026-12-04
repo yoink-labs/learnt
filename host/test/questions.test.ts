@@ -80,8 +80,9 @@ describe("the GPS lesson fixture (demo tutor)", () => {
     expect(fix[0]!.y).toBeCloseTo(GPS_FIXTURE.receiver.y, 6);
 
     const q = await questions(host, lesson);
-    expect(q.questions).toHaveLength(1);
-    expect(q.questions[0]).toMatchObject({
+    // Three steps (S11): where A and B cross, the receiver (S10's question), and an optional bonus.
+    expect(q.questions.map((x) => x.question.id)).toEqual(["ab", "receiver", "bc"].map(ids.step));
+    expect(q.questions.find((x) => x.question.id === ids.question)).toMatchObject({
       question: {
         id: ids.question,
         version: 1,
@@ -97,7 +98,7 @@ describe("the GPS lesson fixture (demo tutor)", () => {
     await host.send(lesson, "Tell me about GPS satellites again");
     await host.waitSettled(lesson);
     expect(await live(host, lesson)).toHaveLength(6);
-    expect((await questions(host, lesson)).questions[0]!.question.version).toBe(1);
+    expect((await questions(host, lesson)).questions.find((x) => x.question.id === ids.question)!.question.version).toBe(1);
   });
 
   it("whole flow: drag, undo, mark, check, edit again, reopen the exact submitted revision, restart", async () => {
@@ -126,12 +127,12 @@ describe("the GPS lesson fixture (demo tutor)", () => {
     const m2 = await mark(host, lesson, decoy);
     expect((await history(host, lesson)).steps.at(-1)!.summary).toBe("Marked a candidate");
 
-    const question = (await questions(host, lesson)).questions[0]!.question;
+    const question = (await questions(host, lesson)).questions.find((x) => x.question.id === ids.question)!.question;
     const omitted = await cmd(host, lesson, { kind: "question.submit", questionId: question.id, questionVersion: 1, markIds: [m1.id] });
     expect([omitted.status, omitted.json().error.code]).toEqual([409, "marks_changed"]);
 
     // Check my answer #1: partial. One attempt, graded by the host.
-    const q = (await questions(host, lesson)).questions[0]!.question;
+    const q = (await questions(host, lesson)).questions.find((x) => x.question.id === ids.question)!.question;
     const submit1 = { commandId: cid(), kind: "question.submit", questionId: q.id, questionVersion: q.version, markIds: [m1.id, m2.id] };
     const expectedRevisions = Object.fromEntries((await live(host, lesson)).map((o) => [o.id, o.revision]));
     const staleCanvas = await cmd(host, lesson, { ...submit1, expectedRevisions: { ...expectedRevisions, [ringC.id]: 1 } });
@@ -153,7 +154,7 @@ describe("the GPS lesson fixture (demo tutor)", () => {
     expect(a1.objectRevisions).toEqual(expectedRevisions);
     const again = await host.post(`/api/v1/lessons/${lesson}/commands`, submit1);
     expect(again.json()).toEqual(r1.json());
-    expect((await questions(host, lesson)).questions[0]!.attempts).toHaveLength(1);
+    expect((await questions(host, lesson)).questions.find((x) => x.question.id === ids.question)!.attempts).toHaveLength(1);
     // The same ID with different content is refused.
     const reused = await host.post(`/api/v1/lessons/${lesson}/commands`, { ...submit1, markIds: [m1.id] });
     expect(reused.status).toBe(409);
@@ -233,22 +234,22 @@ describe("rings, marks and question rules", () => {
   });
 
   it("rolls back the attempt and event together when saving its receipt fails", async () => {
-    const { host, lesson } = await gpsLesson();
-    const q = (await questions(host, lesson)).questions[0]!.question;
+    const { host, lesson, ids } = await gpsLesson();
+    const q = (await questions(host, lesson)).questions.find((x) => x.question.id === ids.question)!.question;
     const submit = { commandId: cid(), kind: "question.submit" as const, questionId: q.id, questionVersion: 1, markIds: [] };
     const before = await host.snapshot(lesson);
     const db = host.host.db;
     db.run("CREATE TEMP TRIGGER fail_receipt BEFORE INSERT ON command_receipts BEGIN SELECT RAISE(ABORT, 'receipt failed'); END");
     expect(() => host.host.questions.apply(lesson, submit, { author: "learner" })).toThrow(/receipt failed/);
     expect(await host.snapshot(lesson)).toEqual(before);
-    expect((await questions(host, lesson)).questions[0]!.attempts).toEqual([]);
+    expect((await questions(host, lesson)).questions.find((x) => x.question.id === ids.question)!.attempts).toEqual([]);
     db.run("DROP TRIGGER fail_receipt");
     expect((await cmd(host, lesson, submit)).json().result.attempt.number).toBe(1);
   });
 
   it("only the tutor asks; the learner submits live marks for the latest version", async () => {
     const { host, lesson, ids } = await gpsLesson();
-    const q = (await questions(host, lesson)).questions[0]!.question;
+    const q = (await questions(host, lesson)).questions.find((x) => x.question.id === ids.question)!.question;
     const open = await cmd(host, lesson, { kind: "question.open", questionId: "mine", prompt: "?", criteria: q.criteria });
     expect(open.status).toBe(403);
 
@@ -269,7 +270,12 @@ describe("rings, marks and question rules", () => {
     const turnId = (await host.snapshot(lesson)).turns[0]!.id;
     const actor = { author: "tutor" as const, turnId };
     const qs = host.host.questions;
-    const same = qs.apply(lesson, { commandId: cid(), kind: "question.open", questionId: q.id, prompt: q.prompt, criteria: q.criteria }, actor);
+    const step = GPS_FIXTURE.steps[1];
+    const same = qs.apply(
+      lesson,
+      { commandId: cid(), kind: "question.open", questionId: q.id, prompt: q.prompt, criteria: q.criteria, skill: q.skill, hints: [...step.hints], solution: step.solution },
+      actor,
+    );
     expect(same.events).toHaveLength(0);
     expect((same.receipt.result as { question: { version: number } }).question.version).toBe(1);
     const v2 = qs.apply(lesson, { commandId: cid(), kind: "question.open", questionId: q.id, prompt: `${q.prompt} (Hint: three rings.)`, criteria: q.criteria }, actor);
@@ -277,7 +283,7 @@ describe("rings, marks and question rules", () => {
     expectValid(lessonEvent, v2.events[0]);
     const stale = await cmd(host, lesson, { kind: "question.submit", questionId: q.id, questionVersion: 1, markIds: [] });
     expect([stale.status, stale.json().error.code]).toEqual([409, "question_version_stale"]);
-    const listed = (await questions(host, lesson)).questions[0]!;
+    const listed = (await questions(host, lesson)).questions.find((x) => x.question.id === ids.question)!;
     expect(listed.question.version).toBe(2);
     expect(listed.attempts.map((a) => [a.number, a.questionVersion])).toEqual([[1, 1]]);
     const a2 = (await ok(host, lesson, { kind: "question.submit", questionId: q.id, questionVersion: 2, markIds: [] })).result.attempt;
@@ -288,7 +294,7 @@ describe("rings, marks and question rules", () => {
     await ok(host, lesson, { kind: "object.delete", objectId: ids.ring("c"), expectedRevision: 1 });
     const reduced = await cmd(host, lesson, { kind: "question.submit", questionId: q.id, questionVersion: 2, markIds: [] });
     expect([reduced.status, reduced.json().error.code]).toEqual([409, "ring_missing"]);
-    expect((await questions(host, lesson)).questions[0]!.attempts).toHaveLength(2);
+    expect((await questions(host, lesson)).questions.find((x) => x.question.id === ids.question)!.attempts).toHaveLength(2);
     // Attempts are append-only evidence.
     expect(() => host.host.db.write(() => host.host.db.run("UPDATE attempts SET number = 9"))).toThrow(/append-only/);
     expect(() => host.host.db.write(() => host.host.db.run("DELETE FROM attempts"))).toThrow(/append-only/);
