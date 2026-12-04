@@ -31,3 +31,13 @@ export function relativeTime(iso: string, now = Date.now()): string {
   const d = Math.round(h / 24);
   return d === 1 ? "yesterday" : `${d} days ago`;
 }
+
+/**
+ * Start a lesson from a question: create it, then send the question. The IDs
+ * stay the same across a retry, so a retried start never makes two lessons.
+ */
+export async function startLesson(text: string, ids: { lesson: string; message: string }): Promise<string> {
+  const created = await api.createLesson(titleFromQuestion(text), ids.lesson);
+  await api.command(created.lessonId, { commandId: ids.message, kind: "message.send", text });
+  return created.lessonId;
+}

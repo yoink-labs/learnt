@@ -8,15 +8,19 @@ import {
   errorText,
   Intents,
   retryableTurn,
+  searchLink,
   timeline,
   turnNotice,
   type LessonExplorations,
+  type DiagramPreview,
+  type SearchLocation,
   type TimelineItem,
   type CoachingNote,
   type Turn,
 } from '@learnt/protocol';
 import type { HostConnection } from './host';
 import { MAC_CLIENT, useLessonDraft } from './useLessonDraft';
+import { Diagram } from './QuestionBankView';
 import { useLessonFeed } from './useLessonFeed';
 import { NotebookView } from './NotebookView';
 import { colors } from './theme';
@@ -128,8 +132,24 @@ export interface NativeClassroomProps {
 }
 const EmbeddedClassroom = requireNativeComponent<NativeClassroomProps>('LearntClassroom');
 
-export function LessonView({ conn, lessonId, onOpen, onStudy }: {
-  conn: HostConnection; lessonId: string; onOpen: (id: string) => void; onStudy: () => void;
+/** The message a search result names, if it names one. */
+function targetMessage(target: SearchLocation | undefined): string | null {
+  if (target?.kind === 'message') return target.messageId;
+  if (target?.kind === 'question') return target.messageId;
+  return null;
+}
+
+/**
+ * `target` (S14): a search result in this lesson. Its message is highlighted and scrolled to; a
+ * diagram is shown at the revision found and links to its canvas location.
+ */
+export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPreview }: {
+  conn: HostConnection;
+  lessonId: string;
+  onOpen: (id: string) => void;
+  onStudy: () => void;
+  target?: SearchLocation;
+  diagramPreview?: DiagramPreview;
 }) {
   const { state, error, connection } = useLessonFeed(conn, lessonId);
   const draftState = useLessonDraft(conn, lessonId);
@@ -167,6 +187,10 @@ export function LessonView({ conn, lessonId, onOpen, onStudy }: {
   const [retry, setRetry] = useState<RetryState>({ busy: false, error: null });
   const intents = useRef(new Intents());
   const scroller = useRef<ScrollView>(null);
+  const focusMessage = targetMessage(target);
+  /** Layout can resize the content after the target row reports its position. */
+  const landed = useRef(false);
+  const followReplies = useRef(focusMessage === null);
 
   const place = useRef({ messageId: null, offset: 0, atEnd: true });
   const positioned = useRef(false);
@@ -230,6 +254,8 @@ export function LessonView({ conn, lessonId, onOpen, onStudy }: {
   const send = async (text: string) => {
     const key = `send:${text}`;
     if (intents.current.busy(key)) return;
+    followReplies.current = true;
+    if (focusMessage) place.current.atEnd = true;
     setSending(true);
     setSendError(null);
     const draftAt = sendVersions.current.get(key) ?? draftState.revision();
@@ -358,32 +384,61 @@ export function LessonView({ conn, lessonId, onOpen, onStudy }: {
         onContentSizeChange={() => {
           if (!positioned.current) {
             const anchor = draftState.initialAnchor;
-            place.current = { messageId: null, offset: anchor?.offset ?? 0, atEnd: anchor?.atEnd ?? true };
+            place.current = { messageId: null, offset: anchor?.offset ?? 0, atEnd: focusMessage || target?.kind === 'object' ? false : anchor?.atEnd ?? true };
             positioned.current = true;
-            if (!place.current.atEnd) scroller.current?.scrollTo({ y: place.current.offset, animated: false });
+            if (!focusMessage && target?.kind !== 'object' && !place.current.atEnd) scroller.current?.scrollTo({ y: place.current.offset, animated: false });
           }
-          if (place.current.atEnd) scroller.current?.scrollToEnd({ animated: false });
+          if (followReplies.current && place.current.atEnd && target?.kind !== 'object') scroller.current?.scrollToEnd({ animated: false });
         }}>
+        {target?.kind === 'object' && (
+          <View style={styles.found} testID="search-target" accessibilityRole="summary">
+            <Text style={styles.foundText}>Diagram from search · Revision {target.revision}</Text>
+            {diagramPreview && <Diagram objects={diagramPreview.objects} attempt={null} width={340} maxHeight={180} focusId={diagramPreview.focusId} testID="search-target-diagram" />}
+            <Pressable accessibilityRole="link" testID="open-target" onPress={() => {
+              Linking.openURL(`${conn.hostUrl}/#${searchLink(target)}`).catch((err) => setSendError(errorText(err)));
+            }}>
+              <Text style={styles.buttonSecondaryText}>Show it on the canvas in the browser</Text>
+            </Pressable>
+          </View>
+        )}
         {error && <Text style={[styles.statusTitle, styles.statusTitleFailed]}>{error}</Text>}
         {state && items.length === 0 && <Text style={styles.empty}>Ask anything to begin.</Text>}
-        {items.map((item) =>
-          item.kind === 'status' ? (
-            <TurnStatus
-              key={`status-${item.turn.id}`}
-              turn={item.turn}
-              retryable={retryable?.id === item.turn.id}
-              retry={retry}
-              onRetry={() => onRetry(item.turn)}
-            />
+        {items.map((item) => {
+          if (item.kind === 'status') {
+            return (
+              <TurnStatus
+                key={`status-${item.turn.id}`}
+                turn={item.turn}
+                retryable={retryable?.id === item.turn.id}
+                retry={retry}
+                onRetry={() => onRetry(item.turn)}
+              />
+            );
+          }
+          const turn = item.kind === 'message' && item.message.author === 'learner' ? turnsByMessage.get(item.message.id)
+            : state?.turns[item.kind === 'message' ? item.message.turnId : item.turnId];
+          return item.kind === 'message' && item.message.id === focusMessage ? (
+            <View
+              key={item.message.id}
+              style={styles.targetMessage}
+              testID="search-target-message"
+              onLayout={(e) => {
+                if (landed.current) return;
+                landed.current = true;
+                scroller.current?.scrollTo({ y: Math.max(0, e.nativeEvent.layout.y - 40), animated: false });
+              }}>
+              <Item item={item} conn={conn} turn={turn}
+                explore={explorations && !exploreBusy ? startExploration : undefined}
+                suggestion={item.message.author === 'tutor'
+                  ? explorations?.suggestions[state?.turns[item.message.turnId]?.learnerMessageId ?? ''] : undefined} />
+            </View>
           ) : (
-            <Item key={item.kind === 'message' ? item.message.id : `provisional-${item.turnId}`} item={item} conn={conn}
-              turn={item.kind === 'message' && item.message.author === 'learner' ? turnsByMessage.get(item.message.id)
-                : state?.turns[item.kind === 'message' ? item.message.turnId : item.turnId]}
+            <Item key={item.kind === 'message' ? item.message.id : `provisional-${item.turnId}`} item={item} conn={conn} turn={turn}
               explore={explorations && !exploreBusy ? startExploration : undefined}
               suggestion={item.kind === 'message' && item.message.author === 'tutor'
                 ? explorations?.suggestions[state?.turns[item.message.turnId]?.learnerMessageId ?? ''] : undefined} />
-          ),
-        )}
+          );
+        })}
       </ScrollView>}
       {note && <WatchNote key={note.id} {...{ conn, lessonId, note }} connected={connection === 'live'} replying={!!streaming} />}
       <View style={styles.composer}>
@@ -522,6 +577,9 @@ const styles = StyleSheet.create({
   watch: { margin: 12, padding: 12, borderWidth: 1, borderColor: colors.tutorBadgeBg, borderRadius: 8, gap: 6 },
   watchPaused: { backgroundColor: colors.warnBg, borderColor: colors.warnText },
   watchQuote: { color: colors.secondary, backgroundColor: colors.subtle, padding: 6 },
+  found: { borderWidth: 1, borderColor: '#ea580c', borderRadius: 10, padding: 12, gap: 6, backgroundColor: colors.warnBg },
+  foundText: { fontSize: 13, color: colors.text },
+  targetMessage: { borderLeftWidth: 3, borderLeftColor: '#ea580c', paddingLeft: 10 },
   header: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -1,8 +1,24 @@
 import { useEffect, useState } from "react";
+import { SEARCH_FILTERS, type SearchFilter } from "@learnt/protocol";
 
-export type LessonTarget = { kind: "canvas" | "message" | "attempt" | "notebook"; id: string };
+/** Where to land in a lesson. A canvas target found by search names the revision it was found at (S14). */
+export type LessonTarget = { kind: "canvas" | "message" | "attempt" | "notebook"; id: string; revision?: number };
 
-export type Route = { name: "home" } | { name: "study"; goalId?: string; creating?: boolean } | { name: "lesson"; lessonId: string; target?: LessonTarget } | { name: "bank"; cardId?: string };
+export type Route =
+  | { name: "home" }
+  | { name: "study"; goalId?: string; creating?: boolean }
+  | { name: "lesson"; lessonId: string; target?: LessonTarget }
+  | { name: "bank"; cardId?: string }
+  | { name: "library"; query: string; filter: SearchFilter };
+
+/** The Library search page, keeping its query and filter in the address. */
+export function libraryPath(query: string, filter: SearchFilter = "all"): string {
+  const params = new URLSearchParams();
+  if (query) params.set("q", query);
+  if (filter !== "all") params.set("filter", filter);
+  const qs = params.toString();
+  return qs ? `/library?${qs}` : "/library";
+}
 
 function decodeId(segment: string): string | undefined {
   try {
@@ -20,6 +36,11 @@ export function parseRoute(hash: string): Route {
     const goalId = decodeId(study[1]);
     return goalId ? { name: "study", goalId } : { name: "home" };
   }
+  if (/^#\/library\/?(\?|$)/.test(hash)) {
+    const query = new URLSearchParams(hash.split("?")[1]);
+    const filter = query.get("filter") ?? "all";
+    return { name: "library", query: query.get("q") ?? "", filter: (SEARCH_FILTERS as readonly string[]).includes(filter) ? (filter as SearchFilter) : "all" };
+  }
   const bank = /^#\/bank(?:\/([^/?#]+))?\/?$/.exec(hash.split("?")[0]!);
   if (bank) {
     if (!bank[1]) return { name: "bank" };
@@ -32,7 +53,12 @@ export function parseRoute(hash: string): Route {
   const query = new URLSearchParams(hash.split("?")[1]);
   for (const [param, kind] of [["attempt", "attempt"], ["object", "canvas"], ["notebook", "notebook"], ["message", "message"]] as const) {
     const id = query.get(param);
-    if (id) return { name: "lesson", lessonId, target: { kind, id } };
+    if (id) {
+      const revision = Number(query.get("rev"));
+      return { name: "lesson", lessonId, target: { kind, id,
+        ...(kind === "canvas" && Number.isSafeInteger(revision) && revision >= 1 ? { revision } : {}),
+      } };
+    }
   }
   return { name: "lesson", lessonId };
 }
@@ -41,10 +67,13 @@ export function navigate(path: string): void {
   location.hash = path;
 }
 
-export function useRoute(): Route {
-  const [route, setRoute] = useState(() => parseRoute(location.hash));
+export function useRoute() {
+  const [route, setRoute] = useState(() => ({ route: parseRoute(location.hash), navigation: 0 }));
   useEffect(() => {
-    const on = () => setRoute(parseRoute(location.hash));
+    const on = () => {
+      const next = parseRoute(location.hash);
+      setRoute((previous) => ({ route: next, navigation: previous.navigation + 1 }));
+    };
     window.addEventListener("hashchange", on);
     return () => window.removeEventListener("hashchange", on);
   }, []);

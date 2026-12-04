@@ -2,9 +2,9 @@
 import { useEffect, useState } from "react";
 import type { Lesson } from "@learnt/protocol";
 import { api } from "../api.ts";
-import { BankIcon, ClassroomIcon, HomeIcon } from "./icons.tsx";
+import { BankIcon, ClassroomIcon, HomeIcon, SearchIcon } from "./icons.tsx";
 
-export function AppSidebar({ active, demo, bankCount }: { active: "home" | "bank"; demo: boolean; bankCount?: number }) {
+export function AppSidebar({ active, demo, bankCount }: { active: "home" | "bank" | "library"; demo: boolean; bankCount?: number }) {
   const [lessons, setLessons] = useState<Lesson[] | null>(null);
   useEffect(() => {
     api.lessons().then((r) => setLessons(r.lessons), () => {});
@@ -26,6 +26,9 @@ export function AppSidebar({ active, demo, bankCount }: { active: "home" | "bank
       </nav>
       <div className="sidebar__label">Library</div>
       <nav className="sidebar__nav">
+        <a className={`nav-item${active === "library" ? " nav-item--active" : ""}`} href="#/library" data-testid="nav-search">
+          <SearchIcon /> Search library
+        </a>
         <a className={`nav-item${active === "bank" ? " nav-item--active" : ""}`} href="#/bank" data-testid="nav-bank">
           <BankIcon /> Question bank{bankCount !== undefined && <span className="nav-item__count">{bankCount}</span>}
         </a>

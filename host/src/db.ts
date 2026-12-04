@@ -19,10 +19,23 @@ import tutorRouting0014 from "./migrations/0014_tutor_routing.sql";
 import questionBank0015 from "./migrations/0015_question_bank.sql";
 import notebook0016 from "./migrations/0016_notebook.sql";
 import lessonAssets0017 from "./migrations/0017_lesson_assets.sql";
+import librarySearch0018 from "./migrations/0018_library_search.sql";
+import { rebuildSearchIndex } from "./search.ts";
 import coaching0020 from "./migrations/0020_coaching.sql";
 
-/** Migrations in order. Add new files here; names are `NNNN_snake_case.sql`, using the next free number across active branches. */
-export const MIGRATIONS: ReadonlyArray<readonly [name: string, sql: string]> = [
+/**
+ * A migration: its file name and SQL, and optionally a step that runs after
+ * the SQL in the same transaction (for work SQL alone can't do, such as
+ * parsing math to rebuild the search index).
+ */
+export type Migration = readonly [name: string, sql: string, after?: (db: Database) => void];
+
+/**
+ * Migrations in order. Add new files here; names are `NNNN_snake_case.sql`
+ * with unique, ascending numbers. Numbers may be reserved by work in flight,
+ * so a gap is allowed; a missing migration is applied when it arrives.
+ */
+export const MIGRATIONS: ReadonlyArray<Migration> = [
   ["0001_init.sql", init0001],
   ["0002_turn_outcome.sql", turnOutcome0002],
   ["0003_canvas.sql", canvas0003],
@@ -40,7 +53,7 @@ export const MIGRATIONS: ReadonlyArray<readonly [name: string, sql: string]> = [
   ["0015_question_bank.sql", questionBank0015],
   ["0016_notebook.sql", notebook0016],
   ["0017_lesson_assets.sql", lessonAssets0017],
-  // 0018 and 0019 are reserved for S14 and S38.
+  ["0018_library_search.sql", librarySearch0018, (db) => rebuildSearchIndex(db)],
   ["0020_coaching.sql", coaching0020],
 ];
 
@@ -76,18 +89,18 @@ export function utcnow(): string {
 export type Row = Record<string, SQLInputValue>;
 export type Params = SQLInputValue[];
 
-function numbered(migrations: ReadonlyArray<readonly [string, string]>): Array<[number, string, string]> {
-  const found = migrations.map(([name, sql]): [number, string, string] => {
+type Numbered = [version: number, name: string, sql: string, after: ((db: Database) => void) | undefined];
+
+function numbered(migrations: ReadonlyArray<Migration>): Numbered[] {
+  const found = migrations.map(([name, sql, after]): Numbered => {
     const m = MIGRATION_NAME.exec(name);
     if (!m) throw new Error(`Bad migration name ${name}`);
-    return [Number(m[1]), name, sql];
+    return [Number(m[1]), name, sql, after];
   });
   found.sort((a, b) => a[0] - b[0]);
   const versions = found.map(([v]) => v);
-  // A parallel branch may reserve an intermediate number. Each migration is
-  // tracked by both number and name, and missing numbers can be applied later.
-  if ((versions.length && versions[0] !== 1) || new Set(versions).size !== versions.length) {
-    throw new Error(`Migrations must start at 0001 and use unique numbers, found ${versions.join(",")}`);
+  if (versions[0] !== 1 || versions.some((version, index) => index > 0 && version === versions[index - 1])) {
+    throw new Error(`Migrations must start at 0001 with unique numbers, found ${versions.join(",")}`);
   }
   return found;
 }
@@ -138,10 +151,10 @@ export class Database {
   }
 
   /** Apply pending migrations, each in its own transaction. Returns applied names. */
-  migrate(migrations: ReadonlyArray<readonly [string, string]> = MIGRATIONS): string[] {
+  migrate(migrations: ReadonlyArray<Migration> = MIGRATIONS): string[] {
     const applied: string[] = [];
     const recorded = new Map(this.migrationRows().map((row) => [Number(row.version), row.name]));
-    for (const [version, name, sql] of numbered(migrations)) {
+    for (const [version, name, sql, after] of numbered(migrations)) {
       const previous = recorded.get(version);
       if (previous === name) continue;
       if (previous !== undefined) throw new Error(`Migration ${version} is recorded as ${previous}, expected ${name}`);
@@ -150,6 +163,7 @@ export class Database {
       try {
         this.transaction("BEGIN IMMEDIATE", () => {
           this.conn.exec(sql);
+          after?.(this);
           if (rebuild) {
             const fk = this.all("PRAGMA foreign_key_check");
             if (fk.length) throw new Error(`Foreign key check failed in ${name}: ${JSON.stringify(fk.slice(0, 3))}`);
