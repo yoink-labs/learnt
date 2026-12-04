@@ -2,6 +2,8 @@ import type {
   BridgeErrorBody,
   CanvasObject,
   CatalogModel,
+  CoachingReply,
+  CoachingReview,
   HistoryEntry,
   ObjectCommand,
   Observation,
@@ -45,6 +47,10 @@ export interface TutorPrompt {
   text: string;
   /** Immutable selection plus changes since the last acknowledged turn on this model thread. */
   context?: TutorCanvasContext;
+  /** One background Watch along review, or the learner’s explicit reply to one. */
+  coaching?: CoachingReview;
+  coachingReply?: CoachingReply;
+  exercise?: TutorCanvasContext["exercise"];
   /**
    * What the host retrieved for this turn (S12): the active question, each
    * skill's status ("unknown" until tested), relevant observations — this
@@ -101,6 +107,7 @@ export interface TutorAdapter {
     /** A new conversation seeded from committed lesson state. */
     contextId?: string;
     role?: "classroom" | "consultant";
+    purpose?: "coaching";
   }): Promise<{
     threadId: string;
     model: string;

@@ -112,7 +112,7 @@ export function runClassroomTool(
         events.push(edit.event);
       } else if (call.name === "read_selection" || call.name === "read_current_objects") {
         if (Object.keys(args).length) throw new InvalidPayload("This tool takes no arguments.");
-        if (call.name === "read_current_objects") value = canvas.objects(lessonId);
+        if (call.name === "read_current_objects") value = canvas.classroomObjects(lessonId);
         else {
           const selection = store.learnerMessage(turnId).selection;
           value = selection ? resolveSelection(store, lessonId, selection) : null;

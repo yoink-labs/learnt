@@ -11,6 +11,7 @@ import {
   timeline,
   turnNotice,
   type TimelineItem,
+  type CoachingNote,
   type Turn,
 } from '@learnt/protocol';
 import type { HostConnection } from './host';
@@ -197,6 +198,7 @@ export function LessonView({ conn, lessonId }: { conn: HostConnection; lessonId:
 
   const turnsByMessage = new Map(Object.values(state?.turns ?? {}).map(turn => [turn.learnerMessageId, turn]));
   const canSend = !!draft.trim() && mode === 'ready';
+  const note = state?.coaching?.note;
 
   return (
     <View style={styles.root}>
@@ -253,6 +255,7 @@ export function LessonView({ conn, lessonId }: { conn: HostConnection; lessonId:
           ),
         )}
       </ScrollView>
+      {note && <WatchNote key={note.id} {...{ conn, lessonId, note }} connected={connection === 'live'} replying={!!streaming} />}
       <View style={styles.composer}>
         {sendError && (
           <View style={styles.sendError}>
@@ -310,6 +313,75 @@ export function LessonView({ conn, lessonId }: { conn: HostConnection; lessonId:
   );
 }
 
+function WatchNote({ conn, lessonId, note, connected, replying }: {
+  conn: HostConnection;
+  lessonId: string;
+  note: CoachingNote;
+  connected: boolean;
+  replying: boolean;
+}) {
+  const [showReply, setShowReply] = useState(false);
+  const [text, setText] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const intents = useRef(new Intents());
+  const paused = note.kind === 'pause';
+  const disabled = busy || !connected;
+  const act = async (kind: 'coaching.keep_going' | 'coaching.dismiss' | 'message.send') => {
+    if (disabled) return;
+    setError('');
+    setBusy(true);
+    try {
+      await intents.current.once(`${kind}:${note.id}:${text}`, (commandId) => conn.api.command(lessonId, kind === 'message.send'
+        ? { commandId, kind, text: text.trim(), coachingNoteId: note.id }
+        : { commandId, kind, noteId: note.id }));
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <View style={[styles.watch, paused && styles.watchPaused]} accessibilityLiveRegion="polite" testID="watch-note">
+      <View style={styles.tutorHead}>
+        <Text style={styles.badge}>Tutor</Text>
+        <Text style={styles.body}>{paused ? 'Hard pause' : 'Nudge'}</Text>
+        <Text style={styles.meta}>Line {note.anchor.line} · Revision {note.anchor.revision}</Text>
+      </View>
+      <Text style={styles.watchQuote} selectable>{note.anchor.quote}</Text>
+      <Text style={styles.tutorText}>{note.message}</Text>
+      {paused || showReply ? (
+        <View style={styles.composerRow}>
+          <TextInput style={styles.input} value={text} onChangeText={setText} maxLength={2000}
+            placeholder="Explain your reasoning…" accessibilityLabel="Explanation for the tutor" />
+          <Pressable style={[styles.button, (disabled || replying || !text.trim()) && styles.buttonDisabled]}
+            accessibilityRole="button" disabled={disabled || replying || !text.trim()} onPress={() => void act('message.send')}>
+            <Text style={styles.buttonText}>{paused ? 'Reply and resume' : 'Send reply'}</Text>
+          </Pressable>
+        </View>
+      ) : null}
+      {!paused && (
+        <View style={styles.statusActions}>
+          <Pressable style={[styles.button, styles.buttonSecondary, styles.buttonSmall, disabled && styles.buttonDisabled]}
+            accessibilityRole="button" disabled={disabled} onPress={() => void act('coaching.keep_going')}>
+            <Text style={styles.buttonSecondaryText}>Keep going</Text>
+          </Pressable>
+          {!showReply && <Pressable style={[styles.button, styles.buttonSecondary, styles.buttonSmall, disabled && styles.buttonDisabled]}
+            accessibilityRole="button" disabled={disabled} onPress={() => setShowReply(true)}>
+            <Text style={styles.buttonText}>Reply</Text>
+          </Pressable>}
+          <Pressable style={[styles.button, styles.buttonSecondary, styles.buttonSmall, disabled && styles.buttonDisabled]}
+            accessibilityRole="button" disabled={disabled} onPress={() => void act('coaching.dismiss')}>
+            <Text style={styles.buttonSecondaryText}>Dismiss</Text>
+          </Pressable>
+        </View>
+      )}
+      {!!error && <Text style={styles.sendErrorText} accessibilityRole="alert">{error}</Text>}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.canvas },
   content: { flex: 1 },
@@ -319,6 +391,9 @@ const styles = StyleSheet.create({
   headerActions: { flexDirection: 'row', gap: 14, marginRight: 18 },
   attachment: { marginTop: 6, gap: 3 },
   photo: { width: 210, height: 158 },
+  watch: { margin: 12, padding: 12, borderWidth: 1, borderColor: colors.tutorBadgeBg, borderRadius: 8, gap: 6 },
+  watchPaused: { backgroundColor: colors.warnBg, borderColor: colors.warnText },
+  watchQuote: { color: colors.secondary, backgroundColor: colors.subtle, padding: 6 },
   header: {
     flexDirection: 'row',
     alignItems: 'center',

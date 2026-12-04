@@ -114,7 +114,8 @@ export type AssistanceSeen =
   | { kind: "feedback"; attemptId: string; status: AnswerResult["status"] }
   | { kind: "hint"; evidenceId: string; level: number }
   | { kind: "reveal"; evidenceId: string }
-  | { kind: "clarification"; evidenceId: string };
+  | { kind: "clarification"; evidenceId: string }
+  | { kind: "coaching"; noteId: string };
 
 export interface Attempt {
   id: string;
@@ -372,7 +373,7 @@ export function questionStatus(attempts: readonly Attempt[], evidence: readonly 
   for (const a of attempts) {
     if (version !== undefined && a.questionVersion !== version) continue;
     const correction = corrections.get(a.id);
-    const helped = a.assistance.some((x) => x.kind === "hint" || x.kind === "reveal");
+    const helped = a.assistance.some((x) => x.kind === "hint" || x.kind === "reveal" || x.kind === "coaching");
     const read: SkillStatus = correction ? correction.interpretation : !a.result.correct ? "difficulty" : helped ? "with_help" : "independent";
     if (STATUS_RANK[read] >= STATUS_RANK[best.status]) {
       best = { status: read, attemptId: a.id, correctionId: correction?.id ?? null };

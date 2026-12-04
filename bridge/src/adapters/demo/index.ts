@@ -33,6 +33,7 @@ import {
 
 import { demoStudy } from "./study.ts";
 import { beforeFooter, demoAutoSave, demoPractice, savedLine } from "./bank.ts";
+import { demoCoach, demoCoachReply } from "./coach.ts";
 
 export * from "./adapt.ts";
 export * from "./bank.ts";
@@ -86,10 +87,15 @@ export class DemoAdapter implements TutorAdapter {
     const thread = this.threads.get(params.threadId);
     if (!thread) throw new AdapterError("unknown_thread", `No thread ${params.threadId}`);
     if (this.inflight.has(params.turnId)) throw new AdapterError("duplicate_turn", `Turn ${params.turnId} already running`);
-    const makeNotebook = !!sink.tool && /\bnotebook\b/i.test(params.text)
+    if (params.coaching) {
+      demoCoach(params.coaching, sink);
+      sink.completed("", DEMO_MODEL);
+      return;
+    }
+    const makeNotebook = !params.coachingReply && !!sink.tool && /\bnotebook\b/i.test(params.text)
       && /\b(add|append|compose|create|edit|make|put|record|save|update|write)\b/i.test(params.text);
     const hasAttachments = !!params.context?.attachments?.length;
-    let reply = hasAttachments ? "" : makeNotebook ? "I’m putting the explanation in the notebook." : this.compose(thread, params, sink);
+    let reply = hasAttachments || params.coachingReply ? "" : makeNotebook ? "I’m putting the explanation in the notebook." : this.compose(thread, params, sink);
     const entry: Inflight = { threadId: params.threadId, timer: null, sink };
     this.inflight.set(params.turnId, entry);
     const object = params.context?.selectedObject;
@@ -122,7 +128,7 @@ export class DemoAdapter implements TutorAdapter {
     } else if (!makeNotebook && object?.transcription && sink.tool) {
       sink.tool({ name: "highlight", actionId: "demo-line", args: { objectId: object.id, expectedRevision: object.revision } });
       reply = "Looking at line " + object.transcription.line + ", " + object.text + " What operation connects this step to the one before it?";
-    } else if (!makeNotebook && object && sink.tool) {
+    } else if (!makeNotebook && object && sink.tool && !params.coachingReply) {
       const label = sink.tool({
         name: "add_label", actionId: "demo-label",
         args: { objectId: object.id, expectedRevision: object.revision, text: object.text || "Discussed with the tutor" },
@@ -131,6 +137,10 @@ export class DemoAdapter implements TutorAdapter {
       sink.tool({ name: "move_view", actionId: "demo-view", args: { objectId: object.id, expectedRevision: revision } });
     }
 
+    if (params.coachingReply) {
+      const acknowledgment = demoCoachReply(params.coachingReply, sink);
+      reply = reply ? `${reply} ${acknowledgment}` : acknowledgment;
+    }
     if (makeNotebook && hasAttachments) {
       reply = `${reply ? `${reply} ` : ""}I’m putting the explanation in the notebook.`;
     }

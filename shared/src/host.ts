@@ -6,6 +6,7 @@
  * shared/fixtures/protocol.json is checked by tests on both sides.
  */
 
+import type { CoachingChangedEvent, CoachingCommand, CoachingState } from "./coaching.ts";
 import type { Attachment } from "./assets.ts";
 import type { BridgeErrorBody, TutorRoute } from "./tutor.ts";
 import type { CanvasObject, HistoryCommand, ObjectCommand, ObjectEvent } from "./canvas.ts";
@@ -74,6 +75,7 @@ export interface LessonSnapshot {
   objects: CanvasObject[];
   /** Ordered live pages. Older hosts may omit the notebook. */
   notebook?: NotebookPage[];
+  coaching?: CoachingState;
 }
 
 // ---------------------------------------------------------------- commands
@@ -89,6 +91,8 @@ export interface SendMessageCommand {
   draftAt?: number;
   selection?: SelectionReference;
   attachments?: Attachment[];
+  /** A reply to an anchored Watch along intervention. */
+  coachingNoteId?: string;
 }
 
 export interface CancelTurnCommand {
@@ -125,7 +129,7 @@ export interface PlaceAssetCommand {
   y: number;
 }
 
-export type LessonCommand = PlaceAssetCommand | KeepReplyCommand | SendMessageCommand | CancelTurnCommand | RetryTurnCommand | ObjectCommand | HistoryCommand | QuestionCommand | ObservationCommand | BankCommand | NotebookCommand;
+export type LessonCommand = PlaceAssetCommand | KeepReplyCommand | SendMessageCommand | CancelTurnCommand | RetryTurnCommand | ObjectCommand | HistoryCommand | QuestionCommand | ObservationCommand | BankCommand | NotebookCommand | CoachingCommand;
 export type LessonCommandKind = LessonCommand["kind"];
 
 export interface CreateLessonRequest {
@@ -240,7 +244,8 @@ export type LessonEvent =
   | StudyChangedEvent
   | CardSavedEvent
   | NotebookPageEvent
-  | NotebookOrderEvent;
+  | NotebookOrderEvent
+  | CoachingChangedEvent;
 
 export type LessonEventType = LessonEvent["type"];
 

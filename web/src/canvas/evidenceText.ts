@@ -28,7 +28,7 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /** What help was seen before an attempt, in words ("after hint 1 and hint 2", "on your own"). */
 export function helpText(a: Attempt): string {
-  const parts = a.assistance.flatMap((x) => (x.kind === "hint" ? [`hint ${x.level}`] : x.kind === "reveal" ? ["seeing the answer"] : []));
+  const parts = a.assistance.flatMap((x) => (x.kind === "hint" ? [`hint ${x.level}`] : x.kind === "reveal" ? ["seeing the answer"] : x.kind === "coaching" ? ["Watch along coaching"] : []));
   if (!parts.length) return a.number === 1 ? "on your own" : "no hints";
   return `after ${parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`}`;
 }

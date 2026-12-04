@@ -177,6 +177,11 @@ export class CanvasStore {
       .map(toCanvasObject);
   }
 
+  classroomObjects(lessonId: string, includeDeleted = false): CanvasObject[] {
+    const session = this.db.get("SELECT object_id FROM coaching_sessions WHERE lesson_id = ?", lessonId);
+    return this.objects(lessonId, includeDeleted).filter((object) => object.id !== session?.object_id);
+  }
+
   revisions(lessonId: string, objectId: string): ObjectRevision[] {
     return this.db.read(() => {
       const rows = this.db.all(
@@ -257,9 +262,13 @@ export class CanvasStore {
   }
 
   /** Shared write path. The caller owns the transaction and its receipt. */
-  applyObject(lessonId: string, payload: unknown, actor: Actor) {
+  applyObject(lessonId: string, payload: unknown, actor: Actor, coachingDraft = false) {
     const cmd = parseLessonCommand(payload);
     if (!isObjectCommand(cmd)) throw new InvalidPayload("Expected an object command");
+    if (!coachingDraft && cmd.kind !== "object.create"
+      && this.db.get("SELECT 1 FROM coaching_sessions WHERE lesson_id = ? AND object_id = ?", lessonId, cmd.objectId)) {
+      throw new CommandRejected("forbidden", "Edit this draft in Independent work.", 403);
+    }
     return cmd.kind === "object.create" ? this.create(lessonId, cmd, actor) : this.edit(lessonId, cmd, actor);
   }
 
@@ -384,7 +393,7 @@ export class CanvasStore {
     return current;
   }
 
-  private current(lessonId: string, objectId: string): CanvasObject {
+  current(lessonId: string, objectId: string): CanvasObject {
     const row = this.db.get("SELECT * FROM canvas_objects WHERE id = ? AND lesson_id = ?", objectId, lessonId);
     if (!row) throw new CommandRejected("not_found", "Object not found in this lesson", 404);
     return toCanvasObject(row);
@@ -522,7 +531,9 @@ export class CanvasStore {
   private stacks(lessonId: string): { done: string[]; undone: string[] } {
     const rows = this.db.all(
       `SELECT gesture_key, history_action, target_gesture_id, MAX(sequence) AS last FROM object_revisions
-        WHERE lesson_id = ? AND author = 'learner' GROUP BY gesture_key ORDER BY last`,
+        WHERE lesson_id = ? AND author = 'learner'
+          AND object_id NOT IN (SELECT object_id FROM coaching_sessions WHERE lesson_id = object_revisions.lesson_id)
+        GROUP BY gesture_key ORDER BY last`,
       lessonId,
     );
     const done: string[] = [];

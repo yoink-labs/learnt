@@ -25,6 +25,7 @@ import { EquationEditor } from "../math/EquationEditor.tsx";
 import { EquationSearch } from "../math/EquationSearch.tsx";
 import { MathText } from "../math/MathText.tsx";
 import { delimit, equationAt, mathAnswer } from "../math/source.ts";
+import { WorkPane } from "../coaching/WorkPane.tsx";
 import { EvidencePanel } from "../evidence/EvidencePanel.tsx";
 import { ModelRouting, RouteNotice } from "./ModelRouting.tsx";
 import { whyByTurn } from "../evidence/whyText.ts";
@@ -178,9 +179,11 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
   useEffect(() => { localStorage.setItem(workspaceKey, notebook ? "notebook" : "canvas"); }, [notebook, workspaceKey]);
   const pages = state?.notebook;
   const tutorEdit = pages?.filter((page) => page.author === "tutor").sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
-  const objects = visibleObjects(work.state);
+  const objects = visibleObjects(work.state).filter((object) => object.id !== state?.coaching?.objectId);
   const [draft, setDraft] = useState("");
   const [pane, setPane] = useState<"chat" | "canvas">("chat");
+  const [workOpen, setWorkOpen] = useState(false);
+  const [workVisited, setWorkVisited] = useState(false);
   const [editor, setEditor] = useState<ReturnType<typeof equationAt> | null>(null);
   const [searching, setSearching] = useState(false);
   const [canvasTarget, setCanvasTarget] = useState<{ id: string; sequence?: number } | null>(null);
@@ -247,6 +250,7 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
       if (!request || request.id <= lastMacRequest.current) return;
       lastMacRequest.current = request.id;
       setNotebook(false);
+      setWorkOpen(false);
       setAssetsOpen(request.mode === "assets");
       setPane(request.mode === "canvas" ? "canvas" : "chat");
       if (request.mode === "attach") {
@@ -406,11 +410,13 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
 
   const openNotebook = (pageId: string, objectId?: string) => {
     setNotebookTarget({ pageId, objectId });
+    setWorkOpen(false);
     setNotebook(true);
   };
 
   const openCanvasObject = (objectId: string) => {
     setNotebook(false);
+    setWorkOpen(false);
     setPane("canvas");
     setCanvasTarget({ id: objectId });
   };
@@ -454,6 +460,7 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
   };
 
   const keepReply = (messageId: string) => {
+    setWorkOpen(false);
     if (attemptPreview) return;
     setKeepError(null);
     const position = keepPositions.current.get(messageId) ?? view.view.viewport;
@@ -537,6 +544,7 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
   const openAssetReference = async (reference: AssetReference) => {
     setAssetsOpen(false);
     setNotebook(false);
+    setWorkOpen(false);
     if (reference.kind === "attempt") {
       try {
         const { attempt } = await canvasApi.attempt(lessonId, reference.id);
@@ -637,12 +645,19 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
     }
     setNotebook(false);
     if (match.kind === "attempt") {
+      setWorkOpen(false);
       void api.attempt(lessonId, match.id).then(({ attempt }) => {
         setPane("canvas");
         setAttemptTarget({ attempt });
       }).catch((err: unknown) => setSendError(errorText(err)));
     } else if (match.kind === "canvas") {
       setPane("canvas");
+      if (match.id === state?.coaching?.objectId) {
+        setWorkVisited(true);
+        setWorkOpen(true);
+        return;
+      }
+      setWorkOpen(false);
       setCanvasTarget({ id: match.id });
     } else {
       setPane("chat");
@@ -805,6 +820,12 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
     </section>
   );
 
+  const showWork = () => {
+    setNotebook(false);
+    setWorkVisited(true);
+    setWorkOpen(true);
+    setPane("canvas");
+  };
   const handledTarget = useRef<LessonTarget>();
   useEffect(() => {
     if (target && state && handledTarget.current !== target) {
@@ -817,6 +838,7 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
     setAttemptPreview(active);
     if (active) {
       setNotebook(false);
+      setWorkOpen(false);
       setPane("canvas");
     }
   }, []);
@@ -836,6 +858,7 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
       onSelect={view.setSelected}
       searchTarget={canvasTarget}
       attemptTarget={attemptTarget}
+      workDraftId={state?.coaching?.objectId}
       onWhy={(id) => setWhy({ focus: [id] })}
       savedCards={savedCards}
       onSaveQuestion={saveQuestion}
@@ -855,7 +878,7 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
 
   const workspace = (
     <div className="classroom__workspace">
-      <div className="classroom__surface" hidden={notebook}>
+      <div className="classroom__surface" hidden={notebook || workOpen}>
         {canvas}
         {tutorEdit && !work.historyView.preview && <div className="chip notebook-canvas-notice">
           <button type="button" className="link-btn" onClick={() => openNotebook(tutorEdit.id)}>Tutor notebook edit ↗</button>
@@ -869,6 +892,10 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
           busy={notebookBusy} error={notebookError} run={notebookCommand} openCanvas={openCanvasObject} openSource={openNotebookSource}
           label={(objectId, expectedRevision, text) => notebookCommand({ kind: "object.label", objectId, expectedRevision, text })} />
       </div>
+      {workVisited && <div className="classroom__work-slot" hidden={!workOpen}>
+        <WorkPane lessonId={lessonId} coaching={state?.coaching} draft={state?.coachingDraft}
+          connected={connection === "live"} replying={!!streaming} />
+      </div>}
     </div>
   );
 
@@ -898,17 +925,30 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
             <span className="crumb crumb--current">{state?.title ?? "…"}</span>
           </nav>
           <div className="segmented" role="tablist" aria-label="Lesson view">
-            <button type="button" className={`segmented__item${notebook ? "" : " segmented__item--active"}`}
-              role="tab" aria-selected={!notebook} onClick={() => setNotebook(false)}>Canvas</button>
+            <button type="button" className={`segmented__item${notebook || workOpen ? "" : " segmented__item--active"}`}
+              role="tab" aria-selected={!notebook && !workOpen}
+              onClick={() => { setNotebook(false); setWorkOpen(false); setPane("canvas"); }}>Canvas</button>
             <button type="button" className={`segmented__item${notebook ? " segmented__item--active" : ""}`}
-              role="tab" aria-selected={notebook} onClick={() => setNotebook(true)}>
+              role="tab" aria-selected={notebook} onClick={() => { setNotebook(true); setWorkOpen(false); }}>
               <NotebookIcon /> Notebook
               {tutorEdit && <span className="notebook-tab__dot" title="Tutor edit available" aria-hidden="true" />}
             </button>
+            <button type="button" className={`segmented__item${workOpen ? " segmented__item--active" : ""}`} role="tab" aria-selected={workOpen}
+              aria-label={state?.coaching?.note ? "Independent work, tutor comment" : "Independent work"}
+              onClick={showWork}>
+              Independent work{state?.coaching?.note && <span className="work__dot" aria-hidden="true" />}
+            </button>
           </div>
           <button type="button" className="btn btn--secondary btn--small classroom__assets" onClick={() => setAssetsOpen(true)}>Assets</button>
+          <button type="button" className="btn btn--secondary btn--small classroom__mobile-work"
+            aria-label={state?.coaching?.note ? "Independent work, tutor comment" : "Independent work"}
+            aria-pressed={workOpen && pane === "canvas"}
+            onClick={() => {
+              if (workOpen && pane === "canvas") setWorkOpen(false);
+              else showWork();
+            }}>{workOpen && pane === "canvas" ? "Canvas" : "Work"}{state?.coaching?.note && <span className="work__dot" aria-hidden="true" />}</button>
           <button type="button" className="classroom__pane-switch btn btn--secondary btn--small"
-            onClick={() => setPane(pane === "chat" ? "canvas" : "chat")}>{pane === "chat" ? "Canvas" : "Chat"}</button>
+            onClick={() => setPane(pane === "chat" ? "canvas" : "chat")}>{pane === "chat" ? workOpen ? "Work" : notebook ? "Notebook" : "Canvas" : "Chat"}</button>
           <button type="button" className="btn btn--secondary btn--small classroom__find"
             onClick={() => setSearching(true)}>Find equation</button>
           <a className="btn btn--secondary btn--small" href="#/bank" data-testid="open-bank" title="Saved cards: Revisit and Practice">
@@ -962,6 +1002,7 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
           onOpenAttempt={(attempt) => {
             setWhy(null);
             setNotebook(false);
+            setWorkOpen(false);
             setPane("canvas");
             setAttemptTarget({ attempt });
           }}

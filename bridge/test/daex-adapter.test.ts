@@ -223,6 +223,45 @@ describe("daex adapter in-process", () => {
     }
   });
 
+  it("offers only the coaching tool on the separate Watch along thread", async () => {
+    const h = harness();
+    try {
+      const { threadId } = await h.adapter.openThread({ lessonId: "L1", model: MODEL, history: [], purpose: "coaching" });
+      expect(threadId).toBe("learnt-watch-L1");
+      const thread = h.client.threadsByKey.get(threadId)!;
+      thread.script = () => "hold";
+      const tool = vi.fn(() => ({ ok: true as const, value: null }));
+      const draft = {
+        id: "draft", lessonId: "L1", revision: 2, kind: "text" as const, x: 0, y: 0, width: 300, height: 100,
+        text: "Everyone will benefit.", deleted: false, author: "learner" as const, createdBy: "learner" as const,
+        createdAt: "now", updatedAt: "now",
+      };
+      const completed = new Promise<void>((resolve, reject) => h.adapter.send({
+        threadId, turnId: "watch-1", text: "Review", coaching: {
+          mode: "writing", objective: "Support this claim", draft, deferred: null, allowPause: false,
+          replies: [], undoneIssues: [], dismissedIssues: [],
+        },
+      }, { tool, delta() {}, completed: () => resolve(), cancelled: () => reject(new Error("Cancelled")), error: reject }));
+      await vi.waitFor(() => expect(thread.sent).toHaveLength(1));
+      expect(thread.sent[0]).toContain('"text":"Everyone will benefit."');
+      const config = thread.mcpServers!.classroom!;
+      if (config.type !== "http") throw new Error("Expected Streamable HTTP");
+      const rpc = (method: string, params?: object) =>
+        fetch(config.url, { method: "POST", headers: config.headers, body: JSON.stringify({ jsonrpc: "2.0", id: 7, method, params }) });
+      expect(await (await rpc("tools/list")).json()).toMatchObject({ result: { tools: [{ name: "coach_work" }] } });
+      expect(await (await rpc("tools/call", { name: "add_label" })).json()).toMatchObject({ result: { isError: true } });
+      const args = { kind: "nudge", issue: "claim", message: "What supports this claim?", quote: draft.text };
+      await rpc("tools/call", { name: "coach_work", arguments: args });
+      expect(tool).toHaveBeenCalledTimes(1);
+      expect(tool).toHaveBeenCalledWith({ name: "coach_work", actionId: "7", args });
+      thread.emit({ type: "done", status: "completed", turnId: "turn-1" });
+      await completed;
+      expect((await rpc("tools/list")).status).toBe(401);
+    } finally {
+      await h.adapter.dispose();
+    }
+  });
+
   it("reports a turn as finished inside its terminal sink callback", async () => {
     const h = harness();
     const { threadId } = await h.open();

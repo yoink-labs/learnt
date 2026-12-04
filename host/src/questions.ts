@@ -210,15 +210,17 @@ export class QuestionStore {
   }
 
   /** The latest exercise and its recent submissions for this lesson's tutor. */
-  tutorExercise(lessonId: string) {
+  tutorExercise(lessonId: string, linked?: { id: string; version: number }) {
     // The question the learner is on (S11: the first not yet answered or skipped), its recent
     // submissions with the help seen before each, what else happened on it, and every skill's status.
-    return this.db.read(() => this.tutorExerciseIn(lessonId));
+    return this.db.read(() => this.tutorExerciseIn(lessonId, linked));
   }
 
-  private tutorExerciseIn(lessonId: string) {
+  private tutorExerciseIn(lessonId: string, linked?: { id: string; version: number }) {
     const { questions } = this.listIn(lessonId);
-    const active = activeQuestion(questions);
+    const active = linked
+      ? questions.find(({ question }) => question.id === linked.id && question.version === linked.version)
+      : activeQuestion(questions);
     if (!active) return;
     const recentAttempts = active.attempts.slice(-3).map(({ id, number, answer, selected, result, questionVersion, assistance, revisionOf }) => ({
       id, number, answer, selected, result, questionVersion, assistance, revisionOf,
@@ -525,12 +527,22 @@ export class QuestionStore {
         "SELECT * FROM question_evidence WHERE question_id = ? AND kind IN ('hint', 'reveal', 'clarification') ORDER BY sequence",
         cmd.questionId,
       );
+      const coaching = this.db.all(
+        `SELECT json_extract(result_json, '$.coaching.note.id') AS id, MIN(sequence) AS sequence
+         FROM events WHERE lesson_id = ? AND type = 'coaching.changed'
+           AND json_extract(result_json, '$.coaching.question.id') = ?
+           AND json_extract(result_json, '$.coaching.question.version') = ?
+           AND json_extract(result_json, '$.coaching.note.id') IS NOT NULL
+         GROUP BY id`,
+        lessonId, question.id, question.version,
+      );
       // Everything seen before this submission, in the order it was seen.
       const assistance: AssistanceSeen[] = [
         ...prior.map((r) => ({
           seq: Number(r.sequence),
           seen: { kind: "feedback", attemptId: s(r.id), status: (JSON.parse(s(r.result_json)) as AnswerResult).status } as AssistanceSeen,
         })),
+        ...coaching.map((r) => ({ seq: Number(r.sequence), seen: { kind: "coaching", noteId: s(r.id) } as const })),
         ...help.map((r) => ({
           seq: Number(r.sequence),
           seen: (r.kind === "hint"
