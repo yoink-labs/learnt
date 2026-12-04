@@ -23,8 +23,8 @@ function launch(release, dataDir = library) {
     stdio: ["pipe", "pipe", "inherit"],
   });
   children.add(child);
-  const closed = once(child, "close");
-  void closed.then(() => children.delete(child));
+  const closed = once(child, "close", { signal: AbortSignal.timeout(60000) });
+  void closed.then(() => children.delete(child), () => {});
   const reader = createInterface({ input: child.stdout });
   const ready = Promise.race([
     once(reader, "line", { signal: AbortSignal.timeout(45000) }).then(([line]) => JSON.parse(line)),
@@ -99,7 +99,7 @@ try {
 
   // The owner may be either process. EOF releases the lease even when the owner stays
   // alive to serve its peer, so wait for its stdout rather than its process at this point.
-  const released = once(first.child.stdout, "end");
+  const released = once(first.child.stdout, "end", { signal: AbortSignal.timeout(10000) });
   first.child.stdin.end();
   await released;
   assert.equal((await other("/api/v1/health")).status, 200);
@@ -139,7 +139,7 @@ try {
   assert.deepEqual(readdirSync(snapshots), [snapshot]);
   console.log("Packaged Node, web assets, one host, historical photo backup and restore, and clean shutdown verified.");
 } finally {
-  for (const child of children) child.kill();
+  for (const child of children) child.kill("SIGKILL");
   await Promise.allSettled([...children].map((child) => once(child, "close")));
   rmSync(root, { recursive: true, force: true });
 }

@@ -6,12 +6,14 @@ cd "$ROOT"
 
 ARCH="$(uname -m)"
 NODE_VERSION=26.14.0
+[[ "$(uname -s)" == Darwin ]] || { echo "Build the Mac package on macOS." >&2; exit 1; }
 case "$ARCH" in
   arm64) NODE_SHA=57b68150e469154b550b3c7cc37311c53daeeb8517641d601e40c53e4c8ce26a ;;
   x86_64) NODE_SHA=01aaf60d9c3b1c31f455775aa9d5412505b1de6298e50ce1d5d9adb3f2076b1a ;;
   *) echo "Unsupported Mac architecture: $ARCH" >&2; exit 1 ;;
 esac
 NODE_ARCH="${ARCH/x86_64/x64}"
+[[ "$(node -p process.arch)" == "$NODE_ARCH" ]] || { echo "Use a $NODE_ARCH Node build toolchain." >&2; exit 1; }
 NODE_DIST="node-v$NODE_VERSION-darwin-$NODE_ARCH"
 OUT="${LEARNT_MAC_PACKAGE_DIR:-$ROOT/dist/mac}"
 mkdir -p "$OUT"
@@ -46,7 +48,7 @@ done
 (cd "$DEPS" && npm ci --omit=dev --workspace host --workspace bridge --workspace shared --no-audit --no-fund)
 rm -rf "$DEPS/node_modules/.bin" "$DEPS/node_modules/@learnt"
 
-scripts/build-mac.sh Release ARCHS="$ARCH" ONLY_ACTIVE_ARCH=YES
+env -u SKIP_BUNDLING scripts/build-mac.sh Release ARCHS="$ARCH" ONLY_ACTIVE_ARCH=YES
 APP="$STAGING/learnt.app"
 ditto "$LEARNT_MAC_DERIVED_DATA/Build/Products/Release/learnt.app" "$APP"
 RESOURCES="$APP/Contents/Resources"

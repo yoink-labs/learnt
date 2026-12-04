@@ -1,6 +1,6 @@
 # learnt
 
-A personal classroom with a persistent canvas and a tutor that builds on what you have shown you understand. A Mac hosts your library and model sessions; the first release runs in a browser on that Mac.
+A personal classroom with a persistent canvas and a tutor that builds on what you have shown you understand. A Mac hosts your library and model sessions, with a native window and a browser classroom.
 
 The product spec is in [`spec/learnt-spec/PRD.md`](spec/learnt-spec/PRD.md), with design mockups in [`spec/learnt-spec/mockups`](spec/learnt-spec/mockups/index.html).
 
