@@ -10,6 +10,7 @@ import type { BridgeErrorBody, TutorRoute } from "./tutor.ts";
 import type { CanvasObject, HistoryCommand, ObjectCommand, ObjectEvent } from "./canvas.ts";
 import type { QuestionCommand, QuestionEvent } from "./questions.ts";
 import type { ObservationCommand, ObservationRecordedEvent } from "./observations.ts";
+import type { BankCommand, CardSavedEvent } from "./bank.ts";
 
 import type { ObjectReference, SelectionAttachment, SelectionReference } from "./discussion.ts";
 
@@ -108,7 +109,7 @@ export interface KeepReplyCommand {
   y: number;
 }
 
-export type LessonCommand = KeepReplyCommand | SendMessageCommand | CancelTurnCommand | RetryTurnCommand | ObjectCommand | HistoryCommand | QuestionCommand | ObservationCommand;
+export type LessonCommand = KeepReplyCommand | SendMessageCommand | CancelTurnCommand | RetryTurnCommand | ObjectCommand | HistoryCommand | QuestionCommand | ObservationCommand | BankCommand;
 export type LessonCommandKind = LessonCommand["kind"];
 
 export interface CreateLessonRequest {
@@ -169,7 +170,8 @@ export type ApiErrorCode =
   | "evidence_not_found"
   | "answer_unreadable"
   | "study_archived"
-  | "study_not_ready";
+  | "study_not_ready"
+  | "card_not_found";
 
 export interface ApiError {
   /** `current` is set for stale_revision / object_deleted / object_not_deleted conflicts. */
@@ -214,7 +216,8 @@ export type LessonEvent =
   | ObjectEvent
   | QuestionEvent
   | ObservationRecordedEvent
-  | StudyChangedEvent;
+  | StudyChangedEvent
+  | CardSavedEvent;
 
 export type LessonEventType = LessonEvent["type"];
 

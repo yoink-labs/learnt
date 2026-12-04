@@ -79,6 +79,8 @@ export interface Question {
   topic: string | null;
   /** Set on a fresh exercise: the unresolved step it targets (S12). */
   target: ExerciseTarget | null;
+  /** Set on a practice question: the saved card it practises (S13). Absent on questions asked before S13. */
+  practiceOf?: string | null;
 }
 
 /** A typed answer's grade (numeric questions). The expected value stays on the host. */
@@ -273,6 +275,11 @@ export interface OpenQuestionCommand {
   topic?: string;
   /** A fresh exercise: the unresolved step it targets. The host checks the observation is one this lesson can see. */
   target?: { observationId: string; step: string; freshFor?: string };
+  /**
+   * Practice for a saved card (S13): a new question ID testing the same idea.
+   * Skill and topic default to the card's question.
+   */
+  practiceOf?: string;
 }
 
 /** Check my answer: submit these candidate marks for this question version. */
@@ -385,14 +392,14 @@ export function strongest(a: StatusBasis, b: StatusBasis): StatusBasis {
  * correctly nor skipped; the latest one when all are settled. The card opens
  * on it, and a hint asked for in chat applies to it.
  */
-export function activeQuestion<T extends Pick<QuestionState, "attempts" | "evidence"> & { question: Pick<Question, "version"> & Partial<Pick<Question, "target">> }>(
+export function activeQuestion<T extends Pick<QuestionState, "attempts" | "evidence"> & { question: Pick<Question, "version"> & Partial<Pick<Question, "target" | "practiceOf">> }>(
   states: readonly T[],
 ): T | null {
   const open = (q: T) =>
     !q.attempts.some((a) => a.questionVersion === q.question.version && a.result.correct) &&
     !q.evidence.some((e) => e.questionVersion === q.question.version && e.kind === "skip");
-  // A fresh exercise (S12) is the newest thing the tutor offered: it comes first while open.
-  return [...states].reverse().find((q) => q.question.target && open(q)) ?? states.find(open) ?? states.at(-1) ?? null;
+  // A fresh exercise (S12) or a practice question (S13) is the newest thing the tutor offered: it comes first while open.
+  return [...states].reverse().find((q) => (q.question.target || q.question.practiceOf) && open(q)) ?? states.find(open) ?? states.at(-1) ?? null;
 }
 
 // ---------------------------------------------------------------- numeric answers (S12)

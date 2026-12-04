@@ -424,6 +424,33 @@ export class Store {
     return { receipt, events, fresh: true };
   }
 
+  /**
+   * A learner message and its tutor turn, inside the caller's write
+   * transaction (S13's Practice). Same rows and events as `message.send`.
+   */
+  startLearnerTurnIn(lessonId: string, commandId: string, text: string): { turnId: string; messageId: string; events: LessonEvent[] } {
+    this.lessonRow(lessonId);
+    if (this.db.get("SELECT id FROM turns WHERE lesson_id = ? AND status = 'streaming'", lessonId)) {
+      throw new CommandRejected("turn_in_progress", "The tutor is still replying. Stop it or wait.", 409);
+    }
+    const now = utcnow();
+    const turnId = newId("turn");
+    const messageId = newId("msg");
+    this.db.run(
+      "INSERT INTO turns (id, lesson_id, status, learner_message_id, adapter, created_at) VALUES (?, ?, 'streaming', ?, ?, ?)",
+      turnId, lessonId, messageId, this.adapter, now,
+    );
+    this.db.run(
+      "INSERT INTO messages (id, lesson_id, turn_id, author, text, created_at, position, purpose, selection_json) VALUES (?, ?, ?, 'learner', ?, ?, ?, NULL, NULL)",
+      messageId, lessonId, turnId, text, now, this.nextPosition(lessonId),
+    );
+    const events = [
+      this.appendEvent(lessonId, "message.committed", commandId, { message: this.messageRow(messageId) }),
+      this.appendEvent(lessonId, "turn.started", commandId, { turn: this.turnRow(turnId) }),
+    ];
+    return { turnId, messageId, events };
+  }
+
   /** Stop a turn: it is marked interrupted now, and later adapter output for it is ignored. */
   cancelTurn(lessonId: string, cmd: CancelTurnCommand): Outcome {
     const digest = payloadHash(`lesson:${lessonId}`, { commandId: cmd.commandId, kind: cmd.kind, turnId: cmd.turnId });

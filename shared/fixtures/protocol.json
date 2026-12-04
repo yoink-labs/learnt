@@ -667,5 +667,493 @@
         "resetPreview": true
       }
     }
+  },
+  "bank": {
+    "_comment": "S13 question bank: save (learner command / tutor save_to_bank tool), Practice, card.saved, GET /bank and Revisit (GET /lessons/{id}/cards/{cardId}). Additive: clients that don't know these may ignore them.",
+    "commands": [
+      {
+        "commandId": "cmd_save_1",
+        "kind": "card.save",
+        "questionId": "q_rings",
+        "reason": "I mixed up the crossings"
+      },
+      {
+        "commandId": "cmd_practice_2",
+        "kind": "card.practice",
+        "cardId": "card_01"
+      }
+    ],
+    "receipts": [
+      {
+        "commandId": "cmd_save_1",
+        "lessonId": "lsn_01",
+        "sequence": 11,
+        "result": {
+          "card": {
+            "id": "card_01",
+            "lessonId": "lsn_01",
+            "questionId": "q_rings",
+            "questionVersion": 1,
+            "savedBy": "tutor",
+            "turnId": "turn_02",
+            "messageId": "msg_02",
+            "reason": "Your first answer wasn't right — worth another look.",
+            "note": "Two rings that overlap cross at exactly two points.",
+            "sequence": 11,
+            "createdAt": "2026-12-04T10:02:00Z"
+          },
+          "created": true
+        }
+      },
+      {
+        "commandId": "cmd_practice_2",
+        "lessonId": "lsn_01",
+        "sequence": 13,
+        "result": {
+          "cardId": "card_01",
+          "turnId": "turn_03",
+          "messageId": "msg_03"
+        }
+      }
+    ],
+    "events": [
+      {
+        "schemaVersion": 1,
+        "sequence": 11,
+        "type": "card.saved",
+        "lessonId": "lsn_01",
+        "commandId": "cmd_save_1",
+        "result": {
+          "card": {
+            "id": "card_01",
+            "lessonId": "lsn_01",
+            "questionId": "q_rings",
+            "questionVersion": 1,
+            "savedBy": "tutor",
+            "turnId": "turn_02",
+            "messageId": "msg_02",
+            "reason": "Your first answer wasn't right — worth another look.",
+            "note": "Two rings that overlap cross at exactly two points.",
+            "sequence": 11,
+            "createdAt": "2026-12-04T10:02:00Z"
+          }
+        }
+      },
+      {
+        "schemaVersion": 1,
+        "sequence": 14,
+        "type": "question.opened",
+        "lessonId": "lsn_01",
+        "commandId": "q_tool_x",
+        "result": {
+          "question": {
+            "id": "q_practice",
+            "lessonId": "lsn_01",
+            "version": 1,
+            "kind": "diagram_selection",
+            "prompt": "Practice — mark every point where rings P and Q cross.",
+            "criteria": {
+              "kind": "ring_intersection",
+              "ringIds": [
+                "ring_p",
+                "ring_q"
+              ],
+              "tolerance": 12
+            },
+            "author": "tutor",
+            "turnId": "turn_03",
+            "createdAt": "2026-12-04T10:00:00Z",
+            "skill": {
+              "id": "gps.two-rings",
+              "label": "Where two distance rings cross"
+            },
+            "hintCount": 2,
+            "topic": "gps",
+            "target": null,
+            "practiceOf": "card_01"
+          }
+        }
+      }
+    ],
+    "bank": {
+      "cards": [
+        {
+          "card": {
+            "id": "card_01",
+            "lessonId": "lsn_01",
+            "questionId": "q_rings",
+            "questionVersion": 1,
+            "savedBy": "tutor",
+            "turnId": "turn_02",
+            "messageId": "msg_02",
+            "reason": "Your first answer wasn't right — worth another look.",
+            "note": "Two rings that overlap cross at exactly two points.",
+            "sequence": 11,
+            "createdAt": "2026-12-04T10:02:00Z"
+          },
+          "lessonTitle": "How GPS finds you",
+          "question": {
+            "id": "q_rings",
+            "lessonId": "lsn_01",
+            "version": 1,
+            "kind": "diagram_selection",
+            "prompt": "Mark every point where rings A and B cross.",
+            "criteria": {
+              "kind": "ring_intersection",
+              "ringIds": [
+                "ring_a",
+                "ring_b"
+              ],
+              "tolerance": 12
+            },
+            "author": "tutor",
+            "turnId": "turn_01",
+            "createdAt": "2026-12-04T10:00:00Z",
+            "skill": {
+              "id": "gps.two-rings",
+              "label": "Where two distance rings cross"
+            },
+            "hintCount": 2,
+            "topic": "gps",
+            "target": null
+          },
+          "firstAttempt": {
+            "id": "att_01",
+            "lessonId": "lsn_01",
+            "questionId": "q_rings",
+            "questionVersion": 1,
+            "number": 1,
+            "selected": [
+              {
+                "objectId": "mark_1",
+                "revision": 1,
+                "x": 300,
+                "y": 260
+              }
+            ],
+            "canvasSequence": 9,
+            "objectRevisions": {
+              "ring_a": 1,
+              "ring_b": 1,
+              "mark_1": 1
+            },
+            "assistance": [],
+            "result": {
+              "status": "partial",
+              "correct": false,
+              "expected": [
+                {
+                  "x": 300,
+                  "y": 260
+                },
+                {
+                  "x": 224,
+                  "y": 326
+                }
+              ],
+              "found": 1,
+              "extra": 0,
+              "marks": [
+                true
+              ],
+              "tolerance": 12,
+              "feedback": "1 of 2 positions found."
+            },
+            "submittedAt": "2026-12-04T10:01:00Z",
+            "answer": null,
+            "revisionOf": null,
+            "sequence": 10
+          },
+          "attempts": 1,
+          "hints": 0,
+          "status": {
+            "status": "difficulty",
+            "attemptId": "att_01",
+            "correctionId": null
+          },
+          "correction": {
+            "text": "Two rings that overlap cross at exactly two points.",
+            "messageId": "msg_02t",
+            "turnId": "turn_02",
+            "createdAt": "2026-12-04T10:02:00Z"
+          },
+          "exchange": {
+            "turnId": "turn_01",
+            "messageId": "msg_01t"
+          },
+          "practice": [
+            {
+              "question": {
+                "id": "q_practice",
+                "lessonId": "lsn_01",
+                "version": 1,
+                "kind": "diagram_selection",
+                "prompt": "Practice — mark every point where rings P and Q cross.",
+                "criteria": {
+                  "kind": "ring_intersection",
+                  "ringIds": [
+                    "ring_p",
+                    "ring_q"
+                  ],
+                  "tolerance": 12
+                },
+                "author": "tutor",
+                "turnId": "turn_03",
+                "createdAt": "2026-12-04T10:00:00Z",
+                "skill": {
+                  "id": "gps.two-rings",
+                  "label": "Where two distance rings cross"
+                },
+                "hintCount": 2,
+                "topic": "gps",
+                "target": null,
+                "practiceOf": "card_01"
+              },
+              "attempts": [
+                {
+                  "id": "att_02",
+                  "lessonId": "lsn_01",
+                  "questionId": "q_practice",
+                  "questionVersion": 1,
+                  "number": 1,
+                  "selected": [],
+                  "canvasSequence": 16,
+                  "objectRevisions": {
+                    "ring_p": 1,
+                    "ring_q": 1
+                  },
+                  "assistance": [],
+                  "result": {
+                    "status": "correct",
+                    "correct": true,
+                    "expected": [],
+                    "found": 0,
+                    "extra": 0,
+                    "marks": [],
+                    "tolerance": 12,
+                    "feedback": "Both positions found."
+                  },
+                  "submittedAt": "2026-12-04T10:01:00Z",
+                  "answer": null,
+                  "revisionOf": null,
+                  "sequence": 17
+                }
+              ],
+              "status": {
+                "status": "independent",
+                "attemptId": "att_02",
+                "correctionId": null
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "revisit": {
+      "card": {
+        "id": "card_01",
+        "lessonId": "lsn_01",
+        "questionId": "q_rings",
+        "questionVersion": 1,
+        "savedBy": "tutor",
+        "turnId": "turn_02",
+        "messageId": "msg_02",
+        "reason": "Your first answer wasn't right — worth another look.",
+        "note": "Two rings that overlap cross at exactly two points.",
+        "sequence": 11,
+        "createdAt": "2026-12-04T10:02:00Z"
+      },
+      "lessonTitle": "How GPS finds you",
+      "question": {
+        "id": "q_rings",
+        "lessonId": "lsn_01",
+        "version": 1,
+        "kind": "diagram_selection",
+        "prompt": "Mark every point where rings A and B cross.",
+        "criteria": {
+          "kind": "ring_intersection",
+          "ringIds": [
+            "ring_a",
+            "ring_b"
+          ],
+          "tolerance": 12
+        },
+        "author": "tutor",
+        "turnId": "turn_01",
+        "createdAt": "2026-12-04T10:00:00Z",
+        "skill": {
+          "id": "gps.two-rings",
+          "label": "Where two distance rings cross"
+        },
+        "hintCount": 2,
+        "topic": "gps",
+        "target": null
+      },
+      "firstAttempt": {
+        "id": "att_01",
+        "lessonId": "lsn_01",
+        "questionId": "q_rings",
+        "questionVersion": 1,
+        "number": 1,
+        "selected": [
+          {
+            "objectId": "mark_1",
+            "revision": 1,
+            "x": 300,
+            "y": 260
+          }
+        ],
+        "canvasSequence": 9,
+        "objectRevisions": {
+          "ring_a": 1,
+          "ring_b": 1,
+          "mark_1": 1
+        },
+        "assistance": [],
+        "result": {
+          "status": "partial",
+          "correct": false,
+          "expected": [
+            {
+              "x": 300,
+              "y": 260
+            },
+            {
+              "x": 224,
+              "y": 326
+            }
+          ],
+          "found": 1,
+          "extra": 0,
+          "marks": [
+            true
+          ],
+          "tolerance": 12,
+          "feedback": "1 of 2 positions found."
+        },
+        "submittedAt": "2026-12-04T10:01:00Z",
+        "answer": null,
+        "revisionOf": null,
+        "sequence": 10
+      },
+      "attempts": 1,
+      "hints": 0,
+      "status": {
+        "status": "difficulty",
+        "attemptId": "att_01",
+        "correctionId": null
+      },
+      "correction": {
+        "text": "Two rings that overlap cross at exactly two points.",
+        "messageId": "msg_02t",
+        "turnId": "turn_02",
+        "createdAt": "2026-12-04T10:02:00Z"
+      },
+      "exchange": {
+        "turnId": "turn_01",
+        "messageId": "msg_01t"
+      },
+      "practice": [
+        {
+          "question": {
+            "id": "q_practice",
+            "lessonId": "lsn_01",
+            "version": 1,
+            "kind": "diagram_selection",
+            "prompt": "Practice — mark every point where rings P and Q cross.",
+            "criteria": {
+              "kind": "ring_intersection",
+              "ringIds": [
+                "ring_p",
+                "ring_q"
+              ],
+              "tolerance": 12
+            },
+            "author": "tutor",
+            "turnId": "turn_03",
+            "createdAt": "2026-12-04T10:00:00Z",
+            "skill": {
+              "id": "gps.two-rings",
+              "label": "Where two distance rings cross"
+            },
+            "hintCount": 2,
+            "topic": "gps",
+            "target": null,
+            "practiceOf": "card_01"
+          },
+          "attempts": [
+            {
+              "id": "att_02",
+              "lessonId": "lsn_01",
+              "questionId": "q_practice",
+              "questionVersion": 1,
+              "number": 1,
+              "selected": [],
+              "canvasSequence": 16,
+              "objectRevisions": {
+                "ring_p": 1,
+                "ring_q": 1
+              },
+              "assistance": [],
+              "result": {
+                "status": "correct",
+                "correct": true,
+                "expected": [],
+                "found": 0,
+                "extra": 0,
+                "marks": [],
+                "tolerance": 12,
+                "feedback": "Both positions found."
+              },
+              "submittedAt": "2026-12-04T10:01:00Z",
+              "answer": null,
+              "revisionOf": null,
+              "sequence": 17
+            }
+          ],
+          "status": {
+            "status": "independent",
+            "attemptId": "att_02",
+            "correctionId": null
+          }
+        }
+      ],
+      "canvasSequence": 9,
+      "objects": [
+        {
+          "id": "ring_a",
+          "lessonId": "lsn_01",
+          "kind": "ring",
+          "x": 30,
+          "y": 20,
+          "width": 300,
+          "height": 300,
+          "text": "Satellite A",
+          "revision": 1,
+          "deleted": false,
+          "author": "tutor",
+          "createdBy": "tutor",
+          "createdAt": "2026-12-04T10:00:00Z",
+          "updatedAt": "2026-12-04T10:00:00Z"
+        },
+        {
+          "id": "mark_1",
+          "lessonId": "lsn_01",
+          "kind": "mark",
+          "x": 290,
+          "y": 250,
+          "width": 20,
+          "height": 20,
+          "text": "",
+          "revision": 1,
+          "deleted": false,
+          "author": "learner",
+          "createdBy": "learner",
+          "createdAt": "2026-12-04T10:00:30Z",
+          "updatedAt": "2026-12-04T10:00:30Z"
+        }
+      ],
+      "messages": []
+    }
   }
 }
