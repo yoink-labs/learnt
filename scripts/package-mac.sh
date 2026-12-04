@@ -56,12 +56,17 @@ HELPERS="$APP/Contents/Helpers"
 mkdir -p "$HELPERS"
 cp "$STAGING/$NODE_DIST/bin/node" "$HELPERS/"
 cp "$STAGING/$NODE_DIST/LICENSE" "$RESOURCES/Node-LICENSE.txt"
-cp host/dist/learnt.mjs "$RESOURCES/"
+cp host/dist/learnt.mjs host/dist/codeWorker.mjs "$RESOURCES/"
 # Give Node a package scope inside the app, even when the app sits inside a checkout.
 printf '%s\n' '{"name":"learnt-packaged-host","private":true,"type":"module"}' > "$RESOURCES/package.json"
 ditto web/dist "$RESOURCES/web"
 ditto "$DEPS/node_modules" "$RESOURCES/node_modules"
-RELEASE="$({ git rev-parse HEAD; shasum -a 256 < "$RESOURCES/learnt.mjs"; printf '%s\n' "$NODE_VERSION"; } | shasum -a 256 | cut -d ' ' -f 1)"
+RELEASE="$({
+  git rev-parse HEAD
+  shasum -a 256 < "$RESOURCES/learnt.mjs"
+  shasum -a 256 < "$RESOURCES/codeWorker.mjs"
+  printf '%s\n' "$NODE_VERSION"
+} | shasum -a 256 | cut -d ' ' -f 1)"
 /usr/libexec/PlistBuddy -c "Add :LearntPackageRelease string $RELEASE" "$APP/Contents/Info.plist"
 
 # The standalone app owns its local host and library. Sign only after staging,

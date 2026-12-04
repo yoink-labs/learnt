@@ -7,10 +7,12 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSy
 import { createRequire } from "node:module";
 import { dirname, join, resolve, sep } from "node:path";
 import { createInterface } from "node:readline";
+import { setTimeout as delay } from "node:timers/promises";
 
 const bundle = resolve(dirname(process.execPath), "../Resources/learnt.mjs");
+assert.ok(existsSync(join(dirname(bundle), "codeWorker.mjs")), "The app ships its saved-code worker");
 const require = createRequire(bundle);
-for (const dependency of ["sharp", "@daex-dev/sdk", "stockfish.wasm"]) {
+for (const dependency of ["sharp", "@daex-dev/sdk", "stockfish.wasm", "quickjs-emscripten"]) {
   assert.ok(require.resolve(dependency).startsWith(join(dirname(bundle), "node_modules") + sep),
     `${dependency} must resolve inside the installed app`);
 }
@@ -67,6 +69,43 @@ async function post(request, path, body) {
   return response.json();
 }
 
+async function checkSavedCode(request, lessonId) {
+  const lesson = "/api/v1/lessons/" + lessonId;
+  const { result: { draft: initial } } = await post(request, lesson + "/commands", {
+    kind: "coaching.start", commandId: randomUUID(), mode: "code", objective: "Add two numbers", allowPause: false,
+  });
+  await post(request, lesson + "/commands", {
+    kind: "coaching.watch", commandId: randomUUID(), watching: false, allowPause: false,
+  });
+  const { result: { draft } } = await post(request, lesson + "/commands", {
+    kind: "coaching.edit", commandId: randomUUID(), expectedRevision: initial.revision,
+    text: "function add(a, b) { return a + b; } console.log(add(2, 3));",
+  });
+  const path = lesson + "/code-runs";
+  const { id } = await post(request, path, {
+    commandId: randomUUID(), revision: { objectId: draft.id, revision: draft.revision },
+    tests: 'test("adds two numbers", () => assert.equal(add(2, 3), 5));',
+  });
+  const deadline = Date.now() + 10000;
+  do {
+    const response = await request(path);
+    assert.equal(response.status, 200);
+    const { runs } = await response.json();
+    const run = runs.find((attempt) => attempt.id === id);
+    assert.ok(run);
+    if (run.status !== "running") {
+      assert.equal(run.status, "passed", JSON.stringify(run.updates));
+      assert.deepEqual(run.updates, [
+        { type: "output", stream: "stdout", text: "5" },
+        { type: "test", result: { name: "adds two numbers", passed: true } },
+      ]);
+      return;
+    }
+    await delay(50);
+  } while (Date.now() < deadline);
+  throw new Error("The packaged code worker did not finish the saved test.");
+}
+
 try {
   const first = launch(version1);
   const second = launch(version1);
@@ -79,6 +118,7 @@ try {
   assert.equal((await other("/api/v1/tutor")).status, 200);
 
   const { lessonId } = await post(request, "/api/v1/lessons", { title: "Package smoke", commandId: randomUUID() });
+  await checkSavedCode(request, lessonId);
   const embedded = await request("/auth/embedded?lesson=" + lessonId, { redirect: "manual" });
   assert.equal(embedded.status, 303);
   const cookie = embedded.headers.get("set-cookie").split(";")[0];
@@ -142,7 +182,7 @@ try {
   assert.equal((await reopen.ready).release, version2);
   await reopen.quit();
   assert.deepEqual(readdirSync(snapshots), [snapshot]);
-  console.log("Packaged Node, web assets, one host, historical photo backup and restore, and clean shutdown verified.");
+  console.log("Packaged Node, web assets, saved-code worker, one host, historical photo backup and restore, and clean shutdown verified.");
 } finally {
   for (const child of children) child.kill("SIGKILL");
   await Promise.allSettled([...children].map((child) => once(child, "close")));
