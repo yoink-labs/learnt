@@ -8,7 +8,7 @@
     "learnt": "dist/learnt.mjs"
   },
   "scripts": {
-    "build": "esbuild src/main.ts --bundle --platform=node --format=esm --target=node26 --loader:.sql=text --banner:js=\"import { createRequire as __learntRequire } from 'node:module'; const require = __learntRequire(import.meta.url);\" --outfile=dist/learnt.mjs",
+    "build": "esbuild src/main.ts --bundle --platform=node --format=esm --target=node26 --loader:.sql=text --banner:js=\"import { createRequire as __learntRequire } from 'node:module'; const require = __learntRequire(import.meta.url);\" --external:@daex-dev/sdk --outfile=dist/learnt.mjs",
     "start": "node dist/learnt.mjs",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",

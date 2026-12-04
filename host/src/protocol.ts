@@ -76,12 +76,23 @@ function record(): Check {
   return (v, p) => (isObject(v) ? null : `${p}: expected an object`);
 }
 
+/** Marks an object field that may be omitted (but not null). */
+const OPTIONAL = Symbol("optional");
+type MaybeOptional = Check & { [OPTIONAL]?: true };
+
+function optional(check: Check): Check {
+  return Object.assign((v: unknown, p: string) => check(v, p), { [OPTIONAL]: true as const });
+}
+
 function obj(shape: Record<string, Check>): Check {
   return (v, p) => {
     if (!isObject(v)) return `${p}: expected an object`;
     for (const key of Object.keys(v)) if (!(key in shape)) return `${p}.${key}: unexpected field`;
     for (const [key, check] of Object.entries(shape)) {
-      if (!(key in v)) return `${p}.${key}: required`;
+      if (!(key in v)) {
+        if ((check as MaybeOptional)[OPTIONAL]) continue;
+        return `${p}.${key}: required`;
+      }
       const err = check(v[key], `${p}.${key}`);
       if (err) return err;
     }
@@ -152,7 +163,14 @@ export const commandReceipt = obj({ commandId: str(), lessonId: str(), sequence:
 
 // ---------------------------------------------------------------- events
 
-const errorBody = obj({ code: str(), message: str(), recoverable: bool });
+export const RECOVERY_ACTIONS = ["retry", "choose_model", "sign_in", "install", "wait_for_turn", "none"] as const;
+
+const errorBody = obj({
+  code: str(),
+  message: str(),
+  recoverable: bool,
+  recovery: optional(lit(...RECOVERY_ACTIONS)),
+});
 
 function event(type: string, result: Check): Check {
   return obj({

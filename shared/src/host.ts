@@ -6,7 +6,7 @@
  * shared/fixtures/protocol.json is checked by tests on both sides.
  */
 
-import type { BridgeErrorBody } from "./bridge.ts";
+import type { BridgeErrorBody } from "./tutor.ts";
 
 export const SCHEMA_VERSION = 1 as const;
 export const API_PREFIX = "/api/v1" as const;

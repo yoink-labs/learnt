@@ -18,7 +18,7 @@ import type {
   Turn,
 } from "@learnt/protocol";
 import { type Database, type Row, utcnow } from "./db.ts";
-import { SCHEMA_VERSION } from "./protocol.ts";
+import { RECOVERY_ACTIONS, SCHEMA_VERSION } from "./protocol.ts";
 
 export type Receipt = { commandId: string; lessonId: string; sequence: number; result: Record<string, unknown> };
 
@@ -390,6 +390,7 @@ export class Store {
         message: String(error.message ?? ""),
         recoverable: Boolean(error.recoverable ?? false),
       };
+      if (error.recovery && (RECOVERY_ACTIONS as readonly string[]).includes(error.recovery)) body.recovery = error.recovery;
       const lessonId = s(row.lesson_id);
       return [this.appendEvent(lessonId, "turn.failed", this.originCommand(lessonId, turnId), { turn, error: body })];
     });

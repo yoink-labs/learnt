@@ -28,10 +28,10 @@ const TUTOR_INSTRUCTIONS =
 type Run = { threadId: string; stream: TurnStream | null; cancelRequested: boolean };
 
 /**
- * The real tutor: the bridge's `TutorAdapter` over the DAEX SDK.
+ * The real tutor: the host's in-process `TutorAdapter` over the DAEX SDK.
  *
- * One DAEX thread per lesson, keyed `learnt-lesson-<lessonId>`, so a host or
- * bridge restart resumes the provider conversation. Errors leave as protocol
+ * One DAEX thread per lesson, keyed `learnt-lesson-<lessonId>`, so a host
+ * restart resumes the provider conversation. Errors leave as protocol
  * `BridgeErrorBody` values with `recoverable` and a `recovery` hint.
  */
 export class DaexAdapter implements TutorAdapter {

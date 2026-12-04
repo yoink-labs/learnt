@@ -1,13 +1,12 @@
 import { homedir } from "node:os";
 import { describe, expect, it } from "vitest";
-import type { BridgeOutbound } from "@learnt/protocol";
 import { DaexAdapter } from "../src/adapters/daex/index.ts";
-import { BridgeServer } from "../src/server.ts";
+import { Recorder, type Recorded } from "./recorder.ts";
 import { FakeClient } from "./fake-daex.ts";
 
 const MODEL = "anthropic/claude-haiku-5-5";
 
-/** The real BridgeServer over the DAEX adapter, with the fake SDK underneath. */
+/** The DAEX adapter called in-process as the host calls it, with the fake SDK underneath. */
 function harness(opts: { defaultModel?: string | null; connect?: () => Promise<FakeClient> } = {}) {
   const client = new FakeClient();
   const adapter = new DaexAdapter({
@@ -17,16 +16,11 @@ function harness(opts: { defaultModel?: string | null; connect?: () => Promise<F
     cancelGraceMs: 30,
     doneGraceMs: 10,
   });
-  const out: BridgeOutbound[] = [];
-  const server = new BridgeServer(adapter, (m) => out.push(m));
-  let id = 0;
-  const call = async (method: string, params: unknown) => {
-    const reqId = ++id;
-    await server.handleLine(JSON.stringify({ type: "request", id: reqId, method, params }));
-    return out.find((m) => m.type === "response" && m.id === reqId) as Extract<BridgeOutbound, { type: "response" }>;
-  };
-  const waitFor = (pred: (m: BridgeOutbound) => boolean) =>
-    new Promise<BridgeOutbound>((resolve, reject) => {
+  const recorder = new Recorder(adapter);
+  const out = recorder.out;
+  const call = (method: string, params: unknown) => recorder.call(method, params);
+  const waitFor = (pred: (m: Recorded) => boolean) =>
+    new Promise<Recorded>((resolve, reject) => {
       const started = Date.now();
       const tick = () => {
         const hit = out.find(pred);
@@ -46,7 +40,7 @@ function harness(opts: { defaultModel?: string | null; connect?: () => Promise<F
   return { client, adapter, out, call, waitFor, terminal, open };
 }
 
-describe("daex adapter over the bridge protocol", () => {
+describe("daex adapter in-process", () => {
   it("reports readiness and only available models in the protocol shape", async () => {
     const h = harness();
     const ready = await h.call("readiness", {});
@@ -209,7 +203,7 @@ describe("daex adapter over the bridge protocol", () => {
     });
   });
 
-  it("a runtime that fails to start leaves the bridge answering, not ready", async () => {
+  it("a runtime that fails to start leaves the adapter answering, not ready", async () => {
     const h = harness({ connect: () => Promise.reject(Object.assign(new Error("no daex"), { code: "binary_not_found" })) });
     expect(await h.call("readiness", {})).toMatchObject({ ok: true, result: { ready: false, detail: "no daex" } });
     expect(await h.call("thread.open", { lessonId: "L1", model: null, history: [] })).toMatchObject({

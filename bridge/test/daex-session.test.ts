@@ -296,7 +296,7 @@ describe("error mapping", () => {
     expect(classifyMessage("The essay was fine")).toBeNull();
   });
 
-  it("serializes to plain JSON for the stdio channel", () => {
+  it("serializes to plain JSON for storage and clients", () => {
     const e = fromSdkError(Object.assign(new Error("gone"), { code: "transport_closed" }), { provider: "claude", model: MODEL });
     expect(JSON.parse(JSON.stringify(e))).toEqual({
       code: "runtime_disconnected",

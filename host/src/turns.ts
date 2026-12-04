@@ -20,7 +20,7 @@ interface Live {
 
 const errorBody = (err: unknown): BridgeErrorBody =>
   err instanceof AdapterError
-    ? { code: err.code, message: err.message, recoverable: err.recoverable }
+    ? err.toBody()
     : { code: "internal", message: err instanceof Error ? err.message : String(err), recoverable: true };
 
 /** Bound on opening a thread, as the old bridge bounded its requests. */

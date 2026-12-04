@@ -3,8 +3,8 @@
  *
  *   npm run probe:daex -w bridge -- [--model <catalog id>] [--log <file>]
  *
- * Steps 1-5 go through the same `TutorAdapter` + `TurnSink` path the bridge
- * server uses, so the printed sink calls are what the host receives.
+ * Steps 1-5 go through the same `TutorAdapter` + `TurnSink` path the host
+ * uses in-process, so the printed sink calls are what the host receives.
  * 1. readiness + provider capabilities   2. model catalog
  * 3. stream one reply                    4. start a second reply, cancel it mid-stream
  * 5. invalid model id -> typed, recoverable protocol error (catalog check)

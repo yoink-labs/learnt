@@ -1,10 +1,9 @@
 /**
- * The tutor-adapter contract the bridge needs from a model provider (S01).
+ * The tutor-adapter contract the host needs from a model provider (S01).
  *
- * Everything here is plain JSON so it can cross the bridge <-> host stdio
- * JSON-lines channel unchanged. When the scaffold's shared adapter seam lands,
- * this file is the one to reconcile with it: the DAEX adapter implements this
- * interface and nothing else.
+ * Everything here is plain JSON so it can be stored on turns and sent to
+ * clients unchanged. DaexAdapter (./adapter.ts) maps it onto the shared
+ * TutorAdapter seam in ../types.ts.
  */
 
 /** One model the host can offer in its picker. */

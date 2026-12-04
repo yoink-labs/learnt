@@ -109,7 +109,7 @@ export function createHost(
   if (restarted.length) console.info(`[learnt] marked ${restarted.length} incomplete turn(s) interrupted after restart`);
   const auth = new AuthManager(db, settings.bootstrapTtl, settings.sessionTtl);
   const bus = new EventBus();
-  const adapter = opts.adapter ?? loadAdapter(settings.adapter);
+  const adapter = opts.adapter ?? loadAdapter(settings.adapter, settings.dataDir);
   const turns = new TurnService(store, bus, adapter, opts.openTimeoutMs);
   const guard = new HostOriginGuard(loopbackHosts(settings.port, settings.extraHosts));
 
@@ -411,6 +411,11 @@ export function createHost(
         server.closeAllConnections();
       });
       await turns.close();
+      // Stop the embedded tutor runtime (e.g. the DAEX SDK client) before the library closes.
+      await Promise.race([
+        Promise.resolve(adapter.dispose?.()).catch((err: unknown) => console.warn("[learnt] adapter dispose failed", err)),
+        new Promise((r) => setTimeout(r, 3000).unref()),
+      ]);
       db.close();
     },
   };
