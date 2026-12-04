@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import sharp from "sharp";
 import { expect, it } from "vitest";
@@ -43,9 +43,13 @@ it("validates, deduplicates and authenticates content-addressed photo bytes", as
   expect(Buffer.from(await response.arrayBuffer())).toEqual(png);
   expect((await fetch(host.origin + "/api/v1/assets/" + a.hash)).status).toBe(401);
   expect((await host.get("/api/v1/assets/" + "0".repeat(64))).status).toBe(404);
+  expect((await host.get("/api/v1/assets/..%2Flibrary.sqlite3")).status).toBe(404);
 
   expect((await upload(host, Buffer.from("<svg onload='alert(1)'/>"), "image/png")).status).toBe(415);
   expect((await upload(host, png.subarray(0, png.length - 25))).status).toBe(415);
+  const bomb = await sharp({ create: { width: 5000, height: 5000, channels: 3, background: "#ffffff" } })
+    .png({ compressionLevel: 9 }).toBuffer();
+  expect((await upload(host, bomb)).status).toBe(415);
   expect((await upload(host, Buffer.alloc(MAX_IMAGE_BYTES + 1))).status).toBe(413);
   expect((await upload(host, png, "image/png", "https://other.example")).status).toBe(403);
   const heic = await upload(host, Buffer.from("    ftypheic"), "application/octet-stream");
@@ -134,4 +138,27 @@ it("upgrades a photo preview library that ran 0011 before learner evidence lande
   } finally {
     db.close();
   }
+});
+
+it("prunes orphan assets in empty-photo backups and removes partial backups on missing files", async () => {
+  const dir = tempDir();
+  const host = await startHost(dir, { tutor: null });
+  const orphan = await save(host, await pixels().png().toBuffer());
+
+  const orphanOnly = join(tempDir(), "orphan-only");
+  await backupLibrary(host.host.settings, orphanOnly);
+  const restored = await startHost(orphanOnly);
+  expect(restored.host.db.get("SELECT hash FROM assets WHERE hash = ?", orphan.hash)).toBeUndefined();
+  expect(existsSync(join(orphanOnly, "assets"))).toBe(false);
+
+  const lesson = await host.createLesson("Missing asset");
+  const placed = await host.post("/api/v1/lessons/" + lesson + "/commands", {
+    kind: "object.create", commandId: cid(), objectId: "photo",
+    object: { kind: "image", x: 0, y: 0, width: 80, height: 120, assetHash: orphan.hash },
+  });
+  expect(placed.status, placed.text).toBe(200);
+  rmSync(join(dir, "assets", orphan.hash));
+  const broken = join(tempDir(), "broken-backup");
+  await expect(backupLibrary(host.host.settings, broken)).rejects.toThrow();
+  expect(existsSync(broken)).toBe(false);
 });

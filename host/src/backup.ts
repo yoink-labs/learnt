@@ -27,6 +27,7 @@ export async function backupLibrary(settings: Pick<Settings, "dataDir">, destina
       const assets = snapshot.prepare(
         "SELECT hash, size FROM assets WHERE hash IN (SELECT asset_hash FROM object_revisions WHERE asset_hash IS NOT NULL)",
       ).all();
+      snapshot.exec("DELETE FROM assets WHERE hash NOT IN (SELECT asset_hash FROM object_revisions WHERE asset_hash IS NOT NULL)");
       if (!assets.length) return;
       const directory = join(destination, "assets");
       mkdirSync(directory, { mode: 0o700 });
@@ -37,7 +38,6 @@ export async function backupLibrary(settings: Pick<Settings, "dataDir">, destina
         const bytes = readFileSync(target);
         if (bytes.length !== size || hashImage(bytes) !== hash) throw new Error("Asset checksum mismatch: " + hash);
       }
-      snapshot.exec("DELETE FROM assets WHERE hash NOT IN (SELECT asset_hash FROM object_revisions WHERE asset_hash IS NOT NULL)");
     } finally {
       snapshot.close();
     }

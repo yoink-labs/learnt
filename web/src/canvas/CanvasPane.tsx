@@ -841,7 +841,8 @@ export function CanvasPane({
       aria-label="Canvas"
       onKeyDown={onPaneKeyDown}
       onPaste={(event) => {
-        const editingText = !!(event.target as Element).closest("input, textarea, [contenteditable], math-field");
+        const editingText = event.target instanceof Element
+          && !!event.target.closest("input, textarea, [contenteditable], math-field");
         const files = pastedPhotos(event.clipboardData, editingText);
         if (readOnly || !files.length) return;
         event.preventDefault();
