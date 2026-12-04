@@ -19,7 +19,8 @@ Run the learnt host on 127.0.0.1.
   --no-open           Print the sign-in link instead of opening a browser
   --dev               Also accept the Vite dev server origin (127.0.0.1:${DEV_WEB_PORT}) and point the sign-in link at it
   --web-dist <dir>    Built web UI folder (default web/dist)
-  --mac-app <app>     Also open the native Mac client (a built .app) signed in with a single-use launch token
+  --mac-app <app>     Also open the native Mac client (a built .app) signed in with a single-use launch
+                      token; with --no-open, print the command that opens it instead
   -h, --help          Show this help`;
 
 function fail(message: string): never {
@@ -43,7 +44,7 @@ function openBrowser(url: string): void {
  * Start the native Mac client with its single-use launch token in the environment. The app reads it
  * at startup, removes it from its environment and trades it for an in-memory session.
  */
-function openMacApp(app: string, hostUrl: string, launchToken: string): void {
+function macExecutable(app: string): string | null {
   const dir = join(app, "Contents", "MacOS");
   let exe: string | undefined;
   try {
@@ -53,9 +54,13 @@ function openMacApp(app: string, hostUrl: string, launchToken: string): void {
   }
   if (!exe) {
     console.warn(`  No Mac app at ${app}. Build it with \`make mac\`.`);
-    return;
+    return null;
   }
-  const child = spawn(join(dir, exe), [], {
+  return join(dir, exe);
+}
+
+function openMacApp(exe: string, hostUrl: string, launchToken: string): void {
+  const child = spawn(exe, [], {
     stdio: "ignore",
     detached: true,
     env: { ...process.env, LEARNT_HOST_URL: hostUrl, LEARNT_LAUNCH_TOKEN: launchToken },
@@ -118,9 +123,16 @@ async function main(argv: string[]): Promise<void> {
   console.log(`\n  learnt is running (${adapter} tutor). Library: ${settings.dataDir}`);
   console.log(`  Sign-in link (single use, expires in ${Math.trunc(settings.bootstrapTtl)}s):\n\n    ${link}\n`);
   if (!values["no-open"]) openBrowser(link);
-  if (values["mac-app"]) {
-    openMacApp(resolve(values["mac-app"]), `http://127.0.0.1:${port}`, host.auth.issueBootstrap("native"));
-    console.log("  Opened the Mac app.\n");
+  const macExe = values["mac-app"] ? macExecutable(resolve(values["mac-app"])) : null;
+  if (macExe) {
+    const hostUrl = `http://127.0.0.1:${port}`;
+    const launch = host.auth.issueBootstrap("native");
+    if (values["no-open"]) {
+      console.log(`  Mac app command (single use, expires in ${Math.trunc(settings.bootstrapTtl)}s):\n\n    "${macExe}" --host-url ${hostUrl} --launch-token ${launch}\n`);
+    } else {
+      openMacApp(macExe, hostUrl, launch);
+      console.log("  Opened the Mac app.\n");
+    }
   }
 
   let stopping = false;

@@ -23,15 +23,24 @@ struct LearntMacApp: App {
 // MARK: - Launch handoff
 
 /// What the launcher (`learnt --mac-app …`) handed this process: the host's loopback URL and a
-/// single-use launch token. The token is removed from the environment at once so nothing this
-/// process starts inherits it; JS trades it for an in-memory session and never stores it.
+/// single-use launch token, in the environment (LEARNT_HOST_URL, LEARNT_LAUNCH_TOKEN) or, when the
+/// launcher only prints the command (`--no-open`), as `--host-url` / `--launch-token` arguments.
+/// The environment copy is removed at once so nothing this process starts inherits it; JS trades
+/// the token for an in-memory session and never stores it.
 struct LaunchHandoff {
   let hostUrl: String?
   let launchToken: String?
 
-  static func takeFromEnvironment() -> LaunchHandoff {
+  static func take() -> LaunchHandoff {
     let env = ProcessInfo.processInfo.environment
-    let handoff = LaunchHandoff(hostUrl: env["LEARNT_HOST_URL"], launchToken: env["LEARNT_LAUNCH_TOKEN"])
+    let args = ProcessInfo.processInfo.arguments
+    func arg(_ name: String) -> String? {
+      guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
+      return args[i + 1]
+    }
+    let handoff = LaunchHandoff(
+      hostUrl: env["LEARNT_HOST_URL"] ?? arg("--host-url"),
+      launchToken: env["LEARNT_LAUNCH_TOKEN"] ?? arg("--launch-token"))
     unsetenv("LEARNT_LAUNCH_TOKEN")
     return handoff
   }
@@ -49,7 +58,7 @@ struct LaunchHandoff {
 class AppDelegate: NSObject, NSApplicationDelegate {
   private let reactNativeDelegate: ReactNativeDelegate
   let reactNativeFactory: RCTReactNativeFactory
-  let launch = LaunchHandoff.takeFromEnvironment()
+  let launch = LaunchHandoff.take()
 
   override init() {
     let delegate = ReactNativeDelegate()

@@ -24,7 +24,7 @@ if ! xcodebuild \
   -configuration "$CONFIG" \
   -derivedDataPath "$DERIVED" \
   -destination "platform=macOS" \
-  CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= \
+  CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= \
   build >"$LOG" 2>&1; then
   grep -E "error:|\*\* BUILD" "$LOG" | tail -30
   exit 1
