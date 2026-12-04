@@ -90,7 +90,7 @@ describe("code practice attempts", () => {
 
     const second = await start();
     const timedOut = await settled(host, id, second, "timed_out");
-    expect(timedOut.updates[0]).toEqual({ type: "output", stream: "stdout", text: "Counting" });
+    expect(timedOut.updates).toEqual([{ type: "output", stream: "stdout", text: "Counting" }]);
     expect((await history(host, id)).runs.map(({ status }) => status)).toEqual(["timed_out", "cancelled"]);
   });
 
@@ -152,5 +152,22 @@ describe("code practice attempts", () => {
     const restarted = await startHost(dir);
     const [recovered] = (await history(restarted, id)).runs;
     expect(recovered).toEqual({ ...saved, status: "interrupted", finishedAt: expect.any(String) });
+
+    // Stopping the host while a live worker is running marks it interrupted and keeps partial output.
+    const looping = await command(restarted, id, {
+      kind: "coaching.edit",
+      expectedRevision: draft.revision,
+      text: 'console.log("Before stop");\nlet n = 0; while (true) n++;',
+    });
+    const live = await restarted.post(codeRuns(id), { commandId: cid(), revision: ref(looping), tests: "" });
+    expect(live.status, live.text).toBe(200);
+    await vi.waitFor(async () => expect((await history(restarted, id)).runs[0]?.updates).toHaveLength(1), { timeout: 2_500 });
+    await restarted.stop();
+    const reopened = await startHost(dir);
+    expect((await history(reopened, id)).runs[0]).toMatchObject({
+      status: "interrupted",
+      updates: [{ type: "output", stream: "stdout", text: "Before stop" }],
+      finishedAt: expect.any(String),
+    });
   });
 });

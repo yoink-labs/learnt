@@ -102,6 +102,7 @@ function evaluate(text: string, filename: string): boolean {
     return true;
   }
   using error = result.error;
+  if (Atomics.load(interrupted, 0) !== 0 || Date.now() >= deadline) return false;
   const display = vm.getString(error).slice(0, 8192);
   const message = `${filename}: ${display || "Execution failed"}`;
   publish({ type: "output", stream: "stderr", text: message }, Buffer.byteLength(message));

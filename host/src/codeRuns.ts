@@ -149,7 +149,7 @@ export class CodeRuns {
       worker.on("message", (message: WorkerMessage) => {
         if (message.type === "finished") {
           result = Date.now() >= deadline ? "timed_out" : message.passed ? "passed" : "failed";
-        } else {
+        } else if (!stopStatus) {
           this.append(id, message);
         }
       });
@@ -164,7 +164,7 @@ export class CodeRuns {
       });
     });
     const stop = (status: StopStatus) => {
-      if (!stopStatus && (status !== "cancelled" || !result)) {
+      if (!stopStatus && !result) {
         stopStatus = status;
         Atomics.store(interrupted, 0, 1);
         void worker.terminate();
