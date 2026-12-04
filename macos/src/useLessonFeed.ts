@@ -4,7 +4,7 @@ import type { HostConnection } from './host';
 
 /** The shared lesson feed (snapshot → subscribe from its sequence → reconcile) as a React hook. */
 export function useLessonFeed(
-  conn: HostConnection,
+  conn: Pick<HostConnection, 'api' | 'openSocket'>,
   lessonId: string,
   signedOutMessage = 'Signed out — quit and open the Mac app from the launcher again.',
 ): LessonFeedState {

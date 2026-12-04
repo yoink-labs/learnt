@@ -1,18 +1,26 @@
 import { NativeEventEmitter, NativeModules } from 'react-native';
-import type { SocketLike } from '@learnt/protocol';
+import type { PacketSocket, SocketLike } from '@learnt/protocol';
 
 let nextSocketId = 0;
 
 export function openDeviceSocket(url: string, authorization: string): SocketLike {
+  return openNativeSocket(url, { authorization });
+}
+
+export function openRemoteSocket(url: string, protocols: string[]): PacketSocket {
+  return openNativeSocket(url, { protocols });
+}
+
+function openNativeSocket(url: string, auth: { authorization: string } | { protocols: string[] }): PacketSocket {
   const native = NativeModules.LearntEventSocket;
   const events = new NativeEventEmitter(native);
   const id = nextSocketId++;
   const removeListeners = () => subscriptions.forEach((subscription) => subscription.remove());
-  const socket: SocketLike = {
+  const socket: PacketSocket = {
     onopen: null,
     onmessage: null,
     onclose: null,
-    send: (data) => native.send(id, data),
+    send: (data) => "protocols" in auth ? native.sendRemote(id, data) : native.send(id, data),
     close: () => {
       removeListeners();
       native.close(id);
@@ -31,6 +39,7 @@ export function openDeviceSocket(url: string, authorization: string): SocketLike
       socket.onclose?.(event);
     }),
   ];
-  native.connect(id, url, authorization);
+  if ("protocols" in auth) native.connectRemote(id, url, auth.protocols);
+  else native.connect(id, url, auth.authorization);
   return socket;
 }

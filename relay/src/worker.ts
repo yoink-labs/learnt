@@ -1,6 +1,6 @@
 import { clearSession, logout, passkey, session } from "./account";
 import { HttpError, isId, json } from "./http";
-import { beginAccountDeletion, deviceChallenge, deviceProof, finishAccountDeletion, listDevices, redeemTicket, registerDevice, revokeDevice } from "./registry";
+import { beginAccountDeletion, createEnrollment, deviceChallenge, deviceProof, enrollDevice, finishAccountDeletion, listDevices, redeemTicket, registerDevice, revokeDevice } from "./registry";
 import type { Env } from "./relay";
 import { accountPage } from "./page";
 import { browserScript } from "./browser-script.generated";
@@ -27,7 +27,9 @@ async function serve(request: Request, env: Env): Promise<Response> {
     await env.DB.prepare("SELECT deleting FROM accounts LIMIT 0").all();
     return json({ status: "ok" });
   }
-  if (method !== "GET" && request.headers.get("Origin") !== origin.origin) {
+  const native = pathname.startsWith("/api/native/");
+  const requestOrigin = request.headers.get("Origin");
+  if (method !== "GET" && requestOrigin !== origin.origin && !(native && requestOrigin === null)) {
     throw new HttpError(403, "Same-origin request required");
   }
   if (method === "GET" && (pathname === "/" || pathname === "/account.js")) {
@@ -58,6 +60,18 @@ async function serve(request: Request, env: Env): Promise<Response> {
   }
   if (method === "POST" && pathname === "/api/logout") return logout(env.DB, request);
 
+  if (method === "POST" && native) {
+    const allowed = await env.AUTH_LIMIT.limit({ key: `native:${request.headers.get("CF-Connecting-IP") ?? "local"}` });
+    if (!allowed.success) throw new HttpError(429, "Too many device requests. Try again shortly.");
+    if (pathname === "/api/native/enroll") return enrollDevice(env.DB, request);
+    const operation = pathname.match(/^\/api\/native\/devices\/([^/]+)\/(challenge|proof)$/);
+    const id = operation?.[1];
+    if (isId(id)) return operation?.[2] === "challenge"
+      ? deviceChallenge(env.DB, null, id, request)
+      : deviceProof(env.DB, null, id, request);
+    throw new HttpError(404, "Unknown device operation");
+  }
+
   const current = await session(env.DB, request);
   if (method === "GET" && pathname === "/api/session") return json({ signedIn: Boolean(current) });
   if (!current) throw new HttpError(401, "Sign in with a passkey");
@@ -69,6 +83,7 @@ async function serve(request: Request, env: Env): Promise<Response> {
   }
   if (method === "GET" && pathname === "/api/devices") return listDevices(env.DB, current);
   if (current.deleting) throw new HttpError(409, "Account deletion is pending. Retry deleting the account.");
+  if (method === "POST" && pathname === "/api/enrollments") return createEnrollment(env.DB, current, request);
   if (method === "POST" && pathname === "/api/devices") return registerDevice(env.DB, current, request);
 
   const devicePath = pathname.match(/^\/api\/devices\/([^/]+)(?:\/(challenge|proof))?$/);

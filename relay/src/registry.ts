@@ -1,7 +1,7 @@
 import type { Session } from "./account";
 import { body, digest, encode, fromBase64url, HttpError, isId, isToken, json, randomToken } from "./http";
 
-type Device = { id: string; role: "client" | "host"; public_key: string; revoked_at: number | null };
+type Device = { id: string; account_id: string; role: "client" | "host"; public_key: string; revoked_at: number | null };
 type Ticket = { device_id: string; host_id: string };
 type Pending = Ticket & { action: "connect" | "allow"; client_id: string | null };
 
@@ -16,7 +16,7 @@ export function activeRoute(db: D1Database, hostId: string, deviceId: string) {
 }
 
 function device(db: D1Database, accountId: string, id: string) {
-  return db.prepare("SELECT id, role, public_key, revoked_at FROM devices WHERE account_id = ? AND id = ?")
+  return db.prepare("SELECT id, account_id, role, public_key, revoked_at FROM devices WHERE account_id = ? AND id = ?")
     .bind(accountId, id).first<Device>();
 }
 
@@ -54,43 +54,57 @@ export async function registerDevice(db: D1Database, current: Session, request: 
   return json(created, 201);
 }
 
-export async function deviceChallenge(db: D1Database, current: Session, id: string, request: Request) {
-  const registered = await device(db, current.account_id, id);
+async function challengeDevice(db: D1Database, current: Session | null, id: string) {
+  return current ? device(db, current.account_id, id) : db.prepare(
+    "SELECT id, account_id, role, public_key, revoked_at FROM devices WHERE id = ?",
+  ).bind(id).first<Device>();
+}
+
+export async function deviceChallenge(db: D1Database, current: Session | null, id: string, request: Request) {
+  const registered = await challengeDevice(db, current, id);
   if (!registered || registered.revoked_at !== null) throw new HttpError(403, "Device unavailable");
   const { action, hostId, clientId } = await body(request);
   if (action === "connect" && isId(hostId)) {
     if (!await activeRoute(db, hostId, id)) throw new HttpError(403, "Relay route unavailable");
   } else if (action === "allow" && registered.role === "host" && hostId === id && isId(clientId)) {
-    const client = await device(db, current.account_id, clientId);
+    const client = await device(db, registered.account_id, clientId);
     if (client?.role !== "client" || client.revoked_at !== null) throw new HttpError(403, "Client unavailable");
   } else {
     throw new HttpError(400, "Invalid device operation");
   }
   const challenge = randomToken();
   const now = Date.now();
+  const table = current ? "device_challenges" : "native_device_challenges";
   await db.batch([
-    db.prepare("DELETE FROM device_challenges WHERE expires_at <= ?").bind(now),
+    db.prepare(`DELETE FROM ${table} WHERE expires_at <= ?`).bind(now),
     db.prepare("DELETE FROM relay_tickets WHERE expires_at <= ?").bind(now),
-    db.prepare("INSERT INTO device_challenges VALUES (?, ?, ?, ?, ?, ?, ?)")
-      .bind(await digest(challenge), id, current.digest, action, hostId, action === "allow" ? clientId : null, now + 60_000),
+    current ? db.prepare("INSERT INTO device_challenges VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .bind(await digest(challenge), id, current.digest, action, hostId, action === "allow" ? clientId : null, now + 60_000)
+      : db.prepare("INSERT INTO native_device_challenges VALUES (?, ?, ?, ?, ?, ?)")
+        .bind(await digest(challenge), id, action, hostId, action === "allow" ? clientId : null, now + 60_000),
   ]);
   return json({ challenge });
 }
 
-export async function deviceProof(db: D1Database, current: Session, id: string, request: Request) {
+export async function deviceProof(db: D1Database, current: Session | null, id: string, request: Request) {
   const { challenge, signature } = await body(request);
   if (!isToken(challenge) || typeof signature !== "string" || !/^[A-Za-z0-9_-]{86}$/.test(signature)) {
     throw new HttpError(400, "Invalid device proof");
   }
-  const registered = await device(db, current.account_id, id);
+  const registered = await challengeDevice(db, current, id);
   if (!registered || registered.revoked_at !== null) throw new HttpError(403, "Device unavailable");
-  const pending = await db.prepare(`
+  const hash = await digest(challenge);
+  const now = Date.now();
+  const pending = await (current ? db.prepare(`
     DELETE FROM device_challenges WHERE digest = ? AND device_id = ? AND session_digest = ? AND expires_at > ?
     RETURNING device_id, host_id, action, client_id
-  `).bind(await digest(challenge), id, current.digest, Date.now()).first<Pending>();
+  `).bind(hash, id, current.digest, now) : db.prepare(`
+    DELETE FROM native_device_challenges WHERE digest = ? AND device_id = ? AND expires_at > ?
+    RETURNING device_id, host_id, action, client_id
+  `).bind(hash, id, now)).first<Pending>();
   if (!pending || !await crypto.subtle.verify(
     { name: "ECDSA", hash: "SHA-256" }, await importKey(registered.public_key),
-    fromBase64url(signature), encode(`learnt-device-v1:${challenge}`),
+    fromBase64url(signature), encode(`learnt-${current ? "" : "native-"}device-v1:${challenge}`),
   )) throw new HttpError(403, "Device proof refused");
   if (pending.action === "allow") {
     const linked = await db.prepare(`
@@ -157,4 +171,48 @@ export async function canForward(db: D1Database, deviceId: string) {
     SELECT a.id FROM devices d JOIN accounts a ON a.id = d.account_id
     WHERE d.id = ? AND a.deleting = 0
   `).bind(deviceId).first());
+}
+
+export async function createEnrollment(db: D1Database, current: Session, request: Request) {
+  const { role } = await body(request);
+  if (role !== "host" && role !== "client") throw new HttpError(400, "Choose a device role");
+  const code = randomToken();
+  const now = Date.now();
+  const [, created] = await db.batch<{ digest: string }>([
+    db.prepare("DELETE FROM device_enrollments WHERE expires_at <= ?").bind(now),
+    db.prepare(`
+      INSERT INTO device_enrollments (digest, account_id, role, expires_at)
+      SELECT ?, id, ?, ? FROM accounts WHERE id = ? AND deleting = 0
+      ON CONFLICT(account_id, role) DO UPDATE SET digest = excluded.digest, expires_at = excluded.expires_at
+      RETURNING digest
+    `).bind(await digest(code), role, now + 5 * 60_000, current.account_id),
+  ]);
+  if (!created!.results.length) throw new HttpError(409, "Account unavailable");
+  return json({ code });
+}
+
+export async function enrollDevice(db: D1Database, request: Request) {
+  const { code, role, name, publicKey } = await body(request);
+  if (!isToken(code) || (role !== "host" && role !== "client") ||
+      typeof name !== "string" || !name.trim() || name.trim().length > 60 || /[\x00-\x1f\x7f]/.test(name) ||
+      typeof publicKey !== "string" || !/^[A-Za-z0-9_-]{87}$/.test(publicKey) ||
+      !await importKey(publicKey).catch(() => null)) {
+    throw new HttpError(400, "Invalid device enrollment");
+  }
+  const id = crypto.randomUUID();
+  const hash = await digest(code);
+  const [insert] = await db.batch<{ id: string }>([
+    db.prepare(`
+      INSERT INTO devices (id, account_id, name, role, public_key, created_at)
+      SELECT ?, e.account_id, ?, e.role, ?, ? FROM device_enrollments e JOIN accounts a ON a.id = e.account_id
+      WHERE e.digest = ? AND e.role = ? AND e.expires_at > ? AND a.deleting = 0
+      AND (SELECT count(*) FROM devices WHERE account_id = e.account_id) < 200
+      ON CONFLICT(account_id, role, public_key) DO NOTHING
+      RETURNING id
+    `).bind(id, name.trim(), publicKey, Date.now(), hash, role, Date.now()),
+    db.prepare("DELETE FROM device_enrollments WHERE digest = ? AND EXISTS (SELECT 1 FROM devices WHERE id = ?)")
+      .bind(hash, id),
+  ]);
+  if (!insert!.results.length) throw new HttpError(403, "Enrollment unavailable");
+  return json({ id }, 201);
 }

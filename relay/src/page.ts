@@ -43,6 +43,15 @@ details{margin-top:20px;color:var(--muted)}summary{cursor:pointer}details p{marg
     <button type="submit">Register this browser</button>
   </form>
   <ul id="devices"></ul>
+  <details>
+    <summary>Connect a Mac or iPhone</summary>
+    <p>Generate a single-use setup code for the device. The code expires in five minutes.</p>
+    <div class="actions">
+      <button id="enroll-host" type="button">Mac setup code</button>
+      <button id="enroll-client" type="button">iPhone setup code</button>
+    </div>
+    <input id="enrollment-code" aria-label="Setup code" readonly hidden>
+  </details>
   <button id="logout" class="secondary" type="button">Sign out</button>
   <details>
     <summary>Delete relay account</summary>

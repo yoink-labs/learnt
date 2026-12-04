@@ -1,3 +1,4 @@
+import type { RelayDevice } from "@learnt/protocol";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,6 +28,7 @@ export interface Settings {
   lan: boolean;
   /** Seconds a phone pairing code stays valid. */
   pairingTtl: number;
+  relay: RelayDevice | null;
 }
 
 export function makeSettings(overrides: Partial<Settings> = {}): Settings {
@@ -40,6 +42,7 @@ export function makeSettings(overrides: Partial<Settings> = {}): Settings {
     sessionTtl: 30 * 24 * 3600,
     lan: false,
     pairingTtl: 300,
+    relay: null,
     ...overrides,
   };
 }

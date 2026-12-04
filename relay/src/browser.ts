@@ -8,6 +8,7 @@ const signIn = element("signin");
 const registry = element("registry");
 const list = element("devices");
 const name = element<HTMLInputElement>("device-name");
+const enrollment = element<HTMLInputElement>("enrollment-code");
 
 type Device = { id: string; name: string; role: string; revoked_at: number | null };
 
@@ -29,6 +30,8 @@ async function render() {
   if (!signedIn) {
     list.replaceChildren();
     name.value = "";
+    enrollment.value = "";
+    enrollment.hidden = true;
     return;
   }
   const { devices } = await api<{ devices: Device[] }>("devices");
@@ -128,4 +131,14 @@ element("delete-account").onclick = () => run(async () => {
   await render();
   return "Relay account deleted.";
 });
+for (const role of ["host", "client"] as const) {
+  element(`enroll-${role}`).onclick = () => void run(async () => {
+    const { code } = await api<{ code: string }>("enrollments", "POST", { role });
+    enrollment.hidden = false;
+    enrollment.value = code;
+    enrollment.focus();
+    enrollment.select();
+    return "Copy this code to the device you're setting up.";
+  });
+}
 void run(async () => { await render(); return ""; });

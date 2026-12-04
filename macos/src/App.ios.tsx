@@ -5,8 +5,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, SafeAreaView, StyleSheet, Text, View } from 'react-native';
 import { DEFAULT_APPEARANCE, parseDeviceAppearance, parsePairingLink, type PairedHost, type PairingLink, type TutorInfo } from '@learnt/protocol';
-import type { HostConnection } from './host';
-import { check, clearPaired, connection, loadPaired, phoneClientId } from './phone/connection';
+import { check, clearPaired, connection, loadPaired, phoneClientId, savePaired, type PhoneConnection } from './phone/connection';
 import { PairScreen } from './phone/PairScreen';
 import { HomeScreen } from './phone/HomeScreen';
 import { LessonScreen } from './phone/LessonScreen';
@@ -18,7 +17,7 @@ import { colors } from './theme';
 
 export interface Session {
   paired: PairedHost;
-  conn: HostConnection;
+  conn: PhoneConnection;
   clientId: string;
   demo: boolean;
   tutor: TutorInfo | null;
@@ -56,8 +55,10 @@ export default function App() {
       const tutor = await conn.api.tutor().catch(() => null);
       setPhase({ kind: 'connected', session: { paired, conn, clientId, demo: result.session.demo, tutor } });
     } else if (result.kind === 'unreachable') {
+      conn.remote?.close();
       setPhase({ kind: 'unreachable', message: result.message, paired });
     } else {
+      conn.remote?.close();
       await clearPaired();
       setPhase({ kind: 'unpaired', message: result.message });
     }
@@ -74,12 +75,24 @@ export default function App() {
     return () => sub.remove();
   }, [connect]);
 
+  const remote = phase.kind === 'connected' ? phase.session.conn.remote : undefined;
+  useEffect(() => () => remote?.close(), [remote]);
+
+  const saveRelay = async (paired: PairedHost) => {
+    await savePaired(paired);
+    await connect(paired);
+  };
+
   const revoked = useCallback(() => {
     void clearPaired();
     setLessonId(null);
     setSettingsOpen(false);
     setPhase({ kind: 'unpaired', message: "This phone's pairing was revoked on the Mac. Pair it again to continue." });
   }, []);
+
+  useEffect(() => remote?.subscribe(() => {
+    if (remote.isRevoked) revoked();
+  }), [remote, revoked]);
 
   const unpair = useCallback((message: string | null) => {
     void clearPaired();
@@ -140,7 +153,7 @@ export default function App() {
     body = <LessonScreen key={lessonId + (messageId ?? '')} session={phase.session} lessonId={lessonId} messageId={messageId}
       onBack={() => setLessonId(null)} onRevoked={revoked} />;
   } else {
-    body = <>{practiceEntry}<HomeScreen session={phase.session} onOpen={openLesson} onSettings={() => setSettingsOpen(true)} onRevoked={revoked} onUnpair={unpair} /></>;
+    body = <>{practiceEntry}<HomeScreen session={phase.session} onOpen={openLesson} onSettings={() => setSettingsOpen(true)} onRevoked={revoked} onUnpair={unpair} onRelay={saveRelay} /></>;
   }
   return <SafeAreaView style={styles.root}>{body}</SafeAreaView>;
 }
