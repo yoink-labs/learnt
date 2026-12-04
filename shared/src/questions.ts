@@ -11,6 +11,7 @@
  * transaction. Later edits make new revisions; the attempt keeps pointing at
  * the version it was graded on, which the history preview can reopen.
  */
+import type { RevealOrder } from "./offlinePractice.ts";
 import type { SCHEMA_VERSION } from "./host.ts";
 import type { RingAnswerResult } from "./rings.ts";
 
@@ -134,6 +135,7 @@ export interface Attempt {
   /** The typed answer (numeric questions); null for a diagram selection. */
   answer: string | null;
   submittedAt: string;
+  offline?: { downloadId: string; revealOrder: RevealOrder };
   /** A revision: the attempt this one follows (the earlier attempt is kept as it was). Null for the first answer. */
   revisionOf: string | null;
   /** Lesson event sequence of the submission (orders attempts among the other evidence). */

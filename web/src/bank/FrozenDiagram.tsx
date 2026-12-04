@@ -1,3 +1,4 @@
+import { ChessDiagram } from "../chess/ChessBoard.tsx";
 /**
  * The diagram as it was when the tutor asked (S13 Revisit):
  * read-only, from the objects at the question's canvas version. Submitted marks
@@ -38,6 +39,8 @@ function Shape({ o, name, grade }: { o: PlacedObject; name: string; grade: boole
       return <ellipse className="frozen__shape" cx={o.x + o.width / 2} cy={o.y + o.height / 2} rx={o.width / 2} ry={o.height / 2} />;
     case "rect":
       return <rect className="frozen__shape" x={o.x} y={o.y} width={o.width} height={o.height} rx={6} />;
+    case "chess":
+      return <ChessDiagram object={o} />;
     case "image":
       return o.assetHash ? <image href={assetUrl(o.assetHash)} x={o.x} y={o.y} width={o.width} height={o.height} /> : null;
     case "arrow":

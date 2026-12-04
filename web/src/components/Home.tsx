@@ -12,6 +12,7 @@ import { useShortcut } from "../settings/appearance.ts";
 import { AppSidebar } from "./AppSidebar.tsx";
 import { DevicesDialog } from "./Devices.tsx";
 
+import { ChessDiagram } from "../chess/ChessBoard.tsx";
 import { useCanvas } from "../canvas/useCanvas.ts";
 
 function CanvasThumbnail({ lessonId }: { lessonId: string }) {
@@ -26,7 +27,7 @@ function CanvasThumbnail({ lessonId }: { lessonId: string }) {
     <svg width="100%" height="120" viewBox={`${x} ${y} ${width} ${height}`}>
       {objects.map(o => (
         <g key={o.id} fill="var(--bg-surface)" stroke="currentColor">
-          {o.kind === "image" && o.assetHash
+          {o.chess ? <ChessDiagram object={o} /> : o.kind === "image" && o.assetHash
             ? <image href={assetUrl(o.assetHash)} x={o.x} y={o.y} width={o.width} height={o.height} />
             : o.kind === "ellipse"
             ? <ellipse cx={o.x + o.width / 2} cy={o.y + o.height / 2} rx={o.width / 2} ry={o.height / 2} />

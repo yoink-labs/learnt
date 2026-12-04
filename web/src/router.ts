@@ -12,6 +12,7 @@ export type LessonTarget =
 
 export type Route =
   | { name: "home" }
+  | { name: "practice"; goalId?: string }
   | { name: "settings"; section: Section }
   | { name: "study"; goalId?: string; creating?: boolean }
   | { name: "lesson"; lessonId: string; target?: LessonTarget; connections?: true }
@@ -39,6 +40,7 @@ function decodeId(segment: string): string | undefined {
 }
 
 export function parseRoute(hash: string): Route {
+  if (/^#\/practice(?:\?|$)/.test(hash)) return { name: "practice", goalId: new URLSearchParams(hash.split("?")[1]).get("goal") || undefined };
   const assessment = /^#\/assessments(?:\/runs\/([^/?#]+))?$/.exec(hash.split("?")[0]!);
   if (assessment) {
     const runId = assessment[1] && decodeId(assessment[1]);

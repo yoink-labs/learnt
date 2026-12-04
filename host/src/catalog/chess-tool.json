@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "kind": "capability",
+  "id": "chess",
+  "version": "1.0.0",
+  "title": "Chess",
+  "author": "learnt",
+  "description": "Play verified chess positions on a lesson canvas and compare moves with Stockfish running on the host.",
+  "permissions": ["read_activity", "run_engine"],
+  "tool": "chess",
+  "engine": {
+    "kind": "npm-wasm",
+    "package": "stockfish.wasm",
+    "version": "0.10.0",
+    "entry": "stockfish.wasm"
+  }
+}

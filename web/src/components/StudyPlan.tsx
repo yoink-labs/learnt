@@ -205,6 +205,7 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
         <nav className="sidebar__nav" aria-label="Main">
           <a className="nav-item" href="#/"><HomeIcon /> Home</a>
           <a className="nav-item nav-item--active" href="#/study" aria-current="page"><StudyIcon /> Study plan</a>
+          <a className="nav-item" href={plan && !plan.archivedAt ? `#/practice?goal=${encodeURIComponent(plan.id)}` : "#/practice"}><StudyIcon /> Offline practice</a>
           <a className="nav-item" href="#/assessments"><BankIcon /> Assessments</a>
         </nav>
         {!!library?.goals.length && <>

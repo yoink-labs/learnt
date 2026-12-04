@@ -29,6 +29,7 @@ import { deviceName, DeviceStore, lanAddresses, PairingManager, type PairingCode
 import {
   InvalidPayload,
   parseClientFrame,
+  parseChessAnalysisRequest,
   parseCreateLesson,
   parseExplorationCommand,
   parseLessonCommand,
@@ -47,12 +48,14 @@ import { ObservationStore, observationRoute } from "./observations.ts";
 import { BankStore, bankRoute } from "./bank.ts";
 import { parseInstallPackage, parsePackActivity, parsePackExport, parsePackageSource } from "./packageProtocol.ts";
 import { PackageStore } from "./packages.ts";
+import { ChessAnalyzer } from "./stockfish.ts";
 import { parseClientId, parseReadingUpdate, ReadingStore } from "./reading.ts";
 import { CommandRejected, newId, tutorMessageText, Store } from "./store.ts";
 import { ConceptStore, parseConnectConcepts } from "./concepts.ts";
 import { LibrarySearch } from "./search.ts";
 import { loadAdapter } from "./tutor.ts";
 import { ExplorationStore } from "./explorations.ts";
+import { OfflinePractice } from "./offlinePractice.ts";
 import { AssessmentStore } from "./assessment.ts";
 import { StudyStore } from "./study.ts";
 import { LibrarySettings } from "./settings.ts";
@@ -184,13 +187,14 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     throw err;
   }
   const store = new Store(db, settings.adapter);
-  const canvas = new CanvasStore(store);
+  const packages = new PackageStore(db);
+  const canvas = new CanvasStore(store, packages);
+  const chess = new ChessAnalyzer(packages);
   const assets = new AssetStore(db, settings.dataDir);
   const questions = new QuestionStore(store, canvas);
   const observations = new ObservationStore(store, questions);
   const bank = new BankStore(store, canvas);
   const notebook = new NotebookStore(store);
-  const packages = new PackageStore(db);
   const reading = new ReadingStore(db);
   const library = new LibrarySearch(db);
   // A turn left streaming by a previous process can never finish: mark it interrupted.
@@ -216,6 +220,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   turns.librarySettings = librarySettings;
   const study = new StudyStore(store, questions, librarySettings);
   turns.study = study;
+  const practice = new OfflinePractice(store, canvas, questions, assets, study, devices.fingerprint);
   const assessments = new AssessmentStore(db, canvas, study);
   turns.assessments = assessments;
   const explorations = new ExplorationStore(store, canvas, study);
@@ -525,6 +530,17 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     if (route === "/continue" && get) {
       return sendJson(res, 200, reading.continuePreview(parseClientId(query.get("client"))));
     }
+    if (route === "/practice" && get) {
+      return sendJson(res, 200, practice.choices(query.get("goal"), query.get("goalId")), { "cache-control": "private, no-store" });
+    }
+    if (route === "/practice/downloads" && method === "POST") {
+      return sendJson(res, 200, await practice.download(await readJson(req)), { "cache-control": "private, no-store" });
+    }
+    if (route === "/practice/attempts" && method === "POST") {
+      const outcome = practice.upload(await readJson(req));
+      bus.publish(outcome.events);
+      return sendJson(res, 200, outcome.receipt, { "cache-control": "private, no-store" });
+    }
     if (route === "/assessments" && get) {
       return sendJson(res, 200, assessments.library(), { "cache-control": "private, no-store" });
     }
@@ -594,7 +610,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
         return sendJson(res, 200, { deleted: true });
       }
     }
-    const lessonRoute = /^\/lessons\/([^/]+)\/(snapshot|commands|reading|equations|explorations)$/.exec(route);
+    const lessonRoute = /^\/lessons\/([^/]+)\/(snapshot|commands|reading|equations|explorations|chess-analysis)$/.exec(route);
     if (lessonRoute) {
       const lessonId = decodeURIComponent(lessonRoute[1]!);
       if (lessonRoute[2] === "explorations") {
@@ -604,6 +620,13 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
           bus.publish(outcome.events);
           return sendJson(res, 200, outcome.receipt);
         }
+      }
+      if (lessonRoute[2] === "chess-analysis") {
+        if (method !== "POST") return sendError(res, 405, "bad_request", "Method not allowed");
+        const { objectId, revision } = parseChessAnalysisRequest(await readJson(req));
+        const board = canvas.atCurrentRevision(lessonId, objectId, revision);
+        if (board.deleted || !board.chess) throw new CommandRejected("not_found", "Chessboard not found in this lesson.", 404);
+        return sendJson(res, 200, await chess.analyze(board.chess));
       }
       if (lessonRoute[2] === "reading") {
         if (get) return sendJson(res, 200, reading.get(lessonId, parseClientId(query.get("client"))));
@@ -942,6 +965,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
         server.closeAllConnections();
       });
       coaching.close();
+      chess.close();
       await turns.close();
       // Stop the embedded tutor runtime (e.g. the DAEX SDK client) before the library closes.
       try {

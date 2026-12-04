@@ -1,3 +1,5 @@
+import { changeChess, verifyChess } from "./chessRules.ts";
+import { PackageStore } from "./packages.ts";
 import { photoBox, type PlaceAssetCommand } from "@learnt/protocol";
 import { registerAsset } from "./lessonAssets.ts";
 /**
@@ -15,6 +17,7 @@ import { registerAsset } from "./lessonAssets.ts";
  * with a new command ID.
  */
 import {
+  CHESS_CAPABILITY,
   learnerGestureKey,
   tokenizeMath,
   objectPreview,
@@ -141,6 +144,7 @@ function props(o: ObjectProps): ObjectProps {
   if (o.sourceMessageId) out.sourceMessageId = o.sourceMessageId;
   if (o.assetHash) out.assetHash = o.assetHash;
   if (o.transcription) out.transcription = o.transcription;
+  if (o.chess) out.chess = o.chess;
   return out;
 }
 
@@ -157,11 +161,11 @@ interface RevisionInfo {
   history?: { action: "undo" | "redo"; target: string };
 }
 
-const KIND_NOUN: Record<ObjectKind, string> = { text: "note", rect: "box", ellipse: "circle", arrow: "arrow", pen: "stroke", ring: "ring", mark: "mark", image: "photo" };
+const KIND_NOUN: Record<ObjectKind, string> = { text: "note", rect: "box", ellipse: "circle", arrow: "arrow", pen: "stroke", ring: "ring", mark: "mark", image: "photo", chess: "chessboard" };
 const noun = (st: State) => (st.kind === "text" && st.anchorId ? "label" : KIND_NOUN[st.kind]);
 
 export class CanvasStore {
-  constructor(readonly store: Store) {}
+  constructor(readonly store: Store, private readonly packages = new PackageStore(store.db)) {}
 
   private get db() {
     return this.store.db;
@@ -347,6 +351,11 @@ export class CanvasStore {
     }
     const { kind, text = "", ...rest } = cmd.object;
     const state: State = { ...props({ ...rest, text, sourceMessageId }), kind, deleted: false };
+    if (kind === "chess") {
+      if (actor.author !== "learner" || !cmd.chessSource) throw new InvalidPayload("A learner must supply the starting chess position.");
+      this.packages.resolveCapability(CHESS_CAPABILITY);
+      state.chess = verifyChess(cmd.chessSource);
+    } else if (cmd.chessSource) throw new InvalidPayload("Only a chessboard can use a chess position.");
     if (actor.author === "tutor" && kind === "mark") this.checkGradedGeometry(lessonId, kind, id);
     if (kind === "image" && actor.author === "tutor" && !sharedPhoto) throw new InvalidPayload("The learner imports photos.");
     if (state.transcription && actor.author !== "tutor") throw new InvalidPayload("The tutor creates transcriptions.");
@@ -380,6 +389,11 @@ export class CanvasStore {
         if (current.deleted) throw new CommandRejected("object_deleted", "This object was deleted.", 409, { current });
         op = "update";
         next = { ...base, ...(cmd.kind === "object.label" ? { text: cmd.text } : cmd.patch) };
+        if (cmd.kind === "object.update" && cmd.patch.chessMove !== undefined) {
+          if (actor.author !== "learner" || !base.chess) throw new InvalidPayload("Only the learner can play on a chessboard.");
+          this.packages.resolveCapability(CHESS_CAPABILITY);
+          next.chess = changeChess(base.chess, cmd.patch.chessMove);
+        }
         if (base.transcription) {
           if (next.anchorId !== base.anchorId) throw new InvalidPayload("A transcription stays linked to its source photo.");
           if (actor.author === "tutor" && next.text !== base.text) {
@@ -815,6 +829,8 @@ function describeEdit(revs: Row[], objects: number): string {
   if (last.op === "delete") return verb(last.state.kind === "mark" ? "removed a candidate mark" : `deleted ${n}`);
   if (last.op === "restore") return verb(`restored ${n}`);
   const changed = new Set(ops.flatMap((o) => Object.keys((o.payload.patch as object | undefined) ?? (o.payload.text !== undefined ? { text: 1 } : {}))));
+  if (changed.has("chessMove")) return verb(last.state.chess?.lastMove
+    ? `played ${last.state.chess.lastMove}` : "returned to the starting position");
   if (changed.has("text")) return verb(`edited ${n} “${clip(last.state.text)}”`);
   if (changed.has("anchorId")) return verb(last.state.anchorId ? "attached a label" : "detached a label");
   if (changed.has("width") || changed.has("height")) return verb(`resized ${n}`);

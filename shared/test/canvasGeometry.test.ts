@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { edgePoint, layoutObjects, pathToObject, placedBounds, simplifyPath, type CanvasObject } from "../src/index.ts";
+import { edgePoint, hitCanvasObject, layoutObjects, pathToObject, placedBounds, simplifyPath, type CanvasObject } from "../src/index.ts";
 
 const o = (id: string, over: Partial<CanvasObject> = {}): CanvasObject => ({
   id,
@@ -55,5 +55,20 @@ describe("canvas geometry", () => {
     const loose = layoutObjects([arrow]).find((p) => p.id === "arr")!;
     expect(loose.ends).toEqual([{ x: 50, y: 50 }, { x: 350, y: 50 }]);
     expect(edgePoint({ ...b }, { x: 350, y: 300 })).toEqual({ x: 350, y: 100 });
+  });
+
+  it("hits a ring at its handle or outline and selects overlapping notes in paint order", () => {
+    const objects = layoutObjects([
+      o("ring", { kind: "ring" }),
+      o("earlier", { kind: "text", x: 94, y: 92, width: 20, height: 16 }),
+      o("later", { kind: "text", x: 94, y: 92, width: 20, height: 16 }),
+      o("stroke", { kind: "pen", x: 200, points: [{ x: 0, y: 0 }, { x: 100, y: 100 }] }),
+    ]);
+    expect(hitCanvasObject(objects, { x: 50, y: 50 }, 8)?.id).toBe("ring");
+    expect(hitCanvasObject(objects, { x: 50, y: 100 }, 8)?.id).toBe("ring");
+    expect(hitCanvasObject(objects, { x: 50, y: 72 }, 8)).toBeUndefined();
+    expect(hitCanvasObject(objects, { x: 100, y: 100 }, 8)?.id).toBe("later");
+    expect(hitCanvasObject(objects, { x: 242, y: 47 }, 8)?.id).toBe("stroke");
+    expect(hitCanvasObject(objects, { x: 242, y: 80 }, 8)).toBeUndefined();
   });
 });

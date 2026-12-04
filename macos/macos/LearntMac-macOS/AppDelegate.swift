@@ -1,3 +1,4 @@
+import Darwin
 import SwiftUI
 import WebKit
 import UniformTypeIdentifiers
@@ -119,6 +120,49 @@ final class LearntLaunch: RCTEventEmitter {
   @objc(writeAppearance:)
   func writeAppearance(_ json: String) {
     UserDefaults.standard.set(json, forKey: Self.appearanceKey)
+  }
+
+  private func practiceFile() throws -> URL {
+    let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+    let directory = support.appendingPathComponent(Bundle.main.bundleIdentifier ?? "dev.learnt.mac", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    return directory.appendingPathComponent("offline-practice.json")
+  }
+
+  private func practiceContents(_ file: URL) throws -> String? {
+    do {
+      return try String(contentsOf: file, encoding: .utf8)
+    } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError {
+      return nil
+    }
+  }
+
+  @objc(readPractice:rejecter:)
+  func readPractice(resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
+    do {
+      resolve(try practiceContents(practiceFile()))
+    } catch {
+      reject("E_PRACTICE", "Could not open the practice downloads.", error)
+    }
+  }
+
+  @objc(writePractice:expected:resolver:rejecter:)
+  func writePractice(_ json: String, expected: String?, resolver resolve: RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
+    do {
+      let file = try practiceFile()
+      let lock = Darwin.open(file.path + ".lock", O_CREAT | O_RDWR, 0o600)
+      guard lock >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+      defer { Darwin.close(lock) }
+      guard flock(lock, LOCK_EX) == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+      guard try practiceContents(file) == expected else {
+        resolve(false)
+        return
+      }
+      try Data(json.utf8).write(to: file, options: .atomic)
+      resolve(true)
+    } catch {
+      reject("E_PRACTICE", "Could not save the practice downloads.", error)
+    }
   }
 
   fileprivate static var browserSession: String?

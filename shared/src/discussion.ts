@@ -14,8 +14,15 @@ export type SelectionReference =
 
 export type SelectionAttachment = SelectionReference & { preview: string };
 
+/** Strip the UI-only preview before sending a selection reference to the host. */
+export function selectionReference(attachment: SelectionAttachment | null): SelectionReference | undefined {
+  if (!attachment) return;
+  const { preview: _preview, ...reference } = attachment;
+  return reference;
+}
+
 const objectNames: Record<CanvasObject["kind"], string> = {
-  text: "Note", rect: "Box", ellipse: "Circle", arrow: "Arrow", pen: "Pen stroke", ring: "GPS ring", mark: "Candidate mark", image: "Photo",
+  text: "Note", rect: "Box", ellipse: "Circle", arrow: "Arrow", pen: "Pen stroke", ring: "GPS ring", mark: "Candidate mark", image: "Photo", chess: "Chessboard",
 };
 
 export function selectionPreview(text: string): string {

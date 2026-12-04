@@ -1,0 +1,133 @@
+import { describe, expect, it } from "vitest";
+import { type ChessAnalysis, type ChessSource, type ObjectCommandResult, type PackagePreview } from "@learnt/protocol";
+import { CanvasStore, LEARNER } from "../src/canvas.ts";
+import { Database, MIGRATIONS } from "../src/db.ts";
+import { Store } from "../src/store.ts";
+import { changeChess, verifyChess } from "../src/chessRules.ts";
+import { canvasObject } from "../src/protocol.ts";
+import { cid, expectValid, startHost, tempDir, type Running } from "./harness.ts";
+
+const api = "/api/v1";
+const source = { type: "catalog", kind: "capability", id: "chess", version: "1.0.0" };
+const fenSource = (value: string): ChessSource => ({ format: "fen", value, citation: "Practice study, chapter 1" });
+const mate = "7k/5Q2/6K1/8/8/8/8/8 w - - 0 1";
+
+async function installChess(host: Running) {
+  const preview = await host.post(api + "/catalog/preview", source);
+  expect(preview.status, preview.text).toBe(200);
+  const { token, issues, manifest } = preview.json() as PackagePreview;
+  expect(issues).toEqual([]);
+  expect(manifest).toMatchObject({ engine: { kind: "npm-wasm", package: "stockfish.wasm", version: "0.10.0" } });
+  const installed = await host.post(api + "/catalog/install", { kind: "package.install", commandId: cid(), source, previewToken: token });
+  expect(installed.status, installed.text).toBe(200);
+}
+
+function addBoard(host: Running, lessonId: string, chessSource: ChessSource = { format: "standard" }) {
+  return host.post(`${api}/lessons/${lessonId}/commands`, {
+    kind: "object.create", commandId: cid(), chessSource, object: { kind: "chess", x: 12, y: 54, width: 550, height: 400 },
+  });
+}
+
+describe("verified chess on the canvas", () => {
+  it("migrates existing canvas objects, revisions and foreign key references", () => {
+    const db = new Database(":memory:");
+    try {
+      db.migrate(MIGRATIONS.filter(([name]) => name !== "0022_chess.sql"));
+      const store = new Store(db, "demo");
+      const lessonId = store.createLesson(cid(), "Older classroom").receipt.lessonId;
+      const canvas = new CanvasStore(store);
+      const added = canvas.apply(lessonId, {
+        kind: "object.create", commandId: cid(), object: { kind: "text", x: 0, y: 0, width: 200, height: 60, text: "Existing note" },
+      }, LEARNER);
+      const id = String(added.receipt.result.objectId);
+      db.run("INSERT INTO coaching_sessions VALUES (?, ?, ?, ?)", lessonId, id, "{}", "{}");
+      const revisions = canvas.revisions(lessonId, id);
+      expect(db.migrate()).toEqual(["0022_chess.sql"]);
+      expect(canvas.revisions(lessonId, id)).toEqual(revisions);
+      expect(canvas.current(lessonId, id).text).toBe("Existing note");
+      expect(db.get("SELECT object_id FROM coaching_sessions WHERE lesson_id = ?", lessonId)?.object_id).toBe(id);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("rejects impossible positions, verifies a PGN main line, and supports legal special moves", () => {
+    expect(() => verifyChess(fenSource("8/8/8/8/8/8/8/8 w - - 0 1"))).toThrow("could not be verified");
+    expect(() => verifyChess(fenSource("8/8/8/8/8/6k1/8/4K3 w K - 0 1"))).toThrow("Castling");
+    expect(() => verifyChess(fenSource("8/8/8/8/8/6k1/8/4K3 w - e6 0 1"))).toThrow("en passant");
+    expect(() => verifyChess(fenSource("8/8/8/8/8/6k1/7P/7K w - - 0 1"))).toThrow("side that just moved");
+    expect(() => verifyChess({ format: "pgn", value: "1. e4 e5 2. Qh9", citation: "Study" })).toThrow("could not be verified");
+    const imported = verifyChess({ format: "pgn", value: "1. e4 e5 2. Nf3 Nc6 *", citation: "Study chapter 2" });
+    expect(imported.fen).toBe("r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3");
+    expect(imported.source.citation).toBe("Study chapter 2");
+    expect(() => verifyChess(fenSource("4k3/8/8/8/8/4B3/PPPPPPPP/2B1K3 w - - 0 1"))).toThrow("impossible number of pieces");
+    expect(verifyChess(fenSource("4k3/8/8/8/8/4B3/PPPP1PPP/2B1K3 w - - 0 1")).outcome).toBeNull();
+    const castle = verifyChess(fenSource("4k3/8/8/8/8/8/8/R3K2R w KQ - 0 1"));
+    expect(changeChess(castle, "e1g1").lastMove).toBe("O-O");
+    const promotion = verifyChess(fenSource("7k/P7/8/8/8/8/8/4K3 w - - 0 1"));
+    expect(changeChess(promotion, "a7a8r").lastMove).toBe("a8=R+");
+    const enPassant = verifyChess(fenSource("7k/8/8/3pP3/8/8/8/K7 w - d6 0 1"));
+    expect(changeChess(enPassant, "e5d6").lastMove).toBe("exd6");
+    expect(() => changeChess(verifyChess({ format: "standard" }), "e2e4q")).toThrow("illegal");
+  });
+
+  it("requires installation, commits only legal moves, and restores exact positions through history and restart", async () => {
+    const directory = tempDir();
+    const host = await startHost(directory);
+    const lessonId = await host.createLesson("Chess variations");
+    const commands = `${api}/lessons/${lessonId}/commands`;
+    expect((await addBoard(host, lessonId)).json().error.code).toBe("package_dependency_unavailable");
+    await installChess(host);
+    expect((await addBoard(host, lessonId, fenSource("bad FEN"))).status).toBe(400);
+    const added = await addBoard(host, lessonId, fenSource(mate));
+    expect(added.status, added.text).toBe(200);
+    const { object } = added.json().result as ObjectCommandResult;
+    expectValid(canvasObject, object);
+    const move = (chessMove: string | null, expectedRevision: number) => ({
+      kind: "object.update", commandId: cid(), objectId: object.id, expectedRevision, patch: { chessMove },
+    });
+    expect((await host.post(commands, move("f7f1", 0))).status).toBe(400);
+    expect((await host.post(commands, move("f7a8", 1))).status).toBe(400);
+    const legal = move("f7g7", 1);
+    const played = await host.post(commands, legal);
+    expect(played.status, played.text).toBe(200);
+    expect(played.json().result.object.chess).toMatchObject({ moves: ["f7g7"], outcome: "Checkmate" });
+    expect((await host.post(commands, legal)).json()).toEqual(played.json());
+    expect((await host.post(commands, move(null, 1))).json().error.code).toBe("stale_revision");
+    const reset = await host.post(commands, move(null, 2));
+    expect(reset.json().result.object.chess).toEqual(object.chess);
+    const undo = await host.post(commands, { kind: "canvas.undo", commandId: cid() });
+    expect(undo.json().result.objects[0].chess).toEqual(played.json().result.object.chess);
+    await host.stop();
+    const reopened = await startHost(directory);
+    expect((await reopened.snapshot(lessonId)).objects[0]?.chess).toEqual(played.json().result.object.chess);
+  });
+
+  it("runs real host Stockfish and verifies both the recommendation and forced learner line", async () => {
+    const host = await startHost(tempDir());
+    await installChess(host);
+    const lessonId = await host.createLesson("Mate practice");
+    const board = (await addBoard(host, lessonId, fenSource(mate))).json().result.object;
+    const played = await host.post(`${api}/lessons/${lessonId}/commands`, {
+      kind: "object.update", commandId: cid(), objectId: board.id, expectedRevision: board.revision, patch: { chessMove: "f7f6" },
+    });
+    expect(played.status, played.text).toBe(200);
+    const route = `${api}/lessons/${lessonId}/chess-analysis`;
+    expect((await host.post(route, { objectId: board.id, revision: 1 })).status).toBe(409);
+    const analysis = await host.post(route, { objectId: board.id, revision: 2 });
+    expect(analysis.status, analysis.text).toBe(200);
+    const result = analysis.json() as ChessAnalysis;
+    expect(result.engine).toContain("Stockfish");
+    expect(result.packageVersion).toBe("0.10.0");
+    expect(result.startingFen).toBe(mate);
+    expect(result.recommended).toMatchObject({ score: { kind: "mate", value: 1 }, checkmate: true });
+    expect(result.played?.moves[0]).toMatchObject({ uci: "f7f6", san: "Qf6+" });
+    for (const line of [result.recommended, result.played!]) {
+      let current = verifyChess(fenSource(result.startingFen));
+      for (const move of line.moves) {
+        current = changeChess(current, move.uci);
+        expect({ fen: current.fen, san: current.lastMove }).toEqual({ fen: move.fen, san: move.san });
+      }
+    }
+  }, 20_000);
+});

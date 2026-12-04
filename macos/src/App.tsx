@@ -5,6 +5,8 @@ import { connect, type HostConnection } from './host';
 import { LessonView } from './LessonView';
 import { StudyPlanView } from './StudyPlanView';
 import { AssessmentView } from './AssessmentView';
+import { syncPracticeInBackground } from './practiceStorage';
+import { PracticeView } from './PracticeView';
 import { QuestionBankView } from './QuestionBankView';
 import { SearchView } from './SearchView';
 import { palette } from './theme';
@@ -56,7 +58,7 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
   const [packsError, setPacksError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(lessonId ?? null);
   /** The active sidebar destination. */
-  const [panel, setPanel] = useState<'lesson' | 'bank' | 'search' | 'plan' | 'assessment'>('lesson');
+  const [panel, setPanel] = useState<'lesson' | 'bank' | 'search' | 'plan' | 'assessment' | 'practice'>('lesson');
   const [assessmentTarget, setAssessmentTarget] = useState<{ runId: string; index: number } | null>(null);
   const [plan, setPlan] = useState<StudyPlan | null>(null);
   const [planError, setPlanError] = useState<string | null>(null);
@@ -120,11 +122,23 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
     return () => clearInterval(t);
   }, [conn, refresh]);
 
+  const viewingPractice = panel === 'practice';
+  useEffect(() => {
+    if (conn && !viewingPractice) return syncPracticeInBackground(conn.api);
+  }, [conn, viewingPractice]);
+
+  if (panel === 'practice') {
+    return <View style={styles.root}>
+      <PracticeView api={conn?.api} colors={colors} onClose={() => setPanel('lesson')} />
+    </View>;
+  }
+
   if (fatal && !settingsOpen) {
     return (
       <View style={[styles.root, styles.center]}>
         <Text style={styles.heading}>learnt</Text>
         <Text style={styles.muted} testID="fatal">{fatal}</Text>
+        <Pressable accessibilityRole="button" onPress={() => setPanel('practice')}><Text style={styles.link}>Offline practice</Text></Pressable>
         <Pressable accessibilityRole="button" onPress={() => setSettingsOpen(true)}><Text style={styles.link}>Settings</Text></Pressable>
       </View>
     );
@@ -134,6 +148,7 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
       <View style={[styles.root, styles.center]}>
         <ActivityIndicator />
         <Text style={styles.muted}>Connecting to learnt…</Text>
+        <Pressable accessibilityRole="button" onPress={() => setPanel('practice')}><Text style={styles.link}>Offline practice</Text></Pressable>
       </View>
     );
   }
@@ -181,6 +196,9 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
           setAssessmentTarget(null); setSettingsOpen(false); setPanel('assessment');
         }} style={[styles.lessonRow, panel === 'assessment' && !settingsOpen && styles.lessonRowActive]}>
           <Text style={styles.lessonTitle}>Assessments</Text>
+        </Pressable>
+        <Pressable accessibilityRole="button" onPress={() => { setSettingsOpen(false); setPanel('practice'); }} style={styles.lessonRow}>
+          <Text style={styles.lessonTitle}>Offline practice</Text>
         </Pressable>
         <Text style={styles.sectionLabel}>Lessons</Text>
         <ScrollView>
