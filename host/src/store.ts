@@ -504,7 +504,10 @@ export class Store {
   }
 
   consultedAttempt(lessonId: string, attemptId: string): boolean {
-    return !!this.db.get("SELECT 1 FROM turns WHERE lesson_id = ? AND json_extract(route_json, '$.consultedAttemptId') = ?", lessonId, attemptId);
+    return !!this.db.get(
+      "SELECT 1 FROM turns WHERE lesson_id = ? AND status = 'completed' AND json_extract(route_json, '$.consultedAttemptId') = ?",
+      lessonId, attemptId,
+    );
   }
 
   routeTurn(

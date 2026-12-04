@@ -213,4 +213,38 @@ describe("configured tutor routing", () => {
     expect((await host.waitSettled(lesson)).turns.at(-1)?.status).toBe("interrupted");
     expect(tutor.sends.map(({ model }) => model)).toEqual(["sonnet", "opus"]);
   });
+
+  it("re-consults on retry when an earlier consulted turn failed before completing", async () => {
+    let failFirst = true;
+    const tutor = new RoutingFake((model, prompt, sink) => {
+      if (model === "opus") {
+        sink.completed("Check common denominators.", model);
+        return;
+      }
+      if (prompt.text === "Teach me fractions") {
+        sink.question?.(question);
+        sink.completed("Try adding one half and one third.", model);
+        return;
+      }
+      if (failFirst) {
+        failFirst = false;
+        sink.error(failure);
+        return;
+      }
+      sink.completed(prompt.advice ? "Use common denominators." : "No advice.", model);
+    });
+    const host = await startHost(tempDir(), { adapter: "daex", tutor });
+    await save(host);
+    const lesson = await host.createLesson("Fractions");
+    await host.send(lesson, "Teach me fractions");
+    await host.waitSettled(lesson);
+    await command(host, lesson, { kind: "question.submit", questionId: question.questionId, questionVersion: 1, answer: "2/5" });
+    await host.send(lesson, "Why is 2/5 wrong?");
+    const failed = await host.waitSettled(lesson);
+    expect(failed.turns.at(-1)).toMatchObject({ status: "failed", route: { consultant: { id: "opus" } } });
+    await command(host, lesson, { kind: "turn.retry", turnId: failed.turns.at(-1)!.id });
+    const retried = await host.waitSettled(lesson);
+    expect(retried.turns.at(-1)).toMatchObject({ status: "completed", route: { consultant: { id: "opus" } } });
+    expect(retried.messages.at(-1)?.text).toBe("Use common denominators.");
+  });
 });
