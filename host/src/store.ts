@@ -10,6 +10,7 @@ import { normalizeEquation, tokenizeMath } from "@learnt/protocol";
 import type {
   BridgeErrorBody,
   EquationMatch,
+  LibraryEquationMatch,
   CancelTurnCommand,
   HistoryEntry,
   Lesson,
@@ -166,6 +167,10 @@ export class Store {
   }
 
   searchEquations(lessonId: string, query: string): EquationMatch[] {
+    return this.findEquations(query, lessonId).map(({ lessonId: _id, lessonTitle: _title, ...match }) => match);
+  }
+
+  findEquations(query: string, lessonId?: string): LibraryEquationMatch[] {
     if (query.length > 2_000) throw new CommandRejected("bad_request", "Equation query exceeds 2,000 characters", 400);
     const tokens = tokenizeMath(query.trim());
     const only = tokens.length === 1 ? tokens[0] : undefined;
@@ -174,18 +179,25 @@ export class Store {
       throw new CommandRejected("bad_request", "Enter an equation of up to 2,000 characters", 400);
     }
     return this.db.read(() => {
-      this.lessonRow(lessonId);
+      if (lessonId !== undefined) this.lessonRow(lessonId);
       const rows = this.db.conn.prepare(`
-        SELECT 'message' AS kind, id, text FROM messages WHERE lesson_id = ?
+        WITH scoped AS (SELECT id, title FROM lessons WHERE ($lesson IS NULL OR id = $lesson))
+        SELECT 'message' AS kind, m.id, m.text, l.id AS lesson_id, l.title FROM messages m
+        JOIN scoped l ON l.id = m.lesson_id
         UNION ALL
-        SELECT 'canvas', id, json_extract(state_json, '$.text') FROM canvas_objects
-        WHERE lesson_id = ? AND deleted = 0 AND kind IN ('text', 'rect', 'ellipse')
-      `).iterate(lessonId, lessonId);
-      const matches: EquationMatch[] = [];
+        SELECT 'canvas', o.id, json_extract(o.state_json, '$.text'), l.id, l.title FROM canvas_objects o
+        JOIN scoped l ON l.id = o.lesson_id
+        WHERE o.deleted = 0 AND o.kind IN ('text', 'rect', 'ellipse', 'image')
+          AND (json_type(o.state_json, '$.transcription') IS NULL OR EXISTS (
+            SELECT 1 FROM canvas_objects p WHERE p.id = json_extract(o.state_json, '$.anchorId') AND p.deleted = 0
+          ))
+      `).iterate({ $lesson: lessonId ?? null });
+      const matches: LibraryEquationMatch[] = [];
       for (const row of rows) {
         for (const token of tokenizeMath(String(row.text ?? ""))) {
           if (token.kind !== "math" || !normalizeEquation(token.latex).includes(needle)) continue;
-          matches.push({ kind: row.kind as EquationMatch["kind"], id: s(row.id), latex: token.latex, display: token.display });
+          matches.push({ kind: row.kind as EquationMatch["kind"], id: s(row.id), latex: token.latex, display: token.display,
+            lessonId: s(row.lesson_id), lessonTitle: s(row.title) });
           if (matches.length === 50) return matches;
         }
       }

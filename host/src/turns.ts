@@ -1,3 +1,4 @@
+import type { AssetStore } from "./assets.ts";
 /**
  * Runs tutor turns through the in-process adapter and commits their outcome.
  *
@@ -75,6 +76,7 @@ export class TurnService {
   private closed = false;
   /** Set by the host so tutor turns can edit the canvas. */
   canvas: CanvasStore | null = null;
+  assets: AssetStore | null = null;
   /** Set by the host so tutor turns can ask structured questions. */
   questions: QuestionStore | null = null;
 
@@ -211,6 +213,11 @@ export class TurnService {
       const { result, events } = runClassroomTool(this.canvas, live.lessonId, turnId, call, this.questions);
       this.bus.publish(events);
       live.idleTimer?.refresh();
+      if (call.name === "read_photo" && result.ok && this.assets && this.adapter.name !== "demo") {
+        const asset = this.assets.get((result.value as { assetHash: string }).assetHash);
+        const image = this.assets.preview(asset);
+        return { ok: true, value: "Selected photo", image };
+      }
       return result;
     } catch (error) {
       if (error instanceof CommandRejected) return { ok: false, code: error.code, message: error.message };

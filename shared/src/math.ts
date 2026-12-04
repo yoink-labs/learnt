@@ -141,3 +141,8 @@ export interface EquationMatch {
   latex: string;
   display: boolean;
 }
+
+export interface LibraryEquationMatch extends EquationMatch {
+  lessonId: string;
+  lessonTitle: string;
+}

@@ -1,3 +1,4 @@
+import { AssetStore, readImage } from "./assets.ts";
 /** The host: versioned API, event WebSocket, bootstrap exchange and the built web UI, all on one origin. */
 import { closeSync, constants, mkdirSync, openSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -124,6 +125,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   db.migrate();
   const store = new Store(db, settings.adapter);
   const canvas = new CanvasStore(store);
+  const assets = new AssetStore(db, settings.dataDir);
   const questions = new QuestionStore(store, canvas);
   const reading = new ReadingStore(db);
   // A turn left streaming by a previous process can never finish: mark it interrupted.
@@ -134,6 +136,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   const adapter = opts.adapter ?? loadAdapter(settings.adapter, settings.dataDir);
   const turns = new TurnService(store, bus, adapter, opts.openTimeoutMs, opts.idleTimeoutMs);
   turns.canvas = canvas;
+  turns.assets = assets;
   turns.questions = questions;
   const guard = new HostOriginGuard(loopbackHosts(settings.port, settings.extraHosts));
 
@@ -183,6 +186,27 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     const route = path.slice(API.length);
     const get = method === "GET" || method === "HEAD";
 
+    if (route === "/assets" && method === "POST") {
+      const bytes = await readImage(req);
+      const asset = await assets.import(bytes, req.headers["content-type"]);
+      return sendJson(res, 200, asset);
+    }
+    const assetRoute = /^\/assets\/([a-f0-9]{64})$/.exec(route);
+    if (assetRoute && get) {
+      const asset = assets.get(assetRoute[1]!);
+      const bytes = method === "HEAD" ? undefined : assets.bytes(asset);
+      res.writeHead(200, {
+        "content-type": asset.mime,
+        "content-length": asset.size,
+        "x-content-type-options": "nosniff",
+        "cache-control": "private, no-store",
+        "content-security-policy": "default-src 'none'; sandbox",
+        "cross-origin-resource-policy": "same-origin",
+      });
+      res.end(bytes);
+      return;
+    }
+
     if (route === "/health") {
       if (!get) return sendError(res, 405, "bad_request", "Method not allowed");
       return sendJson(res, 200, { ok: true, schemaVersion: SCHEMA_VERSION });
@@ -208,6 +232,9 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
           models: [],
         });
       }
+    }
+    if (route === "/equations" && get) {
+      return sendJson(res, 200, { matches: store.findEquations(query.get("q") ?? "") });
     }
     if (route === "/continue" && get) {
       return sendJson(res, 200, reading.continuePreview(parseClientId(query.get("client"))));

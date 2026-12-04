@@ -9,13 +9,13 @@ export interface ObjectReference {
 
 /** Passage offsets use the same UTF-16 indices as the browser selection and JS slice. */
 export type SelectionReference =
-  | ({ kind: "object" } & ObjectReference)
+  | ({ kind: "object"; intent?: "transcribe" } & ObjectReference)
   | { kind: "passage"; messageId: string; start: number; end: number };
 
 export type SelectionAttachment = SelectionReference & { preview: string };
 
 const objectNames: Record<CanvasObject["kind"], string> = {
-  text: "Note", rect: "Box", ellipse: "Circle", arrow: "Arrow", pen: "Pen stroke", ring: "GPS ring", mark: "Candidate mark",
+  text: "Note", rect: "Box", ellipse: "Circle", arrow: "Arrow", pen: "Pen stroke", ring: "GPS ring", mark: "Candidate mark", image: "Photo",
 };
 
 export function selectionPreview(text: string): string {
@@ -25,7 +25,7 @@ export function selectionPreview(text: string): string {
 }
 
 export function objectPreview(object: CanvasObject): string {
-  const name = object.anchorId ? "Label" : objectNames[object.kind];
+  const name = object.transcription ? `Transcription line ${object.transcription.line}` : object.anchorId ? "Label" : objectNames[object.kind];
   return selectionPreview(`${name} · rev ${object.revision}${object.text.trim() ? ` · ${object.text}` : ""}`);
 }
 

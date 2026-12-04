@@ -5,6 +5,8 @@ import {
   conflictFor,
   edgePoint,
   LABEL_MAX,
+  ZOOM_MIN,
+  type ObjectCommandResult,
   objectPreview,
   layoutObjects,
   panBy,
@@ -33,6 +35,8 @@ import {
   type SelectionAttachment,
   type TutorViewEvent,
 } from "@learnt/protocol";
+import { api, assetUrl, HttpError, newCommandId } from "../api.ts";
+import { hasFileDrop, pastedPhotos, photoBox, PHOTO_TYPES, validatePhotoSize } from "./photoImport.ts";
 import { followTutor, pauseFollowing, returnPosition, type TutorFollow } from "./follow.ts";
 import { useCanvas } from "./useCanvas.ts";
 import { KeyboardDrag, nudgeFor } from "./keyboardDrag.ts";
@@ -44,8 +48,8 @@ import { MathText } from "../math/MathText.tsx";
 import { delimit, equationAt } from "../math/source.ts";
 import "./canvas.css";
 
-const KIND_NAME: Record<ObjectKind, string> = { text: "Note", rect: "Box", ellipse: "Circle", arrow: "Arrow", pen: "Stroke", ring: "Ring", mark: "Candidate mark" };
-const nameOf = (o: CanvasObject) => (o.kind === "text" && o.anchorId ? "Label" : KIND_NAME[o.kind]);
+const KIND_NAME: Record<ObjectKind, string> = { text: "Note", rect: "Box", ellipse: "Circle", arrow: "Arrow", pen: "Stroke", ring: "Ring", mark: "Candidate mark", image: "Photo" };
+const nameOf = (o: CanvasObject) => o.transcription ? "Transcription line " + o.transcription.line : (o.kind === "text" && o.anchorId ? "Label" : KIND_NAME[o.kind]);
 const NEW_SIZE: Record<"rect" | "ellipse", { width: number; height: number }> = {
   rect: { width: 180, height: 100 },
   ellipse: { width: 160, height: 160 },
@@ -135,6 +139,7 @@ function describe(o: CanvasObject, markName?: string): string {
   if (o.kind === "mark") return `Candidate mark ${markName ?? ""} at ${at(markPoint(o))}. Arrow keys move it; Delete removes it.`.replace("  ", " ");
   const label = o.text.trim() ? `“${o.text.trim()}”` : o.kind === "arrow" || o.kind === "pen" ? "" : "no label";
   const parts = [nameOf(o), label, o.createdBy === "tutor" ? "made by the tutor" : ""];
+  if (o.transcription?.uncertainty) parts.push("Uncertain reading. " + o.transcription.uncertainty);
   if (o.kind === "ring") parts.push(`center ${at(ringCenter(o))}, radius ${r1(o.width / 2)}. Arrow keys move the center: Shift for 50, Option for 1`);
   if (o.createdBy === "learner" && o.author === "tutor") parts.push("last edited by the tutor");
   if (o.createdBy === "tutor" && o.author === "learner") parts.push("last edited by you");
@@ -151,6 +156,8 @@ export interface CanvasPaneProps {
   /** Where the question card renders (above the composer in the chat column); inside the canvas when absent. */
   questionSlot?: HTMLElement | null;
   onAsk(attachment: SelectionAttachment): void;
+  onTranscribe(attachment: SelectionAttachment): void;
+  canTranscribe: boolean;
   onOpenReply(messageId: string): void;
   onKeptReplies(ids: Set<string>): void;
   onAttemptPreview(active: boolean): void;
@@ -160,7 +167,7 @@ export interface CanvasPaneProps {
 }
 
 export function CanvasPane({
-  lessonId, viewport: workViewport, selectedObjectId, searchTarget, onViewport: saveViewport, onSelect,
+  lessonId, viewport: workViewport, selectedObjectId, searchTarget, onViewport: saveViewport, onSelect, onTranscribe, canTranscribe,
   onAsk, onOpenReply, onKeptReplies, onAttemptPreview, tutorFocus, tutorHighlight, restored, questionSlot,
 }: CanvasPaneProps) {
   const [follow, setFollow] = useState<TutorFollow>({ mode: "idle" });
@@ -176,6 +183,11 @@ export function CanvasPane({
     saveViewport(next);
   }, [saveViewport]);
   const svg = useRef<SVGSVGElement>(null);
+  const filePicker = useRef<HTMLInputElement>(null);
+  const cameraPicker = useRef<HTMLInputElement>(null);
+  const importing = useRef(false);
+  const [photoStatus, setPhotoStatus] = useState<{ busy: boolean; error?: string } | null>(null);
+  const pendingImport = useRef<{ file: File; point: Point; commandId: string } | null>(null);
   const [size, setSize] = useState({ width: 800, height: 600 });
   const [tool, setTool] = useState<Tool>("select");
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -269,7 +281,16 @@ export function CanvasPane({
     if (!object || !size.width || !size.height || !svg.current?.clientWidth) return;
     focusedResult.current = searchTarget;
     onSelect(object.id);
-    onViewport(centerOn(viewport, placedBounds(object), size));
+    const photo = object.transcription && object.anchorId ? byId.get(object.anchorId) : undefined;
+    if (photo && size.width >= 540) {
+      const bounds = { x: Math.min(photo.x, object.x), y: Math.min(photo.y, object.y),
+        width: Math.max(photo.x + photo.width, object.x + object.width) - Math.min(photo.x, object.x),
+        height: Math.max(photo.y + photo.height, object.y + object.height) - Math.min(photo.y, object.y) };
+      const zoom = Math.max(ZOOM_MIN, Math.min(1, (size.width - 44) / bounds.width, (size.height - 130) / bounds.height));
+      onViewport(centerOn({ ...viewport, zoom }, bounds, size));
+    } else {
+      onViewport(centerOn(viewport, placedBounds(object), size));
+    }
     svg.current.querySelector<SVGGElement>(`[data-object-id="${CSS.escape(object.id)}"]`)?.focus();
   });
 
@@ -293,6 +314,36 @@ export function CanvasPane({
   const local = (e: { clientX: number; clientY: number }): Point => {
     const rect = svg.current!.getBoundingClientRect();
     return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  };
+
+  const importPhotos = async (files: File[], point?: Point) => {
+    if (readOnly || importing.current || !files.length) return;
+    importing.current = true;
+    setPhotoStatus({ busy: true });
+    const origin = point ?? screenToWorld(viewport, { x: 36, y: 112 });
+    try {
+      for (const [index, file] of files.entries()) {
+        validatePhotoSize(file);
+        const at = { x: origin.x + index * 34, y: origin.y + index * 34 };
+        const commandId = pendingImport.current?.file === file ? pendingImport.current.commandId : newCommandId();
+        pendingImport.current = { file, point: at, commandId };
+        const asset = await api.uploadImage(file);
+        const receipt = await api.command<ObjectCommandResult>(lessonId, {
+          commandId, kind: "object.create",
+          object: { kind: "image", ...photoBox(asset, at), assetHash: asset.hash },
+        });
+        pendingImport.current = null;
+        setTool("select");
+        onSelect(receipt.result.objectId);
+      }
+      svg.current?.focus();
+      setPhotoStatus(null);
+    } catch (error) {
+      if (!(error instanceof HttpError) || error.status !== 0) pendingImport.current = null;
+      setPhotoStatus({ busy: false, error: error instanceof Error ? error.message : "Could not import the photo." });
+    } finally {
+      importing.current = false;
+    }
   };
 
   /** The topmost object under a client point (pointer capture hides it from e.target). */
@@ -378,6 +429,13 @@ export function CanvasPane({
     editingRef.current = null; // once, even if blur follows
     setEditing(null);
     let id = ed.id;
+    const line = id ? rawById.get(id)?.transcription : undefined;
+    if (line) {
+      const value = ed.text.trim();
+      const tokens = tokenizeMath(value);
+      const token = tokens.length === 1 && tokens[0]?.kind === "math" ? tokens[0] : null;
+      ed.text = "$$" + (token?.latex ?? value) + "$$";
+    }
     if (id === null) {
       if (ed.text.trim()) {
         id = sync.create("text", { ...ed.stored!, width: ed.box.width, height: ed.box.height }, ed.text, ed.anchorId ? { anchorId: ed.anchorId } : {}, gesture());
@@ -688,7 +746,14 @@ export function CanvasPane({
           }
         }}
       >
-        {anchor && <Tether label={o} anchor={anchor} />}
+        {anchor && !o.transcription && <Tether label={o} anchor={anchor} />}
+        {o.kind === "image" && o.assetHash && (
+          <>
+            <rect x={o.x} y={o.y} width={o.width} height={o.height} className="cobj__photo-frame" rx={4} />
+            <image href={assetUrl(o.assetHash)} x={o.x} y={o.y} width={o.width} height={o.height} />
+            <text x={o.x} y={o.y - 12} className="cobj__photo-caption">{o.text || "Original photo"}</text>
+          </>
+        )}
         {o.kind === "rect" && <rect x={o.x} y={o.y} width={o.width} height={o.height} rx={10} className="cobj__shape" />}
         {o.kind === "ellipse" && (
           <ellipse cx={o.x + o.width / 2} cy={o.y + o.height / 2} rx={o.width / 2} ry={o.height / 2} className="cobj__shape" />
@@ -698,6 +763,17 @@ export function CanvasPane({
             <rect x={o.x} y={o.y} width={o.width} height={o.height} rx={6} className="cobj__note" />
             {tutor && <line x1={o.x + 1.5} y1={o.y + 4} x2={o.x + 1.5} y2={o.y + o.height - 4} className="cobj__margin" />}
           </>
+        )}
+        {o.transcription && editing?.id !== o.id && (
+          <foreignObject x={o.x} y={o.y} width={o.width} height={o.height} pointerEvents="none">
+            <div className="cobj__transcription">
+              <span className="cobj__line-number">{o.transcription.line}</span>
+              <div className="cobj__line-content">
+                <MathText text={o.text} />
+                {o.transcription.uncertainty && <span className="cobj__uncertain">Check this reading</span>}
+              </div>
+            </div>
+          </foreignObject>
         )}
         {o.kind === "pen" && <Stroke o={o} />}
         {o.kind === "ring" && (
@@ -717,7 +793,7 @@ export function CanvasPane({
             />
           </>
         )}
-        {(o.kind === "text" || o.kind === "rect" || o.kind === "ellipse") && editing?.id !== o.id && (
+        {!o.transcription && (o.kind === "text" || o.kind === "rect" || o.kind === "ellipse") && editing?.id !== o.id && (
           <foreignObject x={o.x} y={o.y} width={o.width} height={o.sourceMessageId ? Math.max(1, o.height - 34) : o.height} pointerEvents={o.sourceMessageId ? "auto" : "none"}>
             <div data-kept-content={o.sourceMessageId ? "" : undefined} className={`cobj__label cobj__label--${o.kind}${o.anchorId ? " cobj__label--attached" : ""}`}>
               {tutor && <span className="badge badge--tutor cobj__badge">Tutor</span>}
@@ -764,6 +840,23 @@ export function CanvasPane({
       className={`canvas canvas--live canvas--tool-${tool}${readOnly ? " canvas--preview" : ""}`}
       aria-label="Canvas"
       onKeyDown={onPaneKeyDown}
+      onPaste={(event) => {
+        const editingText = !!(event.target as Element).closest("input, textarea, [contenteditable], math-field");
+        const files = pastedPhotos(event.clipboardData, editingText);
+        if (readOnly || !files.length) return;
+        event.preventDefault();
+        void importPhotos(files);
+      }}
+      onDragOver={(event) => {
+        if (!hasFileDrop(event.dataTransfer)) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = readOnly || importing.current ? "none" : "copy";
+      }}
+      onDrop={(event) => {
+        if (!hasFileDrop(event.dataTransfer) && !event.dataTransfer.files.length) return;
+        event.preventDefault();
+        if (!readOnly) void importPhotos(Array.from(event.dataTransfer.files), screenToWorld(viewport, local(event)));
+      }}
     >
       <svg
         ref={svg}
@@ -842,7 +935,7 @@ export function CanvasPane({
           <textarea
             ref={textField}
             className={`canvas__editor canvas__editor--${editing.kind}`}
-            aria-label={editing.id ? `Label for ${KIND_NAME[editing.kind].toLowerCase()}` : editing.anchorId ? "New label" : "New note"}
+            aria-label={editing.id && rawById.get(editing.id)?.transcription ? "Transcription LaTeX" : editing.id ? `Label for ${KIND_NAME[editing.kind].toLowerCase()}` : editing.anchorId ? "New label" : "New note"}
             placeholder={editing.id ? "" : editing.anchorId ? "Label…" : "Type a note…"}
             maxLength={LABEL_MAX}
             autoFocus
@@ -906,6 +999,29 @@ export function CanvasPane({
         {Math.round(z * 100)}%
       </button>
 
+      {!readOnly && (
+        <div className="canvas__photo-tools">
+          <input ref={filePicker} type="file" accept={PHOTO_TYPES} hidden aria-label="Choose image files" multiple
+            onChange={(event) => {
+              const files = Array.from(event.currentTarget.files ?? []);
+              event.currentTarget.value = "";
+              void importPhotos(files);
+            }} />
+          <input ref={cameraPicker} type="file" accept="image/*" capture="environment" hidden aria-label="Capture a photo"
+            onChange={(event) => {
+              const files = Array.from(event.currentTarget.files ?? []);
+              event.currentTarget.value = "";
+              void importPhotos(files);
+            }} />
+          <button type="button" className="btn btn--secondary btn--small" disabled={!!photoStatus?.busy}
+            onClick={() => filePicker.current?.click()} title="Choose a file, or paste or drop an image onto the canvas">
+            {photoStatus?.busy ? "Adding photo…" : "Add photo"}
+          </button>
+          <button type="button" className="btn btn--secondary btn--small canvas__camera" disabled={!!photoStatus?.busy}
+            onClick={() => cameraPicker.current?.click()}>Camera</button>
+        </div>
+      )}
+
       {!readOnly && (follow.mode !== "idle" || selected) && (
         <div className="canvas__discussion">
           {follow.mode !== "idle" && (
@@ -914,11 +1030,26 @@ export function CanvasPane({
               <button type="button" className="link-btn" onClick={returnToWork}>Return</button>
             </span>
           )}
+          {selected?.kind === "image" && selected.revision > 0 && !live.some((o) => o.transcription && o.anchorId === selected.id) && (
+            <button type="button" className="btn btn--secondary btn--small" disabled={!canTranscribe}
+              onClick={() => onTranscribe({ kind: "object", intent: "transcribe", objectId: selected.id,
+                revision: selected.revision, preview: objectPreview(selected) })}>Transcribe</button>
+          )}
+          {selected?.transcription && (
+            <button type="button" className="btn btn--secondary btn--small" onClick={() => startEditing(selected)}>
+              Edit line {selected.transcription.line}</button>
+          )}
+          {selected?.transcription?.uncertainty && (
+            <button type="button" className="btn btn--secondary btn--small"
+              title={selected.transcription.uncertainty}
+              onClick={() => sync.update(selected.id, { text: selected.text }, { baseRevision: selected.revision, gestureId: gesture() })}>
+              Confirm reading</button>
+          )}
           {selected && selected.revision > 0 && (
             <button type="button" className="btn btn--secondary btn--small"
               onClick={() => onAsk({
                 kind: "object", objectId: selected.id, revision: selected.revision, preview: objectPreview(selected),
-              })}>Ask about this</button>
+              })}>{selected.transcription ? "Ask about line " + selected.transcription.line : "Ask about this"}</button>
           )}
         </div>
       )}
@@ -933,6 +1064,13 @@ export function CanvasPane({
       )}
 
       <div className="canvas__notices">
+        {photoStatus?.error && <div className="canvas-notice canvas-notice--error" role="alert">
+          {photoStatus.error}
+          {pendingImport.current && <button type="button" className="link-btn" onClick={() => {
+            const pending = pendingImport.current;
+            if (pending) void importPhotos([pending.file], pending.point);
+          }}>Retry</button>}
+        </div>}
         {!preview?.attempt && conflicts.map((c) => (
           <ConflictNotice
             key={c.objectId}

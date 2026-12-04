@@ -122,7 +122,9 @@ describe("daex adapter in-process", () => {
       const { threadId } = await h.open();
       const thread = h.client.threadsByKey.get(threadId)!;
       thread.script = () => "hold";
-      const tool = vi.fn(() => ({ ok: true as const, value: { id: "box", revision: 2 } }));
+      const tool = vi.fn(({ name }: { name: string }) => name === "read_photo"
+        ? { ok: true as const, value: "Selected photo", image: Promise.resolve({ mimeType: "image/png", data: "cGhvdG8=" }) }
+        : { ok: true as const, value: { id: "box", revision: 2 } });
       const completed = new Promise<void>((resolve, reject) => {
         h.adapter.send({ threadId, turnId: "t1", text: "Label this", context: {
           selection: { kind: "object", objectId: "box", revision: 1, preview: "Box · rev 1" },
@@ -137,7 +139,7 @@ describe("daex adapter in-process", () => {
         fetch(config.url, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: 3, method, params }) });
       const listed = await (await rpc("tools/list")).json() as { result: { tools: { name: string }[] } };
       expect(listed.result.tools.map((entry) => entry.name)).toEqual([
-        "read_selection", "read_current_objects", "create_object", "update_object", "add_label", "highlight", "move_view",
+        "read_photo", "write_transcription", "read_selection", "read_current_objects", "create_object", "update_object", "add_label", "highlight", "move_view",
         "read_questions", "read_skills", "record_evidence",
       ]);
       expect(listed.result.tools.find((entry) => entry.name === "create_object")).toMatchObject({
@@ -151,6 +153,9 @@ describe("daex adapter in-process", () => {
       });
       expect(tool).toHaveBeenCalledTimes(1);
       expect(tool).toHaveBeenCalledWith({ name: "add_label", actionId: "3", args: params.arguments });
+      expect(await (await rpc("tools/call", { name: "read_photo" })).json()).toMatchObject({
+        result: { content: [{ type: "text", text: "Selected photo" }, { type: "image", mimeType: "image/png", data: "cGhvdG8=" }] },
+      });
       thread.emit({ type: "done", status: "completed", turnId: "turn-1" });
       await completed;
       expect((await rpc("tools/call", params)).status).toBe(401);

@@ -18,7 +18,7 @@ import type { SCHEMA_VERSION } from "./host.ts";
  *   (width = height = 2 × radius); moving it moves the center. See rings.ts.
  * mark: a learner's candidate position, the center of its box.
  */
-export const OBJECT_KINDS = ["text", "rect", "ellipse", "arrow", "pen", "ring", "mark"] as const;
+export const OBJECT_KINDS = ["text", "rect", "ellipse", "arrow", "pen", "ring", "mark", "image"] as const;
 export type ObjectKind = (typeof OBJECT_KINDS)[number];
 export type EditAuthor = "learner" | "tutor";
 
@@ -61,9 +61,13 @@ export interface ObjectProps extends ObjectGeometry {
   toId?: string | null;
   /** Host-owned backlink on a note kept from a tutor reply. */
   sourceMessageId?: string;
+  /** Content hash of an image object. Fixed for the lifetime of the object. */
+  assetHash?: string;
+  /** An editable note anchored to a specific photo revision. */
+  transcription?: { photoRevision: number; line: number; uncertainty?: string };
 }
 
-export type ObjectPatch = Partial<Omit<ObjectProps, "sourceMessageId">>;
+export type ObjectPatch = Partial<Omit<ObjectProps, "sourceMessageId" | "assetHash" | "transcription">>;
 
 export interface CanvasObject extends ObjectProps {
   /** Stable for the object's whole life, including after delete and restore. */
@@ -125,7 +129,7 @@ export interface CreateObjectCommand extends ObjectCommandBase {
   /** Optional client-chosen stable ID; the host assigns one otherwise. */
   objectId?: string;
   /** `points`, `anchorId`, `fromId` and `toId` as described on ObjectProps. */
-  object: { kind: ObjectKind } & ObjectGeometry & Omit<ObjectPatch, keyof ObjectGeometry>;
+  object: { kind: ObjectKind } & ObjectGeometry & Omit<ObjectPatch, keyof ObjectGeometry> & Pick<ObjectProps, "assetHash" | "transcription">;
 }
 
 export interface UpdateObjectCommand extends ObjectCommandBase {

@@ -14,6 +14,7 @@
  */
 import {
   learnerGestureKey,
+  tokenizeMath,
   objectPreview,
   selectionPreview,
   type SelectionReference,
@@ -95,6 +96,9 @@ export function resolveSelection(store: Store, lessonId: string, ref: SelectionR
     ...rev.state, id: ref.objectId, lessonId, revision: rev.revision, author: rev.author,
     createdBy: s(row.created_by) as EditAuthor, createdAt: s(row.object_created_at), updatedAt: rev.createdAt,
   };
+  if (ref.intent === "transcribe" && selectedObject.kind !== "image") {
+    throw new InvalidPayload("Select a photo to transcribe.");
+  }
   return { selectedObject, attachment: { ...ref, preview: objectPreview(selectedObject) } };
 }
 
@@ -131,6 +135,8 @@ function props(o: ObjectProps): ObjectProps {
   if (o.fromId) out.fromId = o.fromId;
   if (o.toId) out.toId = o.toId;
   if (o.sourceMessageId) out.sourceMessageId = o.sourceMessageId;
+  if (o.assetHash) out.assetHash = o.assetHash;
+  if (o.transcription) out.transcription = o.transcription;
   return out;
 }
 
@@ -147,7 +153,7 @@ interface RevisionInfo {
   history?: { action: "undo" | "redo"; target: string };
 }
 
-const KIND_NOUN: Record<ObjectKind, string> = { text: "note", rect: "box", ellipse: "circle", arrow: "arrow", pen: "stroke", ring: "ring", mark: "mark" };
+const KIND_NOUN: Record<ObjectKind, string> = { text: "note", rect: "box", ellipse: "circle", arrow: "arrow", pen: "stroke", ring: "ring", mark: "mark", image: "photo" };
 const noun = (st: State) => (st.kind === "text" && st.anchorId ? "label" : KIND_NOUN[st.kind]);
 
 export class CanvasStore {
@@ -269,6 +275,8 @@ export class CanvasStore {
     const { kind, text = "", ...rest } = cmd.object;
     const state: State = { ...props({ ...rest, text, sourceMessageId }), kind, deleted: false };
     if (actor.author === "tutor" && kind === "mark") this.checkGradedGeometry(lessonId, kind, id);
+    if (kind === "image" && actor.author === "tutor") throw new InvalidPayload("The learner imports photos.");
+    if (state.transcription && actor.author !== "tutor") throw new InvalidPayload("The tutor creates transcriptions.");
     this.checkShape(lessonId, id, state);
     const now = utcnow();
     this.db.run(
@@ -296,6 +304,16 @@ export class CanvasStore {
         if (current.deleted) throw new CommandRejected("object_deleted", "This object was deleted.", 409, { current });
         op = "update";
         next = { ...base, ...(cmd.kind === "object.label" ? { text: cmd.text } : cmd.patch) };
+        if (base.transcription) {
+          if (next.anchorId !== base.anchorId) throw new InvalidPayload("A transcription stays linked to its source photo.");
+          if (actor.author === "tutor" && next.text !== base.text) {
+            throw new InvalidPayload("Only the learner can edit the transcription.");
+          }
+          if (actor.author === "learner" && (cmd.kind === "object.label" || cmd.patch.text !== undefined)) {
+            const { uncertainty: _uncertainty, ...confirmed } = base.transcription;
+            next.transcription = confirmed;
+          }
+        }
         next = { ...props(next), kind: base.kind, deleted: false };
         this.checkShape(lessonId, current.id, next);
         break;
@@ -365,6 +383,23 @@ export class CanvasStore {
     const bad = (msg: string) => {
       throw new InvalidPayload(msg);
     };
+    if (st.kind === "image") {
+      if (!st.assetHash) throw new InvalidPayload("An image needs an asset hash.");
+      if (!this.db.get("SELECT 1 FROM assets WHERE hash = ?", st.assetHash)) {
+        throw new CommandRejected("not_found", "Import the photo before placing it on the canvas.", 404);
+      }
+    } else if (st.assetHash) bad("Only an image can reference an asset.");
+    if (st.transcription) {
+      if (st.kind !== "text" || !st.anchorId) bad("A transcription must be text attached to a photo.");
+      const photo = resolveSelection(this.store, lessonId, {
+        kind: "object", objectId: st.anchorId!, revision: st.transcription.photoRevision,
+      }).selectedObject;
+      if (photo?.kind !== "image") bad("A transcription must reference a photo revision.");
+      const tokens = tokenizeMath(st.text);
+      if (tokens.length !== 1 || tokens[0]?.kind !== "math" || !tokens[0].display || !tokens[0].latex.trim()) {
+        bad("Enter one non-empty LaTeX expression for this line.");
+      }
+    }
     const path = st.kind === "arrow" || st.kind === "pen";
     if (path && !st.points) bad(`object.points: required for ${st.kind}`);
     if (!path && st.points) bad(`object.points: only arrows and pen strokes have points`);
@@ -379,7 +414,7 @@ export class CanvasStore {
       if (!row) throw new CommandRejected("not_found", `${what}: object ${ref} not found in this lesson`, 404);
       return { kind: s(row.kind) as ObjectKind, state: JSON.parse(s(row.state_json)) as ObjectProps };
     };
-    if (st.anchorId) {
+    if (st.anchorId && !st.transcription) {
       const t = target(st.anchorId, "object.anchorId");
       if (t.state.anchorId) bad("object.anchorId: a label can't be attached to another label");
       // Nothing may hang off a label: labels that point at this object would become a chain.

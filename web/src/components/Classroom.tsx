@@ -1,5 +1,6 @@
+import type { LessonTarget } from "../router.ts";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { activeTurn, retryableTurn, timeline, tokenizeMath, type EquationMatch, type TimelineItem, type Turn, type SelectionAttachment, type ObjectCommandResult, type Viewport } from "@learnt/protocol";
+import { activeTurn, retryableTurn, timeline, tokenizeMath, type TimelineItem, type Turn, type SelectionAttachment, type ObjectCommandResult, type Viewport } from "@learnt/protocol";
 import { api, type HttpError, type TutorInfo } from "../api.ts";
 import { composerHint, composerMode, errorText, Intents, isSendKey, turnNotice, tutorLabel } from "../chat.ts";
 import { useLesson } from "../useLesson.ts";
@@ -122,7 +123,7 @@ function Item({ item, model, onAsk, onKeep, kept, attemptPreview }: {
   return null; // status items render through TurnStatus
 }
 
-export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean }) {
+export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: boolean; target?: LessonTarget }) {
   const { state, error, connection } = useLesson(lessonId);
   const view = useViewState(lessonId);
   const [draft, setDraft] = useState("");
@@ -243,6 +244,22 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
     requestAnimationFrame(() => input.current?.focus());
   };
 
+  const transcribe = async (photo: SelectionAttachment) => {
+    if (mode !== "ready" || notReady) return;
+    setSending(true);
+    setSendError(null);
+    try {
+      await once("transcribe:" + JSON.stringify(selectionReference(photo)), (commandId) => api.command(lessonId, {
+        commandId, kind: "message.send", text: "Transcribe this handwritten work.", selection: selectionReference(photo),
+      }));
+    } catch (error) {
+      setSendError(errorText(error));
+      setPane("chat");
+    } finally {
+      setSending(false);
+    }
+  };
+
   const keepReply = (messageId: string) => {
     if (attemptPreview) return;
     setKeepError(null);
@@ -345,7 +362,7 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
     if (el) setEditor(equationAt(draft, el.selectionStart, el.selectionEnd));
   }
 
-  function showMatch(match: EquationMatch) {
+  function showMatch(match: LessonTarget) {
     setSearching(false);
     if (match.kind === "canvas") {
       setPane("canvas");
@@ -479,6 +496,14 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
     </section>
   );
 
+  const handledTarget = useRef<LessonTarget>();
+  useEffect(() => {
+    if (target && state && handledTarget.current !== target) {
+      handledTarget.current = target;
+      showMatch(target);
+    }
+  }, [target, state]);
+
   const canvas = (
     <CanvasPane
       lessonId={lessonId}
@@ -489,6 +514,8 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
       searchTarget={canvasTarget}
       questionSlot={questionSlot}
       onAsk={askAbout}
+      onTranscribe={(photo) => void transcribe(photo)}
+      canTranscribe={mode === "ready" && !notReady}
       onOpenReply={openReply}
       onKeptReplies={setKept}
       onAttemptPreview={setAttemptPreview}
