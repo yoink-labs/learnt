@@ -18,7 +18,7 @@ import {
 import type { AssessmentCommand, AssessmentLibrary, AssessmentResult, AssessmentRun } from "./assessment.ts";
 import type { ExplorationCommand, ExplorationResult, LessonExplorations } from "./exploration.ts";
 import type { ImageAsset, LessonAsset } from "./assets.ts";
-import type { ObjectRevision } from "./canvas.ts";
+import type { CanvasAtSequence, CanvasHistory, CanvasObject, ObjectRevision, SaveViewStateRequest, ViewState } from "./canvas.ts";
 import { LessonSync } from "./lessonSync.ts";
 import type { EquationMatch, LibraryEquationMatch } from "./math.ts";
 import type { Attempt, LessonQuestions } from "./questions.ts";
@@ -44,6 +44,7 @@ export class HttpError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    readonly current?: CanvasObject,
   ) {
     super(message);
   }
@@ -86,7 +87,7 @@ export function createHostApi(opts: HostApiOptions = {}) {
     }
     if (!res.ok) {
       const body = (await res.json().catch(() => null)) as ApiError | null;
-      throw new HttpError(res.status, body?.error?.code ?? "http_error", body?.error?.message ?? res.statusText);
+      throw new HttpError(res.status, body?.error?.code ?? "http_error", body?.error?.message ?? res.statusText, body?.error?.current);
     }
     try {
       return (await res.json()) as T;
@@ -199,6 +200,16 @@ export function createHostApi(opts: HostApiOptions = {}) {
     objectRevisions: (lessonId: string, objectId: string) =>
       call<{ revisions: ObjectRevision[] }>(`/lessons/${encodeURIComponent(lessonId)}/objects/${encodeURIComponent(objectId)}/revisions`),
     snapshot: (lessonId: string) => call<LessonSnapshot>(`/lessons/${encodeURIComponent(lessonId)}/snapshot`),
+    canvasHistory: (lessonId: string) => call<CanvasHistory>(`/lessons/${encodeURIComponent(lessonId)}/history`),
+    canvasAt: (lessonId: string, sequence: number) =>
+      call<CanvasAtSequence>(`/lessons/${encodeURIComponent(lessonId)}/canvas?atSequence=${sequence}`),
+    canvasView: (lessonId: string, clientId: string) =>
+      call<{ view: ViewState | null }>(`/lessons/${encodeURIComponent(lessonId)}/views/${encodeURIComponent(clientId)}`),
+    saveCanvasView: (lessonId: string, clientId: string, view: SaveViewStateRequest) =>
+      call<{ view: ViewState }>(`/lessons/${encodeURIComponent(lessonId)}/views/${encodeURIComponent(clientId)}`, {
+        method: "PUT",
+        body: JSON.stringify(view),
+      }),
     /** S12: this lesson's observations and those retrieved for it, with their evidence and exchanges. */
     observations: (lessonId: string) => call<LessonObservations>(`/lessons/${encodeURIComponent(lessonId)}/observations`),
     /** S13: every saved card in the library, newest first. */

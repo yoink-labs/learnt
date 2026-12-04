@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { objectPreview, selectionReference, type CanvasObject, type SelectionAttachment } from "@learnt/protocol";
 import type { TutorToolCall } from "@learnt/bridge";
 import { REPLY, FakeAdapter } from "./fakes.ts";
 import { cid, expectValid, startHost, tempDir, type Running } from "./harness.ts";
@@ -220,5 +221,30 @@ describe("classroom tool receipts", () => {
     expect(retryTool({ ...focus, actionId: "retried-focus" })).toMatchObject({ ok: true });
     expect(host.host.store.eventsAfter(lesson, 0).filter((e) => e.type === "canvas.focus")).toHaveLength(1);
     expect((await host.snapshot(lesson)).objects).toHaveLength(2);
+  });
+
+  it("strips UI preview with selectionReference so object-scoped message.send commits", async () => {
+    const host = await startHost(tempDir());
+    const lesson = await host.createLesson();
+    const { object } = (await ok(host, lesson, { kind: "object.create", object: box })) as { object: CanvasObject };
+    const attachment: SelectionAttachment = {
+      kind: "object",
+      objectId: object.id,
+      revision: object.revision,
+      preview: objectPreview(object),
+    };
+
+    const rejected = await command(host, lesson, { kind: "message.send", text: "Explain this box", selection: attachment });
+    expect(rejected.status).toBe(400);
+
+    const ref = selectionReference(attachment);
+    expect(ref).toEqual({ kind: "object", objectId: object.id, revision: object.revision });
+    const accepted = await ok(host, lesson, { kind: "message.send", text: "Explain this box", selection: ref });
+    expect(accepted.messageId).toBeTruthy();
+
+    const snap = await host.snapshot(lesson);
+    expectValid(lessonSnapshot, snap);
+    const learnerMsg = snap.messages.find((m) => m.id === accepted.messageId);
+    expect(learnerMsg?.selection).toEqual(attachment);
   });
 });
