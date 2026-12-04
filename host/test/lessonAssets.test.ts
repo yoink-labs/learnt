@@ -175,9 +175,18 @@ it("exchanges only a valid native bearer for the loopback embedded classroom coo
   const cookie = response.headers["set-cookie"]![0]!.split(";")[0]!;
   expect((await host.get("/api/v1/session", { cookie })).status).toBe(200);
   expect((await host.get(path, { authorization: "Bearer " + cookie.split("=")[1] })).status).toBe(401);
+  const signOut = await host.request("POST", "/api/v1/session/sign-out", { body: {}, headers: { cookie, origin: host.origin } });
+  expect(signOut.status).toBe(200);
+  expect((await host.get("/api/v1/session", { cookie })).status).toBe(401);
+  const reopened = await host.get(path, { authorization });
+  expect(reopened.status).toBe(303);
+  const newCookie = reopened.headers["set-cookie"]![0]!.split(";")[0]!;
+  expect(newCookie).not.toBe(cookie);
+  expect((await host.get("/api/v1/session", { cookie: newCookie })).status).toBe(200);
+  expect((await host.get("/api/v1/session", { cookie })).status).toBe(401);
   await host.stop();
   const restarted = await startHost(dir);
-  expect((await restarted.get("/api/v1/session", { cookie })).status).toBe(401);
+  expect((await restarted.get("/api/v1/session", { cookie: newCookie })).status).toBe(401);
 });
 
 it("backfills S42 canvas-only assets and keeps existing message rows valid", () => {

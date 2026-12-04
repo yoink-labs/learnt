@@ -1,11 +1,14 @@
 import { useEffect, useState } from "react";
 import { SEARCH_FILTERS, type SearchFilter } from "@learnt/protocol";
 
+import { SECTIONS, type Section } from "./settings/sections.ts";
+
 /** Where to land in a lesson. A canvas target found by search names the revision it was found at (S14). */
 export type LessonTarget = { kind: "canvas" | "message" | "attempt" | "notebook"; id: string; revision?: number };
 
 export type Route =
   | { name: "home" }
+  | { name: "settings"; section: Section }
   | { name: "study"; goalId?: string; creating?: boolean }
   | { name: "lesson"; lessonId: string; target?: LessonTarget }
   | { name: "bank"; cardId?: string }
@@ -46,6 +49,11 @@ export function parseRoute(hash: string): Route {
     if (!bank[1]) return { name: "bank" };
     const cardId = decodeId(bank[1]);
     return cardId ? { name: "bank", cardId } : { name: "home" };
+  }
+  const settings = /^#\/settings(?:\/([^/?#]+))?(?:[/?#]|$)/.exec(hash);
+  if (settings) {
+    const section = settings[1] ?? "models";
+    return { name: "settings", section: Object.hasOwn(SECTIONS, section) ? section as Section : "models" };
   }
   const m = /^#\/lessons\/([^/?#]+)/.exec(hash);
   const lessonId = m?.[1] && decodeId(m[1]);

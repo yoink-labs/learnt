@@ -61,3 +61,17 @@ export function SearchIcon() {
     </Icon>
   );
 }
+
+export const SettingsIcon = () => (
+  <Icon>
+    <circle cx="12" cy="12" r="3" />
+    <path d="M9 3h6l.75 3 2.7 1.5 2.8-.8 1.9 3.3-2.2 2.2v3.1l2.2 2.2-1.9 3.3-2.8-.8-2.7 1.5-.75 3H9l-.75-3-2.7-1.5-2.8.8-1.9-3.3 2.2-2.2v-3.1L.85 10l1.9-3.3 2.8.8 2.7-1.5z" transform="translate(2 .5) scale(.83)" />
+  </Icon>
+);
+
+export const LockIcon = () => (
+  <Icon size={12}>
+    <rect x="5" y="10" width="14" height="11" rx="2" />
+    <path d="M8 10V7a4 4 0 0 1 8 0v3" />
+  </Icon>
+);

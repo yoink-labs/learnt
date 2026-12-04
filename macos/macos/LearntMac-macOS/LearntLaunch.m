@@ -1,8 +1,11 @@
 #import <React/RCTBridgeModule.h>
 #import <React/RCTViewManager.h>
+#import <React/RCTEventEmitter.h>
 
-@interface RCT_EXTERN_MODULE(LearntLaunch, NSObject)
+@interface RCT_EXTERN_MODULE(LearntLaunch, RCTEventEmitter)
 RCT_EXTERN_METHOD(takeToken:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(readAppearance:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(writeAppearance:(NSString *)json)
 RCT_EXTERN_METHOD(setBrowserSession:(NSString *)token resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 @end
 

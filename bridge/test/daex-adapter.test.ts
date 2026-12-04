@@ -101,6 +101,33 @@ describe("daex adapter in-process", () => {
     }
   });
 
+  it("sends the current teaching prompt and focus override on every managed turn", async () => {
+    const h = harness();
+    try {
+      const { threadId } = await h.adapter.openThread({ lessonId: "lesson", model: MODEL, history: [], managedInstructions: true });
+      const config = h.client.openCalls[0]?.opts as { instructions: { text: string } };
+      expect(config.instructions.text).toContain("They replace the teaching instructions supplied on earlier turns.");
+      expect(config.instructions.text).not.toContain("Teach the learner step by step");
+      const thread = h.client.threadsByKey.get(threadId)!;
+      for (const [turnId, text] of [["t1", "Ask one question.\n"], ["t2", "Pause after the first example."]]) {
+        await new Promise<void>((resolve, reject) => {
+          h.adapter.send({
+            threadId, turnId: turnId!, text: "Continue",
+            instructions: [
+              { source: "library prompt", title: "Coach", text: text!, setBy: "learner" },
+              { source: "focus override", title: "Fractions", text: "Use sixths.", setBy: "learner" },
+            ],
+          }, { tool: () => ({ ok: true, value: null }), delta() {}, completed: () => resolve(), error: reject, cancelled: () => reject(new Error("Cancelled")) });
+        });
+        expect(thread.sent.at(-1)).toContain(`Teaching instructions from the library prompt:\n${text}`);
+        expect(thread.sent.at(-1)).toContain("Teaching instructions from the focus override:\nUse sixths.");
+      }
+      expect(thread.sent.at(-1)).not.toContain("Ask one question.");
+    } finally {
+      await h.adapter.dispose();
+    }
+  });
+
   it("emits one usage-limit failure with a provider reset even if the SDK repeats its notification", async () => {
     const h = harness();
     try {

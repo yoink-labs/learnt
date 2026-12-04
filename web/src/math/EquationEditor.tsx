@@ -2,9 +2,10 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Equation } from "./MathText.tsx";
 import { insertAt, readDerivation, structures, writeDerivation } from "./source.ts";
 
-export function EquationEditor({ latex, display, maxLength, onSave, onClose }: {
+export function EquationEditor({ latex, display, maxLength, onSave, onClose, mathKeyboard = true }: {
   latex: string;
   display: boolean;
+  mathKeyboard?: boolean;
   maxLength: number;
   onSave: (latex: string, display: boolean) => void;
   onClose: () => void;
@@ -85,12 +86,12 @@ export function EquationEditor({ latex, display, maxLength, onSave, onClose }: {
           spellCheck={false}
           autoCapitalize="off"
           autoCorrect="off"
-          inputMode={systemKeyboard ? "text" : "none"}
+          inputMode={!mathKeyboard || systemKeyboard ? "text" : "none"}
           aria-invalid={tooLong || undefined}
         />
         {tooLong && <div className="equation__error" role="alert">This equation is too long for the text field.</div>}
       </div>
-      <div className="math-keyboard" role="group" aria-label="On-screen math keyboard">
+      {mathKeyboard && <div className="math-keyboard" role="group" aria-label="On-screen math keyboard">
         {structures.map(({ label, glyph, latex, slot }) => (
           <button key={label} type="button" aria-label={label} title={label}
             onPointerDown={(e) => e.preventDefault()} onClick={() => place(latex, slot)}>{glyph}</button>
@@ -112,7 +113,7 @@ export function EquationEditor({ latex, display, maxLength, onSave, onClose }: {
         }}>⌫</button>
         <button type="button" aria-label="System keyboard" aria-pressed={systemKeyboard} onPointerDown={(e) => e.preventDefault()}
           onClick={() => { setSystemKeyboard(!systemKeyboard); field.current?.focus(); }}>ABC</button>
-      </div>
+      </div>}
       <div className="equation-dialog__actions">
         <button type="button" className="btn btn--secondary btn--small" onClick={() => {
           setLines([...lines, ""]);

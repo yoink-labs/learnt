@@ -53,6 +53,7 @@ const POLICY: Record<TutorErrorCode, { retryable: boolean; recovery: RecoveryAct
   budget_exceeded: { retryable: false, recovery: "choose_model" },
   network: { retryable: true, recovery: "retry" },
   provider_busy: { retryable: true, recovery: "retry" },
+  context_overflow: { retryable: true, recovery: "choose_model" },
   provider_error: { retryable: true, recovery: "retry" },
   turn_in_flight: { retryable: true, recovery: "wait_for_turn" },
   runtime_unavailable: { retryable: false, recovery: "install" },
@@ -100,6 +101,7 @@ const SDK_CODES: Record<string, TutorErrorCode> = {
   budget_exceeded: "budget_exceeded",
   protocol_error: "provider_error",
   invalid_output: "provider_error",
+  context_length_exceeded: "context_overflow",
 };
 
 /** Map anything thrown by the SDK to a `TutorError`. Idempotent. */
@@ -120,6 +122,7 @@ const CATEGORY_CODES: Record<string, TutorErrorCode> = {
   budget: "budget_exceeded",
   network: "network",
   busy: "provider_busy",
+  context_length_exceeded: "context_overflow",
 };
 
 /** Map a runtime `{ type: "error" }` chat event. */
@@ -142,6 +145,7 @@ export function fromRuntimeErrorEvent(event: Record<string, unknown>, ctx: Conte
  * (an unknown model on Claude does this). Recognise the common shapes.
  */
 export function classifyMessage(message: string): TutorErrorCode | null {
+  if (/context_length_exceeded|context (?:window|length|limit).{0,65}(?:exceeded|too long|full)|prompt is too long/i.test(message)) return "context_overflow";
   if (/\bmodel\b[\s\S]{0,80}?\b(not exist|not found|not available|unavailable|no access|not have access|unknown|invalid)/i.test(message)) {
     return "model_unavailable";
   }

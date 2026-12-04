@@ -1,3 +1,4 @@
+import { useShortcut } from "../settings/appearance.ts";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -171,6 +172,7 @@ export interface CanvasPaneProps {
   onSelect(id: string | null): void;
   /** Where the question card renders (above the composer in the chat column); inside the canvas when absent. */
   questionSlot?: HTMLElement | null;
+  askShortcut?: string;
   onAsk(attachment: SelectionAttachment): void;
   onTranscribe(attachment: SelectionAttachment): void;
   canTranscribe: boolean;
@@ -184,7 +186,7 @@ export interface CanvasPaneProps {
 
 export function CanvasPane({
   lessonId, connection, work, notebookLinks, viewport: workViewport, selectedObjectId, searchTarget, onViewport: saveViewport, onSelect, onTranscribe, canTranscribe,
-  onAsk, onOpenReply, onKeptReplies, onAttemptPreview, tutorFocus, tutorHighlight, restored, questionSlot, attemptTarget, onWhy, savedCards, onSaveQuestion, savingQuestion, workDraftId,
+  onAsk, askShortcut, onOpenReply, onKeptReplies, onAttemptPreview, tutorFocus, tutorHighlight, restored, questionSlot, attemptTarget, onWhy, savedCards, onSaveQuestion, savingQuestion, workDraftId,
 }: CanvasPaneProps) {
   const [follow, setFollow] = useState<TutorFollow>({ mode: "idle" });
   const handledFocus = useRef(0);
@@ -242,6 +244,12 @@ export function CanvasPane({
   const ordered = [...placed.filter((o) => !o.anchorId), ...placed.filter((o) => o.anchorId)];
   const byId = new Map(placed.map((o) => [o.id, o]));
   const selected = selectedObjectId && !readOnly ? (byId.get(selectedObjectId) ?? null) : null;
+  const askSelected = () => {
+    if (selected && selected.revision > 0) {
+      onAsk({ kind: "object", objectId: selected.id, revision: selected.revision, preview: objectPreview(selected) });
+    }
+  };
+  useShortcut(selected && selected.revision > 0 ? askShortcut : undefined, askSelected);
   // GPS rings: crossings recomputed from the drawn (possibly mid-drag) centers and radii.
   const rings = placed.filter((o) => o.kind === "ring");
   const marks = placed.filter((o) => o.kind === "mark");
@@ -1073,9 +1081,7 @@ export function CanvasPane({
           )}
           {selected && selected.revision > 0 && (
             <button type="button" className="btn btn--secondary btn--small"
-              onClick={() => onAsk({
-                kind: "object", objectId: selected.id, revision: selected.revision, preview: objectPreview(selected),
-              })}>{selected.transcription ? "Ask about line " + selected.transcription.line : "Ask about this"}</button>
+              onClick={askSelected}>{selected.transcription ? "Ask about line " + selected.transcription.line : "Ask about this"}</button>
           )}
         </div>
       )}

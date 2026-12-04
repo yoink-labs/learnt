@@ -5,6 +5,7 @@ import type {
   CoachingReply,
   CoachingReview,
   HistoryEntry,
+  InstructionPart,
   ObjectCommand,
   Observation,
   OpenQuestionCommand,
@@ -60,6 +61,7 @@ export interface TutorPrompt {
   learner?: TutorLearnerContext | null;
   /** A study action chosen by the learner and attached by the host. */
   study?: StudyTurn;
+  instructions?: InstructionPart[];
   effort?: string | null;
   advice?: string;
   /** Successful actions and results already committed before handoff. */
@@ -108,6 +110,7 @@ export interface TutorAdapter {
     contextId?: string;
     role?: "classroom" | "consultant";
     purpose?: "coaching";
+    managedInstructions?: boolean;
   }): Promise<{
     threadId: string;
     model: string;

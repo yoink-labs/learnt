@@ -108,7 +108,11 @@ export class AuthManager {
   }
 
   embeddedCookie(session: string | null | undefined): string | null {
-    return session && this.validNativeSession(session) ? this.native.get(hash(session))!.cookie : null;
+    if (!session || !this.validNativeSession(session)) return null;
+    const parent = hash(session);
+    const { cookie } = this.native.get(parent)!;
+    this.embedded.set(hash(cookie), parent);
+    return cookie;
   }
 
   private touchNative(h: string): boolean {
@@ -120,6 +124,30 @@ export class AuthManager {
     }
     entry.expiry = at + this.nativeIdleTtl; // sliding: an open window stays signed in
     return true;
+  }
+
+  sessionCounts(): { webSessions: number; macSessions: number } {
+    const at = now();
+    return {
+      webSessions: Number(this.db.get("SELECT count(*) AS count FROM sessions WHERE expires_at > ?", at)?.count ?? 0),
+      macSessions: [...this.native.values()].filter((session) => session.expiry > at).length,
+    };
+  }
+
+  signOut(req: Pick<IncomingMessage, "headers" | "rawHeaders">): void {
+    const bearer = bearerToken(req);
+    if (bearer) this.dropNative(hash(bearer));
+    else {
+      const cookie = sessionCookie(req);
+      if (cookie) {
+        const cookieHash = hash(cookie);
+        const parent = this.embedded.get(cookieHash);
+        this.embedded.delete(cookieHash);
+        const native = parent && this.native.get(parent);
+        if (native) native.cookie = token();
+        this.db.write(() => this.db.run("DELETE FROM sessions WHERE token_hash = ?", hash(cookie)));
+      }
+    }
   }
 
   /** A request is authenticated by its bearer token if it sends `Authorization`, else by its session cookie. */

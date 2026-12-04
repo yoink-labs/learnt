@@ -129,6 +129,7 @@ export type TutorErrorCode =
   | "network"
   | "provider_busy"
   | "provider_error"
+  | "context_overflow"
   | "turn_in_flight"
   | "runtime_unavailable"
   | "runtime_disconnected"

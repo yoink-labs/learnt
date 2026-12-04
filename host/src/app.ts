@@ -6,7 +6,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Duplex } from "node:stream";
-import { SEARCH_FILTERS, isBankCommand, isCoachingCommand, isHistoryCommand, isObjectCommand, isObservationCommand, isQuestionCommand, type ServerFrame } from "@learnt/protocol";
+import { SEARCH_FILTERS, isBankCommand, isCoachingCommand, isHistoryCommand, isObjectCommand, isObservationCommand, isQuestionCommand, type ServerFrame, type TutorInfo } from "@learnt/protocol";
 import type { TutorAdapter } from "@learnt/bridge";
 import { WebSocketServer, type WebSocket } from "ws";
 import { AuthManager, bearerToken, HostOriginGuard, loopbackHosts, SESSION_COOKIE } from "./auth.ts";
@@ -21,6 +21,7 @@ import {
   parseExplorationCommand,
   parseLessonCommand,
   parseStudyCommand,
+  parseSettingsCommand,
   parseTutorRouting,
   parseRenameAsset,
   pyStrip,
@@ -31,11 +32,12 @@ import { QuestionStore, questionRoute } from "./questions.ts";
 import { ObservationStore, observationRoute } from "./observations.ts";
 import { BankStore, bankRoute } from "./bank.ts";
 import { parseClientId, parseReadingUpdate, ReadingStore } from "./reading.ts";
-import { CommandRejected, tutorMessageText, Store } from "./store.ts";
+import { CommandRejected, newId, tutorMessageText, Store } from "./store.ts";
 import { LibrarySearch } from "./search.ts";
 import { loadAdapter } from "./tutor.ts";
 import { ExplorationStore } from "./explorations.ts";
 import { StudyStore } from "./study.ts";
+import { LibrarySettings } from "./settings.ts";
 import { TurnService } from "./turns.ts";
 import { CoachingService } from "./coaching.ts";
 import type { WorkClock } from "./workPause.ts";
@@ -166,6 +168,8 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   turns.study = study;
   turns.bank = bank;
   turns.notebook = notebook;
+  const librarySettings = new LibrarySettings(store, turns.router, observations);
+  turns.librarySettings = librarySettings;
   const guard = new HostOriginGuard(loopbackHosts(settings.port, settings.extraHosts));
 
   const requireSession = (req: IncomingMessage) => {
@@ -225,6 +229,21 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     res.end();
   }
 
+  async function tutorInfo(): Promise<TutorInfo> {
+    const config = () => turns.router.config() ?? { routing: null, routingVersion: null };
+    try {
+      const [readiness, models] = await Promise.all([
+        withTimeout(adapter.readiness(), TUTOR_TIMEOUT_MS, "readiness"),
+        withTimeout(adapter.catalog(), TUTOR_TIMEOUT_MS, "catalog"),
+      ]);
+      return { adapter: settings.adapter, readiness, models, ...config() };
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      return { adapter: settings.adapter, readiness: { ready: false, adapter: settings.adapter, provider: null, detail },
+        models: [], ...config() };
+    }
+  }
+
   // ------------------------------------------------------------ API
 
   async function api(req: IncomingMessage, res: ServerResponse, method: string, path: string, query: URLSearchParams): Promise<void> {
@@ -267,26 +286,47 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
         demo: settings.adapter === "demo",
       });
     }
-    if (route === "/tutor/routing" && method === "PUT") {
-      const routing = parseTutorRouting(await readJson(req));
-      const models = routing.tutors.length ? await withTimeout(adapter.catalog(), TUTOR_TIMEOUT_MS, "catalog") : [];
-      return sendJson(res, 200, turns.router.save(routing, models) ?? { routing: null, routingVersion: null });
+    if (route === "/session/sign-out" && method === "POST") {
+      auth.signOut(req);
+      return sendJson(res, 200, { ok: true }, {
+        "set-cookie": `${SESSION_COOKIE}=; HttpOnly; Max-Age=0; Path=/; SameSite=strict`,
+        "cache-control": "no-store",
+      });
     }
-    if (route === "/tutor" && get) {
-      const config = turns.router.config() ?? { routing: null, routingVersion: null };
-      try {
-        const readiness = await withTimeout(adapter.readiness(), TUTOR_TIMEOUT_MS, "readiness");
-        const models = await withTimeout(adapter.catalog(), TUTOR_TIMEOUT_MS, "catalog");
-        return sendJson(res, 200, { adapter: settings.adapter, readiness, models, ...config });
-      } catch (err) {
-        const detail = err instanceof Error ? err.message : String(err);
-        return sendJson(res, 200, {
-          adapter: settings.adapter,
-          readiness: { ready: false, adapter: settings.adapter, provider: null, detail },
-          models: [],
-          ...config,
-        });
-      }
+    if (route === "/settings" && get) {
+      const tutor = await tutorInfo();
+      const account = { client: bearerToken(req) === undefined ? "web" as const : "mac" as const, ...auth.sessionCounts() };
+      return sendJson(res, 200, librarySettings.snapshot(tutor, account), { "cache-control": "no-store" });
+    }
+    if (route === "/settings/commands" && method === "POST") {
+      const command = parseSettingsCommand(await readJson(req));
+      const prior = librarySettings.replay(command);
+      if (prior) return sendJson(res, 200, prior);
+      const models = command.kind === "routing.set" && (command.routing.tutors.length || command.routing.backgroundModel)
+        ? await withTimeout(adapter.catalog(), TUTOR_TIMEOUT_MS, "catalog") : [];
+      return sendJson(res, 200, librarySettings.apply(command, models));
+    }
+    if (route === "/settings/events" && get) {
+      const after = Number(query.get("after") ?? 0);
+      if (!Number.isSafeInteger(after) || after < 0) throw new InvalidPayload("after: expected a non-negative event sequence");
+      return sendJson(res, 200, { events: librarySettings.events(after), latestSequence: librarySettings.sequence }, { "cache-control": "no-store" });
+    }
+    if (route === "/settings/instructions" && get) {
+      return sendJson(res, 200, librarySettings.effective(query.get("lesson"), query.get("focus") ?? undefined), { "cache-control": "no-store" });
+    }
+    if (route === "/tutor/routing" && method === "PUT") {
+      const edit = parseTutorRouting(await readJson(req));
+      const expectedSequence = librarySettings.sequence;
+      const current = turns.router.config()?.routing;
+      // The existing classroom picker edits S15 fields. Preserve settings it does not send.
+      const routing = edit.tutors.length && current ? {
+        ...current, ...edit,
+        ...(current.additionalConsultants && edit.additionalConsultants === undefined
+          ? { additionalConsultants: current.additionalConsultants.filter((choice) => choice.modelId !== edit.consultant?.modelId) } : {}),
+      } : edit;
+      const models = routing.tutors.length || routing.backgroundModel ? await withTimeout(adapter.catalog(), TUTOR_TIMEOUT_MS, "catalog") : [];
+      librarySettings.apply({ commandId: newId("cmd"), expectedSequence, kind: "routing.set", routing }, models);
+      return sendJson(res, 200, turns.router.config() ?? { routing: null, routingVersion: null });
     }
     if (route === "/search" && get) {
       const filter = query.get("filter") ?? "all";
@@ -295,6 +335,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       }
       return sendJson(res, 200, library.search(query.get("q") ?? "", filter as (typeof SEARCH_FILTERS)[number]));
     }
+    if (route === "/tutor" && get) return sendJson(res, 200, await tutorInfo());
     if (route === "/equations" && get) {
       return sendJson(res, 200, { matches: store.findEquations(query.get("q") ?? "") });
     }
@@ -542,11 +583,11 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       ws.on("error", () => ws.terminate());
       // Accept, then close with 4401 so the client can tell "signed out" from "host down".
       if (!auth.authenticate(req)) return ws.close(4401, "unauthorized");
-      events(ws);
+      events(ws, req);
     });
   }
 
-  function events(ws: WebSocket): void {
+  function events(ws: WebSocket, req: IncomingMessage): void {
     /** lesson → last sequence delivered on this connection. */
     const sent = new Map<string, number>();
     const send = (frame: ServerFrame) => {
@@ -558,6 +599,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       if (lessonId === null) return;
       const last = sent.get(lessonId);
       if (last === undefined) return;
+      if (!auth.authenticate(req)) return ws.close(4401, "unauthorized");
       if (frame.kind === "event") {
         if (frame.event.sequence <= last) return; // already delivered during replay
         sent.set(lessonId, frame.event.sequence);
@@ -582,6 +624,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     }
 
     ws.on("message", (data, isBinary) => {
+      if (!auth.authenticate(req)) return ws.close(4401, "unauthorized");
       let frame;
       try {
         if (isBinary) throw new Error("binary");

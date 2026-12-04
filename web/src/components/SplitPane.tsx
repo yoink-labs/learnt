@@ -24,13 +24,13 @@ export function SplitPane({
   onChange?: (fraction: number) => void;
 }) {
   const container = useRef<HTMLDivElement>(null);
-  const [fraction, setFraction] = useState(() => {
+  const [fraction, setFraction] = useState<number | null>(() => {
     const saved = Number(localStorage.getItem(storageKey));
-    return saved > 0 && saved < 1 ? saved : initial;
+    return saved > 0 && saved < 1 ? saved : null;
   });
   const [dragging, setDragging] = useState(false);
 
-  useEffect(() => localStorage.setItem(storageKey, fraction.toFixed(4)), [fraction, storageKey]);
+  useEffect(() => { if (fraction !== null) localStorage.setItem(storageKey, fraction.toFixed(4)); }, [fraction, storageKey]);
 
   // Follow a restored value; report the learner's own adjustments.
   useEffect(() => {
@@ -38,12 +38,12 @@ export function SplitPane({
   }, [value]);
   const changed = useRef(false);
   useEffect(() => {
-    if (changed.current) onChange?.(Number(fraction.toFixed(4)));
+    if (changed.current && fraction !== null) onChange?.(Number(fraction.toFixed(4)));
   }, [fraction, onChange]);
-  const visibleFraction = !changed.current && value && value > 0 && value < 1 ? value : fraction;
+  const visibleFraction = !changed.current && value && value > 0 && value < 1 ? value : fraction ?? initial;
   const adjust = (f: number | ((prev: number) => number)) => {
     changed.current = true;
-    setFraction(f);
+    setFraction((previous) => typeof f === "number" ? f : f(previous ?? initial));
   };
 
   const clamp = useCallback((f: number) => {
@@ -56,7 +56,10 @@ export function SplitPane({
     if (!dragging) return;
     const move = (e: PointerEvent) => {
       const rect = container.current?.getBoundingClientRect();
-      if (rect) adjust(clamp((e.clientX - rect.left) / rect.width));
+      if (rect) {
+        changed.current = true;
+        setFraction(clamp((e.clientX - rect.left) / rect.width));
+      }
     };
     const up = () => setDragging(false);
     window.addEventListener("pointermove", move);
@@ -77,7 +80,7 @@ export function SplitPane({
         role="separator"
         aria-orientation="vertical"
         aria-label="Resize chat and canvas"
-        aria-valuenow={Math.round(fraction * 100)}
+        aria-valuenow={Math.round(visibleFraction * 100)}
         aria-valuemin={0}
         aria-valuemax={100}
         tabIndex={0}

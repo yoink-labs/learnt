@@ -7,8 +7,9 @@ import { navigate } from "../router.ts";
 import { continueCard, type ContinueCard } from "../resume.ts";
 import { CLIENT_ID } from "../useResume.ts";
 import { HomeStudy } from "./StudyPlan.tsx";
-import { BankIcon, ClassroomIcon, HomeIcon, SearchIcon, StudyIcon } from "./icons.tsx";
 import { LibrarySearch } from "../search/LibrarySearch.tsx";
+import { useShortcut } from "../settings/appearance.ts";
+import { AppSidebar } from "./AppSidebar.tsx";
 
 import { useCanvas } from "../canvas/useCanvas.ts";
 
@@ -57,8 +58,9 @@ function writeHomeDraft(text: string): void {
   }
 }
 
-export function Home({ demo }: { demo: boolean }) {
+export function Home({ demo, searchShortcut }: { demo: boolean; searchShortcut?: string }) {
   const [searching, setSearching] = useState(false);
+  useShortcut(searchShortcut, () => setSearching(true));
   const [lessons, setLessons] = useState<Lesson[] | null>(null);
   const [resume, setResume] = useState<ContinueCard | null>(null);
   // A question typed here survives a closed tab too (it has no lesson yet, so it stays in this browser).
@@ -118,42 +120,7 @@ export function Home({ demo }: { demo: boolean }) {
 
   return (
     <div className="app-shell">
-      <aside className="sidebar">
-        <div className="sidebar__brand">
-          <span className="brand-dot">l</span>
-          <span>learnt</span>
-        </div>
-        <nav className="sidebar__nav">
-          <a className="nav-item nav-item--active" href="#/">
-            <HomeIcon /> Home
-          </a>
-          <a className={`nav-item${classroomId ? "" : " nav-item--disabled"}`} href={classroomId ? `#/lessons/${classroomId}` : undefined}>
-            <ClassroomIcon /> Classroom
-          </a>
-          <a className="nav-item" href="#/study"><StudyIcon /> Study plan</a>
-          <a className="nav-item" href="#/library" data-testid="nav-search">
-            <SearchIcon /> Search library
-          </a>
-          <a className="nav-item" href="#/bank" data-testid="nav-bank">
-            <BankIcon /> Question bank
-          </a>
-        </nav>
-        {lessons && lessons.length > 0 && (
-          <>
-            <div className="sidebar__label">Recent lessons</div>
-            <nav className="sidebar__nav">
-              {lessons.slice(0, 8).map((l) => (
-                <a key={l.id} className="nav-item nav-item--plain" href={`#/lessons/${l.id}`} title={l.title}>
-                  {l.title}
-                </a>
-              ))}
-            </nav>
-          </>
-        )}
-        <div className="sidebar__footer">
-          <span className="status-dot" /> Mac host · local library{demo && <span className="pill pill--demo">Demo</span>}
-        </div>
-      </aside>
+      <AppSidebar active="home" lessons={(lessons ?? []).map(({ id, title }) => ({ id, label: title }))} classroomId={classroomId} demo={demo} />
 
       {searching && <EquationSearch onClose={() => setSearching(false)} onSelect={(match) => {
         const query = new URLSearchParams({ [match.kind === "canvas" ? "object" : match.kind]: match.id });

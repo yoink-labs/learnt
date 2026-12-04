@@ -24,6 +24,7 @@ import type {
   SelectionReference,
   Turn,
   TutorRoute,
+  SettingsReceipt,
 } from "@learnt/protocol";
 import { type Database, type Row, utcnow } from "./db.ts";
 import { registerAsset } from "./lessonAssets.ts";
@@ -157,7 +158,11 @@ export class Store {
   // ------------------------------------------------------------ reads
 
   listLessons(): Lesson[] {
-    return this.db.read(() => this.db.all("SELECT * FROM lessons l WHERE NOT EXISTS (SELECT 1 FROM events e WHERE e.lesson_id = l.id AND e.sequence = 2 AND e.type = 'exploration.origin') ORDER BY updated_at DESC, id")).map(toLesson);
+    return this.db.read(() => this.listLessonsIn());
+  }
+
+  listLessonsIn(): Lesson[] {
+    return this.db.all("SELECT * FROM lessons l WHERE NOT EXISTS (SELECT 1 FROM events e WHERE e.lesson_id = l.id AND e.sequence = 2 AND e.type = 'exploration.origin') ORDER BY updated_at DESC, id").map(toLesson);
   }
 
   snapshot(lessonId: string): LessonSnapshot {
@@ -323,16 +328,16 @@ export class Store {
   }
 
   /** The stored receipt for a retried command ID, or null. Throws when the ID was used for different content. */
-  existingReceipt(commandId: string, digest: string): Receipt | null {
+  existingReceipt<R = Receipt>(commandId: string, digest: string): R | null {
     const row = this.db.get("SELECT payload_hash, receipt_json FROM command_receipts WHERE command_id = ?", commandId);
     if (!row) return null;
     if (row.payload_hash !== digest) {
       throw new CommandRejected("command_id_reused", "This command ID was already used with different content.", 409);
     }
-    return JSON.parse(s(row.receipt_json)) as Receipt;
+    return JSON.parse(s(row.receipt_json)) as R;
   }
 
-  saveReceipt(commandId: string, lessonId: string, kind: string, digest: string, receipt: Receipt): void {
+  saveReceipt(commandId: string, lessonId: string | null, kind: string, digest: string, receipt: Receipt | SettingsReceipt): void {
     this.db.run(
       "INSERT INTO command_receipts (command_id, lesson_id, kind, payload_hash, receipt_json, created_at) VALUES (?, ?, ?, ?, ?, ?)",
       commandId,

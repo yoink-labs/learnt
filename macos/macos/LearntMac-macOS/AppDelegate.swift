@@ -18,6 +18,12 @@ struct LearntMacApp: App {
     .commands {
       // One lesson window; the standard app, Edit (copy/paste in the composer) and Window menus stay.
       CommandGroup(replacing: .newItem) {}
+      CommandGroup(after: .appInfo) {
+        Button("Settings…") {
+          NotificationCenter.default.post(name: LearntLaunch.openSettings, object: nil)
+        }
+        .keyboardShortcut(",", modifiers: .command)
+      }
     }
   }
 }
@@ -79,13 +85,40 @@ struct LaunchHandoff {
 // React Native logs initial properties in debug builds. Keep the credential behind a one-shot
 // native module and pass only non-secret routing information to the root view.
 @objc(LearntLaunch)
-final class LearntLaunch: NSObject {
+final class LearntLaunch: RCTEventEmitter {
+  static let openSettings = Notification.Name("LearntOpenSettings")
+  private var settingsObserver: NSObjectProtocol?
+  private static let appearanceKey = "learnt.deviceAppearance"
+
+  override func supportedEvents() -> [String]! { [Self.openSettings.rawValue] }
+
+  override func startObserving() {
+    settingsObserver = NotificationCenter.default.addObserver(forName: Self.openSettings, object: nil, queue: .main) { [weak self] _ in
+      self?.sendEvent(withName: Self.openSettings.rawValue, body: nil)
+    }
+  }
+
+  override func stopObserving() {
+    if let settingsObserver {
+      NotificationCenter.default.removeObserver(settingsObserver)
+    }
+    settingsObserver = nil
+  }
+
+  @objc(readAppearance:rejecter:)
+  func readAppearance(resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
+    resolve(UserDefaults.standard.string(forKey: Self.appearanceKey))
+  }
+
+  @objc(writeAppearance:)
+  func writeAppearance(_ json: String) {
+    UserDefaults.standard.set(json, forKey: Self.appearanceKey)
+  }
+
   fileprivate static var browserSession: String?
   fileprivate static let hostUrl = handoff.hostUrl
   private static var handoff = LaunchHandoff.take()
   static let properties = handoff.initialProperties
-
-  @objc static func requiresMainQueueSetup() -> Bool { false }
 
   @objc(takeToken:rejecter:)
   func takeToken(resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {

@@ -5,7 +5,7 @@ import type { AssetStore } from "./assets.ts";
  * Deltas are transient: they go to subscribers only. The committed tutor message
  * (turn.completed) replaces the streaming preview on clients.
  */
-import type { HandoffReason, TutorRoute, BridgeErrorBody, CanvasObject, LessonEvent, TutorCanvasContext, TutorLearnerContext, ObjectCommand, ObjectCommandResult, OpenQuestionCommand, OpenQuestionResult, ServerFrame } from "@learnt/protocol";
+import { consultantChoices, type HandoffReason, type TutorRoute, type BridgeErrorBody, type CanvasObject, type LessonEvent, type TutorCanvasContext, type TutorLearnerContext, type ObjectCommand, type ObjectCommandResult, type OpenQuestionCommand, type OpenQuestionResult, type ServerFrame } from "@learnt/protocol";
 import {
   AdapterError,
   type TurnSink,
@@ -30,6 +30,7 @@ import { InvalidPayload } from "./protocol.ts";
 import { CommandRejected, newId, payloadHash } from "./store.ts";
 import type { EventBus } from "./bus.ts";
 import type { Store } from "./store.ts";
+import type { LibrarySettings } from "./settings.ts";
 import { fallbackReason, routedModel, TutorRouter, type RoutingConfig } from "./routing.ts";
 
 interface Live {
@@ -43,6 +44,8 @@ interface Live {
   text: string;
   chunks: Map<number, string>;
   baseline?: Map<string, number>;
+  teaching: Pick<TutorPrompt, "instructions" | "learner">;
+
 }
 
 type AttemptOutcome =
@@ -100,6 +103,7 @@ export class TurnService {
   bank: BankStore | null = null;
   notebook: NotebookStore | null = null;
   coaching: CoachingService | null = null;
+  librarySettings: LibrarySettings | null = null;
 
   constructor(
     private readonly store: Store,
@@ -141,7 +145,7 @@ export class TurnService {
   study?: StudyStore;
 
   startTurn(lessonId: string, turnId: string, text: string): void {
-    const live: Live = { lessonId, abort: new AbortController(), index: -1, deltaOffset: 0, text: "", chunks: new Map(), checkpoint: [] };
+    const live: Live = { lessonId, teaching: {}, abort: new AbortController(), index: -1, deltaOffset: 0, text: "", chunks: new Map(), checkpoint: [] };
     this.live.set(turnId, live);
     const task = this.run(live, turnId, text);
     this.tasks.add(task);
@@ -150,6 +154,9 @@ export class TurnService {
 
   private async run(live: Live, turnId: string, text: string): Promise<void> {
     try {
+      const learner = this.learnerContext(live.lessonId, turnId);
+      const effective = this.librarySettings?.effective(live.lessonId, undefined, learner);
+      live.teaching = { learner, instructions: effective?.parts.filter((part) => part.source !== "tutor note") };
       const config = this.router.config();
       const result = config ? await this.route(live, turnId, text, config) : await this.defaultTurn(live, turnId, text);
       if (live.abort.signal.aborted) return;
@@ -174,14 +181,14 @@ export class TurnService {
   private async defaultTurn(live: Live, turnId: string, text: string): Promise<AttemptOutcome> {
     let threadId = this.threads.get(live.lessonId);
     if (!threadId) {
-      const opened = await this.open(live, { model: null, history: this.store.history(live.lessonId, turnId) });
+      const opened = await this.open(live, { model: null, history: this.store.history(live.lessonId, turnId), managedInstructions: !!this.librarySettings });
       live.abort.signal.throwIfAborted();
       threadId = opened.threadId;
       this.threads.set(live.lessonId, threadId);
     }
     const context = this.canvasContext(live, turnId, threadId);
     return this.execute(live, turnId, {
-      threadId, turnId, text, ...(context ? { context } : {}), learner: this.learnerContext(live.lessonId, turnId),
+      threadId, turnId, text, ...(context ? { context } : {}), ...live.teaching,
     });
   }
 
@@ -194,7 +201,7 @@ export class TurnService {
     const preferred = routing.tutors.find((m) => m.modelId === active?.modelId) ?? routing.tutors[0]!;
     const candidates = [preferred, ...routing.tutors.filter((m) => m !== preferred)];
     const history = this.store.history(live.lessonId, turnId);
-    let route: TutorRoute = { configVersion: routingVersion, active: routedModel(catalog.get(preferred.modelId), preferred.modelId), switches: [] };
+    let route: TutorRoute = { configVersion: routingVersion, active: routedModel(catalog.get(preferred.modelId), preferred.modelId), switches: [], selectedBy: active ? "continuation" : "default" };
     let reason: HandoffReason | null = null;
     let error: BridgeErrorBody = { code: "model_unavailable", message: "No eligible tutor is available.", recoverable: true, recovery: "choose_model" };
     let advice: string | undefined;
@@ -204,7 +211,12 @@ export class TurnService {
       const model = catalog.get(choice.modelId);
       const coolingDown = this.router.coolingDown(choice.modelId);
       if (coolingDown || !model?.classroom || (choice.effort !== null && !model.efforts.includes(choice.effort))) {
-        reason ??= coolingDown ? "usage_limit" : "model_unavailable";
+        const code = coolingDown ? "rate_limited" : "model_unavailable";
+        const skip = fallbackReason(code, routing);
+        if (!skip) return { status: "failed", error: coolingDown
+          ? { code, message: "The tutor is waiting for its usage limit to reset.", recoverable: true, recovery: "retry" }
+          : error };
+        reason ??= skip;
         continue;
       }
       const contextId = !reason && active?.modelId === choice.modelId ? active.contextId : newId("context");
@@ -213,7 +225,7 @@ export class TurnService {
         const threadKey = `${live.lessonId}/${contextId}`;
         let threadId = this.threads.get(threadKey);
         if (!threadId) {
-          const opened = await this.open(live, { model: choice.modelId, role: "classroom", contextId, history });
+          const opened = await this.open(live, { model: choice.modelId, role: "classroom", contextId, history, managedInstructions: !!this.librarySettings });
           live.abort.signal.throwIfAborted();
           if (!opened.classroom || opened.model !== choice.modelId) {
             throw new AdapterError("model_unavailable", "This model could not open with the required classroom tools.", true, "choose_model");
@@ -233,14 +245,9 @@ export class TurnService {
         live.index = -1;
         this.bus.publish(this.store.routeTurn(turnId, route, switched, { version: routingVersion, contextId }));
         const context = this.canvasContext(live, turnId, threadId);
-        const learner = this.learnerContext(live.lessonId, turnId);
-        const consultant = routing.consultant;
-        const consultantModel = consultant && catalog.get(consultant.modelId);
         const difficulty = context?.exercise?.status;
         if (!consulted && routing.auto && difficulty?.status === "difficulty" && difficulty.attemptId
-          && !this.store.consultedAttempt(live.lessonId, difficulty.attemptId) && consultant && consultantModel
-          && consultant.modelId !== choice.modelId && !this.router.coolingDown(consultant.modelId)
-          && (consultant.effort === null || consultantModel.efforts.includes(consultant.effort))) {
+          && !this.store.consultedAttempt(live.lessonId, difficulty.attemptId)) {
           consulted = true;
           // Consultation starts with the current revisions and the pending exercise. It has no edit sink.
           const exercise = context?.exercise;
@@ -253,24 +260,30 @@ export class TurnService {
             ...context,
             changes: this.canvas?.classroomObjects(live.lessonId).filter((object) => related.has(object.id)) ?? [],
           };
-          advice = await this.consult(live, turnId, { text, context: consultContext, learner, effort: consultant.effort }, consultant.modelId);
-          live.abort.signal.throwIfAborted();
-          if (advice) {
-            route = { ...route, consultant: routedModel(consultantModel, consultant.modelId), consultedAttemptId: difficulty.attemptId };
-            this.bus.publish(this.store.routeTurn(turnId, route, false));
+          for (const consultant of consultantChoices(routing)) {
+            const model = catalog.get(consultant.modelId);
+            if (!model || consultant.modelId === choice.modelId || this.router.coolingDown(consultant.modelId)
+              || (consultant.effort !== null && !model.efforts.includes(consultant.effort))) continue;
+            advice = await this.consult(live, turnId, { text, context: consultContext, ...live.teaching, effort: consultant.effort }, model.id);
+            live.abort.signal.throwIfAborted();
+            if (advice) {
+              route = { ...route, consultant: routedModel(model, model.id), consultedAttemptId: difficulty.attemptId };
+              this.bus.publish(this.store.routeTurn(turnId, route, false));
+              break;
+            }
           }
         }
         const attemptId = switched ? newId("attempt") : turnId;
         result = await this.execute(live, turnId, {
-          threadId, turnId: attemptId, text, context, learner, effort: choice.effort, advice, checkpoint: live.checkpoint.slice(),
-        });
+          threadId, turnId: attemptId, text, context, ...live.teaching, effort: choice.effort, advice, checkpoint: live.checkpoint.slice(),
+        }, false, routing.fallbackOnTimeout ? Math.min(this.idleTimeoutMs, 45_000) : this.idleTimeoutMs);
       } catch (failure) {
         if (live.abort.signal.aborted) throw failure;
         result = { status: "failed", error: errorBody(failure) };
       }
       if (live.abort.signal.aborted || result.status !== "failed") return result;
       const failureReason = fallbackReason(result.error.code, routing);
-      if (failureReason === "usage_limit") this.router.recordLimit(choice.modelId, result.error.resetAt);
+      if (["rate_limited", "budget_exceeded"].includes(result.error.code)) this.router.recordLimit(choice.modelId, result.error.resetAt);
       if (!failureReason) return result;
       error = result.error;
       reason = route.active.id === choice.modelId ? failureReason : reason ?? failureReason;
@@ -297,7 +310,7 @@ export class TurnService {
     }
   }
 
-  private execute(live: Live, turnId: string, prompt: TutorPrompt, consultant = false): Promise<AttemptOutcome> {
+  private execute(live: Live, turnId: string, prompt: TutorPrompt, consultant = false, timeoutMs = this.idleTimeoutMs): Promise<AttemptOutcome> {
     live.abort.signal.throwIfAborted();
     const attempt = { threadId: prompt.threadId, id: prompt.turnId };
     live.attempt = attempt;
@@ -318,7 +331,7 @@ export class TurnService {
       live.idleTimer = setTimeout(() => {
         fail(new AdapterError("tutor_timeout", "The tutor stopped responding.", true, "retry").toBody());
         this.stopAdapterTurn(attempt.threadId, attempt.id);
-      }, consultant ? Math.min(this.idleTimeoutMs, 45_000) : this.idleTimeoutMs).unref();
+      }, consultant ? Math.min(timeoutMs, 45_000) : timeoutMs).unref();
       try {
         const learnerMessageId = consultant ? undefined : this.store.learnerMessage(turnId).id;
         void Promise.resolve(this.adapter.send(learnerMessageId === undefined ? prompt : {
