@@ -5,11 +5,16 @@ import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { createInterface } from "node:readline";
 
 const bundle = resolve(dirname(process.execPath), "../Resources/learnt.mjs");
-const sharp = createRequire(bundle)("sharp");
+const require = createRequire(bundle);
+for (const dependency of ["sharp", "@daex-dev/sdk", "stockfish.wasm"]) {
+  assert.ok(require.resolve(dependency).startsWith(join(dirname(bundle), "node_modules") + sep),
+    `${dependency} must resolve inside the installed app`);
+}
+const sharp = require("sharp");
 const root = mkdtempSync(join(resolve(process.argv[2] ?? "."), "mac-package-smoke-"));
 const library = join(root, "Library");
 const children = new Set();
