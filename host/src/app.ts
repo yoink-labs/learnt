@@ -50,6 +50,7 @@ import { BankStore, bankRoute } from "./bank.ts";
 import { parseInstallPackage, parsePackActivity, parsePackExport, parsePackageSource } from "./packageProtocol.ts";
 import { PackageStore } from "./packages.ts";
 import { ChessAnalyzer } from "./stockfish.ts";
+import { CodeRuns, parseCodeRunCursor, parseStartCodeRun } from "./codeRuns.ts";
 import { parseClientId, parseReadingUpdate, ReadingStore } from "./reading.ts";
 import { CommandRejected, newId, tutorMessageText, Store } from "./store.ts";
 import { ConceptStore, parseConnectConcepts } from "./concepts.ts";
@@ -155,6 +156,7 @@ interface HostOptions {
   openTimeoutMs?: number;
   idleTimeoutMs?: number;
   workClock?: WorkClock;
+  codeTimeoutMs?: number;
 }
 
 export function createHost(settings: Settings, opts: HostOptions = {}): Host {
@@ -175,6 +177,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   const packages = new PackageStore(db);
   const canvas = new CanvasStore(store, packages);
   const chess = new ChessAnalyzer(packages);
+  const codeRuns = new CodeRuns(store, canvas, opts.codeTimeoutMs);
   const assets = new AssetStore(db, settings.dataDir);
   const questions = new QuestionStore(store, canvas);
   const observations = new ObservationStore(store, questions);
@@ -596,6 +599,18 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
         return sendJson(res, 200, { deleted: true });
       }
     }
+    const codeRoute = /^\/lessons\/([^/]+)\/code-runs(?:\/([^/]+)\/cancel)?$/.exec(route);
+    if (codeRoute) {
+      const lessonId = decodeURIComponent(codeRoute[1]!);
+      const runId = codeRoute[2];
+      const headers = { "cache-control": "private, no-store" };
+      if (get && !runId) return sendJson(res, 200, codeRuns.history(lessonId, parseCodeRunCursor(query.get("before"))), headers);
+      if (method === "POST") {
+        if (runId) return sendJson(res, 200, await codeRuns.cancel(lessonId, decodeURIComponent(runId)), headers);
+        return sendJson(res, 200, codeRuns.start(lessonId, parseStartCodeRun(await readJson(req))), headers);
+      }
+      return sendError(res, 405, "bad_request", "Method not allowed");
+    }
     const lessonRoute = /^\/lessons\/([^/]+)\/(snapshot|commands|reading|equations|explorations|chess-analysis|study-time)$/.exec(route);
     if (lessonRoute) {
       const lessonId = decodeURIComponent(lessonRoute[1]!);
@@ -958,6 +973,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       });
       coaching.close();
       chess.close();
+      await codeRuns.close();
       await turns.close();
       // Stop the embedded tutor runtime (e.g. the DAEX SDK client) before the library closes.
       try {

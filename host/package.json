@@ -8,7 +8,7 @@
     "learnt": "dist/learnt.mjs"
   },
   "scripts": {
-    "build": "esbuild src/main.ts --bundle --platform=node --format=esm --target=node26 --loader:.sql=text --banner:js=\"import { createRequire as __learntRequire } from 'node:module'; const require = __learntRequire(import.meta.url);\" --external:@daex-dev/sdk --external:sharp --outfile=dist/learnt.mjs",
+    "build": "esbuild learnt=src/main.ts codeWorker=src/codeWorker.ts --bundle --platform=node --format=esm --target=node26 --loader:.sql=text --banner:js=\"import { createRequire as __learntRequire } from 'node:module'; const require = __learntRequire(import.meta.url);\" --external:@daex-dev/sdk --external:sharp --external:quickjs-emscripten --outdir=dist --out-extension:.js=.mjs",
     "start": "node dist/learnt.mjs",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
@@ -18,6 +18,7 @@
     "@learnt/bridge": "0.1.0",
     "@learnt/protocol": "0.1.0",
     "chess.js": "1.4.0",
+    "quickjs-emscripten": "0.32.0",
     "sharp": "0.34.5",
     "stockfish.wasm": "0.10.0",
     "ws": "^8.18.0"
