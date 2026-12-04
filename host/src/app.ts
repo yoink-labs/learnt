@@ -45,6 +45,8 @@ import { NotebookStore, notebookRoute } from "./notebook.ts";
 import { QuestionStore, questionRoute } from "./questions.ts";
 import { ObservationStore, observationRoute } from "./observations.ts";
 import { BankStore, bankRoute } from "./bank.ts";
+import { parseInstallPackage, parsePackageSource } from "./packageProtocol.ts";
+import { PackageStore } from "./packages.ts";
 import { parseClientId, parseReadingUpdate, ReadingStore } from "./reading.ts";
 import { CommandRejected, newId, tutorMessageText, Store } from "./store.ts";
 import { ConceptStore, parseConnectConcepts } from "./concepts.ts";
@@ -125,6 +127,7 @@ export interface Host {
   questions: QuestionStore;
   observations: ObservationStore;
   bank: BankStore;
+  packages: PackageStore;
   reading: ReadingStore;
   auth: AuthManager;
   devices: DeviceStore;
@@ -170,6 +173,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   const observations = new ObservationStore(store, questions);
   const bank = new BankStore(store, canvas);
   const notebook = new NotebookStore(store);
+  const packages = new PackageStore(db);
   const reading = new ReadingStore(db);
   const library = new LibrarySearch(db);
   // A turn left streaming by a previous process can never finish: mark it interrupted.
@@ -441,6 +445,28 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     }
     if (route === "/settings/instructions" && get) {
       return sendJson(res, 200, librarySettings.effective(query.get("lesson"), query.get("focus") ?? undefined), { "cache-control": "no-store" });
+    }
+    if (route === "/catalog" && get) return sendJson(res, 200, packages.catalog());
+    const packDownload = /^\/catalog\/packs\/([^/]+)\/([^/]+)\/download$/.exec(route);
+    if (packDownload && get) {
+      const pack = packages.downloadPack(packDownload[1]!, packDownload[2]!);
+      return sendJson(res, 200, pack, {
+        "content-disposition": `attachment; filename="${pack.id}-${pack.version}.json"`,
+        "x-content-type-options": "nosniff",
+      });
+    }
+    if (route === "/catalog/preview" && method === "POST") {
+      return sendJson(res, 200, packages.preview(parsePackageSource(await readJson(req))));
+    }
+    if (route === "/catalog/install" && method === "POST") {
+      return sendJson(res, 200, packages.install(parseInstallPackage(await readJson(req))));
+    }
+    if (route === "/library/packages" && get) return sendJson(res, 200, packages.library());
+    if (route === "/library/package-events" && get) {
+      const raw = query.get("after") ?? "0";
+      const after = Number(raw);
+      if (!/^\d+$/.test(raw) || !Number.isSafeInteger(after)) throw new InvalidPayload("after: expected a non-negative sequence");
+      return sendJson(res, 200, packages.events(after));
     }
     if (route === "/tutor/routing" && method === "PUT") {
       const edit = parseTutorRouting(await readJson(req));
@@ -857,6 +883,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     questions,
     observations,
     bank,
+    packages,
     reading,
     auth,
     devices,

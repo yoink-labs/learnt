@@ -8,6 +8,7 @@ import { AssessmentsPage } from "./assessment/AssessmentsPage.tsx";
 import { Home } from "./components/Home.tsx";
 import { QuestionBank } from "./bank/QuestionBank.tsx";
 import type { PickedFile } from "./attachments/files.ts";
+import { Catalog } from "./catalog/Catalog.tsx";
 import { LibraryPage } from "./search/LibraryPage.tsx";
 import { APPEARANCE_KEY, applyAppearance, readAppearance, useShortcut, type Appearance } from "./settings/appearance.ts";
 import { Settings } from "./settings/Settings.tsx";
@@ -75,6 +76,7 @@ export function App() {
   const demo = session.session.demo;
   if (route.name === "concepts") return <ConceptPage demo={demo} />;
   if (route.name === "assessments") return <AssessmentsPage key={route.runId ?? "library"} runId={route.runId} demo={demo} />;
+  if (route.name === "catalog") return <Catalog key={String(route.installed)} installed={route.installed} />;
   if (route.name === "bank") return <QuestionBank cardId={route.cardId} demo={demo} />;
   if (route.name === "library") return <LibraryPage key={navigation} query={route.query} filter={route.filter} demo={demo} />;
   if (route.name === "lesson") {

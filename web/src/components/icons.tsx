@@ -81,3 +81,12 @@ export function ConceptIcon() {
     <circle cx="6" cy="12" r="2.5" /><circle cx="13" cy="5" r="2.5" /><circle cx="19" cy="17" r="3" />
   </svg>;
 }
+
+export const CatalogIcon = () => (
+  <Icon>
+    <rect x="3" y="3" width="7" height="7" rx="1" />
+    <rect x="14" y="3" width="7" height="7" rx="1" />
+    <rect x="3" y="14" width="7" height="7" rx="1" />
+    <rect x="14" y="14" width="7" height="7" rx="1" />
+  </Icon>
+);
