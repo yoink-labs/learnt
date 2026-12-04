@@ -196,6 +196,9 @@ describe("study plans", () => {
     expect(saved.proposal).toEqual(goal.proposal);
     expect(saved.items.find(({ id }) => id === "paging")?.lessonId).toBe(lesson);
     expect(dueStudyItems(saved)).toEqual([]);
+    const title = (await h.snapshot(lesson)).lesson.title;
+    const hits = (await h.get(`/api/v1/search?q=${encodeURIComponent(title)}&filter=lessons`)).json().results;
+    expect(hits).toEqual(expect.arrayContaining([expect.objectContaining({ location: { kind: "lesson", lessonId: lesson } })]));
     expect((await h.snapshot(lesson)).turns[0]?.status).toBe("completed");
     expect((await h.get(`/api/v1/lessons/${lesson}/questions`)).json().questions[0].attempts[0].id)
       .toBe(submitted.json().result.attempt.id);

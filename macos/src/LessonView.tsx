@@ -127,8 +127,9 @@ export function LessonView({ conn, lessonId, target, diagramPreview }: {
   const intents = useRef(new Intents());
   const scroller = useRef<ScrollView>(null);
   const focusMessage = targetMessage(target);
-  /** Scrolled to the target once; after that, new replies scroll to the end as usual. */
-  const landed = useRef(focusMessage === null);
+  /** Layout can resize the content after the target row reports its position. */
+  const landed = useRef(false);
+  const followReplies = useRef(focusMessage === null);
 
   const items = state ? timeline(state) : [];
   const streaming = state ? activeTurn(state) : null;
@@ -141,6 +142,7 @@ export function LessonView({ conn, lessonId, target, diagramPreview }: {
   const send = async (text: string) => {
     const key = `send:${text}`;
     if (intents.current.busy(key)) return;
+    followReplies.current = true;
     setSending(true);
     setSendError(null);
     try {
@@ -203,7 +205,7 @@ export function LessonView({ conn, lessonId, target, diagramPreview }: {
         style={styles.scroll}
         contentContainerStyle={styles.scrollContent}
         onContentSizeChange={() => {
-          if (landed.current && target?.kind !== 'object') scroller.current?.scrollToEnd({ animated: false });
+          if (followReplies.current && target?.kind !== 'object') scroller.current?.scrollToEnd({ animated: false });
         }}>
         {target?.kind === 'object' && (
           <View style={styles.found} testID="search-target" accessibilityRole="summary">

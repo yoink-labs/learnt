@@ -11,7 +11,7 @@ import { useRoute } from "./router.ts";
 type SessionState = { kind: "loading" } | { kind: "ok"; session: SessionInfo } | { kind: "signed-out" } | { kind: "offline"; message: string };
 
 export function App() {
-  const route = useRoute();
+  const { route, navigation } = useRoute();
   const [session, setSession] = useState<SessionState>({ kind: "loading" });
 
   useEffect(() => {
@@ -44,7 +44,7 @@ export function App() {
 
   const demo = session.session.demo;
   if (route.name === "bank") return <QuestionBank cardId={route.cardId} demo={demo} />;
-  if (route.name === "library") return <LibraryPage query={route.query} filter={route.filter} demo={demo} />;
+  if (route.name === "library") return <LibraryPage key={navigation} query={route.query} filter={route.filter} demo={demo} />;
   if (route.name === "lesson") return <Classroom key={route.lessonId} lessonId={route.lessonId} target={route.target} demo={demo} />;
   if (route.name === "study") return <StudyPage key={route.goalId ?? (route.creating ? "new" : "active")} {...route} demo={demo} />;
   return <Home demo={demo} />;

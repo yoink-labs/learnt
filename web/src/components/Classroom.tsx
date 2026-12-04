@@ -150,6 +150,7 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
   const [editor, setEditor] = useState<ReturnType<typeof equationAt> | null>(null);
   const [searching, setSearching] = useState(false);
   const [canvasTarget, setCanvasTarget] = useState<{ id: string; revision?: number } | null>(null);
+  const [messageTarget, setMessageTarget] = useState<string | null>(null);
   const [answer, setAnswer] = useState(false);
   // The canvas renders its pending question card here, above the composer (as in the classroom mockup).
   const [attemptPreview, setAttemptPreview] = useState(false);
@@ -482,13 +483,17 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
       setPane("chat");
       pinned.current = false;
       placed.current = true;
-      requestAnimationFrame(() => {
-        const message = scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(match.id)}"]`);
-        message?.scrollIntoView({ block: "center" });
-        message?.focus({ preventScroll: true });
-      });
+      setMessageTarget(match.id);
     }
   }
+
+  useLayoutEffect(() => {
+    if (!messageTarget || pane !== "chat" || !view.restored) return;
+    const message = scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageTarget)}"]`);
+    message?.scrollIntoView({ block: "center" });
+    message?.focus({ preventScroll: true });
+    setMessageTarget(null);
+  }, [messageTarget, pane, view.restored]);
 
   const previewText = answer && draft.trim() ? (mathAnswer(draft) || draft) : draft;
   const showPreview = tokenizeMath(previewText, true).some((token) => token.kind === "math");

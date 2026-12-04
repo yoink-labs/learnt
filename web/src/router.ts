@@ -65,10 +65,13 @@ export function navigate(path: string): void {
   location.hash = path;
 }
 
-export function useRoute(): Route {
-  const [route, setRoute] = useState(() => parseRoute(location.hash));
+export function useRoute() {
+  const [route, setRoute] = useState(() => ({ route: parseRoute(location.hash), navigation: 0 }));
   useEffect(() => {
-    const on = () => setRoute(parseRoute(location.hash));
+    const on = () => {
+      const next = parseRoute(location.hash);
+      setRoute((previous) => ({ route: next, navigation: previous.navigation + 1 }));
+    };
     window.addEventListener("hashchange", on);
     return () => window.removeEventListener("hashchange", on);
   }, []);
