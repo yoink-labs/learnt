@@ -111,18 +111,19 @@ export class AssetStore {
   }
 
   /** Cache a bounded vision payload by the immutable source hash for this host run. */
-  preview(asset: ImageAsset): Promise<{ data: string; mimeType: string }> {
-    const existing = this.previews.get(asset.hash);
+  preview(asset: ImageAsset, side = 1800): Promise<{ data: string; mimeType: string }> {
+    const key = `${asset.hash}:${side}`;
+    const existing = this.previews.get(key);
     if (existing) return existing;
     const pending = sharp(this.bytes(asset), { limitInputPixels: MAX_PIXELS })
-      .resize({ width: 1800, height: 1800, fit: "inside", withoutEnlargement: true })
+      .resize({ width: side, height: side, fit: "inside", withoutEnlargement: true })
       .flatten({ background: "#ffffff" }).jpeg({ quality: 88 }).toBuffer()
       .then((buffer) => ({ data: buffer.toString("base64"), mimeType: "image/jpeg" }))
       .catch((error) => {
-        if (this.previews.get(asset.hash) === pending) this.previews.delete(asset.hash);
+        if (this.previews.get(key) === pending) this.previews.delete(key);
         throw error;
       });
-    this.previews.set(asset.hash, pending);
+    this.previews.set(key, pending);
     if (this.previews.size > 8) this.previews.delete(this.previews.keys().next().value!);
     return pending;
   }

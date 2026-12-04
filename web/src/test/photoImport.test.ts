@@ -22,7 +22,7 @@ it("pastes image files once and leaves text and active editors alone", () => {
 it("accepts only native file drops, preserves aspect ratio and bounds coordinates", () => {
   expect(hasFileDrop({ types: ["text/plain", "Files"] })).toBe(true);
   expect(hasFileDrop({ types: ["text/uri-list"] })).toBe(false);
-  expect(photoBox({ hash: "", mime: "image/png", size: 200, width: 100, height: 200, createdAt: "" },
+  expect(photoBox({ width: 100, height: 200 },
     { x: WORLD_LIMIT + 1, y: 51.6 })).toEqual({ x: WORLD_LIMIT, y: 52, width: 195, height: 390 });
   expect(() => validatePhotoSize({ size: MAX_IMAGE_BYTES })).not.toThrow();
   expect(() => validatePhotoSize({ size: MAX_IMAGE_BYTES + 1 })).toThrow(/12 MB/);

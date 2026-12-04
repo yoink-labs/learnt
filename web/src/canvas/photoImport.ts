@@ -1,4 +1,5 @@
-import { MAX_IMAGE_BYTES, WORLD_LIMIT, type ImageAsset, type Point } from "@learnt/protocol";
+import { MAX_IMAGE_BYTES } from "@learnt/protocol";
+export { photoBox } from "@learnt/protocol";
 
 export const PHOTO_TYPES = "image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif";
 
@@ -21,14 +22,4 @@ export function hasFileDrop(data: Pick<DataTransfer, "types">): boolean {
 
 export function validatePhotoSize(file: Pick<File, "size">): void {
   if (file.size > MAX_IMAGE_BYTES) throw new Error("Choose an image up to 12 MB.");
-}
-
-export function photoBox(asset: ImageAsset, position: Point) {
-  const scale = Math.min(300 / asset.width, 390 / asset.height);
-  const clamp = (n: number) => Math.max(-WORLD_LIMIT, Math.min(WORLD_LIMIT, Math.round(n)));
-  return {
-    x: clamp(position.x), y: clamp(position.y),
-    width: Math.max(1, Math.round(asset.width * scale)),
-    height: Math.max(1, Math.round(asset.height * scale)),
-  };
 }

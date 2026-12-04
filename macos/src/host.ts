@@ -8,6 +8,7 @@ import { API_PREFIX, createHostApi, HttpError, type HostApi, type SocketLike } f
 export interface HostConnection {
   hostUrl: string;
   api: HostApi;
+  imageSource: (hash: string) => { uri: string; headers: { authorization: string } };
   openSocket: () => SocketLike;
 }
 
@@ -51,9 +52,11 @@ async function exchange(rawUrl: string | undefined): Promise<HostConnection> {
     throw new HttpError(res.status, 'unauthorized', 'This launch has expired. Quit and open the Mac app from the launcher again.');
   }
   const { token } = (await res.json()) as { token: string };
+  await NativeModules.LearntLaunch.setBrowserSession(token);
   const authorization = `Bearer ${token}`;
   return {
     hostUrl,
+    imageSource: (hash) => ({ uri: `${hostUrl}${API_PREFIX}/assets/${encodeURIComponent(hash)}?preview=1`, headers: { authorization } }),
     api: createHostApi({ baseUrl: hostUrl, credentials: 'omit', headers: () => ({ authorization }) }),
     // React Native's WebSocket accepts headers as a third argument (not in the DOM typings).
     openSocket: () => {

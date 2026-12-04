@@ -36,8 +36,9 @@ import {
   type TutorViewEvent,
 } from "@learnt/protocol";
 import { api, assetUrl, HttpError, newCommandId } from "../api.ts";
-import { PhotoCamera } from "./PhotoCamera.tsx";
-import { hasFileDrop, pastedPhotos, photoBox, PHOTO_TYPES, validatePhotoSize } from "./photoImport.ts";
+import { AttachButton, type AttachPicker } from "../attachments/AttachButton.tsx";
+import type { PickedFile } from "../attachments/files.ts";
+import { hasFileDrop, pastedPhotos, photoBox } from "./photoImport.ts";
 import { followTutor, pauseFollowing, returnPosition, type TutorFollow } from "./follow.ts";
 import { useCanvas } from "./useCanvas.ts";
 import { KeyboardDrag, nudgeFor } from "./keyboardDrag.ts";
@@ -153,7 +154,8 @@ export interface CanvasPaneProps {
   notebookLinks?: ReactNode;
   viewport: Viewport;
   selectedObjectId: string | null;
-  searchTarget?: { id: string } | null;
+  searchTarget?: { id: string; sequence?: number } | null;
+  connection?: string;
   /** Open this submitted attempt as it was graded (from the evidence view, S12). A new object each time. */
   attemptTarget?: { attempt: Attempt } | null;
   /** Open “Why does the tutor think this?” for an observation (S12). */
@@ -178,7 +180,7 @@ export interface CanvasPaneProps {
 }
 
 export function CanvasPane({
-  lessonId, work, notebookLinks, viewport: workViewport, selectedObjectId, searchTarget, onViewport: saveViewport, onSelect, onTranscribe, canTranscribe,
+  lessonId, connection, work, notebookLinks, viewport: workViewport, selectedObjectId, searchTarget, onViewport: saveViewport, onSelect, onTranscribe, canTranscribe,
   onAsk, onOpenReply, onKeptReplies, onAttemptPreview, tutorFocus, tutorHighlight, restored, questionSlot, attemptTarget, onWhy, savedCards, onSaveQuestion, savingQuestion,
 }: CanvasPaneProps) {
   const [follow, setFollow] = useState<TutorFollow>({ mode: "idle" });
@@ -197,12 +199,11 @@ export function CanvasPane({
     saveViewport(next);
   }, [saveViewport]);
   const svg = useRef<SVGSVGElement>(null);
-  const filePicker = useRef<HTMLInputElement>(null);
-  const [showCamera, setShowCamera] = useState(false);
-  const cameraPicker = useRef<HTMLInputElement>(null);
+  const photoPicker = useRef<AttachPicker>(null);
+  const dropPoint = useRef<Point>();
   const importing = useRef(false);
   const [photoStatus, setPhotoStatus] = useState<{ busy: boolean; error?: string } | null>(null);
-  const pendingImport = useRef<{ file: File; point: Point; commandId: string } | null>(null);
+  const pendingImport = useRef<{ file: PickedFile; point: Point; commandId: string }[]>([]);
   const [size, setSize] = useState({ width: 800, height: 600 });
   const [tool, setTool] = useState<Tool>("select");
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -287,8 +288,13 @@ export function CanvasPane({
   };
 
   useEffect(() => {
+    if (searchTarget?.sequence !== undefined) void history.showVersion(searchTarget.sequence);
+  }, [history, searchTarget]);
+
+  useEffect(() => {
     if (!searchTarget || searchTarget === focusedResult.current) return;
-    if (readOnly) {
+    if (searchTarget.sequence !== undefined && (!preview || preview.loading || preview.sequence !== searchTarget.sequence)) return;
+    if (readOnly && searchTarget.sequence === undefined) {
       history.returnToLive();
       return;
     }
@@ -331,35 +337,45 @@ export function CanvasPane({
     return { x: e.clientX - rect.left, y: e.clientY - rect.top };
   };
 
-  const importPhotos = async (files: File[], point?: Point) => {
-    if (readOnly || importing.current || !files.length) return;
+  const flushPhotos = async () => {
+    if (readOnly || importing.current || !pendingImport.current.length) return;
     importing.current = true;
     setPhotoStatus({ busy: true });
-    const origin = point ?? screenToWorld(viewport, { x: 36, y: 112 });
     try {
-      for (const [index, file] of files.entries()) {
-        validatePhotoSize(file);
-        const at = { x: origin.x + index * 34, y: origin.y + index * 34 };
-        const commandId = pendingImport.current?.file === file ? pendingImport.current.commandId : newCommandId();
-        pendingImport.current = { file, point: at, commandId };
+      while (pendingImport.current.length) {
+        const next = pendingImport.current[0]!;
+        const { file, ...importSource } = next.file;
         const asset = await api.uploadImage(file);
         const receipt = await api.command<ObjectCommandResult>(lessonId, {
-          commandId, kind: "object.create",
-          object: { kind: "image", ...photoBox(asset, at), assetHash: asset.hash },
+          commandId: next.commandId, kind: "object.create", importSource,
+          object: { kind: "image", ...photoBox(asset, next.point), assetHash: asset.hash },
         });
-        pendingImport.current = null;
+        pendingImport.current.shift();
         setTool("select");
         onSelect(receipt.result.objectId);
       }
       svg.current?.focus();
       setPhotoStatus(null);
     } catch (error) {
-      if (!(error instanceof HttpError) || error.status !== 0) pendingImport.current = null;
+      if (!(error instanceof HttpError) || error.status !== 0) pendingImport.current = [];
       setPhotoStatus({ busy: false, error: error instanceof Error ? error.message : "Could not import the photo." });
     } finally {
       importing.current = false;
     }
   };
+
+  const importPhotos = (files: PickedFile[]) => {
+    const origin = dropPoint.current ?? screenToWorld(viewport, { x: 36, y: 112 });
+    dropPoint.current = undefined;
+    pendingImport.current.push(...files.map((file, index) => ({
+      file, commandId: newCommandId(), point: { x: origin.x + index * 34, y: origin.y + index * 34 },
+    })));
+    void flushPhotos();
+  };
+
+  const retryPhotos = useRef(flushPhotos);
+  retryPhotos.current = flushPhotos;
+  useEffect(() => { if (connection === "live") void retryPhotos.current(); }, [connection]);
 
   /** The topmost object under a client point (pointer capture hides it from e.target). */
   const objectAt = (e: { clientX: number; clientY: number }): PlacedObject | undefined => {
@@ -861,7 +877,8 @@ export function CanvasPane({
         const files = pastedPhotos(event.clipboardData, editingText);
         if (readOnly || !files.length) return;
         event.preventDefault();
-        void importPhotos(files);
+        dropPoint.current = undefined;
+        photoPicker.current?.select(files);
       }}
       onDragOver={(event) => {
         if (!hasFileDrop(event.dataTransfer)) return;
@@ -871,7 +888,10 @@ export function CanvasPane({
       onDrop={(event) => {
         if (!hasFileDrop(event.dataTransfer) && !event.dataTransfer.files.length) return;
         event.preventDefault();
-        if (!readOnly) void importPhotos(Array.from(event.dataTransfer.files), screenToWorld(viewport, local(event)));
+        if (!readOnly) {
+          dropPoint.current = screenToWorld(viewport, local(event));
+          photoPicker.current?.select(Array.from(event.dataTransfer.files));
+        }
       }}
     >
       <svg
@@ -1017,31 +1037,8 @@ export function CanvasPane({
 
       {!readOnly && (
         <div className="canvas__photo-tools">
-          <input ref={filePicker} type="file" accept={PHOTO_TYPES} hidden aria-label="Choose image files" multiple
-            onChange={(event) => {
-              const files = Array.from(event.currentTarget.files ?? []);
-              event.currentTarget.value = "";
-              void importPhotos(files);
-            }} />
-          <input ref={cameraPicker} type="file" accept="image/*" capture="environment" hidden aria-label="Capture a photo"
-            onChange={(event) => {
-              const files = Array.from(event.currentTarget.files ?? []);
-              event.currentTarget.value = "";
-              void importPhotos(files);
-            }} />
-          <button type="button" className="btn btn--secondary btn--small" disabled={!!photoStatus?.busy}
-            onClick={() => filePicker.current?.click()} title="Choose a file, or paste or drop an image onto the canvas">
-            {photoStatus?.busy ? "Adding photo…" : "Add photo"}
-          </button>
-          <button type="button" className="btn btn--secondary btn--small canvas__camera" disabled={!!photoStatus?.busy}
-            onClick={() => {
-              if (window.matchMedia("(pointer: coarse)").matches) cameraPicker.current?.click();
-              else setShowCamera(true);
-            }}>Camera</button>
-          {showCamera && <PhotoCamera onClose={() => setShowCamera(false)} onCapture={(file) => {
-            setShowCamera(false);
-            void importPhotos([file]);
-          }} />}
+          <AttachButton ref={photoPicker} label="Attach to canvas" disabled={!!photoStatus?.busy}
+            onOpen={() => { dropPoint.current = undefined; }} onPick={importPhotos} />
         </div>
       )}
 
@@ -1090,10 +1087,7 @@ export function CanvasPane({
       <div className="canvas__notices">
         {photoStatus?.error && <div className="canvas-notice canvas-notice--error" role="alert">
           {photoStatus.error}
-          {pendingImport.current && <button type="button" className="link-btn" onClick={() => {
-            const pending = pendingImport.current;
-            if (pending) void importPhotos([pending.file], pending.point);
-          }}>Retry</button>}
+          {pendingImport.current.length > 0 && <button type="button" className="link-btn" onClick={() => void flushPhotos()}>Retry</button>}
         </div>}
         {!preview?.attempt && conflicts.map((c) => (
           <ConflictNotice

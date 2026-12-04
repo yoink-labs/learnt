@@ -226,7 +226,8 @@ describe("commands", () => {
           ),
         ),
       ).toThrow(/FOREIGN KEY/);
-      expect(() => db.migrate([["0002_gap.sql", "SELECT 1"]])).toThrow(/without gaps/);
+      expect(() => db.migrate([["0002_gap.sql", "SELECT 1"]])).toThrow(/start at 0001/);
+      expect(() => db.migrate([MIGRATIONS[0]!, ["0001_duplicate.sql", "SELECT 1"]])).toThrow(/unique numbers/);
     } finally {
       db.close();
     }

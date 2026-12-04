@@ -60,6 +60,10 @@ export class AuthManager {
   /** Exchange a browser bootstrap token for a new cookie session token. Single use; expires quickly. */
   redeemBootstrap(bootstrap: string | null | undefined): string | null {
     if (!this.consume(bootstrap, "browser")) return null;
+    return this.issueBrowserSession();
+  }
+
+  issueBrowserSession(): string {
     const session = token();
     this.db.write(() => {
       this.db.run("DELETE FROM sessions WHERE expires_at < ?", now());

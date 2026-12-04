@@ -6,6 +6,7 @@
  * shared/fixtures/protocol.json is checked by tests on both sides.
  */
 
+import type { Attachment } from "./assets.ts";
 import type { BridgeErrorBody, TutorRoute } from "./tutor.ts";
 import type { CanvasObject, HistoryCommand, ObjectCommand, ObjectEvent } from "./canvas.ts";
 import type { QuestionCommand, QuestionEvent } from "./questions.ts";
@@ -58,6 +59,7 @@ export interface Message {
   text: string;
   purpose?: "math_answer";
   selection?: SelectionAttachment;
+  attachments?: Attachment[];
   createdAt: string;
 }
 
@@ -86,6 +88,7 @@ export interface SendMessageCommand {
   /** Revision of the composer draft submitted by this intent. */
   draftAt?: number;
   selection?: SelectionReference;
+  attachments?: Attachment[];
 }
 
 export interface CancelTurnCommand {
@@ -113,7 +116,16 @@ export interface KeepReplyCommand {
   y: number;
 }
 
-export type LessonCommand = KeepReplyCommand | SendMessageCommand | CancelTurnCommand | RetryTurnCommand | ObjectCommand | HistoryCommand | QuestionCommand | ObservationCommand | BankCommand | NotebookCommand;
+export interface PlaceAssetCommand {
+  kind: "asset.place";
+  commandId: string;
+  hash: string;
+  page?: number;
+  x: number;
+  y: number;
+}
+
+export type LessonCommand = PlaceAssetCommand | KeepReplyCommand | SendMessageCommand | CancelTurnCommand | RetryTurnCommand | ObjectCommand | HistoryCommand | QuestionCommand | ObservationCommand | BankCommand | NotebookCommand;
 export type LessonCommandKind = LessonCommand["kind"];
 
 export interface CreateLessonRequest {

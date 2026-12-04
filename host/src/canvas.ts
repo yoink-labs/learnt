@@ -1,3 +1,5 @@
+import { photoBox, type PlaceAssetCommand } from "@learnt/protocol";
+import { registerAsset } from "./lessonAssets.ts";
 /**
  * Canvas objects: stable IDs, append-only revisions, stale-revision conflicts
  * and per-client view state.
@@ -223,8 +225,8 @@ export class CanvasStore {
 
   // ------------------------------------------------------------ commands
 
-  apply(lessonId: string, cmd: ObjectCommand | KeepReplyCommand, actor: Actor): Outcome {
-    if (cmd.kind === "canvas.keep_reply") parseLessonCommand(cmd);
+  apply(lessonId: string, cmd: ObjectCommand | KeepReplyCommand | PlaceAssetCommand, actor: Actor): Outcome {
+    if (cmd.kind === "canvas.keep_reply" || cmd.kind === "asset.place") parseLessonCommand(cmd);
     const turnId = actor.author === "tutor" ? actor.turnId : null;
     // The actor is part of the payload identity: the same command ID from a different author is a different command.
     const digest = payloadHash(`lesson:${lessonId}`, { ...cmd, author: actor.author, turnId });
@@ -239,7 +241,9 @@ export class CanvasStore {
       }
       const { object, event } = cmd.kind === "canvas.keep_reply"
         ? this.keepReply(lessonId, cmd)
-        : this.applyObject(lessonId, cmd, actor);
+        : cmd.kind === "asset.place"
+          ? this.placeAsset(lessonId, cmd, actor)
+          : this.applyObject(lessonId, cmd, actor);
       const result: ObjectCommandResult = { objectId: object.id, revision: object.revision, object };
       const receipt: Receipt = {
         commandId: cmd.commandId,
@@ -267,7 +271,23 @@ export class CanvasStore {
     }, LEARNER, reply.id);
   }
 
-  private create(lessonId: string, cmd: Extract<ObjectCommand, { kind: "object.create" }>, actor: Actor, sourceMessageId?: string) {
+  /** Tool callers may only pass the current learner message after verifying its attachment. */
+  placeAsset(lessonId: string, cmd: PlaceAssetCommand, actor: Actor, messageId?: string) {
+    const asset = this.db.get(`SELECT a.width, a.height, la.page, la.name, la.source FROM lesson_assets la JOIN assets a ON a.hash = la.asset_hash
+      WHERE la.lesson_id = ? AND la.asset_hash = ? AND (? IS NULL OR la.page = ?)
+      ORDER BY la.removed_at IS NOT NULL, la.page LIMIT 1`, lessonId, cmd.hash, cmd.page ?? null, cmd.page ?? null);
+    if (!asset || (actor.author === "tutor" && !messageId)) throw new InvalidPayload("Choose a photo shared in this lesson.");
+    return this.create(lessonId, {
+      commandId: cmd.commandId, kind: "object.create",
+      importSource: {
+        name: String(asset.name), source: asset.source as import("@learnt/protocol").AttachmentSource["source"],
+        ...(Number(asset.page) > 0 ? { page: Number(asset.page) } : {}),
+      },
+      object: { kind: "image", assetHash: cmd.hash, ...photoBox({ width: Number(asset.width), height: Number(asset.height) }, cmd) },
+    }, actor, messageId, !!messageId);
+  }
+
+  private create(lessonId: string, cmd: Extract<ObjectCommand, { kind: "object.create" }>, actor: Actor, sourceMessageId?: string, sharedPhoto = false) {
     const id = cmd.objectId ?? newId("obj");
     if (this.db.get("SELECT 1 FROM canvas_objects WHERE id = ?", id)) {
       throw new CommandRejected("object_exists", "An object with this ID already exists.", 409);
@@ -275,10 +295,13 @@ export class CanvasStore {
     const { kind, text = "", ...rest } = cmd.object;
     const state: State = { ...props({ ...rest, text, sourceMessageId }), kind, deleted: false };
     if (actor.author === "tutor" && kind === "mark") this.checkGradedGeometry(lessonId, kind, id);
-    if (kind === "image" && actor.author === "tutor") throw new InvalidPayload("The learner imports photos.");
+    if (kind === "image" && actor.author === "tutor" && !sharedPhoto) throw new InvalidPayload("The learner imports photos.");
     if (state.transcription && actor.author !== "tutor") throw new InvalidPayload("The tutor creates transcriptions.");
     this.checkShape(lessonId, id, state);
     const now = utcnow();
+    if (state.assetHash) registerAsset(this.db, lessonId, {
+      ...(cmd.importSource ?? { name: "Photo", source: "unknown" }), hash: state.assetHash,
+    }, now);
     this.db.run(
       "INSERT INTO canvas_objects (id, lesson_id, kind, state_json, revision, deleted, author, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, 1, 0, ?, ?, ?, ?)",
       id,

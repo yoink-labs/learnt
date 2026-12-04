@@ -1,0 +1,71 @@
+.attach { position: relative; flex: 0 0 auto; }
+.attach__trigger { width: 32px; padding-inline: 0; justify-content: center; }
+.attach__menu {
+  position: absolute; z-index: 9; bottom: calc(100% + 8px); left: 0;
+  width: min(244px, calc(100vw - 28px)); display: grid; padding: 5px;
+  background: var(--bg-surface); border: 1px solid var(--border-default); border-radius: 11px;
+  box-shadow: 0 12px 36px #0003;
+}
+.canvas__photo-tools .attach__menu { bottom: auto; top: calc(100% + 7px); right: 0; left: auto; }
+.attach__menu button {
+  background: transparent; border: 0; border-radius: 7px; padding: 9px 10px; color: inherit;
+  text-align: left; display: grid; grid-template-columns: 22px 1fr; align-items: center; gap: 8px; cursor: pointer;
+}
+.attach__menu button:hover, .attach__menu button:focus-visible { background: var(--bg-hover); }
+.attach__menu small, .asset-row small { display: block; font-size: 11px; margin-top: 2px; color: var(--text-secondary); }
+.attach__error { position: absolute; bottom: calc(100% + 7px); width: 220px; padding: 8px; background: var(--bg-canvas); border: 1px solid var(--border-default); z-index: 9; }
+.canvas__photo-tools .attach__error { bottom: auto; top: calc(100% + 7px); right: 0; }
+.attach dialog video { display: block; width: 100%; max-height: 65vh; background: var(--bg-subtle); }
+.photo-camera footer label { margin-right: auto; }
+.attachment-dialog {
+  background: var(--bg-surface); color: var(--text-primary); border: 1px solid var(--border-default); border-radius: 15px;
+  box-shadow: 0 25px 84px #0004; width: min(740px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 0;
+}
+.attachment-dialog::backdrop { background: #20242a66; }
+.attachment-dialog header, .attachment-dialog footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px; }
+.attachment-dialog header { border-bottom: 1px solid var(--border-default); }
+.attachment-dialog footer { border-top: 1px solid var(--border-default); justify-content: flex-end; }
+.attachment-dialog footer .meta { margin-right: auto; }
+.attachment-dialog h2, .attachment-dialog h3, .attachment-dialog h4, .attachment-dialog p { margin: 0; overflow-wrap: anywhere; }
+.attachment-dialog h2 { font-size: 19px; }
+.attachment-dialog header p { margin-top: 4px; }
+.attachment-dialog > p { padding: 14px 20px; }
+.pdf-picker__controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px 20px 0; }
+.pdf-picker__controls label { margin-left: auto; display: flex; align-items: center; gap: 7px; font-size: 12px; }
+.pdf-picker__controls input { width: 118px; border-radius: 6px; border: 1px solid var(--border-default); padding: 5px; background: var(--bg-canvas); color: var(--text-primary); }
+.pdf-picker__pages { display: grid; grid-template-columns: repeat(auto-fill, minmax(103px, 1fr)); gap: 12px; padding: 16px 20px; }
+.pdf-picker__pages button { display: grid; gap: 6px; border: 1px solid var(--border-default); border-radius: 8px; padding: 7px; background: var(--bg-canvas); color: var(--text-primary); cursor: pointer; }
+.pdf-picker__pages button[aria-pressed=true] { border-color: var(--tutor-ink); box-shadow: 0 0 0 1px var(--tutor-ink); color: var(--tutor-ink); }
+.pdf-picker__pages button span { display: grid; place-items: center; height: 91px; background: #80808020; border-radius: 3px; }
+.pdf-picker__pages img { max-width: 100%; max-height: 91px; object-fit: contain; }
+.composer-files { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 2px 0 6px; padding: 0; max-height: 100px; overflow: auto; }
+.composer-files li { border: 1px solid var(--border-default); border-radius: 7px; padding: 4px 7px; font-size: 12px; overflow-wrap: anywhere; }
+.composer-files button { margin-left: 6px; }
+.chat-attachment { display: grid; gap: 5px; margin: 6px 0 0; }
+.chat-attachment img { display: block; object-fit: contain; border-radius: 8px; max-width: min(240px, 100%); max-height: 235px; background: #fff; }
+.chat-attachment figcaption { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; font-size: 11px; overflow-wrap: anywhere; }
+.assets-dialog { width: min(840px, calc(100vw - 24px)); }
+.assets-dialog__body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .88fr); min-height: 280px; }
+.asset-list { list-style: none; padding: 12px; margin: 0; display: grid; gap: 6px; align-content: start; }
+.asset-row { width: 100%; font: inherit; text-align: left; color: inherit; border: 1px solid var(--border-default); background: var(--bg-canvas); border-radius: 9px; padding: 9px; display: grid; grid-template-columns: 52px 1fr; align-items: center; gap: 10px; cursor: pointer; overflow-wrap: anywhere; }
+.asset-row[aria-pressed=true] { border-color: var(--tutor-ink); }
+.asset-row img { width: 52px; height: 46px; object-fit: contain; border-radius: 5px; background: #80808014; }
+.asset-chips { display: flex; flex-wrap: wrap; gap: 5px; font-size: 10px; margin-top: 6px; }
+.asset-chips > span { border: 1px solid var(--border-default); border-radius: 10px; padding: 0 6px; }
+.asset-inspector { padding: 16px; border-left: 1px solid var(--border-default); display: grid; gap: 10px; align-content: start; justify-items: start; }
+.asset-inspector__actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.asset-references { list-style: none; margin: 0; padding: 0; }
+.asset-references li + li { margin-top: 5px; }
+.asset-warning { width: 100%; background: var(--danger-bg, #e55a451a); border: 1px solid #bd503c80; border-radius: 8px; padding: 12px; }
+.asset-warning p { margin: 5px 0 10px; font-size: 12px; }
+.asset-delete { color: var(--danger, #aa322b); }
+@media (max-width: 700px) {
+  .composer__bar { gap: 6px; }
+  .classroom .topbar { height: auto; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .classroom .topbar > .crumbs { grid-column: 1 / -1; min-width: 0; }
+  .classroom .topbar > button { justify-content: center; padding-inline: 4px; }
+  .classroom .topbar > .classroom__find { white-space: normal; line-height: 1.1; }
+  .assets-dialog__body { grid-template-columns: 1fr; }
+  .asset-inspector { border: 0; border-top: 1px solid var(--border-default); }
+  .pdf-picker__controls label { margin-left: 0; }
+}

@@ -1,5 +1,5 @@
-import React, { useRef, useState } from 'react';
-import { Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Image, Linking, Pressable, requireNativeComponent, ScrollView, StyleSheet, Text, TextInput, View, type StyleProp, type ViewStyle } from 'react-native';
 import {
   activeTurn,
   handoffLabel,
@@ -22,7 +22,7 @@ function time(iso: string) {
   return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
-function Item({ item, turn }: { item: TimelineItem; turn?: Turn }) {
+function Item({ item, conn, turn }: { item: TimelineItem; conn: HostConnection; turn?: Turn }) {
   if (item.kind === 'message') {
     const m = item.message;
     if (m.author === 'learner') {
@@ -30,7 +30,12 @@ function Item({ item, turn }: { item: TimelineItem; turn?: Turn }) {
         <View style={styles.learner} testID="learner-message">
           <Text style={styles.meta}>You · {time(m.createdAt)}</Text>
           <View style={styles.bubble}>
-            <Text style={styles.body} selectable>{m.text}</Text>
+            {!!m.text && <Text style={styles.body} selectable>{m.text}</Text>}
+            {m.attachments?.map((attachment, index) => <View key={attachment.hash + ":" + index} style={styles.attachment}>
+              <Image source={conn.imageSource(attachment.hash)} style={styles.photo} resizeMode="contain"
+                accessibilityLabel={attachment.name} testID="chat-attachment" />
+              <Text style={styles.meta}>{attachment.name}{attachment.page ? ` · page ${attachment.page}` : ''}</Text>
+            </View>)}
           </View>
           {turn?.route?.switches.map(({ from, to, reason }, i) => (
             <Text key={i} style={styles.meta}>{handoffLabel(reason)} · {from.label} → {to.label}</Text>
@@ -97,10 +102,32 @@ function TurnStatus({ turn, retryable, retry, onRetry }: { turn: Turn; retryable
 /** macOS-only TextInput props (react-native-macos), absent from the react-native typings. */
 const submitOnEnter = { submitKeyEvents: [{ key: 'Enter' }] } as object;
 
+interface ClassroomRequest {
+  mode: 'canvas' | 'attach' | 'assets';
+  id: number;
+  draft: string;
+}
+/** The legacy AppKit view takes layout styles. Interaction belongs to the RN wrapper. */
+export interface NativeClassroomProps {
+  request: ClassroomRequest & { origin: string; lessonId: string };
+  pointerEvents?: never;
+  style?: StyleProp<Omit<ViewStyle, 'pointerEvents'> & { pointerEvents?: never }>;
+}
+const EmbeddedClassroom = requireNativeComponent<NativeClassroomProps>('LearntClassroom');
+
 export function LessonView({ conn, lessonId }: { conn: HostConnection; lessonId: string }) {
   const { state, error, connection } = useLessonFeed(conn, lessonId);
   const [notebook, setNotebook] = useState(false);
   const [draft, setDraft] = useState('');
+  const [embedded, setEmbedded] = useState(false);
+  const [request, setRequest] = useState<ClassroomRequest>({ mode: 'canvas', id: 0, draft: '' });
+  const forwarded = useRef<{ draft: string; since: number } | null>(null);
+  const openClassroom = (mode: ClassroomRequest['mode']) => {
+    if (mode === 'attach' && draft) forwarded.current = { draft, since: Date.now() };
+    setRequest((previous) => ({ mode, draft: mode === 'attach' ? draft : '', id: previous.id + 1 }));
+    setNotebook(false);
+    setEmbedded(true);
+  };
   const [sending, setSending] = useState(false);
   /** Text whose send failed on the network: Retry resends it with the same command ID. */
   const [unsent, setUnsent] = useState<string | null>(null);
@@ -110,6 +137,14 @@ export function LessonView({ conn, lessonId }: { conn: HostConnection; lessonId:
   const scroller = useRef<ScrollView>(null);
 
   const items = state ? timeline(state) : [];
+  useEffect(() => {
+    const sent = forwarded.current;
+    if (sent && state?.messages.some((message) => message.text === sent.draft.trim() &&
+      Date.parse(message.createdAt) >= sent.since - 1000 && message.attachments?.some(({ source }) => source === 'mac'))) {
+      setDraft((previous) => previous === sent.draft ? '' : previous);
+      forwarded.current = null;
+    }
+  }, [state]);
   const streaming = state ? activeTurn(state) : null;
   const retryable = state ? retryableTurn(state) : null;
   const mode = composerMode({ sending, streaming: streaming !== null });
@@ -167,90 +202,109 @@ export function LessonView({ conn, lessonId }: { conn: HostConnection; lessonId:
     <View style={styles.root}>
       <View style={styles.header}>
         <Text style={styles.title} numberOfLines={1} testID="lesson-title">{state?.title ?? 'Loading…'}</Text>
-        <Pressable accessibilityRole="link" onPress={() => {
-          Linking.openURL(`${conn.hostUrl}/#/lessons/${encodeURIComponent(lessonId)}`).catch((err) => setSendError(errorText(err)));
-        }}>
-          <Text style={styles.buttonSecondaryText}>Open classroom canvas in browser</Text>
-        </Pressable>
-        <Pressable onPress={() => setNotebook(!notebook)} accessibilityRole="button" accessibilityState={{ selected: notebook }}>
-          <Text style={styles.switchView}>{notebook ? 'Chat' : 'Notebook'}</Text>
-        </Pressable>
+        <View style={styles.headerActions}>
+          <Pressable onPress={() => embedded ? setEmbedded(false) : openClassroom('canvas')} accessibilityRole="button">
+            <Text style={styles.buttonSecondaryText}>{embedded ? 'Back to chat' : 'Canvas'}</Text>
+          </Pressable>
+          {!embedded && <Pressable onPress={() => openClassroom('assets')} accessibilityRole="button">
+            <Text style={styles.buttonSecondaryText}>Assets</Text>
+          </Pressable>}
+          {!embedded && <>
+            <Pressable accessibilityRole="link" onPress={() => {
+              Linking.openURL(`${conn.hostUrl}/#/lessons/${encodeURIComponent(lessonId)}`).catch((err) => setSendError(errorText(err)));
+            }}>
+              <Text style={styles.buttonSecondaryText}>Open classroom canvas in browser</Text>
+            </Pressable>
+            <Pressable onPress={() => setNotebook(!notebook)} accessibilityRole="button" accessibilityState={{ selected: notebook }}>
+              <Text style={styles.switchView}>{notebook ? 'Chat' : 'Notebook'}</Text>
+            </Pressable>
+          </>}
+        </View>
         <View style={styles.conn}>
           <View style={[styles.dot, { backgroundColor: connection === 'live' ? colors.ok : colors.warnText }]} />
           <Text style={styles.meta}>{connection === 'live' ? 'Live' : connection === 'connecting' ? 'Connecting' : 'Reconnecting'}</Text>
         </View>
       </View>
+      <View style={styles.content}>
       <View style={notebook ? styles.workspace : styles.hidden}>
         <NotebookView conn={conn} lessonId={lessonId} pages={state?.notebook ?? []} />
       </View>
-      <View style={notebook ? styles.hidden : styles.workspace}>
-        <ScrollView
-          ref={scroller}
-          style={styles.scroll}
-          contentContainerStyle={styles.scrollContent}
-          onContentSizeChange={() => scroller.current?.scrollToEnd({ animated: false })}>
-          {error && <Text style={[styles.statusTitle, styles.statusTitleFailed]}>{error}</Text>}
-          {state && items.length === 0 && <Text style={styles.empty}>Ask anything to begin.</Text>}
-          {items.map((item) =>
-            item.kind === 'status' ? (
-              <TurnStatus
-                key={`status-${item.turn.id}`}
-                turn={item.turn}
-                retryable={retryable?.id === item.turn.id}
-                retry={retry}
-                onRetry={() => onRetry(item.turn)}
-              />
-            ) : (
-              <Item key={item.kind === 'message' ? item.message.id : `provisional-${item.turnId}`} item={item}
-                turn={item.kind === 'message' && item.message.author === 'learner' ? turnsByMessage.get(item.message.id)
-                  : state?.turns[item.kind === 'message' ? item.message.turnId : item.turnId]} />
-            ),
-          )}
-        </ScrollView>
-        <View style={styles.composer}>
-          {sendError && (
-            <View style={styles.sendError}>
-              <Text style={styles.sendErrorText}>{sendError}</Text>
-              {unsent && !sending && (
-                <Pressable onPress={() => void send(unsent)} accessibilityRole="button" accessibilityLabel="Retry">
-                  <Text style={styles.retry}>Retry</Text>
-                </Pressable>
-              )}
-            </View>
-          )}
-          <View style={styles.composerRow}>
-            <TextInput
-              testID="composer"
-              accessibilityLabel="Message"
-              style={styles.input}
-              multiline
-              autoFocus
-              value={draft}
-              placeholder="Ask a follow-up…"
-              placeholderTextColor={colors.tertiary}
-              onChangeText={(val) => {
-                setDraft(val);
-              }}
-              onSubmitEditing={onSend}
-              {...submitOnEnter}
+      <View style={[styles.nativeChat, embedded && styles.concealed, notebook && styles.hidden]} accessibilityElementsHidden={embedded} pointerEvents={embedded ? 'none' : 'auto'}>
+      <ScrollView
+        ref={scroller}
+        style={styles.scroll}
+        contentContainerStyle={styles.scrollContent}
+        onContentSizeChange={() => scroller.current?.scrollToEnd({ animated: false })}>
+        {error && <Text style={[styles.statusTitle, styles.statusTitleFailed]}>{error}</Text>}
+        {state && items.length === 0 && <Text style={styles.empty}>Ask anything to begin.</Text>}
+        {items.map((item) =>
+          item.kind === 'status' ? (
+            <TurnStatus
+              key={`status-${item.turn.id}`}
+              turn={item.turn}
+              retryable={retryable?.id === item.turn.id}
+              retry={retry}
+              onRetry={() => onRetry(item.turn)}
             />
-            {streaming ? (
-              <Pressable style={[styles.button, styles.buttonSecondary]} onPress={onStop} accessibilityRole="button" accessibilityLabel="Stop">
-                <Text style={styles.buttonSecondaryText}>Stop</Text>
-              </Pressable>
-            ) : (
-              <Pressable
-                style={[styles.button, !canSend && styles.buttonDisabled]}
-                onPress={onSend}
-                disabled={!canSend}
-                accessibilityRole="button"
-                accessibilityLabel="Send">
-                <Text style={styles.buttonText}>{sending ? 'Sending…' : 'Send'}</Text>
+          ) : (
+            <Item key={item.kind === 'message' ? item.message.id : `provisional-${item.turnId}`} item={item} conn={conn}
+              turn={item.kind === 'message' && item.message.author === 'learner' ? turnsByMessage.get(item.message.id)
+                : state?.turns[item.kind === 'message' ? item.message.turnId : item.turnId]} />
+          ),
+        )}
+      </ScrollView>
+      <View style={styles.composer}>
+        {sendError && (
+          <View style={styles.sendError}>
+            <Text style={styles.sendErrorText}>{sendError}</Text>
+            {unsent && !sending && (
+              <Pressable onPress={() => void send(unsent)} accessibilityRole="button" accessibilityLabel="Retry">
+                <Text style={styles.retry}>Retry</Text>
               </Pressable>
             )}
           </View>
-          <Text style={styles.meta}>{composerHint(mode, connection)}</Text>
+        )}
+        <View style={styles.composerRow}>
+          <Pressable style={[styles.button, styles.buttonSecondary]} onPress={() => openClassroom('attach')}
+            accessibilityRole="button" accessibilityLabel="Attach photo or file">
+            <Text style={styles.buttonSecondaryText}>＋</Text>
+          </Pressable>
+          <TextInput
+            testID="composer"
+            accessibilityLabel="Message"
+            style={styles.input}
+            multiline
+            autoFocus
+            value={draft}
+            placeholder="Ask a follow-up…"
+            placeholderTextColor={colors.tertiary}
+            onChangeText={(val) => {
+              setDraft(val);
+            }}
+            onSubmitEditing={onSend}
+            {...submitOnEnter}
+          />
+          {streaming ? (
+            <Pressable style={[styles.button, styles.buttonSecondary]} onPress={onStop} accessibilityRole="button" accessibilityLabel="Stop">
+              <Text style={styles.buttonSecondaryText}>Stop</Text>
+            </Pressable>
+          ) : (
+            <Pressable
+              style={[styles.button, !canSend && styles.buttonDisabled]}
+              onPress={onSend}
+              disabled={!canSend}
+              accessibilityRole="button"
+              accessibilityLabel="Send">
+              <Text style={styles.buttonText}>{sending ? 'Sending…' : 'Send'}</Text>
+            </Pressable>
+          )}
         </View>
+      </View>
+      </View>
+      {state && <View style={[styles.embedded, !embedded && styles.concealed]}
+        accessibilityElementsHidden={!embedded} pointerEvents={embedded ? 'auto' : 'none'}>
+        <EmbeddedClassroom style={styles.content} request={{ ...request, origin: conn.hostUrl, lessonId }} />
+      </View>}
       </View>
     </View>
   );
@@ -258,6 +312,13 @@ export function LessonView({ conn, lessonId }: { conn: HostConnection; lessonId:
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.canvas },
+  content: { flex: 1 },
+  nativeChat: { flex: 1 },
+  embedded: { ...StyleSheet.absoluteFillObject },
+  concealed: { opacity: 0 },
+  headerActions: { flexDirection: 'row', gap: 14, marginRight: 18 },
+  attachment: { marginTop: 6, gap: 3 },
+  photo: { width: 210, height: 158 },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
