@@ -66,6 +66,16 @@ export interface CircleIntersection {
  * another reports one point instead of flickering between none and two.
  */
 export function intersectCircles(a: Circle, b: Circle, tolerance = GEOMETRY_EPSILON): CircleIntersection {
+  if (
+    !Number.isFinite(a.cx) ||
+    !Number.isFinite(a.cy) ||
+    !Number.isFinite(b.cx) ||
+    !Number.isFinite(b.cy) ||
+    !(a.r > 0 && Number.isFinite(a.r)) ||
+    !(b.r > 0 && Number.isFinite(b.r))
+  ) {
+    return { relation: "separate", points: [] };
+  }
   const dx = b.cx - a.cx;
   const dy = b.cy - a.cy;
   const d = Math.hypot(dx, dy);
@@ -83,9 +93,16 @@ export function intersectCircles(a: Circle, b: Circle, tolerance = GEOMETRY_EPSI
     const t = outside ? a.r : a.r >= b.r ? a.r : -a.r;
     return { relation: "tangent", points: [{ x: a.cx + ux * t, y: a.cy + uy * t }] };
   }
-  // Distance from a's center to the chord, along the line of centers.
-  const along = (d * d + a.r * a.r - b.r * b.r) / (2 * d);
-  const h = Math.sqrt(Math.max(0, a.r * a.r - along * along));
+  // Scale by max(d, a.r, b.r) and factor differences of squares to avoid overflow/underflow
+  // and catastrophic cancellation for very large, very small, or near-tangent circles.
+  const scale = Math.max(d, a.r, b.r);
+  const ds = d / scale;
+  const ra = a.r / scale;
+  const rb = b.r / scale;
+  const alongs = (ds + ((ra - rb) * (ra + rb)) / ds) / 2;
+  const hs = Math.sqrt(Math.max(0, (ra - alongs) * (ra + alongs)));
+  const along = alongs * scale;
+  const h = hs * scale;
   const mx = a.cx + ux * along;
   const my = a.cy + uy * along;
   return {

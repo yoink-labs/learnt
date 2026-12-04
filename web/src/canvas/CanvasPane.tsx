@@ -303,7 +303,7 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, searchTarget,
   };
 
   const startEditing = (o: PlacedObject) => {
-    if (readOnly || o.kind === "arrow" || o.kind === "pen") return;
+    if (readOnly || o.kind === "arrow" || o.kind === "pen" || o.kind === "mark") return;
     flushNudge();
     setEditing({ id: o.id, kind: o.kind, text: o.text, original: o.text, base: sync.baseRevision(o.id), box: placedBounds(o) });
   };

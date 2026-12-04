@@ -106,8 +106,20 @@ describe("intersectCircles", () => {
     const big = intersectCircles(c(-900_000, 0, 600_000), c(900_000, 0, 1_200_001));
     expect(big.relation).toBe("two");
     for (const p of big.points) expect(Number.isFinite(p.x) && Number.isFinite(p.y)).toBe(true);
-    const tiny = intersectCircles(c(0, 0, 1e-3), c(1.5e-3, 0, 1e-3), 1e-9);
+    const huge = intersectCircles(c(0, 0, 5e160), c(8e160, 0, 5e160), 0);
+    expect(huge.relation).toBe("two");
+    expect(sorted(huge.points).map((p) => [p.x / 1e160, p.y / 1e160])).toEqual([
+      [4, -3],
+      [4, 3],
+    ]);
+    const tiny = intersectCircles(c(0, 0, 5e-160), c(8e-160, 0, 5e-160), 0);
     expect(tiny.relation).toBe("two");
+    for (const p of tiny.points) {
+      expect(p.x / 1e-160).toBeCloseTo(4, 9);
+      expect(Math.abs(p.y / 1e-160)).toBeCloseTo(3, 9);
+    }
+    expect(intersectCircles(c(0, 0, 0), c(1, 0, 1)).points).toEqual([]);
+    expect(intersectCircles(c(0, 0, -5), c(1, 0, 5)).points).toEqual([]);
   });
 });
 
