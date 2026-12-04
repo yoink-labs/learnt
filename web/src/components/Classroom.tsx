@@ -206,6 +206,10 @@ export function Classroom({ lessonId, demo }: { lessonId: string; demo: boolean 
     e?.preventDefault();
     const text = draft.trim();
     if (!text || mode !== "ready") return;
+    // Asking something means following the conversation again, even from a restored earlier position.
+    pinned.current = true;
+    const el = scroller.current;
+    if (el) el.scrollTop = el.scrollHeight;
     void send(text);
   };
 
