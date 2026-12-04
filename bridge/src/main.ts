@@ -23,7 +23,12 @@ const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
 rl.on("line", (line) => {
   void server.handleLine(line);
 });
-// The host owns our lifetime: exit when stdin closes.
-rl.on("close", () => process.exit(0));
+// The host owns our lifetime: dispose the adapter and exit when stdin closes.
+rl.on("close", () => {
+  const done = () => process.exit(0);
+  const timer = setTimeout(done, 2_000);
+  timer.unref();
+  void Promise.resolve(adapter.dispose?.()).finally(done);
+});
 process.stderr.write(`[bridge] adapter=${adapter.name}\n`);
 server.start();

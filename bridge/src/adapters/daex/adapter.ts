@@ -1,7 +1,7 @@
 import type { BridgeErrorBody, CatalogModel, HistoryEntry, Readiness } from "@learnt/protocol";
 import { AdapterError, type TurnSink, type TutorAdapter } from "../types.ts";
 import type { CatalogModel as DaexModel, TurnStream } from "./contract.ts";
-import { fromSdkError, toProtocolError } from "./errors.ts";
+import { fromSdkError, sanitizeText, toProtocolError } from "./errors.ts";
 import type { SdkClientLike } from "./sdk.ts";
 import { DaexSession } from "./session.ts";
 
@@ -115,6 +115,17 @@ export class DaexAdapter implements TutorAdapter {
     return true;
   }
 
+  async dispose(): Promise<void> {
+    this.openThreads.clear();
+    let session: DaexSession;
+    try {
+      session = await this.session;
+    } catch {
+      return;
+    }
+    await session.dispose();
+  }
+
   /** Stream one turn into the sink. Exactly one terminal sink call. */
   private async pump(params: { threadId: string; text: string }, run: Run, sink: TurnSink): Promise<void> {
     let stream: TurnStream;
@@ -176,7 +187,7 @@ export class DaexAdapter implements TutorAdapter {
   }
 
   private log(line: string): void {
-    this.opts.log?.(line);
+    this.opts.log?.(sanitizeText(line));
   }
 }
 

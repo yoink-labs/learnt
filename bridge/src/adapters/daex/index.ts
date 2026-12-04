@@ -1,5 +1,5 @@
 export * from "./contract.ts";
-export { TutorError, bridgeError, fromSdkError, fromRuntimeErrorEvent, classifyMessage, toProtocolError } from "./errors.ts";
+export { TutorError, bridgeError, fromSdkError, fromRuntimeErrorEvent, classifyMessage, toProtocolError, sanitizeText } from "./errors.ts";
 export { DaexAdapter, type DaexAdapterOptions } from "./adapter.ts";
 export { DaexSession, type DaexSessionOptions } from "./session.ts";
 export { TurnRecorder } from "./turn.ts";

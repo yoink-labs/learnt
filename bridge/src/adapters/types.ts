@@ -26,6 +26,8 @@ export interface TutorAdapter {
   send(params: { threadId: string; turnId: string; text: string }, sink: TurnSink): void;
   /** Cancel an in-flight turn. Returns false when the turn is unknown or already finished. */
   cancel(params: { threadId: string; turnId: string }): boolean;
+  /** Release underlying resources (e.g. embedded SDK runtime). Optional for stateless adapters. */
+  dispose?(): Promise<void>;
 }
 
 export class AdapterError extends Error {

@@ -1,5 +1,22 @@
+import { homedir } from "node:os";
 import type { BridgeErrorBody } from "@learnt/protocol";
 import type { RecoveryAction, TutorErrorCode, TutorErrorPayload } from "./contract.ts";
+
+/** Strip user home paths and obvious credential/token shapes before logging or returning to the host. */
+export function sanitizeText(text: string): string {
+  let out = text;
+  const home = homedir();
+  if (home && home.length > 1) {
+    out = out.split(home).join("~");
+  }
+  out = out.replace(/\b(Bearer\s+)[A-Za-z0-9._~+/-]{8,}=*/gi, "$1[REDACTED]");
+  out = out.replace(/\b(?:sk-(?:ant-|proj-)?|gh[po]_|xox[baprs]-)[A-Za-z0-9_-]{12,}\b/g, "[REDACTED]");
+  out = out.replace(
+    /\b((?:api[_-]?key|access[_-]?token|refresh[_-]?token|secret|authorization)\s*[:=]\s*["']?)[^\s"',;]+/gi,
+    "$1[REDACTED]",
+  );
+  return out;
+}
 
 /** A typed, JSON-serializable bridge error. Never thrown for a turn that started. */
 export class TutorError extends Error {
@@ -49,7 +66,7 @@ export function bridgeError(
 ): TutorError {
   return new TutorError({
     code,
-    message,
+    message: sanitizeText(message),
     ...POLICY[code],
     provider: ctx.provider ?? null,
     model: ctx.model ?? null,

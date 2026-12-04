@@ -2,7 +2,7 @@ import type { TutorAdapter } from "./types.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { DemoAdapter } from "./demo/index.ts";
-import { DaexAdapter, createDaexClient } from "./daex/index.ts";
+import { DaexAdapter, createDaexClient, sanitizeText } from "./daex/index.ts";
 
 export type { TutorAdapter, TurnSink } from "./types.ts";
 export { AdapterError } from "./types.ts";
@@ -25,7 +25,7 @@ export function makeAdapter(name: string, env: NodeJS.ProcessEnv = process.env):
     case "daex": {
       const dataDir = env.LEARNT_DATA_DIR || join(homedir(), "Library", "Application Support", "learnt");
       // stdout carries the protocol; every SDK and runtime log line goes to stderr.
-      const log = (line: string) => process.stderr.write(`[daex] ${line}\n`);
+      const log = (line: string) => process.stderr.write(`[daex] ${sanitizeText(line)}\n`);
       return new DaexAdapter({
         connect: () =>
           createDaexClient({

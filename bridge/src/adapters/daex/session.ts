@@ -99,6 +99,10 @@ export class DaexSession implements DaexSessionApi {
 
   async openThread(options: OpenThreadOptions): Promise<ThreadInfo> {
     this.assertLive();
+    const current = this.threads.get(options.key);
+    if (current?.active) {
+      throw bridgeError("turn_in_flight", "Cancel or finish the running turn before reopening this thread.", current);
+    }
     const provider = await this.resolveModel(options.model, options.provider, options.skipCatalogCheck);
     try {
       // `open` resumes an existing key with its stored settings. Instructions
@@ -150,6 +154,7 @@ export class DaexSession implements DaexSessionApi {
       await entry.thread.send(text);
     } catch (err) {
       const error = fromSdkError(err, entry);
+      if (entry.active === recorder) entry.active = null;
       recorder.abort(error);
       throw error;
     }
@@ -180,6 +185,13 @@ export class DaexSession implements DaexSessionApi {
   async dispose(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
+    for (const entry of this.threads.values()) {
+      if (entry.active) {
+        const active = entry.active;
+        entry.active = null;
+        active.abort(bridgeError("disposed", "The DAEX adapter was disposed.", entry));
+      }
+    }
     this.threads.clear();
     await this.client.dispose();
   }

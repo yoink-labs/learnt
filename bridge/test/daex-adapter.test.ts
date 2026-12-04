@@ -1,3 +1,4 @@
+import { homedir } from "node:os";
 import { describe, expect, it } from "vitest";
 import type { BridgeOutbound } from "@learnt/protocol";
 import { DaexAdapter } from "../src/adapters/daex/index.ts";
@@ -193,5 +194,47 @@ describe("daex adapter over the bridge protocol", () => {
       ok: false,
       error: { code: "runtime_unavailable", recoverable: false, recovery: "install" },
     });
+    await expect(h.adapter.dispose()).resolves.toBeUndefined();
+  });
+
+  it("dispose aborts in-flight turns, unsubscribes listeners, and disposes the SDK client", async () => {
+    const h = harness();
+    const { threadId } = await h.open();
+    const thread = h.client.threadsByKey.get(threadId)!;
+    thread.script = () => "hold";
+    await h.call("thread.send", { threadId, turnId: "t1", text: "hold" });
+    await h.waitFor((m) => m.type === "response" && m.id === 2);
+    await new Promise((r) => setTimeout(r, 5));
+    await h.adapter.dispose();
+    expect(h.client.disposed).toBe(true);
+    expect(thread.listeners.event.size).toBe(0);
+    expect(await h.terminal("t1")).toMatchObject({
+      type: "turn.error",
+      error: { code: "disposed", recoverable: false },
+    });
+  });
+
+  it("refuses to reopen a thread while a turn is in flight", async () => {
+    const h = harness();
+    const { threadId } = await h.open("L1");
+    h.client.threadsByKey.get(threadId)!.script = () => "hold";
+    await h.call("thread.send", { threadId, turnId: "t1", text: "hold" });
+    await new Promise((r) => setTimeout(r, 5));
+    const res = await h.call("thread.open", { lessonId: "L1", model: null, history: [] });
+    expect(res).toMatchObject({ ok: false, error: { code: "turn_in_flight", recoverable: true } });
+    await h.adapter.dispose();
+  });
+
+  it("redacts home paths and provider credentials from error messages", async () => {
+    const home = homedir();
+    const raw = `Invalid API key: sk-ant-secret1234567890 (Bearer tok_abcdef1234567890) at ${home}/Library/learnt/daex`;
+    const h = harness({ connect: () => Promise.reject(Object.assign(new Error(raw), { code: "sign_in_failed" })) });
+    const ready = await h.call("readiness", {});
+    const detail = (ready as { result: { detail: string } }).result.detail;
+    expect(detail).not.toContain("sk-ant-secret1234567890");
+    expect(detail).not.toContain("tok_abcdef1234567890");
+    expect(detail).not.toContain(home);
+    expect(detail).toContain("[REDACTED]");
+    expect(detail).toContain("~/Library/learnt/daex");
   });
 });
