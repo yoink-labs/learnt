@@ -188,7 +188,8 @@ describe("the GPS lesson fixture (demo tutor)", () => {
     expect(atSeq).toEqual(body.objects);
     // Attempt 1 still shows its decoy mark.
     const first = (await host.get(`/api/v1/lessons/${lesson}/attempts/${a1.id}`)).json();
-    expect(first.objects.filter((o: CanvasObject) => o.kind === "mark").map((o: CanvasObject) => o.id)).toEqual([m1.id, m2.id]);
+    // Objects created in the same second sort by ID, so compare as a set.
+    expect(first.objects.filter((o: CanvasObject) => o.kind === "mark").map((o: CanvasObject) => o.id).sort()).toEqual([m1.id, m2.id].sort());
 
     // Events: attempt.submitted is a sequenced lesson event, validated.
     const events: ServerFrame[] = [];

@@ -1,5 +1,5 @@
 {
-  "_comment": "Shared protocol fixture. Checked by shared/test, by the host's runtime validators (host/test) and, later, by the iOS app's Codable models. Keep all sides in sync.",
+  "_comment": "Shared protocol fixture. Checked by shared/test, and by the host's runtime validators (host/test). Keep all sides in sync.",
   "commands": [
     {
       "commandId": "cmd_send_1",

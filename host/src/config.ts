@@ -23,6 +23,10 @@ export interface Settings {
   bootstrapTtl: number;
   /** Seconds. */
   sessionTtl: number;
+  /** Also listen on the LAN (0.0.0.0), for paired devices only. Off by default: loopback only. */
+  lan: boolean;
+  /** Seconds a phone pairing code stays valid. */
+  pairingTtl: number;
 }
 
 export function makeSettings(overrides: Partial<Settings> = {}): Settings {
@@ -34,6 +38,8 @@ export function makeSettings(overrides: Partial<Settings> = {}): Settings {
     webDist: join(REPO_ROOT, "web", "dist"),
     bootstrapTtl: 120,
     sessionTtl: 30 * 24 * 3600,
+    lan: false,
+    pairingTtl: 300,
     ...overrides,
   };
 }

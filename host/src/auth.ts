@@ -7,18 +7,30 @@
  *   carries `Authorization` is authenticated by that header alone, never by a cookie, so a page can't
  *   ride a cookie by adding the header (and a cross-origin page can't add it without a CORS preflight,
  *   which the host never grants).
+ * - Paired phone (S25-lite): a pairing code is exchanged for a per-device bearer token, stored hashed
+ *   and persistent (host/src/devices.ts). A bearer that is not a native session is checked against it.
+ * - LAN (only with --lan): a connection that did not arrive on loopback may only reach /api/v1, with no
+ *   Origin and no cookie, and authenticates by a device bearer alone (LanGuard below).
  */
 import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { type Database, utcnow } from "./db.ts";
+import type { DeviceStore } from "./devices.ts";
 
 export const SESSION_COOKIE = "learnt_session";
+const API_PREFIX = "/api/v1";
 
 const hash = (token: string) => createHash("sha256").update(token).digest("hex");
 const now = () => Date.now() / 1000;
 const token = () => randomBytes(32).toString("base64url");
 
 export type BootstrapKind = "browser" | "native";
+
+/** Who a request is: the browser (cookie), the native Mac client (in-memory bearer) or a paired device. */
+export type Principal = { kind: "browser" } | { kind: "native" } | { kind: "device"; deviceId: string };
+
+/** Where a connection arrived: on loopback, or (with --lan) on another interface. */
+export type Route = "loopback" | "lan";
 
 export interface NativeSession {
   token: string;
@@ -45,6 +57,9 @@ export class AuthManager {
     readonly sessionTtl = 30 * 24 * 3600,
     readonly nativeIdleTtl = 12 * 3600,
   ) {}
+
+  /** Paired devices; when unset, device bearers never authenticate. */
+  devices: DeviceStore | null = null;
 
   /** A single-use credential: a browser sign-in link token, or a native app launch token. */
   issueBootstrap(kind: BootstrapKind = "browser"): string {
@@ -152,11 +167,26 @@ export class AuthManager {
 
   /** A request is authenticated by its bearer token if it sends `Authorization`, else by its session cookie. */
   authenticate(req: Pick<IncomingMessage, "rawHeaders" | "headers">): boolean {
+    return this.identify(req) !== null;
+  }
+
+  /**
+   * Who the request is, or null when unauthenticated. A bearer is a native session or else a paired
+   * device's token. On the LAN only a device bearer counts: never a cookie or a native session.
+   */
+  identify(req: Pick<IncomingMessage, "rawHeaders" | "headers">, route: Route = "loopback"): Principal | null {
     const bearer = bearerToken(req);
-    if (bearer !== undefined) return this.validNativeSession(bearer);
-    const cookie = sessionCookie(req);
-    const parent = cookie && this.embedded.get(hash(cookie));
-    return parent ? this.touchNative(parent) : this.validSession(cookie);
+    if (bearer === undefined) {
+      if (route !== "loopback") return null;
+      const cookie = sessionCookie(req);
+      const parent = cookie && this.embedded.get(hash(cookie));
+      const valid = parent ? this.touchNative(parent) : this.validSession(cookie);
+      return valid ? { kind: "browser" } : null;
+    }
+    if (!bearer) return null;
+    if (route === "loopback" && this.validNativeSession(bearer)) return { kind: "native" };
+    const deviceId = this.devices?.authenticate(bearer) ?? null;
+    return deviceId ? { kind: "device", deviceId } : null;
   }
 }
 
@@ -216,7 +246,8 @@ export class HostOriginGuard {
     this.origins = new Set([...this.hosts].map((h) => `http://${h}`));
   }
 
-  check(req: Pick<IncomingMessage, "rawHeaders" | "method">, websocket: boolean): string | null {
+  /** `originOptional`: a missing Origin is fine on this route (POST /auth/pair, which refuses any Origin itself). */
+  check(req: Pick<IncomingMessage, "rawHeaders" | "method">, websocket: boolean, originOptional = false): string | null {
     const hosts: string[] = [];
     const origins: string[] = [];
     let authorization = false;
@@ -230,7 +261,56 @@ export class HostOriginGuard {
     if (origins.length > 1 || (origins.length === 1 && !this.origins.has(origins[0]!.toLowerCase()))) {
       return "Origin not allowed";
     }
-    if (!origins.length && !authorization && (websocket || UNSAFE.has(req.method ?? ""))) return "Origin required";
+    if (!origins.length && !authorization && !originOptional && (websocket || UNSAFE.has(req.method ?? ""))) return "Origin required";
+    return null;
+  }
+}
+
+const LOOPBACK = new Set(["127.0.0.1", "::ffff:127.0.0.1", "::1"]);
+
+/** A connection's route by the local address it arrived on. */
+export function connectionRoute(req: { socket: { localAddress?: string | undefined } }): Route {
+  return LOOPBACK.has(req.socket.localAddress ?? "") ? "loopback" : "lan";
+}
+
+/**
+ * Rules for a connection that arrived on a LAN interface (the host only listens there with --lan):
+ * only /api/v1 (and its event socket), no Origin (no web page, ever), no cookie, an Authorization
+ * header except on POST /auth/pair, and a Host equal to the address and port the connection reached.
+ * Authentication itself (a device bearer only) is `AuthManager.identify(req, "lan")`.
+ */
+export class LanGuard {
+  constructor(public port = 0) {}
+
+  check(
+    req: Pick<IncomingMessage, "rawHeaders" | "url"> & { socket: { localAddress?: string | undefined } },
+    websocket: boolean,
+  ): { status: number; reason: string } | null {
+    let path: string;
+    try {
+      path = new URL(req.url ?? "/", "http://lan.invalid").pathname;
+    } catch {
+      return { status: 400, reason: "Malformed request target" };
+    }
+    if (path !== API_PREFIX && !path.startsWith(`${API_PREFIX}/`)) return { status: 404, reason: "Not available on the LAN" };
+    if (path === `${API_PREFIX}/auth/native`) return { status: 403, reason: "Not available on the LAN" };
+    if (websocket && path !== `${API_PREFIX}/events`) return { status: 404, reason: "Not found" };
+    const hosts: string[] = [];
+    let origin = false;
+    let cookie = false;
+    let authorization = false;
+    for (let i = 0; i + 1 < req.rawHeaders.length; i += 2) {
+      const name = req.rawHeaders[i]!.toLowerCase();
+      if (name === "host") hosts.push(req.rawHeaders[i + 1]!.toLowerCase());
+      else if (name === "origin") origin = true;
+      else if (name === "cookie") cookie = true;
+      else if (name === "authorization") authorization = true;
+    }
+    const local = (req.socket.localAddress ?? "").replace(/^::ffff:/, "");
+    if (hosts.length !== 1 || !local || hosts[0] !== `${local}:${this.port}`) return { status: 403, reason: "Host not allowed" };
+    if (origin) return { status: 403, reason: "Web pages can't use learnt over the LAN" };
+    if (cookie) return { status: 403, reason: "Cookies are not accepted over the LAN" };
+    if (!authorization && path !== `${API_PREFIX}/auth/pair`) return { status: 401, reason: "Pair this device first" };
     return null;
   }
 }

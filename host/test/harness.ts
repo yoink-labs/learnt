@@ -192,12 +192,12 @@ export class Running {
   }
 
   /** Open the event socket. Rejects with WsRejected when the handshake is refused. */
-  connect(headers: Record<string, string | undefined> = { origin: this.origin }): Promise<WsClient> {
+  connect(headers: Record<string, string | undefined> = { origin: this.origin }, address = "127.0.0.1"): Promise<WsClient> {
     const all: Record<string, string> = {};
     if (this.cookie) all.cookie = `learnt_session=${this.cookie}`;
     for (const [k, v] of Object.entries(headers)) if (v !== undefined) all[k] = v;
     return new Promise((resolve, reject) => {
-      const ws = new WebSocket(`ws://127.0.0.1:${this.port}/api/v1/events`, { headers: all });
+      const ws = new WebSocket(`ws://${address}:${this.port}/api/v1/events`, { headers: all });
       const client = new WsClient(ws);
       ws.once("unexpected-response", (_req, res) => {
         reject(new WsRejected(res.statusCode ?? 0));
