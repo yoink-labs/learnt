@@ -142,3 +142,39 @@ jobs:
           LEARNT_MAC_DERIVED_DATA: ${{ runner.temp }}/learnt-debug
           SKIP_BUNDLING: '1'
         run: scripts/build-mac.sh Debug ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO
+
+  ios-client:
+    # The iOS client (same JS app as the Mac client, React Native for iOS): a Release simulator build
+    # (JS bundled in), unsigned.
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            macos/package-lock.json
+
+      - name: Install (iOS client)
+        run: cd macos && npm ci
+
+      # Same locked Ruby and gems as the Mac client: Podfile.lock's checksums depend on them.
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version-file: macos/.ruby-version
+          bundler-cache: true
+          working-directory: macos
+
+      - name: Install locked Pods
+        working-directory: macos/ios
+        run: bundle exec pod install --deployment
+
+      - name: Build learnt.app for the iOS Simulator (Release)
+        run: >-
+          xcodebuild -workspace macos/ios/LearntiOS.xcworkspace -scheme LearntiOS
+          -configuration Release -sdk iphonesimulator -destination 'generic/platform=iOS Simulator'
+          CODE_SIGNING_ALLOWED=NO build
