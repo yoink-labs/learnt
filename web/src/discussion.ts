@@ -48,12 +48,13 @@ export function replySelectionRange(root: HTMLElement, range: Range, source: str
 }
 
 export function keepReplyCommand(messageId: string, commandId: string, viewport: Viewport): KeepReplyCommand {
+  const clamp = (value: number) => Math.max(-WORLD_LIMIT, Math.min(WORLD_LIMIT, value));
   return {
     kind: "canvas.keep_reply",
     messageId,
     commandId,
-    x: Math.min(WORLD_LIMIT, viewport.x + 150 / viewport.zoom),
-    y: Math.min(WORLD_LIMIT, viewport.y + 220 / viewport.zoom),
+    x: clamp(viewport.x + 150 / viewport.zoom),
+    y: clamp(viewport.y + 220 / viewport.zoom),
   };
 }
 

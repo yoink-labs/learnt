@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { WORLD_LIMIT } from "@learnt/protocol";
 import { followTutor, pauseFollowing, returnPosition, type CanvasPosition } from "../canvas/follow.ts";
 import { exchangeTop, keepReplyCommand, quotedPassage, replyTextSourceOffset, selectionReference } from "../discussion.ts";
 
@@ -28,6 +29,9 @@ describe("discussing a selection", () => {
   it("keeps a reply using its original message ID and scrolls to that reply on backlink open", () => {
     expect(keepReplyCommand("reply-2", "one-intent", { x: -80, y: -60, zoom: 2 })).toEqual({
       kind: "canvas.keep_reply", messageId: "reply-2", commandId: "one-intent", x: -5, y: 50,
+    });
+    expect(keepReplyCommand("reply-2", "neg-clamp", { x: -2_000_000, y: -2_000_000, zoom: 1 })).toMatchObject({
+      x: -WORLD_LIMIT, y: -WORLD_LIMIT,
     });
     const messages = [{ id: "reply-1", top: 42 }, { id: "reply-2", top: 360 }, { id: "reply-3", top: 700 }];
     expect(exchangeTop(messages, "reply-2")).toBe(348);
