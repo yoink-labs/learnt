@@ -64,7 +64,8 @@ jobs:
     needs: macos-paths
     if: ${{ !cancelled() }}
     # Keep the same check name for all PRs. Choose the runner before claiming a Mac.
-    runs-on: ${{ needs.macos-paths.outputs.macos == 'false' && 'ubuntu-latest' || 'macos-15' }}
+    # PRs and the nightly cache seed use the hosted Intel pool. Main keeps its Apple Silicon build.
+    runs-on: ${{ needs.macos-paths.outputs.macos == 'false' && 'ubuntu-latest' || (github.event_name == 'push' && 'macos-15' || 'macos-15-intel') }}
     timeout-minutes: 60
     steps:
       - name: Skip Mac checks for unrelated changes
