@@ -75,6 +75,16 @@ place candidates with `:mark <x> <y>`, and use `:check` to submit them. Type
 
 ## Native Mac client (macOS)
 
+### Standalone installation
+
+Extract `learnt-macos-arm64.zip` on Apple Silicon or `learnt-macos-x64.zip` on Intel, move `learnt.app` to Applications, and open it. The app starts its embedded Node runtime and local host with the demo tutor and serves the bundled classroom assets on loopback. It requires no Node install, Terminal session, Xcode, or Metro at runtime. A second copy of the same release joins the existing host for that library. The host closes its SQLite connection and listener after the last app quits.
+
+The app uses `~/Library/Application Support/learnt`. Quit other learnt versions and developer hosts before replacing the installed app. On the first launch against an existing library and when the package release changes, learnt saves a private snapshot to `upgrade-backups/` inside the library before running migrations. It will stop startup if the snapshot fails. Each completed snapshot is a separate library with `library.sqlite3` and its referenced assets. To inspect one independently, pass `--data-dir /absolute/path/to/snapshot` to the installed app executable. That opens the copy for normal use and can write to it.
+
+Run `make mac-package` on a Mac with the build prerequisites below and the root npm workspaces installed. The ZIP is written to `dist/mac/`, for the build machine's architecture. The main CI workflow also uploads an Apple Silicon ZIP as an internal test artifact. Local and CI builds use ad-hoc signing. For public distribution, build with `LEARNT_MAC_SIGN_IDENTITY` set to a Developer ID Application identity, then notarize the ZIP, staple the app, and recreate the ZIP. See [Apple's distribution guide](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution).
+
+### Development builds
+
 A minimal React Native for macOS window on the same host: lesson list, a lesson opened from its snapshot and kept live from its event stream, and a composer. It reuses `shared/` (protocol types, reconciliation, the host client and lesson feed). `macos/` is its own npm package, not a workspace, because it pins React 19 for react-native-macos.
 
 ```sh

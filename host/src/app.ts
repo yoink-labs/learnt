@@ -163,9 +163,26 @@ export function createHost(settings: Settings, opts: HostOptions = {}): Host {
   }
 }
 
+/** Take the same writer lock as CLI hosts before backing up or migrating a library. */
+export async function createHostWithPreparation(settings: Settings, prepare: () => Promise<void>): Promise<Host> {
+  const lock = lockLibrary(settings.dataDir);
+  try {
+    await prepare();
+    return createLockedHost(settings, {}, lock);
+  } catch (err) {
+    lock.close();
+    throw err;
+  }
+}
+
 function createLockedHost(settings: Settings, opts: HostOptions, lock: { close(): void }): Host {
   const db = new Database(dbPath(settings));
-  db.migrate();
+  try {
+    db.migrate();
+  } catch (err) {
+    db.close();
+    throw err;
+  }
   const store = new Store(db, settings.adapter);
   const canvas = new CanvasStore(store);
   const assets = new AssetStore(db, settings.dataDir);

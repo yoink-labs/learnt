@@ -76,6 +76,7 @@
 				5142014C2437B4B30078DB4F /* AppDelegate.swift */,
 				E142B45C5679405BB770A102 /* LaunchFile.swift */,
 				E142B45C5679405BB770A104 /* LearntLaunch.m */,
+				E142B45C5679405BB770A104 /* LearntLaunch.m */,
 				514201512437B4B40078DB4F /* Assets.xcassets */,
 				514201562437B4B40078DB4F /* Info.plist */,
 				514201592437B4B40078DB4F /* LearntMac.entitlements */,
@@ -326,6 +327,7 @@
 			files = (
 				5142014D2437B4B30078DB4F /* AppDelegate.swift in Sources */,
 				E142B45C5679405BB770A101 /* LaunchFile.swift in Sources */,
+				E142B45C5679405BB770A103 /* LearntLaunch.m in Sources */,
 				E142B45C5679405BB770A103 /* LearntLaunch.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

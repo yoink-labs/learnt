@@ -85,13 +85,18 @@ const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof
 
 /** A separate SQLite writer lock identifies the live host, even across ports.
  * The OS releases it after a crash, allowing the next host to recover turns. */
+export class LibraryInUse extends Error {}
+
 export function lockLibrary(dir: string): DatabaseSyncType {
-  const lock = new DatabaseSync(join(dir, "host-lock.sqlite3"));
+  const lock = new DatabaseSync(join(dir, "host-lock.sqlite3"), { timeout: 0 });
   try {
     lock.exec("BEGIN IMMEDIATE");
     return lock;
   } catch (cause) {
     lock.close();
+    if ((cause as { errcode?: number }).errcode === 5) {
+      throw new LibraryInUse("Could not lock library for this host: learnt is already running", { cause });
+    }
     throw new Error("Could not lock library for this host", { cause });
   }
 }

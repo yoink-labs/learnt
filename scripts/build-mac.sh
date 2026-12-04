@@ -15,8 +15,8 @@ export LANG="${LANG:-en_US.UTF-8}"
 DERIVED="${LEARNT_MAC_DERIVED_DATA:-$HOME/Library/Developer/Xcode/DerivedData/learnt-macos}"
 
 cd "$MAC"
-[ -d node_modules ] || npm ci
-if [ ! -d macos/Pods ]; then
+[ -f node_modules/react-native-macos/scripts/react_native_pods.rb ] || npm ci
+if [ ! -f macos/Pods/Manifest.lock ]; then
   # Locked Ruby and gems (see Makefile mac-install): Podfile.lock checksums depend on them.
   RUBY_BIN="$(brew --prefix ruby@3.3 2>/dev/null)/bin"
   bundle_cmd() { PATH="$RUBY_BIN:$PATH" bundle "$@"; }

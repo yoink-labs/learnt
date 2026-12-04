@@ -57,6 +57,8 @@ jobs:
               - 'macos/**'
               - 'shared/**'
               - 'scripts/build-mac.sh'
+              - 'scripts/package-mac.sh'
+              - 'scripts/smoke-mac-package.mjs'
               - 'package-lock.json'
               - '.github/workflows/ci.yml'
 
@@ -124,8 +126,28 @@ jobs:
         run: bundle exec pod install --deployment
 
       - name: Build learnt.app (Release)
-        if: runner.os == 'macOS' && github.event_name != 'pull_request'
+        if: runner.os == 'macOS' && github.event_name == 'schedule'
         run: scripts/build-mac.sh Release
+
+      - name: Package and smoke test standalone learnt.app
+        if: runner.os == 'macOS' && github.event_name == 'push'
+        env:
+          LEARNT_MAC_PACKAGE_DIR: ${{ runner.temp }}/learnt-package
+        run: |
+          npm ci
+          make mac-package
+          mkdir "$LEARNT_MAC_PACKAGE_DIR/installed"
+          ditto -x -k "$LEARNT_MAC_PACKAGE_DIR/learnt-macos-arm64.zip" "$LEARNT_MAC_PACKAGE_DIR/installed"
+          app="$LEARNT_MAC_PACKAGE_DIR/installed/learnt.app"
+          codesign --verify --deep --strict "$app"
+          env -i PATH=/usr/bin:/bin "$app/Contents/Helpers/node" scripts/smoke-mac-package.mjs "$LEARNT_MAC_PACKAGE_DIR"
+
+      - name: Upload the standalone Mac ZIP
+        if: runner.os == 'macOS' && github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: learnt-macos-arm64
+          path: ${{ runner.temp }}/learnt-package/learnt-macos-arm64.zip
 
       - name: Cache Debug DerivedData
         if: runner.os == 'macOS' && github.event_name != 'push'
