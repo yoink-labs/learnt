@@ -8,6 +8,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
+  delimit,
   HIT_LABEL,
   newCommandId,
   noMatchText,
@@ -21,6 +22,7 @@ import {
 import type { HostConnection } from './host';
 import { Diagram } from './QuestionBankView';
 import { colors } from './theme';
+import { MathText } from './math/MathText';
 
 const FILTER_LABEL: Record<SearchFilter, string> = { all: 'All', lessons: 'Lessons', diagrams: 'Diagrams', cards: 'Cards' };
 
@@ -132,7 +134,9 @@ export function SearchView({ conn, onOpen, onAsked }: {
               <Text style={styles.title} numberOfLines={1}>{plain(r.title)}</Text>
               <Text style={styles.badge}>{HIT_LABEL[r.kind]}</Text>
             </View>
-            {r.kind !== 'lesson' && !!r.snippet && <Snippet text={r.snippet} />}
+            {r.equation
+              ? <MathText text={delimit(r.equation.latex, r.equation.display)} style={styles.snippet} />
+              : r.kind !== 'lesson' && !!r.snippet && <Snippet text={r.snippet} />}
             <Text style={styles.meta}>{r.kind === 'lesson' ? 'Lesson' : `in ${r.lessonTitle}`}</Text>
             {r.preview && <Diagram objects={r.preview.objects} attempt={null} width={420} maxHeight={150} focusId={r.preview.focusId} testID="search-thumb" />}
           </Pressable>

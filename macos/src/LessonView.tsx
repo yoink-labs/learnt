@@ -7,6 +7,7 @@ import {
   composerMode,
   errorText,
   Intents,
+  mathAnswer,
   retryableTurn,
   searchLink,
   timeline,
@@ -25,6 +26,10 @@ import { Diagram } from './QuestionBankView';
 import { useLessonFeed } from './useLessonFeed';
 import { StudyTimer, useStudyTimer } from './StudyTimer';
 import { NotebookView } from './NotebookView';
+import { EquationTools, type Selection } from './math/EquationTools';
+import { MathText } from './math/MathText';
+
+const MESSAGE_LIMIT = 20_000;
 type LessonStyles = ReturnType<typeof makeStyles>;
 
 function time(iso: string) {
@@ -44,9 +49,9 @@ function Item({ item, conn, turn, explore, suggestion, styles }: { item: Timelin
     if (m.author === 'learner') {
       return (
         <View style={styles.learner} testID="learner-message">
-          <Text style={styles.meta}>You · {time(m.createdAt)}</Text>
+          <Text style={styles.meta}>{m.purpose === 'math_answer' ? 'You · Math answer' : 'You'} · {time(m.createdAt)}</Text>
           <View style={styles.bubble}>
-            {!!m.text && <Text style={styles.body} selectable>{m.text}</Text>}
+            {!!m.text && <MathText style={styles.body} text={m.text} />}
             {m.attachments?.map((attachment, index) => <View key={attachment.hash + ":" + index} style={styles.attachment}>
               <Image source={conn.imageSource(attachment.hash)} style={styles.photo} resizeMode="contain"
                 accessibilityLabel={attachment.name} testID="chat-attachment" />
@@ -67,7 +72,7 @@ function Item({ item, conn, turn, explore, suggestion, styles }: { item: Timelin
           <Text style={styles.badge}>{turn?.route?.active.label ?? turn?.model ?? 'Tutor'}</Text>
           <Text style={styles.meta}>{time(m.createdAt)}</Text>
         </View>
-        <Text style={styles.tutorText} selectable>{m.text}</Text>
+        <MathText style={styles.tutorText} text={m.text} />
         {suggestion && <Text style={styles.meta}>Suggested exploration · {suggestion}</Text>}
         {action}
       </View>
@@ -80,7 +85,7 @@ function Item({ item, conn, turn, explore, suggestion, styles }: { item: Timelin
           <Text style={styles.badge}>{turn?.route?.active.label ?? turn?.model ?? 'Tutor'}</Text>
           <Text style={styles.meta}>Replying…</Text>
         </View>
-        <Text style={styles.tutorText}>{item.text}▍</Text>
+        <MathText style={styles.tutorText} text={item.text + '▍'} provisional />
       </View>
     );
   }
@@ -192,7 +197,8 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
   };
   const [sending, setSending] = useState(false);
   /** Text whose send failed on the network: Retry resends it with the same command ID. */
-  const [unsent, setUnsent] = useState<string | null>(null);
+  const [unsent, setUnsent] = useState<{ text: string; answer: boolean; key: string } | null>(null);
+  const [answer, setAnswer] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [retry, setRetry] = useState<RetryState>({ busy: false, error: null });
   const intents = useRef(new Intents());
@@ -261,8 +267,8 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
   };
 
   const sendVersions = useRef(new Map<string, number>());
-  const send = async (text: string) => {
-    const key = `send:${text}`;
+  const send = async (text: string, isAnswer: boolean) => {
+    const key = `send:${JSON.stringify([text, isAnswer])}`;
     if (intents.current.busy(key)) return;
     followReplies.current = true;
     if (focusMessage) place.current.atEnd = true;
@@ -271,29 +277,35 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
     const draftAt = sendVersions.current.get(key) ?? draftState.revision();
     sendVersions.current.set(key, draftAt);
     try {
-      const ran = await once(key, (commandId) => conn.api.command(lessonId, { commandId, kind: 'message.send', text, clientId: MAC_CLIENT, draftAt }));
+      const ran = await once(key, (commandId) => conn.api.command(lessonId, { commandId, kind: 'message.send', text,
+        ...(isAnswer ? { purpose: 'math_answer' } : {}), clientId: MAC_CLIENT, draftAt }));
       if (!ran) return;
       setUnsent(null);
       draftState.sent(draftAt);
+      if (isAnswer) setAnswer(false);
       sendVersions.current.delete(key);
     } catch (err) {
       setSendError(errorText(err));
       const network = (err as { status?: number }).status === 0;
-      setUnsent(network ? text : null);
+      setUnsent(network ? { text, answer: isAnswer, key } : null);
       if (!network) sendVersions.current.delete(key);
     } finally {
-      if (unsent && unsent !== text) {
-        intents.current.ids.forget(`send:${unsent}`);
-        sendVersions.current.delete(`send:${unsent}`);
+      if (unsent && unsent.key !== key) {
+        intents.current.ids.forget(unsent.key);
+        sendVersions.current.delete(unsent.key);
       }
       setSending(false);
     }
   };
 
   const onSend = () => {
-    const text = draft.trim();
-    if (!text || mode !== 'ready') return;
-    void send(text);
+    if (!draft.trim() || mode !== 'ready') return;
+    const text = answer ? mathAnswer(draft) : draft.trim();
+    if (!text || text.length > MESSAGE_LIMIT) {
+      setSendError('Enter one equation as your answer, up to 20,000 characters including delimiters.');
+      return;
+    }
+    void send(text, answer);
   };
 
   const onStop = () => {
@@ -322,6 +334,7 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
   const [guidance, setGuidance] = useState<EffectiveInstructions | null>(null);
   const [guidanceError, setGuidanceError] = useState('');
   const input = useRef<TextInput>(null);
+  const selection = useRef<Selection | null>(null);
   useEffect(() => {
     if (!guidanceOpen) return;
     let current = true;
@@ -376,7 +389,7 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
       {origin && (
         <View style={styles.exploration}>
           <Text style={styles.statusTitle}>Exploring from {origin.anchor.author === 'learner' ? 'your message' : 'the tutor’s reply'}</Text>
-          <Text style={styles.meta} numberOfLines={3}>{origin.anchor.text}</Text>
+          <MathText style={styles.meta} numberOfLines={3} text={origin.anchor.text} />
           <Action styles={styles} label="Save tangent & return" onPress={saveExploration} disabled={exploreBusy} />
         </View>
       )}
@@ -499,26 +512,36 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
           <View style={styles.sendError}>
             <Text style={styles.sendErrorText}>{sendError}</Text>
             {unsent && !sending && (
-              <Pressable onPress={() => void send(unsent)} accessibilityRole="button" accessibilityLabel="Retry">
+              <Pressable onPress={() => void send(unsent.text, unsent.answer)} accessibilityRole="button" accessibilityLabel="Retry">
                 <Text style={styles.retry}>Retry</Text>
               </Pressable>
             )}
           </View>
         )}
         <View style={styles.composerRow}>
-          <Pressable style={[styles.button, styles.buttonSecondary]} onPress={() => openClassroom('attach')}
+          <Pressable accessibilityRole="button" accessibilityState={{ selected: answer }} disabled={mode !== 'ready'}
+            onPress={() => { setAnswer(!answer); input.current?.focus(); }}>
+            <Text style={styles.retry}>{answer ? 'Use message' : 'Math answer'}</Text>
+          </Pressable>
+        </View>
+        <EquationTools text={draft} selection={selection} limit={MESSAGE_LIMIT} previewStyle={styles.body}
+          onChange={draftState.change} onClose={() => input.current?.focus()} disabled={mode !== 'ready'} />
+        <View style={styles.composerRow}>
+          {!answer && <Pressable style={[styles.button, styles.buttonSecondary]} onPress={() => openClassroom('attach')}
             accessibilityRole="button" accessibilityLabel="Attach photo or file">
             <Text style={styles.buttonSecondaryText}>＋</Text>
-          </Pressable>
+          </Pressable>}
           <TextInput
             ref={input}
             testID="composer"
-            accessibilityLabel="Message"
+            accessibilityLabel={answer ? 'Math answer' : 'Message'}
             style={styles.input}
             multiline
             autoFocus
             value={draft}
-            placeholder="Ask a follow-up…"
+            maxLength={MESSAGE_LIMIT}
+            onSelectionChange={({ nativeEvent }) => { selection.current = nativeEvent.selection; }}
+            placeholder={answer ? 'Enter an equation…' : 'Ask a follow-up…'}
             placeholderTextColor={colors.tertiary}
             onChangeText={(value) => {
               studyTimer.activity();
@@ -537,8 +560,8 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
               onPress={onSend}
               disabled={!canSend}
               accessibilityRole="button"
-              accessibilityLabel="Send">
-              <Text style={styles.buttonText}>{sending ? 'Sending…' : 'Send'}</Text>
+              accessibilityLabel={answer ? 'Submit answer' : 'Send'}>
+              <Text style={styles.buttonText}>{sending ? 'Sending…' : answer ? 'Submit answer' : 'Send'}</Text>
             </Pressable>
           )}
         </View>
@@ -590,8 +613,8 @@ function WatchNote({ conn, lessonId, note, connected, replying, styles }: {
         <Text style={styles.body}>{paused ? 'Hard pause' : 'Nudge'}</Text>
         <Text style={styles.meta}>Line {note.anchor.line} · Revision {note.anchor.revision}</Text>
       </View>
-      <Text style={styles.watchQuote} selectable>{note.anchor.quote}</Text>
-      <Text style={styles.tutorText}>{note.message}</Text>
+      <MathText style={styles.watchQuote} text={note.anchor.quote} />
+      <MathText style={styles.tutorText} text={note.message} />
       {paused || showReply ? (
         <View style={styles.composerRow}>
           <TextInput style={styles.input} value={text} onChangeText={setText} maxLength={2000}

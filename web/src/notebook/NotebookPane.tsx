@@ -1,12 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import {
   NOTEBOOK_BLOCK_LIMIT, NOTEBOOK_PAGE_LIMIT, NOTEBOOK_PASSAGE_LIMIT, NOTEBOOK_TITLE_LIMIT,
-  notebookBlockInput, notebookEditChanges, notebookSourceLink, searchLink,
+  delimit, equationAt, insertAt, notebookBlockInput, notebookEditChanges, notebookSourceLink, searchLink,
   type CanvasObject, type ComposeNotebookCommand, type NotebookBlock, type NotebookCommand, type NotebookPage,
   type NotebookSource,
 } from "@learnt/protocol";
 import { api, newCommandId } from "../api.ts";
 import { errorText } from "../chat.ts";
+import { EquationEditor } from "../math/EquationEditor.tsx";
 import { MathText } from "../math/MathText.tsx";
 import { DiagramArt, DiagramCaption } from "./Diagram.tsx";
 import { currentPassage, groupBlocks, passagePatch, type PassageDraft } from "./model.ts";
@@ -24,6 +25,7 @@ interface Props {
   objects: CanvasObject[];
   target: NotebookTarget | null;
   busy: boolean;
+  mathKeyboard: boolean;
   error: string | null;
   run(command: NotebookIntent): Promise<boolean>;
   label(objectId: string, revision: number, text: string): Promise<boolean>;
@@ -32,10 +34,16 @@ interface Props {
 
 const ident = () => newCommandId();
 
-export function NotebookPane({ active, lessonId, pages, objects, target, busy, error, run, label, openCanvas }: Props) {
+export function NotebookPane({ active, lessonId, pages, objects, target, busy, mathKeyboard, error, run, label, openCanvas }: Props) {
   const { initial, save } = useNotebookPosition(lessonId);
   const [selected, setSelected] = useState<{ id: string; scrollTop: number }>();
   const [draft, setDraft] = useState<PassageDraft | null>(null);
+  const [equation, setEquation] = useState<{ draft: PassageDraft; target: ReturnType<typeof equationAt> } | null>(null);
+  const passageInput = useRef<HTMLTextAreaElement>(null);
+  const closeEquation = () => {
+    setEquation(null);
+    requestAnimationFrame(() => passageInput.current?.focus());
+  };
   const [addingDiagram, setAddingDiagram] = useState<{ pageId: string; id: string; after?: string; ids: string[] } | null>(null);
   const pendingPageId = useRef<string>();
   const outline = useRef<HTMLElement>(null);
@@ -132,7 +140,7 @@ export function NotebookPane({ active, lessonId, pages, objects, target, busy, e
             onFocus={(event) => { if (event.currentTarget.value === "Untitled page") event.currentTarget.select(); }}
             onChange={(event) => setDraft({ ...edit, text: event.target.value })} />
         ) : (
-          <textarea rows={5} autoFocus value={edit.text} maxLength={NOTEBOOK_PASSAGE_LIMIT}
+          <textarea ref={passageInput} rows={5} autoFocus value={edit.text} maxLength={NOTEBOOK_PASSAGE_LIMIT}
             onChange={(event) => setDraft({ ...edit, text: event.target.value })} />
         )}
       </label>
@@ -148,6 +156,11 @@ export function NotebookPane({ active, lessonId, pages, objects, target, busy, e
       )}
       {edit.kind === "passage" && edit.text.includes("$") && <div className="notebook-prose notebook-editor__preview"><MathText text={edit.text} provisional /></div>}
       <div className="notebook__actions">
+        {edit.kind === "passage" && <button type="button" className="btn btn--secondary btn--small"
+          onClick={() => {
+            const field = passageInput.current;
+            if (field) setEquation({ draft: edit, target: equationAt(edit.text, field.selectionStart, field.selectionEnd) });
+          }}>Equation editor</button>}
         <button className="btn btn--primary btn--small" disabled={!editable || busy || !edit.text.trim() || edit.base !== current}>Save {edit.kind}</button>
         <button type="button" className="link-btn" onClick={() => setDraft(null)}>Cancel</button>
       </div>
@@ -301,6 +314,15 @@ export function NotebookPane({ active, lessonId, pages, objects, target, busy, e
           )}
         </article>
       </div>
+      {equation && draft === equation.draft && <EquationEditor latex={equation.target.latex} display={equation.target.display}
+        mathKeyboard={mathKeyboard}
+        maxLength={NOTEBOOK_PASSAGE_LIMIT - draft.text.length + equation.target.end - equation.target.start}
+        onClose={closeEquation} onSave={(latex, display) => {
+          const edit = insertAt(draft.text, equation.target.start, equation.target.end, delimit(latex, display));
+          setDraft({ ...draft, text: edit.text });
+          closeEquation();
+          requestAnimationFrame(() => passageInput.current?.setSelectionRange(edit.start, edit.end));
+        }} />}
     </section>
   );
 }
