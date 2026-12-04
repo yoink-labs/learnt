@@ -49,6 +49,7 @@ vi.mock("../api.ts", async (original) => {
       command: mocks.command,
       tutor: async () => null,
       observations: async () => null,
+      lessonCards: async () => ({ cards: [] }),
       notebookPosition: mocks.position,
       saveNotebookPosition: mocks.savePosition,
     },
