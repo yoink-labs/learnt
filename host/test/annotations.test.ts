@@ -170,6 +170,45 @@ describe("gestures and undo", () => {
     expect((await revisions(host, lesson, a.id)).map((r) => r.op).slice(-2)).toEqual(["delete", "restore"]);
   });
 
+  it("keeps an explicit gesture separate from a command-derived step", async () => {
+    const host = await startHost(tempDir());
+    const lesson = await host.createLesson();
+    const a = await create(host, lesson, ring, { commandId: "first" });
+    const b = await create(host, lesson, ring, { gestureId: "cmd:first" });
+    expect((await history(host, lesson)).steps.map((s) => s.objectIds)).toEqual([[a.id], [b.id]]);
+    expect((await ok(host, lesson, { kind: "canvas.undo" })).result.objects.map((o: CanvasObject) => o.id)).toEqual([b.id]);
+    expect(() => host.host.canvas.applyHistory(lesson, { kind: "object.create", commandId: cid(), object: ring } as never, { author: "learner" }))
+      .toThrow(/expected a history command/);
+  });
+
+  it("undoes and redoes all objects together, including retries and a competing tutor revision", async () => {
+    const tutor = new FakeAdapter({ auto: false });
+    const host = await startHost(tempDir(), { tutor });
+    const lesson = await host.createLesson();
+    const a = await create(host, lesson, ring, { gestureId: "group" });
+    const b = await create(host, lesson, ring, { gestureId: "group" });
+    const before = await host.snapshot(lesson);
+    const undo = await ok(host, lesson, { kind: "canvas.undo" });
+    expect(undo.result.objects.map((o: CanvasObject) => [o.id, o.deleted])).toEqual([[a.id, true], [b.id, true]]);
+    expect(await at(host, lesson, before.latestSequence)).toEqual(before.objects);
+    expect(await at(host, lesson, undo.sequence)).toEqual([]);
+    const redoCmd = { commandId: cid(), kind: "canvas.redo" };
+    const redo = await ok(host, lesson, redoCmd);
+    expect(await ok(host, lesson, redoCmd)).toEqual(redo);
+    expect(await at(host, lesson, redo.sequence)).toEqual((await host.snapshot(lesson)).objects);
+
+    const turnId = (await host.send(lesson, "update")).json().result.turnId;
+    await waitFor(() => tutor.sinks.has(turnId));
+    const sink = tutor.sinks.get(turnId)!;
+    // A tutor writes the same visible value to the second object.
+    expect(sink.canvas!({ kind: "object.label", objectId: b.id, expectedRevision: 3, text: ring.text })).toMatchObject({ ok: true });
+    const latest = await host.snapshot(lesson);
+    expect((await cmd(host, lesson, { kind: "canvas.undo" })).json().error.code).toBe("history_conflict");
+    expect(await host.snapshot(lesson)).toEqual(latest);
+    expect((await revisions(host, lesson, a.id))).toHaveLength(3);
+    tutor.release(turnId);
+  });
+
   it("a new gesture clears redo; a retried undo returns its receipt; a stale step or changed object is refused", async () => {
     const host = await startHost(tempDir());
     const lesson = await host.createLesson();
@@ -301,7 +340,23 @@ describe("migration 0006", () => {
         db.run(rev, 1, null, "create", null, "c1", 2);
         db.run(rev, 2, 1, "update", "g", "c2", 3);
       });
+      db.run("INSERT INTO reading_state (client_id, lesson_id, draft, anchor_json, updated_at) VALUES ('web','l','unsent','{}','b')");
+      db.run("INSERT INTO view_states VALUES ('web','l',3,4,2,'o',0.4,'b')");
+      db.run(`INSERT INTO events VALUES ('l',2,'object.created','c1','{"object":{"id":"o","revision":1}}','a')`);
+      db.run(`INSERT INTO command_receipts VALUES ('c1','l','object.create','digest','{"result":{"object":{"id":"o","revision":1}}}','a')`);
+      const savedReading = db.all("SELECT * FROM reading_state");
+      const savedViews = db.all("SELECT * FROM view_states");
+      const oldColumns = db.all("PRAGMA table_info(object_revisions)").map((c) => c.name).join(",");
+      const revisions = () => db.all(`SELECT ${oldColumns} FROM object_revisions ORDER BY revision`);
+      const savedRevisions = revisions();
       expect(db.migrate()).toEqual(["0006_annotations.sql"]);
+      expect(db.migrate()).toEqual([]);
+      expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
+      expect(revisions()).toEqual(savedRevisions);
+      expect(db.all("SELECT * FROM reading_state")).toEqual(savedReading);
+      expect(db.all("SELECT * FROM view_states")).toEqual(savedViews);
+      expect(JSON.parse(String(db.get("SELECT result_json FROM events")?.result_json))).toEqual({object: {id: "o", revision: 1, createdBy: "learner"}});
+      expect(JSON.parse(String(db.get("SELECT receipt_json FROM command_receipts")?.receipt_json))).toEqual({result: {object: {id: "o", revision: 1, createdBy: "learner"}}});
       expect(db.get("SELECT created_by FROM canvas_objects WHERE id = 'o'")?.created_by).toBe("learner");
       expect(db.all("SELECT gesture_key FROM object_revisions ORDER BY revision").map((r) => r.gesture_key)).toEqual(["cmd:c1", "g"]);
       expect(() => db.write(() => db.run("UPDATE object_revisions SET op = 'delete'"))).toThrow(/append-only/);

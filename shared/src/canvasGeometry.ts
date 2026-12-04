@@ -102,21 +102,18 @@ export function layoutObjects(objects: readonly CanvasObject[]): PlacedObject[] 
       placed.push({ ...o, x: anchor.x + o.x, y: anchor.y + o.y });
       continue;
     }
-    if (o.kind === "arrow") {
-      placed.push({ ...o, ends: arrowEnds(o, byId) });
-      continue;
-    }
     placed.push(o);
   }
-  return placed;
+  const visible = new Map(placed.map((o) => [o.id, o]));
+  return placed.map((o) => o.kind === "arrow" ? { ...o, ends: arrowEnds(o, visible) } : o);
 }
 
 function arrowEnds(o: CanvasObject, byId: Map<string, CanvasObject>): [Point, Point] {
   const [p0 = { x: 0, y: 0 }, p1 = { x: o.width, y: o.height }] = o.points ?? [];
   const from = o.fromId ? byId.get(o.fromId) : undefined;
   const to = o.toId ? byId.get(o.toId) : undefined;
-  const fromIsBox = from && !from.anchorId && from.kind !== "arrow";
-  const toIsBox = to && !to.anchorId && to.kind !== "arrow";
+  const fromIsBox = from && from.kind !== "arrow";
+  const toIsBox = to && to.kind !== "arrow";
   let a: Point = { x: o.x + p0.x, y: o.y + p0.y };
   let b: Point = { x: o.x + p1.x, y: o.y + p1.y };
   // Aim each attached end at the other end's center (or point), then clip to the edge.

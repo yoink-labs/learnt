@@ -100,6 +100,7 @@ const isBoxLike = (o: CanvasObject | undefined) => !!o && !o.anchorId && o.kind 
 function describe(o: CanvasObject): string {
   const label = o.text.trim() ? `“${o.text.trim()}”` : o.kind === "arrow" || o.kind === "pen" ? "" : "no label";
   const parts = [nameOf(o), label, o.createdBy === "tutor" ? "made by the tutor" : ""];
+  if (o.createdBy === "learner" && o.author === "tutor") parts.push("last edited by the tutor");
   if (o.createdBy === "tutor" && o.author === "learner") parts.push("last edited by you");
   return parts.filter(Boolean).join(", ");
 }
@@ -502,7 +503,7 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, onViewport, o
           )}
           {ordered.map((o) => {
             const isSelected = o.id === selected?.id;
-            const tutor = o.createdBy === "tutor";
+            const tutor = o.createdBy === "tutor" || o.author === "tutor";
             const cls = [
               "cobj",
               `cobj--${o.kind}`,
@@ -519,7 +520,7 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, onViewport, o
                 key={o.id}
                 className={cls}
                 data-object-id={o.id}
-                data-author={o.createdBy}
+                data-author={o.author}
                 tabIndex={readOnly ? -1 : 0}
                 role={readOnly ? "img" : "button"}
                 aria-pressed={readOnly ? undefined : isSelected}
@@ -719,7 +720,7 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, onViewport, o
           <span aria-hidden="true">◯</span>
         </button>
         <span className="tool-sep" aria-hidden="true" />
-        <UndoButtons history={history} view={historyView} />
+        <UndoButtons history={history} view={historyView} flushNudge={flushNudge} />
       </div>
 
       <HistoryScrubber history={history} view={historyView} />
@@ -750,7 +751,7 @@ function Tether({ label, anchor }: { label: PlacedObject; anchor: PlacedObject }
   return <line x1={b.x} y1={b.y} x2={a.x} y2={a.y} className="cobj__tether" />;
 }
 
-function UndoButtons({ history, view }: { history: HistoryStore; view: HistoryView }) {
+function UndoButtons({ history, view, flushNudge }: { history: HistoryStore; view: HistoryView; flushNudge(): void }) {
   const undo = view.history?.undo;
   const redo = view.history?.redo;
   return (
@@ -761,7 +762,7 @@ function UndoButtons({ history, view }: { history: HistoryStore; view: HistoryVi
         disabled={!undo || view.busy}
         aria-keyshortcuts="Meta+Z Control+Z"
         title={undo ? `Undo: ${undo.summary} (⌘Z)` : "Nothing to undo"}
-        onClick={() => void history.undo()}
+        onClick={() => { flushNudge(); void history.undo(); }}
       >
         <svg viewBox="0 0 24 24" aria-hidden="true" className="tool__icon">
           <path d="M3 10h11a5 5 0 1 1 0 10H9" />
@@ -775,7 +776,7 @@ function UndoButtons({ history, view }: { history: HistoryStore; view: HistoryVi
         disabled={!redo || view.busy}
         aria-keyshortcuts="Meta+Shift+Z Control+Y"
         title={redo ? `Redo: ${redo.summary} (⇧⌘Z)` : "Nothing to redo"}
-        onClick={() => void history.redo()}
+        onClick={() => { flushNudge(); void history.redo(); }}
       >
         <svg viewBox="0 0 24 24" aria-hidden="true" className="tool__icon">
           <path d="M21 10H10a5 5 0 1 0 0 10h5" />

@@ -50,6 +50,8 @@ describe("canvas geometry", () => {
     const placed = layoutObjects([a, b, arrow]).find((p) => p.id === "arr")!;
     expect(placed.ends).toEqual([{ x: 100, y: 50 }, { x: 300, y: 50 }]);
     expect(placedBounds(placed)).toEqual({ x: 100, y: 50, width: 200, height: 1 });
+    const label = o("label", { kind: "text", x: 20, anchorId: "b" });
+    expect(layoutObjects([{ ...arrow, toId: "label" }, label, b, a])[0]!.ends?.[1]).toEqual({ x: 320, y: 50 });
     const loose = layoutObjects([arrow]).find((p) => p.id === "arr")!;
     expect(loose.ends).toEqual([{ x: 50, y: 50 }, { x: 350, y: 50 }]);
     expect(edgePoint({ ...b }, { x: 350, y: 300 })).toEqual({ x: 350, y: 100 });

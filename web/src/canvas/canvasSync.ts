@@ -11,6 +11,7 @@
  *    command once), then gives up and drops the optimistic change.
  */
 import {
+  learnerGestureKey,
   applyCanvasFrame,
   canvasFromSnapshot,
   conflictFor,
@@ -62,6 +63,12 @@ export class CanvasSync {
   private closed = false;
   private reconnect = 0;
   /** Per-object send chain: edits to one object go out in order. */
+  private pendingGestures = new Map<string, string>();
+
+  get pendingGesture(): string | undefined {
+    return [...this.pendingGestures.values()].at(-1);
+  }
+
   private chains = new Map<string, Promise<void>>();
   error: string | null = null;
   /** Last deleted object, for Undo. */
@@ -265,12 +272,14 @@ export class CanvasSync {
   }
 
   private enqueue(edit: PendingEdit, command: ObjectCommand): Promise<void> {
+    this.pendingGestures.set(edit.commandId, learnerGestureKey(command));
     this.set(submitEdit(this.current, edit));
     this.setError(null);
     const prev = this.chains.get(edit.objectId) ?? Promise.resolve();
     const next = prev.then(() => this.send(edit, command));
     this.chains.set(edit.objectId, next);
     void next.finally(() => {
+      this.pendingGestures.delete(edit.commandId);
       if (this.chains.get(edit.objectId) === next) this.chains.delete(edit.objectId);
     });
     return next;

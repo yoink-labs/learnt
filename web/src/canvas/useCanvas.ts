@@ -39,7 +39,7 @@ const historyTransport: HistoryTransport = {
 export function useCanvas(lessonId: string) {
   const sync = useMemo(() => new CanvasSync(lessonId, browserTransport), [lessonId]);
   const history = useMemo(
-    () => new HistoryStore(lessonId, historyTransport, () => sync.idle(), (objects) => sync.adopt(objects)),
+    () => new HistoryStore(lessonId, historyTransport, () => sync.idle(), (objects) => sync.adopt(objects), () => sync.pendingGesture),
     [lessonId, sync],
   );
   const [state, setState] = useState<CanvasState>(sync.state);

@@ -1,6 +1,7 @@
 /** S07: canvas objects with stable IDs, append-only revisions, stale conflicts and per-client view state. */
 import { describe, expect, it } from "vitest";
 import type { CanvasObject, LessonEvent, ObjectRevision, ServerFrame } from "@learnt/protocol";
+import { FakeAdapter } from "./fakes.ts";
 import { canvasObject, commandReceipt, lessonEvent, lessonSnapshot, staleRevisionError, viewState } from "../src/protocol.ts";
 import { cid, expectValid, startHost, tempDir, type Running } from "./harness.ts";
 
@@ -223,7 +224,8 @@ describe("canvas objects", () => {
   });
 
   it("derives the author from the caller, never the payload; tutor edits record their turn", async () => {
-    const host = await startHost(tempDir());
+    const tutor = new FakeAdapter({ auto: false });
+    const host = await startHost(tempDir(), { tutor });
     const lesson = await host.createLesson();
     const spoofed = await cmd(host, lesson, { kind: "object.create", object: box, author: "tutor" });
     expect(spoofed.status).toBe(400);
@@ -231,9 +233,7 @@ describe("canvas objects", () => {
     expect(nested.status).toBe(400);
 
     // The tutor path (S08/S09) goes through the same store with the turn as the actor.
-    await host.send(lesson, "Draw the rings");
-    const snap = await host.waitSettled(lesson);
-    const turnId = snap.turns[0]!.id;
+    const turnId = (await host.send(lesson, "Draw the rings")).json().result.turnId;
     const tutorEdit = host.host.canvas.apply(
       lesson,
       { commandId: cid(), kind: "object.create", objectId: "ring-b", object: { ...box, kind: "ellipse" } },
@@ -243,6 +243,11 @@ describe("canvas objects", () => {
     expect(tutorEdit.receipt.result).toMatchObject({ object: { author: "tutor" } });
     const [rev] = await revisions(host, lesson, "ring-b");
     expect(rev).toMatchObject({ author: "tutor", turnId, gestureId: null });
+
+    tutor.release(turnId);
+    await host.waitSettled(lesson);
+    expect(() => host.host.canvas.apply(lesson, { commandId: cid(), kind: "object.create", object: box }, { author: "tutor", turnId }))
+      .toThrow(/no longer edit/);
 
     // A learner edit on the tutor's object flips the latest author.
     const r = await cmd(host, lesson, { kind: "object.label", objectId: "ring-b", expectedRevision: 1, text: "mine" });

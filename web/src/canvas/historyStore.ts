@@ -60,6 +60,7 @@ export class HistoryStore {
     private readonly settled: () => Promise<void> = async () => {},
     /** Apply committed objects from an undo/redo receipt to the live canvas at once. */
     private readonly adopt: (objects: CanvasObject[]) => void = () => {},
+    private readonly pendingGesture: () => string | undefined = () => undefined,
   ) {}
 
   get state(): HistoryView {
@@ -131,7 +132,7 @@ export class HistoryStore {
     const p = Math.max(0, Math.min(steps.length, Math.round(position)));
     if (p >= steps.length) return this.returnToLive();
     const step = p === 0 ? null : steps[p - 1]!;
-    const sequence = step ? step.sequence : Math.max(0, steps[0]!.firstSequence - 1);
+    const sequence = step ? step.sequence : steps.reduce((earliest, s) => Math.min(earliest, s.firstSequence), Infinity) - 1;
     const cached = this.cache.get(sequence) ?? null;
     // While a version loads keep showing the last one, so scrubbing doesn't flash an empty canvas.
     this.set({ preview: { position: p, sequence, step, objects: cached ?? this.view.preview?.objects ?? null, loading: !cached }, error: null });
@@ -166,13 +167,12 @@ export class HistoryStore {
 
   private async send(kind: HistoryCommand["kind"]): Promise<boolean> {
     if (this.view.busy) return false;
+    const target = kind === "canvas.undo" ? this.pendingGesture() ?? this.view.history?.undo?.gestureId : this.view.history?.redo?.gestureId;
     this.set({ busy: true, error: null, preview: null });
     try {
       await this.settled();
-      await this.refresh(); // the gesture that just settled is now the top of the stack
-      const target = kind === "canvas.undo" ? this.view.history?.undo : this.view.history?.redo;
       if (!target) return false;
-      const command: HistoryCommand = { commandId: this.transport.newId(), kind, expectedGestureId: target.gestureId };
+      const command: HistoryCommand = { commandId: this.transport.newId(), kind, expectedGestureId: target };
       for (let attempt = 0; ; attempt++) {
         try {
           const receipt = await this.transport.command(this.lessonId, command);

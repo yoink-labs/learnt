@@ -18,6 +18,12 @@ import type { SCHEMA_VERSION } from "./host.ts";
 export type ObjectKind = "text" | "rect" | "ellipse" | "arrow" | "pen";
 export type EditAuthor = "learner" | "tutor";
 
+/** Keep user-supplied gesture IDs distinct from generated history keys. */
+export function learnerGestureKey(cmd: { commandId: string; gestureId?: string }): string {
+  if (!cmd.gestureId) return `cmd:${cmd.commandId}`;
+  return /^(cmd|turn|rev|gst):/.test(cmd.gestureId) ? `gst:${cmd.gestureId}` : cmd.gestureId;
+}
+
 /** World coordinates: x/y is the top-left corner, width/height the box. */
 export interface ObjectGeometry {
   x: number;

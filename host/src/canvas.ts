@@ -13,6 +13,7 @@
  * with a new command ID.
  */
 import {
+  learnerGestureKey,
   isHistoryCommand,
   isObjectCommand,
   type CanvasHistory,
@@ -194,8 +195,10 @@ export class CanvasStore {
       const existing = this.store.existingReceipt(cmd.commandId, digest);
       if (existing) return { receipt: existing, events: [], fresh: false };
       this.store.lessonRow(lessonId);
-      if (turnId !== null && !this.db.get("SELECT 1 FROM turns WHERE id = ? AND lesson_id = ?", turnId, lessonId)) {
-        throw new CommandRejected("not_found", "Turn not found in this lesson", 404);
+      if (turnId !== null) {
+        const turn = this.db.get("SELECT status FROM turns WHERE id = ? AND lesson_id = ?", turnId, lessonId);
+        if (!turn) throw new CommandRejected("not_found", "Turn not found in this lesson", 404);
+        if (turn.status !== "streaming") throw new CommandRejected("turn_ended", "This turn can no longer edit the canvas.", 409);
       }
       const { object, event } = cmd.kind === "object.create" ? this.create(lessonId, cmd, actor) : this.edit(lessonId, cmd, actor);
       const result: ObjectCommandResult = { objectId: object.id, revision: object.revision, object };
@@ -278,7 +281,7 @@ export class CanvasStore {
   private infoFor(cmd: ObjectCommand, actor: Actor): RevisionInfo {
     const { commandId: _c, kind: _k, gestureId: _g, ...payload } = cmd;
     // One history step: the client's gesture, else the tutor's turn, else this command.
-    const gestureKey = cmd.gestureId ?? (actor.author === "tutor" ? `turn:${actor.turnId}` : `cmd:${cmd.commandId}`);
+    const gestureKey = actor.author === "tutor" ? `turn:${actor.turnId}` : learnerGestureKey(cmd);
     return { commandId: cmd.commandId, gestureId: cmd.gestureId ?? null, gestureKey, payload };
   }
 
@@ -472,7 +475,14 @@ export class CanvasStore {
         const before: State = prior ?? { ...after, deleted: true };
         const [expected, next] = action === "undo" ? [after, before] : [before, after];
         const current = this.current(lessonId, objectId);
-        if (!sameState(stateOf(current), expected)) {
+        // Other learner gestures can have been cleanly undone since this step.
+        // A tutor revision, or an unrelated edit inside the gesture, cannot be unwound with it.
+        const competing = this.db.get(
+          `SELECT 1 FROM object_revisions WHERE object_id = ? AND revision >= ?
+             AND (author = 'tutor' OR (revision <= ? AND gesture_key != ?)) LIMIT 1`,
+          objectId, first.revision!, last.revision!, target,
+        );
+        if (competing || !sameState(stateOf(current), expected)) {
           throw new CommandRejected(
             "history_conflict",
             `Can't ${action} that step: this ${noun(stateOf(current))} was changed after it.`,

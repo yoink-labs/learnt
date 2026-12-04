@@ -51,7 +51,9 @@ INSERT INTO object_revisions_v6
   (object_id, revision, lesson_id, parent_revision, op, author, turn_id, gesture_id, gesture_key,
    history_action, target_gesture_id, command_id, sequence, payload_json, state_json, created_at)
 SELECT object_id, revision, lesson_id, parent_revision, op, author, turn_id, gesture_id,
-       COALESCE(gesture_id, 'turn:' || turn_id, 'cmd:' || command_id, 'rev:' || object_id || ':' || revision),
+       CASE WHEN turn_id IS NOT NULL THEN 'turn:' || turn_id
+            WHEN gesture_id GLOB 'cmd:*' OR gesture_id GLOB 'turn:*' OR gesture_id GLOB 'rev:*' OR gesture_id GLOB 'gst:*' THEN 'gst:' || gesture_id
+            ELSE COALESCE(gesture_id, 'cmd:' || command_id, 'rev:' || object_id || ':' || revision) END,
        NULL, NULL, command_id, sequence, payload_json, state_json, created_at
   FROM object_revisions;
 
@@ -76,3 +78,14 @@ WHEN EXISTS (SELECT 1 FROM lessons WHERE id = OLD.lesson_id)
 BEGIN
   SELECT RAISE(ABORT, 'object revisions are append-only');
 END;
+
+-- Replay and idempotent retries also return serialized S07 canvas objects.
+UPDATE events AS e
+   SET result_json = json_set(e.result_json, '$.object.createdBy', o.created_by)
+  FROM canvas_objects AS o
+ WHERE e.type GLOB 'object.*' AND json_extract(e.result_json, '$.object.id') = o.id;
+
+UPDATE command_receipts AS c
+   SET receipt_json = json_set(c.receipt_json, '$.result.object.createdBy', o.created_by)
+  FROM canvas_objects AS o
+ WHERE c.kind GLOB 'object.*' AND json_extract(c.receipt_json, '$.result.object.id') = o.id;

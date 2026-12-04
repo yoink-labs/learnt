@@ -142,6 +142,26 @@ describe("HistoryStore", () => {
     expect(store.position).toBe(3);
   });
 
+  it("previews an empty canvas before interleaved gestures", async () => {
+    const { host, store } = setup();
+    host.steps = [step("short", 3), step("long", 4, { firstSequence: 2 })];
+    await store.refresh();
+    await store.scrubTo(0);
+    expect(host.atCalls).toEqual([1]);
+  });
+
+  it("keeps the undo target visible when a remote edit wins the race", async () => {
+    const { host, store } = setup();
+    await store.refresh();
+    host.steps.push(step("remote", 5));
+    host.done.push("remote");
+    host.fail = new HttpError(409, "history_moved", "moved");
+    host.failTimes = 1;
+    expect(await store.undo()).toBe(false);
+    expect(host.sent[0]?.expectedGestureId).toBe("g3");
+    expect(store.state.history?.undo?.gestureId).toBe("remote");
+  });
+
   it("ignores a preview response for a position the learner already left", async () => {
     const { host, store } = setup();
     await store.refresh();
