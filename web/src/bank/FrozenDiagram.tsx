@@ -3,7 +3,7 @@
  * read-only, from the objects at the question's canvas version. Submitted marks
  * show how they were graded.
  */
-import { diagramBounds, gradedMarks, layoutObjects, markPoint, ringCenter, type Attempt, type CanvasObject, type PlacedObject } from "@learnt/protocol";
+import { diagramBounds, gradedMarks, layoutObjects, markPoint, ringCenter, type Attempt, type CanvasObject, type PlacedObject, type Point } from "@learnt/protocol";
 import { MathText } from "../math/MathText.tsx";
 import { assetUrl } from "../api.ts";
 
@@ -55,13 +55,15 @@ function Shape({ o, name, grade }: { o: PlacedObject; name: string; grade: boole
   }
 }
 
-export function FrozenDiagram({ objects, attempt, label, focusId, testId = "frozen-diagram" }: {
+export function FrozenDiagram({ objects, attempt, label, focusId, testId = "frozen-diagram", points = [], onMark }: {
   objects: readonly CanvasObject[];
   attempt: Attempt | null;
   label: string;
   /** S14: outline this object (a search result) among what surrounds it. */
   focusId?: string;
   testId?: string;
+  points?: readonly Point[];
+  onMark?: (point: Point) => void;
 }) {
   const placed = layoutObjects(objects.filter((o) => !o.deleted));
   const box = diagramBounds(placed);
@@ -81,6 +83,12 @@ export function FrozenDiagram({ objects, attempt, label, focusId, testId = "froz
       viewBox={`${box.x} ${box.y} ${box.width} ${box.height}`}
       preserveAspectRatio="xMidYMid meet"
       data-testid={testId}
+      onClick={onMark && ((event) => {
+        const matrix = event.currentTarget.getScreenCTM();
+        if (!matrix) return;
+        const { x, y } = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+        if (x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height) onMark({ x, y });
+      })}
     >
       {[...placed].sort((a, b) => order(a) - order(b)).map((o) => (
         <Shape key={o.id} o={o} name={names.get(o.id) ?? ""} grade={grades.get(o.id)} />
@@ -88,6 +96,10 @@ export function FrozenDiagram({ objects, attempt, label, focusId, testId = "froz
       {focus && (
         <rect className="frozen__focus" data-testid="frozen-focus" x={focus.x + 28} y={focus.y + 28} width={focus.width - 56} height={focus.height - 56} rx={10} />
       )}
+      {points.map(({ x, y }, index) => <g key={index} className="frozen__mark">
+        <circle cx={x} cy={y} r={8} />
+        <path d={`M ${x - 5} ${y} h 10 M ${x} ${y - 5} v 10`} />
+      </g>)}
     </svg>
   );
 }

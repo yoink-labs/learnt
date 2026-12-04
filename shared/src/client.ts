@@ -14,6 +14,7 @@ import {
   type ServerFrame,
   type SessionInfo,
 } from "./host.ts";
+import type { AssessmentCommand, AssessmentLibrary, AssessmentResult, AssessmentRun } from "./assessment.ts";
 import type { ExplorationCommand, ExplorationResult, LessonExplorations } from "./exploration.ts";
 import type { ImageAsset, LessonAsset } from "./assets.ts";
 import { LessonSync } from "./lessonSync.ts";
@@ -91,6 +92,11 @@ export function createHostApi(opts: HostApiOptions = {}) {
   return {
     session: () => call<SessionInfo>("/session"),
     tutor: () => call<TutorInfo>("/tutor"),
+    assessments: () => call<AssessmentLibrary>("/assessments"),
+    assessmentRun: (id: string) => call<AssessmentRun>(`/assessments/runs/${encodeURIComponent(id)}`),
+    assessmentCommand: (command: AssessmentCommand) => call<AssessmentResult>("/assessments/commands", {
+      method: "POST", body: JSON.stringify(command),
+    }),
     studyLibrary: () => call<StudyLibrary>("/study"),
     studyPlan: (goalId: string) => call<StudyPlan>(`/study/${encodeURIComponent(goalId)}`),
     exportStudy: (goalId: string, schedule: StudySchedule, prompt: boolean, guidance: boolean) =>

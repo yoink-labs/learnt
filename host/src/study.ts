@@ -3,6 +3,7 @@ import {
   type RevisedSlot, type StudyGoalSummary, type StudyItem, type StudyLibrary, type StudyPlan, type StudyProposal, type StudyTarget,
   type StudyTiming, type StudyTurn,
 } from "@learnt/protocol";
+import { assessmentGoalEvidence } from "./assessment.ts";
 import { utcnow, type Row } from "./db.ts";
 import { parseStudyProposal } from "./protocol.ts";
 import type { QuestionStore } from "./questions.ts";
@@ -78,6 +79,7 @@ export class StudyStore {
     ).map((row) => [String(row.activity_id), String(row.lesson_id)]));
     const diagnosticLessonId = sessions.get(DIAGNOSTIC) ?? null;
     const diagnostic = diagnosticLessonId ? this.questions.listIn(diagnosticLessonId).questions : [];
+    const assessment = assessmentGoalEvidence(this.db, goal.id);
     const items = (goal.proposal?.activities ?? []).map((activity): StudyItem => {
       const lessonId = sessions.get(activity.id) ?? null;
       const practice = lessonId ? this.questions.listIn(lessonId).questions : [];
@@ -88,6 +90,11 @@ export class StudyStore {
         if (best === question.status) {
           evidence = { status: best.status, lessonId: question.question.lessonId, attemptId: best.attemptId };
         }
+      }
+      const measured = assessment.get(activity.skillId);
+      if (measured && strongest({ ...evidence, correctionId: null }, { ...measured, correctionId: null }).attemptId === measured.attemptId) {
+        evidence = { status: measured.status, lessonId: null, attemptId: measured.attemptId,
+          assessment: { runId: measured.runId, index: measured.index } };
       }
       return {
         ...activity, date: goal.dates[activity.id] ?? null, lessonId, evidence,

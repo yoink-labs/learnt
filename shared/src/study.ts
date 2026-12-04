@@ -64,7 +64,7 @@ export interface StudyItem extends StudyActivity {
   date: string | null;
   lessonId: string | null;
   completed: boolean;
-  evidence: { status: SkillStatus; lessonId: string | null; attemptId: string | null };
+  evidence: { status: SkillStatus; lessonId: string | null; attemptId: string | null; assessment?: { runId: string; index: number } };
 }
 
 export interface StudyPlan extends StudyGoalSummary, StudyTarget {

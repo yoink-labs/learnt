@@ -16,6 +16,7 @@ import learnerEvidence0010 from "./migrations/0010_learner_evidence.sql";
 import observations0012 from "./migrations/0012_observations.sql";
 import studyPlans0013 from "./migrations/0013_study_plans.sql";
 import tutorRouting0014 from "./migrations/0014_tutor_routing.sql";
+import assessments0025 from "./migrations/0025_assessments.sql";
 import questionBank0015 from "./migrations/0015_question_bank.sql";
 import notebook0016 from "./migrations/0016_notebook.sql";
 import lessonAssets0017 from "./migrations/0017_lesson_assets.sql";
@@ -61,6 +62,7 @@ export const MIGRATIONS: ReadonlyArray<Migration> = [
   ["0020_coaching.sql", coaching0020],
   ["0023_shared_focus.sql", sharedFocus0023],
   ["0024_devices.sql", devices0024],
+  ["0025_assessments.sql", assessments0025],
 ];
 
 /**

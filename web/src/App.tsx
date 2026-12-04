@@ -3,6 +3,7 @@ import type { SessionInfo } from "@learnt/protocol";
 import { api, HttpError } from "./api.ts";
 import { Classroom } from "./components/Classroom.tsx";
 import { StudyPage } from "./components/StudyPlan.tsx";
+import { AssessmentsPage } from "./assessment/AssessmentsPage.tsx";
 import { Home } from "./components/Home.tsx";
 import { QuestionBank } from "./bank/QuestionBank.tsx";
 import type { PickedFile } from "./attachments/files.ts";
@@ -71,6 +72,7 @@ export function App() {
     );
 
   const demo = session.session.demo;
+  if (route.name === "assessments") return <AssessmentsPage key={route.runId ?? "library"} runId={route.runId} demo={demo} />;
   if (route.name === "bank") return <QuestionBank cardId={route.cardId} demo={demo} />;
   if (route.name === "library") return <LibraryPage key={navigation} query={route.query} filter={route.filter} demo={demo} />;
   if (route.name === "lesson") {

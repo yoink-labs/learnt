@@ -24,3 +24,4 @@ export * from "./exploration.ts";
 export * from "./search.ts";
 export * from "./settings.ts";
 export * from "./pairing.ts";
+export * from "./assessment.ts";

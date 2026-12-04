@@ -4,6 +4,7 @@ import { ANNOTATION_INKS, DEFAULT_APPEARANCE, parseDeviceAppearance, TEXT_SIZES,
 import { connect, type HostConnection } from './host';
 import { LessonView } from './LessonView';
 import { StudyPlanView } from './StudyPlanView';
+import { AssessmentView } from './AssessmentView';
 import { QuestionBankView } from './QuestionBankView';
 import { SearchView } from './SearchView';
 import { palette } from './theme';
@@ -52,7 +53,8 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
   const [listError, setListError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(lessonId ?? null);
   /** The active sidebar destination. */
-  const [panel, setPanel] = useState<'lesson' | 'bank' | 'search' | 'plan'>('lesson');
+  const [panel, setPanel] = useState<'lesson' | 'bank' | 'search' | 'plan' | 'assessment'>('lesson');
+  const [assessmentTarget, setAssessmentTarget] = useState<{ runId: string; index: number } | null>(null);
   const [plan, setPlan] = useState<StudyPlan | null>(null);
   const [planError, setPlanError] = useState<string | null>(null);
 
@@ -158,6 +160,11 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
           style={[styles.lessonRow, panel === 'bank' && styles.lessonRowActive]}>
           <Text style={styles.lessonTitle}>Question bank</Text>
         </Pressable>
+        <Pressable accessibilityRole="button" testID="open-assessments" onPress={() => {
+          setAssessmentTarget(null); setSettingsOpen(false); setPanel('assessment');
+        }} style={[styles.lessonRow, panel === 'assessment' && !settingsOpen && styles.lessonRowActive]}>
+          <Text style={styles.lessonTitle}>Assessments</Text>
+        </Pressable>
         <Text style={styles.sectionLabel}>Lessons</Text>
         <ScrollView>
           {lessons.map((l) => (
@@ -184,7 +191,10 @@ export default function App({ hostUrl, lessonId, launchError }: Props) {
         {conn && <View style={[styles.main, settingsOpen && styles.hidden]}>
           {panel === 'plan' ? (
           planError ? <Text style={styles.errorPad} accessibilityRole="alert">{planError}</Text>
-            : <StudyPlanView key={plan?.id} conn={conn} plan={plan} refresh={refresh} colors={colors} scale={scale} onOpen={(id) => { openLesson(id); refresh(); }} />
+            : <StudyPlanView key={plan?.id} conn={conn} plan={plan} refresh={refresh} colors={colors} scale={scale} onOpen={(id) => { openLesson(id); refresh(); }}
+              onAssessment={(target) => { setAssessmentTarget(target); setPanel('assessment'); }} />
+        ) : panel === 'assessment' ? (
+          <AssessmentView key={assessmentTarget?.runId ?? 'library'} conn={conn} target={assessmentTarget} onOpenLesson={openLesson} />
         ) : panel === 'search' ? (
           <SearchView
             conn={conn}

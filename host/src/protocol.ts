@@ -1149,3 +1149,54 @@ export function parseStudyCommand(value: unknown): StudyCommand {
   }
   return command;
 }
+
+// Assessment definitions and run commands are separate from lesson events.
+const assessmentText = str({ max: 8000, nonBlank: "enter text" });
+const assessmentLabel = str({ max: 160, nonBlank: "enter a label" });
+const maximum = (limit: number, check: Check): Check => (value, path) =>
+  Array.isArray(value) && value.length <= limit ? arr(check)(value, path) : `${path}: expected up to ${limit} entries`;
+const assessmentOptions = { options: maximum(12, assessmentLabel), key: maximum(12, int({ min: 0 })) };
+const authoredPrompt = {
+  prompt: assessmentText, skill: obj({ id: assessmentLabel, label: assessmentLabel }),
+  hint: optional(assessmentText), solution: optional(assessmentText),
+};
+const assessmentQuestion = union("kind", {
+  keep: obj({ kind: lit("keep"), index: int({ min: 0 }) }),
+  bank: obj({ kind: lit("bank"), cardId: objectIdCheck }),
+  single: obj({ kind: lit("single"), ...authoredPrompt, ...assessmentOptions }),
+  multiple: obj({ kind: lit("multiple"), ...authoredPrompt, ...assessmentOptions }),
+  text: obj({ kind: lit("text"), ...authoredPrompt, rubric: assessmentText }),
+  code: obj({ kind: lit("code"), ...authoredPrompt, rubric: assessmentText }),
+});
+const assessmentAnswer: Check = (value, path) => typeof value === "string"
+  ? str({ max: 8000 })(value, path)
+  : maximum(32, (entry, key) => typeof entry === "number" ? int({ min: 0 })(entry, key) : obj({ x: coord, y: coord })(entry, key))(value, path);
+const assessmentNote = union("kind", {
+  vocabulary: obj({ kind: lit("vocabulary"), term: assessmentLabel, text: assessmentText, example: assessmentText }),
+  note: obj({ kind: lit("note"), text: assessmentText }),
+  feedback: obj({ kind: lit("feedback"), text: assessmentText }),
+});
+const assessmentAction = union("kind", {
+  ...Object.fromEntries(["advance", "skip", "revise", "pause", "resume", "finish"].map((kind) => [kind, obj({ kind: lit(kind) })])),
+  draft: obj({ kind: lit("draft"), answer: assessmentAnswer }),
+  submit: obj({ kind: lit("submit"), answer: assessmentAnswer }),
+  clarification: obj({ kind: lit("clarification"), text: assessmentText }),
+  collaboration: obj({ kind: lit("collaboration"), text: assessmentText }),
+  reveal: obj({ kind: lit("reveal"), index: int({ min: 0 }) }),
+  hint: obj({ kind: lit("hint"), index: int({ min: 0 }) }),
+  note: obj({ kind: lit("note"), index: int({ min: 0 }), attemptId: nullable(objectIdCheck), note: assessmentNote }),
+});
+const assessmentDefinition = obj({
+  title: assessmentLabel, objective: assessmentText, format: lit("independent", "pair"),
+  goalId: nullable(objectIdCheck), items: maximum(40, assessmentQuestion),
+});
+export const parseAssessmentDefinition = (value: unknown) => parse<import("@learnt/protocol").AssessmentDraft>(assessmentDefinition, value, "questionnaire");
+const assessmentCommand = union("kind", {
+  save: obj({
+    kind: lit("save"), commandId, id: optional(objectIdCheck), expectedVersion: optional(int({ min: 1 })),
+    questionnaire: assessmentDefinition,
+  }),
+  start: obj({ kind: lit("start"), commandId, id: objectIdCheck, version: int({ min: 1 }) }),
+  act: obj({ kind: lit("act"), commandId, id: objectIdCheck, expectedRevision: int({ min: 1 }), action: assessmentAction }),
+});
+export const parseAssessmentCommand = (value: unknown) => parse<import("@learnt/protocol").AssessmentCommand>(assessmentCommand, value, "body");
