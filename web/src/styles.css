@@ -341,3 +341,23 @@ h1, h2, h3 { margin: 0; }
 @media (max-width: 680px) {
   .model-chip .meta, .model-chip__reason { display: none; }
 }
+
+.exploration-card {
+  padding: 10px 14px;
+  margin: 8px 14px 0;
+  border: 1px solid var(--border-hairline);
+  border-radius: 8px;
+  font-size: 13px;
+}
+.exploration-card--pending { background: var(--bg-subtle); }
+.exploration-card__quote {
+  max-height: 5em;
+  overflow: auto;
+  padding-left: 10px;
+  margin: 6px 0;
+  border-left: 2px solid var(--border-hairline);
+}
+.exploration-card__actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 6px; }
+.exploration-card__list { margin: 8px 0 0; padding-left: 18px; max-height: 9em; overflow: auto; }
+.exploration-card__list li .meta { margin-left: 8px; }
+.exploration-card summary { cursor: pointer; }

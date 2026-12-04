@@ -122,6 +122,8 @@ function toRevision(row: Row): ObjectRevision {
   };
 }
 
+const EXPLORATION_BASELINE = "exploration_baseline";
+
 const EVENT_FOR: Record<RevisionOp, LessonEvent["type"]> = {
   create: "object.created",
   update: "object.updated",
@@ -226,6 +228,46 @@ export class CanvasStore {
         })
         .filter((o) => !o.deleted);
     });
+  }
+
+  /** Fork the retained object revisions through the anchor into an independent canvas. */
+  forkIn(parentId: string, cutoff: number, lessonId: string, sequence: number): Map<string, string> {
+    const rows = this.db.all(
+      `SELECT r.*, o.created_by, o.created_at AS object_created_at FROM object_revisions r
+       JOIN canvas_objects o ON o.id = r.object_id
+       WHERE r.lesson_id = ? AND r.sequence <= ? ORDER BY o.created_at, r.object_id, r.revision`, parentId, cutoff,
+    );
+    const latest = new Map(rows.map((row) => [s(row.object_id), row]));
+    const ids = new Map([...latest.keys()].map((id) => [id, newId("obj")]));
+    const stateFor = (row: Row): State => {
+      const state = toRevision(row).state;
+      for (const field of ["anchorId", "fromId", "toId"] as const) {
+        const id = state[field];
+        if (id) state[field] = ids.get(id);
+      }
+      return state;
+    };
+    const visible = new Map<string, string>();
+    for (const [originalId, row] of latest) {
+      const id = ids.get(originalId)!;
+      const state = stateFor(row);
+      if (!state.deleted) visible.set(originalId, id);
+      this.db.run(
+        `INSERT INTO canvas_objects (id, lesson_id, kind, state_json, revision, deleted, author, created_by, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        id, lessonId, state.kind, JSON.stringify(props(state)), row.revision!, state.deleted ? 1 : 0,
+        row.author!, row.created_by!, row.object_created_at!, row.created_at!,
+      );
+    }
+    for (const row of rows) {
+      this.db.run(
+        `INSERT INTO object_revisions (object_id, revision, lesson_id, parent_revision, op, author, turn_id,
+         gesture_key, sequence, payload_json, state_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', ?, ?)`,
+        ids.get(s(row.object_id))!, row.revision!, lessonId, row.parent_revision ?? null, row.op!, row.author!,
+        row.turn_id ?? null, EXPLORATION_BASELINE, sequence, JSON.stringify(stateFor(row)), row.created_at!,
+      );
+    }
+    return visible;
   }
 
   // ------------------------------------------------------------ commands
@@ -531,10 +573,10 @@ export class CanvasStore {
   private stacks(lessonId: string): { done: string[]; undone: string[] } {
     const rows = this.db.all(
       `SELECT gesture_key, history_action, target_gesture_id, MAX(sequence) AS last FROM object_revisions
-        WHERE lesson_id = ? AND author = 'learner'
+        WHERE lesson_id = ? AND author = 'learner' AND gesture_key <> ?
           AND object_id NOT IN (SELECT object_id FROM coaching_sessions WHERE lesson_id = object_revisions.lesson_id)
         GROUP BY gesture_key ORDER BY last`,
-      lessonId,
+      lessonId, EXPLORATION_BASELINE,
     );
     const done: string[] = [];
     let undone: string[] = [];
@@ -671,7 +713,8 @@ export class CanvasStore {
         const target = sn(head.target_gesture_id);
         const objectIds = [...new Set(revs.map((r) => s(r.object_id)))];
         const summary =
-          action === "edit"
+          key === EXPLORATION_BASELINE ? "Canvas at the start of the exploration"
+            : action === "edit"
             ? describeEdit(revs, objectIds.length)
             : `${action === "undo" ? "Undid" : "Redid"}: ${lowerFirst(summaries.get(target ?? "") ?? "a change")}`;
         if (action === "edit") summaries.set(key, summary);
@@ -712,25 +755,27 @@ export class CanvasStore {
   }
 
   saveView(lessonId: string, clientId: string, req: SaveViewStateRequest): ViewState {
-    return this.db.write(() => {
-      this.store.lessonRow(lessonId);
-      this.db.run(
-        `INSERT INTO view_states (client_id, lesson_id, viewport_x, viewport_y, viewport_zoom, selected_object_id, split, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (client_id, lesson_id) DO UPDATE SET
-           viewport_x = excluded.viewport_x, viewport_y = excluded.viewport_y, viewport_zoom = excluded.viewport_zoom,
-           selected_object_id = excluded.selected_object_id, split = excluded.split, updated_at = excluded.updated_at`,
-        clientId,
-        lessonId,
-        req.viewport.x,
-        req.viewport.y,
-        req.viewport.zoom,
-        req.selectedObjectId,
-        req.split,
-        utcnow(),
-      );
-      return toView(this.db.get("SELECT * FROM view_states WHERE client_id = ? AND lesson_id = ?", clientId, lessonId)!);
-    });
+    return this.db.write(() => this.saveViewIn(lessonId, clientId, req));
+  }
+
+  saveViewIn(lessonId: string, clientId: string, req: SaveViewStateRequest): ViewState {
+    this.store.lessonRow(lessonId);
+    this.db.run(
+      `INSERT INTO view_states (client_id, lesson_id, viewport_x, viewport_y, viewport_zoom, selected_object_id, split, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (client_id, lesson_id) DO UPDATE SET
+         viewport_x = excluded.viewport_x, viewport_y = excluded.viewport_y, viewport_zoom = excluded.viewport_zoom,
+         selected_object_id = excluded.selected_object_id, split = excluded.split, updated_at = excluded.updated_at`,
+      clientId,
+      lessonId,
+      req.viewport.x,
+      req.viewport.y,
+      req.viewport.zoom,
+      req.selectedObjectId,
+      req.split,
+      utcnow(),
+    );
+    return toView(this.db.get("SELECT * FROM view_states WHERE client_id = ? AND lesson_id = ?", clientId, lessonId)!);
   }
 }
 

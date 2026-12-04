@@ -6,6 +6,7 @@
  * shared/fixtures/protocol.json is checked by tests on both sides.
  */
 
+import type { Exploration } from "./exploration.ts";
 import type { CoachingChangedEvent, CoachingCommand, CoachingState } from "./coaching.ts";
 import type { Attachment } from "./assets.ts";
 import type { BridgeErrorBody, TutorRoute } from "./tutor.ts";
@@ -225,7 +226,7 @@ export type TurnFailedEvent = EventBase<
 
 export type TutorViewEvent = EventBase<"canvas.focus" | "canvas.highlight", ObjectReference & { turnId: string }>;
 
-export type StudyChangedEvent = EventBase<"study.changed", { revision: number; change: "created" | "research" | "proposed" | "edited" | "archived" | "started" }>;
+export type StudyChangedEvent = EventBase<"study.changed", { revision: number; change: "created" | "research" | "proposed" | "edited" | "archived" | "started" | "rescheduled" }>;
 export type NotebookPageEvent = EventBase<"notebook.page_changed", NotebookPageResult>;
 export type NotebookOrderEvent = EventBase<"notebook.reordered", NotebookOrderResult>;
 
@@ -245,7 +246,9 @@ export type LessonEvent =
   | CardSavedEvent
   | NotebookPageEvent
   | NotebookOrderEvent
-  | CoachingChangedEvent;
+  | CoachingChangedEvent
+  | EventBase<"exploration.origin" | "exploration.changed", Exploration>
+  | EventBase<"exploration.suggested", { messageId: string; topic: string }>;
 
 export type LessonEventType = LessonEvent["type"];
 

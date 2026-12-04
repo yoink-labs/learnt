@@ -88,6 +88,7 @@ export type StudyCommand =
   | { kind: "study.research"; commandId: string; goalId: string }
   | { kind: "study.edit"; commandId: string; goalId: string; expectedRevision: number; timing: StudyTiming }
   | { kind: "study.archive"; commandId: string; goalId: string; expectedRevision: number }
+  | { kind: "study.reschedule"; commandId: string; goalId: string; expectedRevision: number; activityId: string; date: string }
   | { kind: "study.start"; commandId: string; goalId: string; activityId?: string };
 
 export interface StudyCommandResult {

@@ -846,6 +846,10 @@ function event(type: string, result: Check): Check {
   });
 }
 
+const exploration = obj({
+  lessonId: str(), parentId: str(), title: str(), anchor: message, canvasSequence: int({ min: 1 }), saved: lit(true, false),
+});
+
 export const lessonEvent = union("type", {
   "lesson.created": event("lesson.created", obj({ lesson })),
   "message.committed": event("message.committed", obj({ message })),
@@ -864,8 +868,11 @@ export const lessonEvent = union("type", {
   "attempt.submitted": event("attempt.submitted", obj({ attempt })),
   "evidence.recorded": event("evidence.recorded", obj({ evidence })),
   "observation.recorded": event("observation.recorded", obj({ observation })),
+  "exploration.origin": event("exploration.origin", exploration),
+  "exploration.changed": event("exploration.changed", exploration),
+  "exploration.suggested": event("exploration.suggested", obj({ messageId: str(), topic: str() })),
   "study.changed": event("study.changed", obj({ revision: int({ min: 1 }),
-    change: lit("created", "research", "proposed", "edited", "archived", "started") })),
+    change: lit("created", "research", "proposed", "edited", "archived", "started", "rescheduled") })),
   "card.saved": event("card.saved", obj({ card: bankCard })),
   "notebook.page_changed": event("notebook.page_changed", obj({ pageId: objectIdCheck, page: nullable(notebookPage) })),
   "notebook.reordered": event("notebook.reordered", obj({ pageIds: notebookPageIds })),
@@ -983,11 +990,23 @@ const studyCommand = (kind: string, fields: Record<string, Check>) => obj({ kind
 const goalId = objectIdCheck;
 const studyRevision = int({ min: 1 });
 
+export const parseExplorationCommand = (value: unknown) => parse<import("@learnt/protocol").ExplorationCommand>(union("kind", {
+  "exploration.start": obj({
+    kind: lit("exploration.start"), commandId, messageId: objectIdCheck,
+    clientId: optional(clientId), view: optional(saveViewStateRequest),
+  }),
+  "exploration.save": obj({ kind: lit("exploration.save"), commandId }),
+}), value, "body");
+
+export const parseExplorationSuggestion = (value: unknown) =>
+  parse<{ topic: string }>(obj({ topic: studyText(100) }), value, "args");
+
 export const parseStudyCommand = (value: unknown) => parse<StudyCommand>(union("kind", {
   "study.create": studyCommand("study.create", { target: obj({ ...studyTiming, title: studyText(120), description: studyText(2400) }) }),
   "study.research": studyCommand("study.research", { goalId }),
   "study.edit": studyCommand("study.edit", { goalId, expectedRevision: studyRevision, timing: obj(studyTiming) }),
   "study.archive": studyCommand("study.archive", { goalId, expectedRevision: studyRevision }),
+  "study.reschedule": studyCommand("study.reschedule", { goalId, expectedRevision: studyRevision, activityId, date: calendarDate }),
   "study.start": studyCommand("study.start", { goalId, activityId: optional(activityId) }),
 }), value, "body");
 

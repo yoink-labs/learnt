@@ -1,7 +1,7 @@
 import type { TutorToolCall, TutorToolOutcome } from "@learnt/bridge";
 import { LABEL_MAX, type CanvasObject, type LessonEvent } from "@learnt/protocol";
 import { resolveSelection, type CanvasStore } from "./canvas.ts";
-import { InvalidPayload, parseLessonCommand, parseTutorComposition, parseTutorCorrection, parseTutorEvidence, parseTutorObservation, parseTutorSave, parseTutorTarget } from "./protocol.ts";
+import { InvalidPayload, parseExplorationSuggestion, parseLessonCommand, parseTutorComposition, parseTutorCorrection, parseTutorEvidence, parseTutorObservation, parseTutorSave, parseTutorTarget } from "./protocol.ts";
 import type { BankStore } from "./bank.ts";
 import type { NotebookStore } from "./notebook.ts";
 import type { ObservationStore } from "./observations.ts";
@@ -164,6 +164,12 @@ export function runClassroomTool(
         events.push(store.appendEvent(lessonId, call.name === "highlight" ? "canvas.highlight" : "canvas.focus", commandId, {
           objectId, revision: object.revision, turnId,
         }));
+      } else if (call.name === "suggest_exploration") {
+        if (store.explorationOrigin(lessonId)) throw new InvalidPayload("This lesson is already an exploration.");
+        const { topic } = parseExplorationSuggestion(args);
+        const suggestion = { messageId: String(turn.learner_message_id), topic: topic.trim() };
+        value = suggestion;
+        events.push(store.appendEvent(lessonId, "exploration.suggested", commandId, suggestion));
       } else if (study && call.name === "propose_study_plan") {
         const proposed = study.proposeIn(lessonId, String(turn.learner_message_id), args, commandId);
         value = proposed.proposal;

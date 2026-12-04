@@ -1,13 +1,13 @@
 import {
   strongest, studyDate, type LessonEvent, type StudyChangedEvent, type StudyCommand, type StudyCommandResult,
-  type StudyGoalSummary, type StudyItem, type StudyLibrary, type StudyPlan, type StudyProposal, type StudyTarget,
+  type RevisedSlot, type StudyGoalSummary, type StudyItem, type StudyLibrary, type StudyPlan, type StudyProposal, type StudyTarget,
   type StudyTiming, type StudyTurn,
 } from "@learnt/protocol";
 import { utcnow, type Row } from "./db.ts";
 import { parseStudyProposal } from "./protocol.ts";
 import type { QuestionStore } from "./questions.ts";
 import { CommandRejected, newId, payloadHash, type Outcome, type Store } from "./store.ts";
-import { fitStudy, studyCapacity } from "./scheduleStudy.ts";
+import { fitStudy, nextStudyDay, studyCapacity } from "./scheduleStudy.ts";
 
 type PendingTurn = { lessonId: string; turnId: string; text: string };
 type StudyOutcome = Outcome & { pending?: PendingTurn };
@@ -101,6 +101,27 @@ export class StudyStore {
     };
   }
 
+  /** Called inside the exploration read transaction for the original practice lesson. */
+  pendingSlotIn(lessonId: string): RevisedSlot | null {
+    const linked = this.db.get("SELECT goal_id, activity_id FROM study_sessions WHERE lesson_id = ?", lessonId);
+    if (!linked || linked.activity_id === DIAGNOSTIC) return null;
+    const plan = this.planIn(this.goal(String(linked.goal_id)));
+    return this.revisedSlot(plan, String(linked.activity_id));
+  }
+
+  private revisedSlot(plan: StudyPlan, activityId: string): RevisedSlot | null {
+    const item = plan.items.find((entry) => entry.id === activityId);
+    if (plan.archivedAt || !item || item.completed || !item.date || item.date > plan.today) return null;
+    const otherItems = plan.items.filter((entry) => entry.id !== item.id);
+    const suggestedDate = plan.today < plan.deadline
+      ? fitStudy([item], nextStudyDay(plan.today), plan.deadline, plan.availability, otherItems)[item.id] ?? null
+      : null;
+    return {
+      goalId: plan.id, activityId, revision: plan.revision, title: item.title,
+      date: item.date, minutes: item.minutes, suggestedDate,
+    };
+  }
+
   /** Only the host-designated learner message (and its retries) carries these instructions. */
   turnContext(lessonId: string, messageId: string): StudyTurn | undefined {
     const research = this.db.get("SELECT * FROM study_goals WHERE lesson_id = ? AND research_message_id = ?", lessonId, messageId);
@@ -184,6 +205,15 @@ export class StudyStore {
           this.db.run("UPDATE study_goals SET target_json = ?, dates_json = ?, revision = revision + 1 WHERE lesson_id = ?",
             JSON.stringify(target), JSON.stringify(dates), goal.id);
           change = "edited";
+        } else if (command.kind === "study.reschedule") {
+          const slot = this.revisedSlot(this.planIn(goal), command.activityId);
+          if (!slot || slot.suggestedDate !== command.date) {
+            throw new CommandRejected("study_slot_unavailable", "That slot is no longer available. Review the current plan.", 409);
+          }
+          const dates = { ...goal.dates, [slot.activityId]: command.date };
+          this.db.run("UPDATE study_goals SET dates_json = ?, revision = revision + 1 WHERE lesson_id = ?",
+            JSON.stringify(dates), goal.id);
+          change = "rescheduled";
         } else {
           const id = command.activityId ?? DIAGNOSTIC;
           const activity = goal.proposal?.activities.find((item) => item.id === command.activityId);

@@ -20,3 +20,4 @@ export * from "./observations.ts";
 export * from "./study.ts";
 export * from "./bank.ts";
 export * from "./coaching.ts";
+export * from "./exploration.ts";

@@ -1,3 +1,4 @@
+import type { Exploration } from "@learnt/protocol";
 /**
  * Lesson library: domain writes, command receipts and sequenced events.
  *
@@ -155,7 +156,7 @@ export class Store {
   // ------------------------------------------------------------ reads
 
   listLessons(): Lesson[] {
-    return this.db.read(() => this.db.all("SELECT * FROM lessons ORDER BY updated_at DESC, id")).map(toLesson);
+    return this.db.read(() => this.db.all("SELECT * FROM lessons l WHERE NOT EXISTS (SELECT 1 FROM events e WHERE e.lesson_id = l.id AND e.sequence = 2 AND e.type = 'exploration.origin') ORDER BY updated_at DESC, id")).map(toLesson);
   }
 
   snapshot(lessonId: string): LessonSnapshot {
@@ -238,17 +239,34 @@ export class Store {
       .map(toEvent);
   }
 
-  /**
-   * Committed conversation of this lesson only, for (re)opening a model thread
-   * (PRD "Model context"). The learner message the turn is answering is sent as
-   * the turn itself, so it is left out here, including when a retry reuses it.
-   * Only committed lesson text and lesson references go out.
-   */
+  /** The origin is the second event committed when creating a linked lesson. */
+  explorationOrigin(lessonId: string): Exploration | null {
+    const row = this.db.get(
+      "SELECT result_json FROM events WHERE lesson_id = ? AND sequence = 2 AND type = 'exploration.origin'", lessonId,
+    );
+    return row ? JSON.parse(String(row.result_json)) as Exploration : null;
+  }
+
+  *explorationAncestors(lessonId: string): Generator<Exploration> {
+    let origin = this.explorationOrigin(lessonId);
+    while (origin) {
+      yield origin;
+      origin = this.explorationOrigin(origin.parentId);
+    }
+  }
+
+  /** Rebuild the model thread through each fork, excluding the turn being sent or retried. */
   history(lessonId: string, turnId: string | null = null): HistoryEntry[] {
     return this.db.read(() => {
       const current = turnId ? this.db.get("SELECT learner_message_id FROM turns WHERE id = ?", turnId) : undefined;
-      const rows = this.db.all("SELECT id, author, text, turn_id, purpose, selection_json FROM messages WHERE lesson_id = ? ORDER BY position", lessonId);
-      return rows
+      const segments = [this.db.all("SELECT * FROM messages WHERE lesson_id = ? ORDER BY position", lessonId)];
+      for (const origin of this.explorationAncestors(lessonId)) {
+        segments.push(this.db.all(
+          "SELECT * FROM messages WHERE lesson_id = ? AND position <= (SELECT position FROM messages WHERE id = ?) ORDER BY position",
+          origin.parentId, origin.anchor.id,
+        ));
+      }
+      return segments.reverse().flat()
         .filter((r) => r.turn_id !== turnId && r.id !== current?.learner_message_id)
         .map((r) => ({
           author: s(r.author) as HistoryEntry["author"], text: tutorMessageText(s(r.text), r.purpose),
