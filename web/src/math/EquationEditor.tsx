@@ -18,7 +18,9 @@ export function EquationEditor({ latex, display, maxLength, onSave, onClose }: {
   const source = writeDerivation({ ...original, lines });
   const [block, setBlock] = useState(display);
   const multiline = lines.length > 1 || !!original.prefix;
-  const tooLong = source.length + (block || multiline ? 4 : 2) > maxLength;
+  // Inline dollar delimiters require non-whitespace edges and a single line.
+  const requiresBlock = multiline || /^\s|\s$|\n/.test(source);
+  const tooLong = source.length + (block || requiresBlock ? 4 : 2) > maxLength;
   const [systemKeyboard, setSystemKeyboard] = useState(() => !matchMedia("(pointer: coarse)").matches);
 
   useEffect(() => {
@@ -55,7 +57,7 @@ export function EquationEditor({ latex, display, maxLength, onSave, onClose }: {
         <button type="button" className="btn btn--secondary btn--small" onClick={onClose}>Cancel</button>
       </div>
       <div className="equation-dialog__preview" aria-label="Equation preview">
-        {lines.some((line) => line.trim()) ? <Equation latex={source} display={block || multiline} /> : "Preview"}
+        {lines.some((line) => line.trim()) ? <Equation latex={source} display={block || requiresBlock} /> : "Preview"}
       </div>
       <div className="equation-dialog__lines">
         {multiline && lines.map((line, i) => (
@@ -118,10 +120,10 @@ export function EquationEditor({ latex, display, maxLength, onSave, onClose }: {
           field.current?.focus();
         }}>Add line</button>
         <label className="equation-dialog__display">
-          <input type="checkbox" checked={block || multiline} disabled={multiline} onChange={(e) => setBlock(e.target.checked)} /> Block
+          <input type="checkbox" checked={block || requiresBlock} disabled={requiresBlock} onChange={(e) => setBlock(e.target.checked)} /> Block
         </label>
         <button type="button" className="btn btn--primary btn--small" disabled={tooLong || !lines.some((line) => line.trim())}
-          onClick={() => onSave(source, block || multiline)}>{latex ? "Save equation" : "Insert equation"}</button>
+          onClick={() => onSave(source, block || requiresBlock)}>{latex ? "Save equation" : "Insert equation"}</button>
       </div>
     </dialog>
   );

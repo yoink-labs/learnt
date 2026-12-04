@@ -52,6 +52,9 @@ describe("math tokens", () => {
   });
 
   it("treats currency as plain text while keeping numeric math expressions", () => {
+    expect(tokenizeMath("Pay $5 for `$x$`")).toEqual([{ kind: "text", text: "Pay $5 for `$x$`" }]);
+    expect(tokenizeMath("It costs $5 today.", true)).toEqual([{ kind: "text", text: "It costs $5 today." }]);
+    expect(tokenizeMath("$5$", true)).toMatchObject([{ kind: "math", latex: "5" }]);
     expect(tokenizeMath("$5 and $10")).toEqual([{ kind: "text", text: "$5 and $10" }]);
     expect(tokenizeMath("It costs $5.")).toEqual([{ kind: "text", text: "It costs $5." }]);
     expect(tokenizeMath("The ticket is $5 and $10, so $x = 15$.")).toEqual([

@@ -1,6 +1,3 @@
-import katex from "katex";
-import { displayLatex } from "./source.ts";
-
 const MATHML = "http://www.w3.org/1998/Math/MathML";
 const elements = new Set(`
   math semantics annotation mrow mi mn mo mtext mspace ms mfrac msqrt mroot mstyle
@@ -22,7 +19,8 @@ export interface SafeMathNode {
 }
 
 /** Rebuild a narrow MathML tree. Links, embedded HTML, event handlers and styles have no representation here. */
-export function sanitizeMath(node: Element): SafeMathNode | null {
+export function sanitizeMath(node: Element, depth = 0): SafeMathNode | null {
+  if (depth > 128) throw new RangeError("Equation nesting limit exceeded");
   if (node.namespaceURI !== MATHML || !elements.has(node.localName)) return null;
   if (node.localName === "annotation" && node.getAttribute("encoding") !== "application/x-tex") return null;
   const props: Record<string, string> = {};
@@ -33,30 +31,19 @@ export function sanitizeMath(node: Element): SafeMathNode | null {
   for (const child of Array.from(node.childNodes)) {
     if (child.nodeType === 3) children.push(child.textContent ?? "");
     if (child.nodeType === 1 && node.localName !== "annotation") {
-      const safe = sanitizeMath(child as Element);
+      const safe = sanitizeMath(child as Element, depth + 1);
       if (safe) children.push(safe);
     }
   }
   return { tag: node.localName, props, children };
 }
 
-export function typeset(latex: string, display: boolean): string | null {
-  if (!latex.trim() || latex.length > 8_000) return null;
-  let blocked = false;
+export function parseMath(markup: string | null): SafeMathNode | null {
+  if (!markup) return null;
   try {
-    const result = katex.renderToString(displayLatex(latex, display), {
-      output: "mathml",
-      displayMode: display,
-      throwOnError: true,
-      strict: "ignore",
-      maxExpand: 200,
-      maxSize: 20,
-      trust: () => {
-        blocked = true;
-        return false;
-      },
-    });
-    return blocked ? null : result;
+    const xml = new DOMParser().parseFromString(markup, "application/xml");
+    const math = xml.documentElement.firstElementChild;
+    return xml.documentElement.localName === "span" && math?.localName === "math" ? sanitizeMath(math) : null;
   } catch {
     return null;
   }

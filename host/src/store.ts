@@ -164,20 +164,21 @@ export class Store {
   }
 
   searchEquations(lessonId: string, query: string): EquationMatch[] {
+    if (query.length > 2_000) throw new CommandRejected("bad_request", "Equation query exceeds 2,000 characters", 400);
     const tokens = tokenizeMath(query.trim());
     const only = tokens.length === 1 ? tokens[0] : undefined;
     const needle = normalizeEquation(only?.kind === "math" ? only.latex : query);
-    if (!needle || query.length > 2_000) {
+    if (!needle) {
       throw new CommandRejected("bad_request", "Enter an equation of up to 2,000 characters", 400);
     }
     return this.db.read(() => {
       this.lessonRow(lessonId);
-      const rows = this.db.all(`
+      const rows = this.db.conn.prepare(`
         SELECT 'message' AS kind, id, text FROM messages WHERE lesson_id = ?
         UNION ALL
         SELECT 'canvas', id, json_extract(state_json, '$.text') FROM canvas_objects
         WHERE lesson_id = ? AND deleted = 0 AND kind IN ('text', 'rect', 'ellipse')
-      `, lessonId, lessonId);
+      `).iterate(lessonId, lessonId);
       const matches: EquationMatch[] = [];
       for (const row of rows) {
         for (const token of tokenizeMath(String(row.text ?? ""))) {

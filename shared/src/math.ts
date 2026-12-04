@@ -10,31 +10,31 @@ function isClosingInlineDollar(source: string, index: number, openStart: number)
 }
 
 /** Check whether a `$` followed by a digit has a valid closing `$` on the same line (vs currency like `$5 and $10`). */
-function hasInlineCloser(source: string, openStart: number, provisional: boolean): boolean {
+function hasInlineCloser(source: string, openStart: number): boolean {
   for (let j = openStart + 1; j < source.length;) {
     const c = source[j]!;
     if (c === "\\" && (source[j + 1] === "$" || source[j + 1] === "\\")) {
       j += 2;
       continue;
     }
-    if (c === "\n") return false;
+    if (c === "\n" || c === "`") return false;
     if (c === "$") {
       if (source[j + 1] === "$") return false;
       return isClosingInlineDollar(source, j, openStart);
     }
     j++;
   }
-  return provisional;
+  return false;
 }
 
-function skipCode(source: string, start: number, provisional: boolean): number {
+function skipCode(source: string, start: number, provisional: boolean, closers: Map<number, number>): number {
   let ticks = 0;
   while (source[start + ticks] === "`") ticks++;
   const atLineStart = start === 0 || source[start - 1] === "\n";
   if (ticks >= 3 && atLineStart) {
     let i = source.indexOf("\n", start + ticks);
     while (i !== -1) {
-      let lineStart = i + 1;
+      const lineStart = i + 1;
       let run = 0;
       while (source[lineStart + run] === "`") run++;
       if (run >= ticks) {
@@ -45,22 +45,13 @@ function skipCode(source: string, start: number, provisional: boolean): number {
     }
     return source.length;
   }
-  for (let i = start + ticks; i < source.length;) {
-    if (source[i] !== "`") {
-      i++;
-      continue;
-    }
-    let run = 0;
-    while (source[i + run] === "`") run++;
-    if (run === ticks) return i + run;
-    i += run;
-  }
-  return provisional ? source.length : start + ticks;
+  return closers.get(start) ?? (provisional ? source.length : start + ticks);
 }
 
 /** Offsets refer to the original text, including delimiters, so editors can replace just one equation. */
 export function tokenizeMath(source: string, provisional = false): MathToken[] {
   const tokens: MathToken[] = [];
+  let closers: Map<number, number> | undefined;
   let text = "";
   let open: { start: number; width: number } | undefined;
 
@@ -83,7 +74,17 @@ export function tokenizeMath(source: string, provisional = false): MathToken[] {
   for (let i = 0; i < source.length;) {
     const ch = source[i]!;
     if (!open && ch === "`") {
-      const end = skipCode(source, i, provisional);
+      if (!closers) {
+        closers = new Map();
+        const previous = new Map<number, number>();
+        for (const run of source.matchAll(/`+/g)) {
+          const width = run[0].length;
+          const prior = previous.get(width);
+          if (prior !== undefined) closers.set(prior, run.index + width);
+          previous.set(width, run.index);
+        }
+      }
+      const end = skipCode(source, i, provisional, closers);
       text += source.slice(i, end);
       i = end;
       continue;
@@ -113,7 +114,7 @@ export function tokenizeMath(source: string, provisional = false): MathToken[] {
     if (!open || width === 2) {
       if (width === 1) {
         const next = source[i + 1];
-        if ((!next && !provisional) || isSpace(next) || (isDigit(next) && !hasInlineCloser(source, i, provisional))) {
+        if ((!next && !provisional) || isSpace(next) || (isDigit(next) && !hasInlineCloser(source, i))) {
           text += "$";
           i++;
           continue;

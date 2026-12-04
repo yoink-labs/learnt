@@ -6,6 +6,7 @@ export const structures = [
   { label: "Superscript", glyph: "xⁿ", latex: "^{n}", slot: [2, 3] },
   { label: "Subscript", glyph: "xᵢ", latex: "_{i}", slot: [2, 3] },
   { label: "Square root", glyph: "√", latex: "\\sqrt{x}", slot: [6, 7] },
+  { label: "Matrix", glyph: "▦", latex: "\\begin{pmatrix}a&b\\\\c&d\\end{pmatrix}", slot: [15, 16] },
   { label: "Sum", glyph: "∑", latex: "\\sum_{i=1}^{n} x_i", slot: [6, 9] },
 ] as const;
 
@@ -74,7 +75,12 @@ export function mathAnswer(text: string): string {
   const tokens = tokenizeMath(source);
   if (tokens.length === 1 && tokens[0]?.kind === "math") return source;
   if (tokens.some((token) => token.kind !== "text")) return "";
-  return delimit(source, true);
+  // Explicit LaTeX is already in the storage format. Translate common bare answer shorthand.
+  if (source.includes("\\")) return delimit(source, true);
+  let latex = source.replace(/<=/g, "\\le ").replace(/\bsqrt\(([^()]*)\)/g, "\\sqrt{$1}");
+  const fraction = /^([+-]?(?:\d+(?:\.\d+)?|[a-zA-Z]))\s*\/\s*([+-]?(?:\d+(?:\.\d+)?|[a-zA-Z]))$/.exec(latex);
+  if (fraction) latex = `\\frac{${fraction[1]}}{${fraction[2]}}`;
+  return delimit(latex, true);
 }
 
 export function insertAt(text: string, start: number, end: number, latex: string, slot?: readonly [number, number]) {

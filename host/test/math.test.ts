@@ -40,6 +40,7 @@ describe("lesson equations", () => {
       { kind: "message", id: message.id, latex: String.raw`\frac{ x }{2}`, display: false },
       { kind: "canvas", id: "formula", latex: String.raw`\frac{x}{2} = y`, display: true },
     ]);
+    expect((await host.get(search("x".repeat(2001)))).status).toBe(400);
     expect((await host.get(search("Range"))).json().matches).toEqual([]);
     expect((await host.get(search("$$ $$"))).status).toBe(400);
     expect((await host.post(`${path}/commands`, {

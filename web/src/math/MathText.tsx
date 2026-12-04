@@ -1,6 +1,7 @@
-import { createElement, memo, useMemo, useState, type ReactNode } from "react";
+import { createElement, memo, useEffect, useState, type ReactNode } from "react";
 import { tokenizeMath } from "@learnt/protocol";
-import { sanitizeMath, typeset, type SafeMathNode } from "./render.ts";
+import { parseMath, type SafeMathNode } from "./render.ts";
+import { queueTypeset } from "./typesetQueue.ts";
 
 function mathNode(node: SafeMathNode | string, key: number): ReactNode {
   if (typeof node === "string") return node;
@@ -13,12 +14,16 @@ export const Equation = memo(function Equation({ latex, display, unclosed = fals
   unclosed?: boolean;
   copy?: boolean;
 }) {
-  const tree = useMemo(() => {
-    const markup = unclosed ? null : typeset(latex, display);
-    if (!markup) return null;
-    const math = new DOMParser().parseFromString(markup, "application/xml").documentElement.firstElementChild;
-    return math?.localName === "math" ? sanitizeMath(math) : null;
+  const [result, setResult] = useState<{ latex: string; display: boolean; tree: SafeMathNode | null }>();
+  useEffect(() => {
+    if (unclosed || latex.length > 8_000) return;
+    return queueTypeset({
+      latex, display,
+      done: (markup) => setResult({ latex, display, tree: parseMath(markup) }),
+    });
   }, [latex, display, unclosed]);
+  const current = !unclosed && result?.latex === latex && result.display === display ? result : undefined;
+  const tree = current?.tree;
   const [copyStatus, setCopyStatus] = useState("");
   const marker = display ? "$$" : "$";
   const source = marker + latex + (unclosed ? "" : marker);
@@ -33,7 +38,7 @@ export const Equation = memo(function Equation({ latex, display, unclosed = fals
         >{mathNode(tree, 0)}</span>
       ) : (
         <span className="equation__error">
-          <code>{source}</code> <span>{unclosed ? "Unclosed equation" : "Invalid equation"}</span>
+          <code>{source}</code> <span>{unclosed ? "Unclosed equation" : current || latex.length > 8_000 ? "Invalid equation" : ""}</span>
         </span>
       )}
       {copy && (

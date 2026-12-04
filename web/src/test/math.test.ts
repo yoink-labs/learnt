@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { sanitizeMath, typeset } from "../math/render.ts";
+import { sanitizeMath } from "../math/render.ts";
+import { typeset } from "../math/typeset.ts";
 import { delimit, displayLatex, equationAt, insertAt, mathAnswer, readDerivation, structures, writeDerivation } from "../math/source.ts";
 
 describe("equation editor source", () => {
@@ -28,8 +29,17 @@ describe("equation editor source", () => {
     expect(readDerivation(String.raw`\begin{matrix}1\\2\end{matrix}\\x=3`).lines).toHaveLength(2);
   });
 
+  it("inserts a matrix with its first cell selected", () => {
+    const matrix = structures.find((key) => key.label === "Matrix")!;
+    expect(matrix.latex.slice(...matrix.slot)).toBe("a");
+    expect(typeset(matrix.latex, true)).toContain("<mtable");
+  });
+
   it("wraps a bare answer and keeps its exact LaTeX", () => {
     expect(mathAnswer(String.raw`\frac{ 1 }{2}`)).toBe(String.raw`$$\frac{ 1 }{2}$$`);
+    expect(mathAnswer("sqrt(x) <= 2")).toBe(String.raw`$$\sqrt{x} \le  2$$`);
+    expect(mathAnswer("a/b")).toBe(String.raw`$$\frac{a}{b}$$`);
+    expect(mathAnswer("$a/b$")).toBe("$a/b$");
     expect(mathAnswer("$x^2$")).toBe("$x^2$");
     expect(mathAnswer("Answer: $x^2$")).toBe("");
   });
@@ -53,7 +63,7 @@ describe("safe MathML", () => {
       attributes: Object.entries(props).map(([name, value]) => ({ name, value, namespaceURI: null })),
       getAttribute: (name: string) => props[name],
     }) as unknown as Element;
-    expect(sanitizeMath(node("math", { display: "block", href: "bad", onclick: "bad", style: "bad" }, [
+    expect(sanitizeMath(node("math", { display: "block", href: "bad", "xlink:href": "bad", onclick: "bad", style: "bad" }, [
       node("mtext", {}, [{ nodeType: 3, textContent: "<em>literal</em>" }]),
       node("annotation-xml", { encoding: "text/html" }, [node("img", { src: "bad" })]),
       node("math", {}, [], "http://www.w3.org/1999/xhtml"),
