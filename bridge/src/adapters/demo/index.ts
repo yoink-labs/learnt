@@ -88,12 +88,32 @@ export class DemoAdapter implements TutorAdapter {
     if (this.inflight.has(params.turnId)) throw new AdapterError("duplicate_turn", `Turn ${params.turnId} already running`);
     const makeNotebook = !!sink.tool && /\bnotebook\b/i.test(params.text)
       && /\b(add|append|compose|create|edit|make|put|record|save|update|write)\b/i.test(params.text);
-    let reply = makeNotebook ? "I’m putting the explanation in the notebook." : this.compose(thread, params, sink);
+    const hasAttachments = !!params.context?.attachments?.length;
+    let reply = hasAttachments ? "" : makeNotebook ? "I’m putting the explanation in the notebook." : this.compose(thread, params, sink);
     const entry: Inflight = { threadId: params.threadId, timer: null, sink };
     this.inflight.set(params.turnId, entry);
     const object = params.context?.selectedObject;
     const selection = params.context?.selection;
-    if (!makeNotebook && object?.kind === "image" && selection?.kind === "object" && selection.intent === "transcribe" && sink.tool) {
+    if (hasAttachments && sink.tool) {
+      const text = params.text.toLowerCase();
+      const readOnly = /(?:just|only) (?:read|answer)/.test(text);
+      const noTranscription = /(?:don['’]t|do not|without|no) transcri/.test(text);
+      const noPlacement = /(?:don['’]t|do not|without|no) (?:plac|put|keep|add)/.test(text);
+      const place = !readOnly && !noPlacement && /(?:put|place|keep|add).*canvas/.test(text);
+      const transcribe = !readOnly && !noTranscription && (/transcrib/.test(text) || (!place && /handwrit/.test(text)));
+      if (transcribe) {
+        const written = sink.tool({ name: "write_transcription", actionId: "demo-attachment-transcription", args: { lines: [
+          { latex: "2x+5=17" }, { latex: "2x=13", uncertainty: "The last digit looks like a 3." }, { latex: "x=6" },
+        ] } });
+        reply = written.ok ? "I added a sample transcription beside the photo. You can edit the three lines on the canvas."
+          : "I couldn’t add a transcription for that photo.";
+      } else if (place) {
+        const placed = sink.tool({ name: "place_photo", actionId: "demo-place-attachment", args: {} });
+        reply = placed.ok ? "I placed your attachment on the canvas." : "I couldn’t place the attachment.";
+      } else {
+        reply = "I’ll keep the attachment here in chat. The demo tutor can show how placement and transcription work.";
+      }
+    } else if (!makeNotebook && object?.kind === "image" && selection?.kind === "object" && selection.intent === "transcribe" && sink.tool) {
       const photo = sink.tool({ name: "read_photo", actionId: "demo-photo", args: {} });
       const written = photo.ok && sink.tool({ name: "write_transcription", actionId: "demo-transcription", args: { lines: [
         { latex: "2x+5=17" }, { latex: "2x=13", uncertainty: "The last digit looks like a 3." }, { latex: "x=6" },
@@ -111,6 +131,9 @@ export class DemoAdapter implements TutorAdapter {
       sink.tool({ name: "move_view", actionId: "demo-view", args: { objectId: object.id, expectedRevision: revision } });
     }
 
+    if (makeNotebook && hasAttachments) {
+      reply = `${reply ? `${reply} ` : ""}I’m putting the explanation in the notebook.`;
+    }
     let chunks = chunk(reply);
     let composedNotebook = false;
     let i = 0;
@@ -124,16 +147,17 @@ export class DemoAdapter implements TutorAdapter {
       }
       if (makeNotebook && !composedNotebook) {
         composedNotebook = true;
+        let confirmation: string;
         try {
-          reply = this.composeNotebook(thread, params, sink);
+          confirmation = this.composeNotebook(thread, params, sink);
         } catch {
           this.inflight.delete(params.turnId);
           sink.error(new AdapterError("notebook_failed", "The demo tutor could not write the notebook.").toBody());
           return;
         }
         // Subsequent deltas are suffixes, so only emit the saved confirmation after the provisional lead-in.
-        chunks = [...chunks, ...chunk(` ${reply}`)];
-        reply = `I’m putting the explanation in the notebook. ${reply}`;
+        chunks = [...chunks, ...chunk(` ${confirmation}`)];
+        reply = `${reply} ${confirmation}`;
         entry.timer = setTimeout(step, this.delayMs);
         return;
       }

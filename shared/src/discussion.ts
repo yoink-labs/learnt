@@ -43,6 +43,7 @@ export interface TutorCanvasContext {
     status?: StatusBasis;
     skills?: { skill: QuestionSkill; status: SkillStatus; questionIds: string[] }[];
   };
+  attachments?: { name: string; page?: number }[];
   selection: SelectionAttachment | null;
   selectedObject: CanvasObject | null;
   passage?: string;

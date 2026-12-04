@@ -126,6 +126,7 @@ interface ObjectCommandBase {
 
 export interface CreateObjectCommand extends ObjectCommandBase {
   kind: "object.create";
+  importSource?: import("./assets.ts").AttachmentSource;
   /** Optional client-chosen stable ID; the host assigns one otherwise. */
   objectId?: string;
   /** `points`, `anchorId`, `fromId` and `toId` as described on ObjectProps. */

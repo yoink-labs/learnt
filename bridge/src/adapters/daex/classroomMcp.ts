@@ -24,6 +24,8 @@ const props = {
   points: { type: "array", minItems: 2, maxItems: POINTS_MAX, items: shape({ x: coord, y: coord }, ["x", "y"]) },
 };
 
+const attachment = { type: "integer", minimum: 1 };
+
 const tools = [
   { name: "read_notebook", description: "Read this lesson’s ordered notebook pages, their blocks and current revisions.", inputSchema: shape({}) },
   {
@@ -39,11 +41,13 @@ const tools = [
       ] } },
     }, ["pageId"]),
   },
-  { name: "read_photo", description: "See the actual image attached to this turn, or the source photo of the selected transcription line.", inputSchema: shape({}) },
+  { name: "read_photo", description: "See the actual image attached to this turn, or the source photo of the selected transcription line.", inputSchema: shape({ attachment }) },
+  { name: "place_photo", description: "Place an image from the current chat message on the canvas. Attachment numbers start at 1.", inputSchema: shape({ attachment }) },
   {
     name: "write_transcription",
-    description: "After looking at the selected photo, transcribe handwritten work exactly in reading order, including mistakes. Use one LaTeX expression per line without delimiters. Add an uncertainty note for any ambiguous reading. Writes editable lines beside the photo. Only available when the learner requests transcription.",
+    description: "After looking at the selected photo, transcribe handwritten work exactly in reading order, including mistakes. Use one LaTeX expression per line without delimiters. Add an uncertainty note for any ambiguous reading. Writes editable lines beside the photo. Use on a chat attachment when appropriate, or on a selected canvas photo when the learner requests transcription.",
     inputSchema: shape({
+      attachment,
       lines: { type: "array", minItems: 1, maxItems: 24, items: shape({
         latex: { type: "string", maxLength: LABEL_MAX - 4 }, uncertainty: { type: "string", maxLength: 200 },
       }, ["latex"]) },

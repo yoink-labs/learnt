@@ -1,3 +1,4 @@
+import { lessonAssets, removeLessonAsset, renameLessonAsset } from "./lessonAssets.ts";
 import { AssetStore, readImage } from "./assets.ts";
 /** The host: versioned API, event WebSocket, bootstrap exchange and the built web UI, all on one origin. */
 import { closeSync, constants, mkdirSync, openSync, readFileSync, realpathSync, statSync } from "node:fs";
@@ -20,6 +21,7 @@ import {
   parseLessonCommand,
   parseStudyCommand,
   parseTutorRouting,
+  parseRenameAsset,
   pyStrip,
   SCHEMA_VERSION,
 } from "./protocol.ts";
@@ -195,6 +197,24 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     return sendJson(res, 200, session, { "cache-control": "no-store" });
   }
 
+  /** Upgrade the Mac window’s authenticated loopback navigation to a WebKit cookie session. */
+  function embeddedExchange(req: IncomingMessage, res: ServerResponse, url: URL): void {
+    const session = req.headers.origin === undefined ? auth.embeddedCookie(bearerToken(req)) : null;
+    if (!session) {
+      return sendError(res, 401, "unauthorized", "Open the Mac app from the learnt launcher.");
+    }
+    const lessonId = url.searchParams.get("lesson") ?? "";
+    store.lessonRow(lessonId);
+    res.writeHead(303, {
+      location: "/?mac=1#/lessons/" + encodeURIComponent(lessonId),
+      "set-cookie": `${SESSION_COOKIE}=${session}; HttpOnly; Path=/; SameSite=strict`,
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "content-length": 0,
+    });
+    res.end();
+  }
+
   // ------------------------------------------------------------ API
 
   async function api(req: IncomingMessage, res: ServerResponse, method: string, path: string, query: URLSearchParams): Promise<void> {
@@ -210,10 +230,12 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     const assetRoute = /^\/assets\/([a-f0-9]{64})$/.exec(route);
     if (assetRoute && get) {
       const asset = assets.get(assetRoute[1]!);
-      const bytes = method === "HEAD" ? undefined : assets.bytes(asset);
+      const thumbnail = query.get("preview") === "1" ? await assets.preview(asset, 320) : null;
+      const image = thumbnail ? Buffer.from(thumbnail.data, "base64") : null;
+      const bytes = method === "HEAD" ? undefined : image ?? assets.bytes(asset);
       res.writeHead(200, {
-        "content-type": asset.mime,
-        "content-length": asset.size,
+        "content-type": thumbnail?.mimeType ?? asset.mime,
+        "content-length": image?.length ?? asset.size,
         "x-content-type-options": "nosniff",
         "cache-control": "private, no-store",
         "content-security-policy": "default-src 'none'; sandbox",
@@ -295,6 +317,22 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     if (bankResult) return sendJson(res, bankResult.status, bankResult.body);
     const notebookResult = await notebookRoute(notebook, method, route, query, () => readJson(req));
     if (notebookResult) return sendJson(res, notebookResult.status, notebookResult.body);
+    const lessonAssetRoute = /^\/lessons\/([^/]+)\/assets(?:\/([a-f0-9]{64}))?$/.exec(route);
+    if (lessonAssetRoute) {
+      const lessonId = decodeURIComponent(lessonAssetRoute[1]!);
+      const hash = lessonAssetRoute[2];
+      const page = Number(query.get("page") ?? 0);
+      if (!Number.isSafeInteger(page) || page < 0) throw new InvalidPayload("Invalid asset page.");
+      if (get && !hash) return sendJson(res, 200, { assets: lessonAssets(store, lessonId) });
+      if (method === "PATCH" && hash) {
+        renameLessonAsset(store, lessonId, hash, page, pyStrip(parseRenameAsset(await readJson(req)).name));
+        return sendJson(res, 200, { renamed: true });
+      }
+      if (method === "DELETE" && hash) {
+        removeLessonAsset(store, lessonId, hash, page, query.get("confirmation"));
+        return sendJson(res, 200, { deleted: true });
+      }
+    }
     const lessonRoute = /^\/lessons\/([^/]+)\/(snapshot|commands|reading|equations)$/.exec(route);
     if (lessonRoute) {
       const lessonId = decodeURIComponent(lessonRoute[1]!);
@@ -311,7 +349,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       }
       if (lessonRoute[2] === "commands" && method === "POST") {
         const cmd = parseLessonCommand(await readJson(req));
-        if (isObjectCommand(cmd) || isHistoryCommand(cmd) || cmd.kind === "canvas.keep_reply") {
+        if (isObjectCommand(cmd) || isHistoryCommand(cmd) || cmd.kind === "canvas.keep_reply" || cmd.kind === "asset.place") {
           // The author is the caller: an HTTP session is the learner.
           const outcome = isHistoryCommand(cmd) ? canvas.applyHistory(lessonId, cmd, LEARNER) : canvas.apply(lessonId, cmd, LEARNER);
           bus.publish(outcome.events); // after commit
@@ -433,6 +471,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     const path = url.pathname;
     try {
       if (path === "/auth/bootstrap" && method === "GET") return bootstrap(res, url);
+      if (path === "/auth/embedded" && method === "GET") return embeddedExchange(req, res, url);
       if (path === `${API}/auth/native`) return nativeExchange(req, res, method);
       if (path === API || path.startsWith(`${API}/`)) return await api(req, res, method, path, url.searchParams);
       if (path.startsWith("/api/")) return sendError(res, 404, "not_found", "No such endpoint");

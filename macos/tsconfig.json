@@ -5,6 +5,6 @@
     "noUncheckedIndexedAccess": true,
     "paths": { "@learnt/protocol": ["../shared/src/index.ts"] }
   },
-  "include": ["index.js", "src/**/*.ts", "src/**/*.tsx"],
+  "include": ["index.js", "src/**/*.ts", "src/**/*.tsx", "test/**/*.ts"],
   "exclude": ["**/node_modules", "**/Pods"]
 }

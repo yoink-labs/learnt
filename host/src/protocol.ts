@@ -1,4 +1,5 @@
 import { STUDY_SOURCE_KINDS, type StudyCommand, type StudyProposal } from "@learnt/protocol";
+import { MAX_ATTACHMENT_PAGES } from "@learnt/protocol";
 /**
  * Runtime validation for the wire types in shared/src/host.ts.
  *
@@ -63,10 +64,11 @@ export function str(opts: { min?: number; max?: number; nonBlank?: string } = {}
   };
 }
 
-export function int(opts: { min?: number } = {}): Check {
+export function int(opts: { min?: number; max?: number } = {}): Check {
   return (v, p) => {
     if (typeof v !== "number" || !Number.isSafeInteger(v)) return `${p}: expected an integer`;
     if (opts.min !== undefined && v < opts.min) return `${p}: must be ≥ ${opts.min}`;
+    if (opts.max !== undefined && v > opts.max) return `${p}: must be ≤ ${opts.max}`;
     return null;
   };
 }
@@ -196,7 +198,17 @@ const turn = obj({
   error: optional(errorBody),
   route: optional(tutorRoute),
 });
-const message = obj({ id: str(), lessonId: str(), turnId: str(), author, text: str(), purpose: optional(lit("math_answer")), createdAt: str(), selection: optional((v, p) => selectionAttachment(v, p)) });
+const attachmentSource = {
+  name: str({ min: 1, max: 240, nonBlank: "Choose a name for the attachment" }),
+  source: lit("web", "phone", "mac", "unknown"),
+  page: optional(int({ min: 1, max: MAX_ATTACHMENT_PAGES })),
+};
+const attachmentList: Check = (v, p) =>
+  Array.isArray(v) && v.length > 0 && v.length <= MAX_ATTACHMENT_PAGES
+    ? arr(obj({ ...attachmentSource, hash: pattern(/^[a-f0-9]{64}$/, "a SHA-256 hash") }))(v, p)
+    : `${p}: expected 1 to ${MAX_ATTACHMENT_PAGES} attachments`;
+
+const message = obj({ id: str(), lessonId: str(), turnId: str(), author, text: str(), attachments: optional(attachmentList), purpose: optional(lit("math_answer")), createdAt: str(), selection: optional((v, p) => selectionAttachment(v, p)) });
 
 export const lessonSnapshot = obj({
   schemaVersion: lit(SCHEMA_VERSION),
@@ -219,16 +231,24 @@ export const clientId: Check = (v, p) => (typeof v === "string" && CLIENT_ID.tes
 
 export const MAX_MESSAGE = 20_000;
 
-export const sendMessageCommand = obj({
+const sendMessageShape = obj({
   commandId,
   kind: lit("message.send"),
-  text: str({ min: 1, max: MAX_MESSAGE, nonBlank: "Message text must not be blank" }),
+  text: str({ max: MAX_MESSAGE }),
+  attachments: optional(attachmentList),
   purpose: optional(lit("math_answer")),
   // Optional, outside the payload hash: the sending client's saved draft is cleared on commit.
   clientId: optional(clientId),
   draftAt: optional(int({ min: 0 })),
   selection: optional((v, p) => selectionReference(v, p)),
 });
+
+export const sendMessageCommand: Check = (v, p) => {
+  const error = sendMessageShape(v, p);
+  if (error) return error;
+  const message = v as SendMessageCommand;
+  return pyStrip(message.text) || message.attachments?.length ? null : `${p}.text: Message text must not be blank`;
+};
 
 export const cancelTurnCommand = obj({ commandId, kind: lit("turn.cancel"), turnId: str() });
 
@@ -275,7 +295,8 @@ const objectPatch = nonEmpty(
 );
 
 export const objectCommands = {
-  "object.create": obj({ commandId, kind: lit("object.create"), objectId: optional(objectIdCheck), object: objectBody, gestureId }),
+  "object.create": obj({ commandId, kind: lit("object.create"),
+  importSource: optional(obj(attachmentSource)), objectId: optional(objectIdCheck), object: objectBody, gestureId }),
   "object.update": obj({ commandId, kind: lit("object.update"), objectId: objectIdCheck, expectedRevision: revisionNo, patch: objectPatch, gestureId }),
   "object.label": obj({ commandId, kind: lit("object.label"), objectId: objectIdCheck, expectedRevision: revisionNo, text: label, gestureId }),
   "object.delete": obj({ commandId, kind: lit("object.delete"), objectId: objectIdCheck, expectedRevision: revisionNo, gestureId }),
@@ -750,6 +771,7 @@ export const lessonCommand = union("kind", {
   "message.send": sendMessageCommand,
   "turn.cancel": cancelTurnCommand,
   "turn.retry": retryTurnCommand,
+  "asset.place": obj({ commandId, kind: lit("asset.place"), page: attachmentSource.page, hash: pattern(/^[a-f0-9]{64}$/, "a SHA-256 hash"), x: coord, y: coord }),
   "canvas.keep_reply": obj({ commandId, kind: lit("canvas.keep_reply"), messageId: objectIdCheck, x: coord, y: coord }),
   ...objectCommands,
   ...historyCommands,
@@ -851,6 +873,10 @@ export const parseTutorComposition = (v: unknown, id: string) => ({
   kind: "notebook.compose" as const,
   commandId: id,
 });
+
+export const parseRenameAsset = (v: unknown) => parse<{ name: string }>(obj({
+  name: attachmentSource.name,
+}), v, "body");
 
 export const parseSaveDraft = (v: unknown) => parse<{ text: string }>(saveDraftRequest, v, "body");
 export const parseSaveViewState = (v: unknown) => parse<SaveViewStateRequest>(saveViewStateRequest, v, "body");

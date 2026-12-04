@@ -5,18 +5,31 @@ export function PhotoCamera({ onClose, onCapture }: { onClose(): void; onCapture
   const video = useRef<HTMLVideoElement>(null);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState("");
+  const [cameras, setCameras] = useState<MediaDeviceInfo[]>([]);
+  const [deviceId, setDeviceId] = useState("");
+  const [currentCamera, setCurrentCamera] = useState("");
   const active = useRef(false);
 
   useEffect(() => {
     let closed = false;
     let stream: MediaStream | undefined;
     active.current = true;
-    dialog.current?.showModal();
+    if (!dialog.current?.open) dialog.current?.showModal();
     async function open() {
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: "environment" } });
-        if (closed) stream.getTracks().forEach((track) => track.stop());
-        else if (video.current) video.current.srcObject = stream;
+        const media = navigator.mediaDevices;
+        stream = await media.getUserMedia({
+          audio: false,
+          video: deviceId ? { deviceId: { exact: deviceId } } : { facingMode: "environment" },
+        });
+        if (closed) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        if (video.current) video.current.srcObject = stream;
+        setCurrentCamera(stream.getVideoTracks()[0]?.getSettings().deviceId ?? "");
+        const devices = await media.enumerateDevices();
+        if (!closed) setCameras(devices.filter((device) => device.kind === "videoinput" && device.deviceId));
       } catch {
         if (!closed) setError("Camera unavailable. Check camera access or choose an image file.");
       }
@@ -27,7 +40,7 @@ export function PhotoCamera({ onClose, onCapture }: { onClose(): void; onCapture
       active.current = false;
       stream?.getTracks().forEach((track) => track.stop());
     };
-  }, []);
+  }, [deviceId]);
 
   function capture() {
     const source = video.current;
@@ -46,10 +59,20 @@ export function PhotoCamera({ onClose, onCapture }: { onClose(): void; onCapture
     }, "image/jpeg", 0.95);
   }
 
-  return <dialog ref={dialog} aria-label="Take photo" onCancel={onClose}>
+  return <dialog className="attachment-dialog photo-camera" ref={dialog} aria-label="Take photo" onCancel={onClose}>
+    <header><h2>Take photo</h2></header>
     <video ref={video} autoPlay muted playsInline onLoadedData={() => setReady(true)} />
     {error && <p role="alert">{error}</p>}
-    <button type="button" onClick={onClose}>Cancel</button>
-    <button type="button" disabled={!ready} onClick={capture}>Take photo</button>
+    <footer>
+      {cameras.length > 1 && <label>Camera <select value={deviceId || currentCamera} onChange={(event) => {
+        setError("");
+        setReady(false);
+        setDeviceId(event.target.value);
+      }}>
+        {cameras.map((camera, index) => <option key={camera.deviceId} value={camera.deviceId}>{camera.label || `Camera ${index + 1}`}</option>)}
+      </select></label>}
+      <button type="button" className="btn btn--secondary" onClick={onClose}>Cancel</button>
+      <button type="button" className="btn btn--primary" disabled={!ready} onClick={capture}>Take photo</button>
+    </footer>
   </dialog>;
 }

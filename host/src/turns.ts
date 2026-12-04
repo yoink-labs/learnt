@@ -389,7 +389,9 @@ export class TurnService {
 
   private canvasContext(live: Live, turnId: string, threadId: string): TutorCanvasContext | undefined {
     if (!this.canvas) return;
-    const selection = this.store.learnerMessage(turnId).selection;
+    const message = this.store.learnerMessage(turnId);
+    const { selection } = message;
+    const attachments = message.attachments?.map(({ name, page }) => ({ name, page }));
     const resolved = selection ? resolveSelection(this.store, live.lessonId, selection) : null;
     const baseline = this.baselines.get(threadId);
     const current = this.canvas.objects(live.lessonId, true);
@@ -399,9 +401,10 @@ export class TurnService {
     );
     live.baseline = new Map(current.filter((o) => !o.deleted || baseline?.has(o.id)).map((o) => [o.id, o.revision]));
     const exercise = this.questions?.tutorExercise(live.lessonId);
-    if (!resolved && !changes.length && !exercise) return;
+    if (!resolved && !changes.length && !exercise && !attachments?.length) return;
     return {
       ...(exercise ? { exercise } : {}),
+      ...(attachments?.length ? { attachments } : {}),
       selection: resolved?.attachment ?? null,
       selectedObject: resolved?.selectedObject ?? null,
       ...(resolved?.passage ? { passage: resolved.passage } : {}),

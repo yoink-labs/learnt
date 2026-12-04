@@ -1,7 +1,7 @@
 import type { LessonTarget } from "../router.ts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { activeTurn, handoffLabel, retryableTurn, timeline, tokenizeMath, type TimelineItem, type Turn, type SelectionAttachment, type ObjectCommandResult, type Viewport, type Attempt, type LessonObservations, type Message, type SkillStatus, type SaveCardResult, visibleObjects, type NotebookSource } from "@learnt/protocol";
-import { api, newCommandId, type HttpError, type TutorInfo } from "../api.ts";
+import { MAX_ATTACHMENT_PAGES, WORLD_LIMIT, screenToWorld, type AssetReference, activeTurn, handoffLabel, retryableTurn, timeline, tokenizeMath, type TimelineItem, type Turn, type SelectionAttachment, type ObjectCommandResult, type Viewport, type Attempt, type LessonObservations, type Message, type SkillStatus, type SaveCardResult, visibleObjects, type NotebookSource } from "@learnt/protocol";
+import { api, assetUrl, newCommandId, type HttpError, type TutorInfo } from "../api.ts";
 import { composerHint, composerMode, errorText, Intents, isSendKey, turnNotice, tutorLabel } from "../chat.ts";
 import { useLesson } from "../useLesson.ts";
 import { anchorScrollTop, captureAnchor, type MessageTop } from "../resume.ts";
@@ -9,6 +9,12 @@ import { CLIENT_ID, useResume } from "../useResume.ts";
 import { BankIcon, ClassroomIcon, HomeIcon, NotebookIcon } from "./icons.tsx";
 import { SplitPane } from "./SplitPane.tsx";
 import { CanvasPane } from "../canvas/CanvasPane.tsx";
+import { hasFileDrop, pastedPhotos } from "../canvas/photoImport.ts";
+import { AttachButton, type AttachPicker } from "../attachments/AttachButton.tsx";
+import { AssetsPanel, attachmentTitle } from "../attachments/AssetsPanel.tsx";
+import type { PickedFile } from "../attachments/files.ts";
+import { useAttachmentOutbox } from "../attachments/useAttachmentOutbox.ts";
+import "../attachments/attachments.css";
 import { exchangeTop, keepReplyCommand, quotedPassage, replySelectionRange, selectionReference } from "../discussion.ts";
 import { useCanvas } from "../canvas/useCanvas.ts";
 import { canvasApi } from "../canvas/canvasApi.ts";
@@ -24,6 +30,9 @@ import { ModelRouting, RouteNotice } from "./ModelRouting.tsx";
 import { whyByTurn } from "../evidence/whyText.ts";
 
 const MESSAGE_LIMIT = 20_000;
+type MacRequest = { mode: "attach" | "canvas" | "assets"; draft: string; id: number };
+const embeddedMac = new URLSearchParams(location.search).get("mac") === "1";
+const macWindow = window as Window & { learntMacRequest?: MacRequest };
 
 function time(iso: string) {
   return new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -60,11 +69,12 @@ function TurnStatus({ turn, retryable, retry, onRetry, onChooseModel }: {
   );
 }
 
-function Item({ item, model, onAsk, onKeep, kept, attemptPreview, why }: {
+function Item({ item, model, onAsk, onKeep, onPlace, kept, attemptPreview, why }: {
   item: TimelineItem;
   model: (turnId: string) => string | null;
   onAsk(attachment: SelectionAttachment): void;
   onKeep(messageId: string): void;
+  onPlace(hash: string, page?: number): void;
   kept: boolean;
   attemptPreview: boolean;
   /** S12: opens “Why does the tutor think this?” for a reply that rests on observations. */
@@ -99,7 +109,16 @@ function Item({ item, model, onAsk, onKeep, kept, attemptPreview, why }: {
         </div>
         <div className="msg__bubble">
           {m.selection && <div className="msg__reference">{m.selection.preview}</div>}
-          <MathText text={m.text} copy />
+          {m.text && <MathText text={m.text} copy />}
+          {m.attachments?.map((file, index) => <figure className="chat-attachment" key={file.hash + ":" + index}>
+            <a href={assetUrl(file.hash)} target="_blank" rel="noreferrer">
+              <img src={assetUrl(file.hash, true)} alt={attachmentTitle(file)} loading="lazy" />
+            </a>
+            <figcaption>
+              <span>{attachmentTitle(file)}</span>
+              <button type="button" className="link-btn" disabled={attemptPreview} onClick={() => onPlace(file.hash, file.page)}>Keep on canvas</button>
+            </figcaption>
+          </figure>)}
         </div>
       </div>
     ) : (
@@ -164,7 +183,10 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
   const [pane, setPane] = useState<"chat" | "canvas">("chat");
   const [editor, setEditor] = useState<ReturnType<typeof equationAt> | null>(null);
   const [searching, setSearching] = useState(false);
-  const [canvasTarget, setCanvasTarget] = useState<{ id: string } | null>(null);
+  const [canvasTarget, setCanvasTarget] = useState<{ id: string; sequence?: number } | null>(null);
+  const [assetsOpen, setAssetsOpen] = useState(false);
+  const [files, setFiles] = useState<PickedFile[]>([]);
+  const composerPicker = useRef<AttachPicker>(null);
   const [answer, setAnswer] = useState(false);
   // The canvas renders its pending question card here, above the composer (as in the classroom mockup).
   const [attemptPreview, setAttemptPreview] = useState(false);
@@ -216,6 +238,26 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
     setDraft(text);
     keeper.change(text);
   };
+
+  const [attachRequest, setAttachRequest] = useState(0);
+  const lastMacRequest = useRef(0);
+  useEffect(() => {
+    const apply = () => {
+      const request = macWindow.learntMacRequest;
+      if (!request || request.id <= lastMacRequest.current) return;
+      lastMacRequest.current = request.id;
+      setNotebook(false);
+      setAssetsOpen(request.mode === "assets");
+      setPane(request.mode === "canvas" ? "canvas" : "chat");
+      if (request.mode === "attach") {
+        if (request.draft && !draft && !files.length) updateDraft(request.draft);
+        setAttachRequest(request.id);
+      }
+    };
+    apply();
+    window.addEventListener("learnt:mac-request", apply);
+    return () => window.removeEventListener("learnt:mac-request", apply);
+  });
 
   // Recover the saved draft, unless the learner already started typing in this view.
   useEffect(() => {
@@ -468,11 +510,67 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
     }
   };
 
+  const outbox = useAttachmentOutbox(lessonId, connection === "live" && !streaming, ({ command }) => {
+    if (command.draftAt !== undefined) setDraft(keeper.sent(command.draftAt));
+    if (command.purpose === "math_answer") setAnswer(false);
+    if (JSON.stringify(selectionReference(currentAttachment.current)) === JSON.stringify(command.selection)) attach(null);
+    setSendError(null);
+  });
+  const placeAsset = (hash: string, page?: number) => {
+    if (attemptPreview) return;
+    const clamp = (n: number) => Math.max(-WORLD_LIMIT, Math.min(WORLD_LIMIT, n));
+    const { x, y } = screenToWorld(view.view.viewport, { x: 36, y: 112 });
+    setKeepError(null);
+    void once(`asset:${hash}:${page ?? 0}`, async (commandId) => {
+      const { result } = await api.command<ObjectCommandResult>(lessonId, {
+        commandId, kind: "asset.place", hash, page, x: clamp(x), y: clamp(y),
+      });
+      setAssetsOpen(false);
+      showMatch({ kind: "canvas", id: result.objectId });
+    }).catch((error) => {
+      setAssetsOpen(false);
+      setKeepError(errorText(error));
+      setPane("chat");
+    });
+  };
+
+  const openAssetReference = async (reference: AssetReference) => {
+    setAssetsOpen(false);
+    setNotebook(false);
+    if (reference.kind === "attempt") {
+      try {
+        const { attempt } = await canvasApi.attempt(lessonId, reference.id);
+        setPane("canvas");
+        setAttemptTarget({ attempt });
+      } catch (err) {
+        setKeepError(errorText(err));
+        setPane("chat");
+      }
+    } else if (reference.kind === "history") {
+      setPane("canvas");
+      setCanvasTarget({ id: reference.id, sequence: reference.sequence });
+    } else if (reference.kind === "canvas") {
+      showMatch({ kind: "canvas", id: reference.id });
+    } else {
+      const message = state?.messages.find((item) => item.id === reference.id);
+      if (message) showMessage(message);
+    }
+  };
+
+  const addFiles = (picked: PickedFile[]) => {
+    if (files.length + picked.length > MAX_ATTACHMENT_PAGES) {
+      setSendError(`Attach up to ${MAX_ATTACHMENT_PAGES} files per message.`);
+      return;
+    }
+    setSendError(null);
+    setFiles([...files, ...picked]);
+  };
+
   const onSend = (e?: FormEvent) => {
     e?.preventDefault();
     const text = answer && draft.trim() ? mathAnswer(draft) : draft.trim();
-    if (mode !== "ready" || !draft.trim()) return;
-    if (!text || text.length > MESSAGE_LIMIT) {
+    if (mode !== "ready" || outbox.first || outbox.working || (!draft.trim() && !files.length)) return;
+    if ((!text && (answer || !files.length)) || text.length > MESSAGE_LIMIT) {
       setSendError("Enter one equation as your answer, up to 20,000 characters including delimiters.");
       return;
     }
@@ -480,7 +578,16 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
     pinned.current = true;
     const el = scroller.current;
     if (el) el.scrollTop = el.scrollHeight;
-    void send(text, answer, attachment);
+    if (files.length) {
+      const command = {
+        commandId: newCommandId(), kind: "message.send" as const, text,
+        ...(answer ? { purpose: "math_answer" as const } : {}),
+        clientId: CLIENT_ID, draftAt: keeper.revision, selection: selectionReference(attachment),
+      };
+      void outbox.queue({ lessonId, command, files }).then((queued) => {
+        if (queued) { setFiles([]); setUnsent(null); setSendError(null); }
+      }).catch(() => setSendError("Could not save the attachment draft on this device."));
+    } else void send(text, answer, attachment);
   };
 
   const onStop = () => {
@@ -577,7 +684,7 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
             <div className="meta">
               {demo
                 ? "Demo replies are written locally; no model is called."
-                : "Your questions and this lesson's conversation are sent to it. Nothing from other lessons, and no files or keys."}
+                : "Your questions, attachments and lesson context are shared with the tutor."}
             </div>
           </div>
         )}
@@ -600,7 +707,7 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
           ) : (
             <div key={item.kind === "message" ? item.message.id : `provisional-${item.turnId}`}>
               <Item item={item} model={modelOf}
-                onKeep={keepReply} onAsk={askAbout} attemptPreview={attemptPreview} kept={item.kind === "message" && kept.has(item.message.id)} why={whyFor} />
+                onKeep={keepReply} onPlace={placeAsset} onAsk={askAbout} attemptPreview={attemptPreview} kept={item.kind === "message" && kept.has(item.message.id)} why={whyFor} />
               {item.kind === "message" && item.message.author === "learner" && noticeByMessage.has(item.message.id)
                 && <RouteNotice route={noticeByMessage.get(item.message.id)!} />}
             </div>
@@ -609,7 +716,32 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
       </div>
       <div className="question-slot" ref={setQuestionSlot} />
       <div className="composer-wrap">
-        <form className={`composer composer--${mode}`} onSubmit={onSend} data-testid="composer" data-mode={mode}>
+        <form className={`composer composer--${mode}`} onSubmit={onSend} data-testid="composer" data-mode={mode}
+          onPaste={(event) => {
+            const pasted = pastedPhotos(event.clipboardData, false);
+            if (pasted.length && !outbox.first && !outbox.working) { event.preventDefault(); composerPicker.current?.select(pasted); }
+          }}
+          onDragOver={(event) => { if (hasFileDrop(event.dataTransfer)) event.preventDefault(); }}
+          onDrop={(event) => {
+            if (!event.dataTransfer.files.length) return;
+            event.preventDefault();
+            composerPicker.current?.select(Array.from(event.dataTransfer.files));
+          }}>
+          {(outbox.first?.files ?? files).length > 0 && <ul className="composer-files" aria-label="Attachments">
+            {(outbox.first?.files ?? files).map((file, index) => <li key={index}>
+              {attachmentTitle(file)}
+              {!outbox.first && <button type="button" className="link-btn" aria-label={`Remove ${attachmentTitle(file)}`}
+                onClick={() => setFiles(files.filter((_, i) => i !== index))}>×</button>}
+            </li>)}
+          </ul>}
+          {outbox.first && <div className="composer__selection" role={outbox.error ? "alert" : "status"}>
+            <span>{outbox.error || (outbox.working ? "Sending attachment…" : connection !== "live"
+              ? "Attachment will send when learnt reconnects." : streaming ? "Attachment will send when the tutor finishes." : "Attachment queued to send.")}</span>
+            {outbox.error && <button type="button" className="link-btn" onClick={() => {
+              const intent = outbox.first;
+              void outbox.discard().then(() => { if (intent) setFiles(intent.files); }).catch((err) => setSendError(errorText(err)));
+            }}>Edit attachments</button>}
+          </div>}
           {attachment && (
             <div className="composer__selection">
               <div><strong>Ask about this</strong><div className="composer__preview">{attachment.preview}</div></div>
@@ -637,6 +769,8 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
           />
           {showPreview && <div className="math-preview"><span className="math-preview__label">Preview</span><MathText text={previewText} provisional /></div>}
           <div className="composer__bar">
+            <AttachButton ref={composerPicker} onPick={addFiles} disabled={!!outbox.first || outbox.working || !outbox.loaded}
+              openRequest={attachRequest} />
             <span className="composer__hint" role={sendError ? "alert" : undefined}>
               {sendError ? (
                 <span className="composer__error">
@@ -660,7 +794,7 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
                   <span className="stop-square" aria-hidden="true" /> Stop
                 </button>
               ) : (
-                <button type="submit" className="btn btn--primary btn--small" disabled={!draft.trim() || mode !== "ready"} data-testid="send">
+                <button type="submit" className="btn btn--primary btn--small" disabled={(!draft.trim() && !files.length) || mode !== "ready" || !!outbox.first || outbox.working} data-testid="send">
                   {mode === "sending" ? "Sending…" : answer ? "Submit answer" : "Send"}
                 </button>
               )}
@@ -695,6 +829,7 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
         <button key={page.id} type="button" className="btn btn--secondary btn--small"
           onClick={() => openNotebook(page.id, view.view.selectedObjectId!)}>Notebook · {page.title} ↗</button>
       ))}
+      connection={connection}
       viewport={view.view.viewport}
       selectedObjectId={view.view.selectedObjectId}
       onViewport={view.setViewport}
@@ -739,7 +874,7 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
 
   return (
     <div className="app-shell app-shell--rail">
-      <nav className="rail" aria-label="Main">
+      {!embeddedMac && <nav className="rail" aria-label="Main">
         <a className="brand-dot" href="#/" title="learnt home">
           l
         </a>
@@ -752,14 +887,14 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
         <a className="rail__item" href="#/bank" title="Question bank" aria-label="Question bank">
           <BankIcon />
         </a>
-      </nav>
+      </nav>}
       <main className={`classroom classroom--${pane}${notebook ? " classroom--notebook" : ""}`}>
         <header className="topbar">
           <nav className="crumbs" aria-label="Breadcrumb">
-            <a className="crumb" href="#/">
+            {!embeddedMac && <><a className="crumb" href="#/">
               Library
             </a>
-            <span className="crumb-sep">/</span>
+            <span className="crumb-sep">/</span></>}
             <span className="crumb crumb--current">{state?.title ?? "…"}</span>
           </nav>
           <div className="segmented" role="tablist" aria-label="Lesson view">
@@ -771,6 +906,7 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
               {tutorEdit && <span className="notebook-tab__dot" title="Tutor edit available" aria-hidden="true" />}
             </button>
           </div>
+          <button type="button" className="btn btn--secondary btn--small classroom__assets" onClick={() => setAssetsOpen(true)}>Assets</button>
           <button type="button" className="classroom__pane-switch btn btn--secondary btn--small"
             onClick={() => setPane(pane === "chat" ? "canvas" : "chat")}>{pane === "chat" ? "Canvas" : "Chat"}</button>
           <button type="button" className="btn btn--secondary btn--small classroom__find"
@@ -799,6 +935,8 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
           const saved = await api.saveTutorRouting(routing);
           setTutor((current) => current && { ...current, ...saved });
         }} />}
+      {assetsOpen && <AssetsPanel lessonId={lessonId} title={state?.title ?? ""} sequence={sequence}
+        onClose={() => setAssetsOpen(false)} onReference={(ref) => void openAssetReference(ref)} onPlace={placeAsset} />}
       {editor && <EquationEditor latex={editor.latex} display={editor.display}
         maxLength={MESSAGE_LIMIT - draft.length + editor.end - editor.start}
         onClose={() => setEditor(null)}

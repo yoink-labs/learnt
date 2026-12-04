@@ -24,6 +24,7 @@ import type {
   TutorRoute,
 } from "@learnt/protocol";
 import { type Database, type Row, utcnow } from "./db.ts";
+import { registerAsset } from "./lessonAssets.ts";
 import { resolveSelection, toCanvasObject } from "./canvas.ts";
 import { notebookPages } from "./notebook.ts";
 import { RECOVERY_ACTIONS, SCHEMA_VERSION } from "./protocol.ts";
@@ -121,6 +122,7 @@ export function toMessage(row: Row): Message {
     turnId: s(row.turn_id),
     author: s(row.author) as Message["author"],
     ...(row.selection_json ? { selection: JSON.parse(s(row.selection_json)) as SelectionAttachment } : {}),
+    ...(row.attachments_json ? { attachments: JSON.parse(s(row.attachments_json)) as Message["attachments"] } : {}),
     text: s(row.text),
     ...(row.purpose === "math_answer" ? { purpose: row.purpose } : {}),
     createdAt: s(row.created_at),
@@ -368,7 +370,7 @@ export class Store {
   /** Also used inside a study plan command transaction. */
   sendMessageIn(lessonId: string, cmd: SendMessageCommand): Outcome {
     const digest = payloadHash(`lesson:${lessonId}`, {
-      commandId: cmd.commandId, kind: cmd.kind, text: cmd.text, purpose: cmd.purpose, selection: cmd.selection,
+      commandId: cmd.commandId, kind: cmd.kind, text: cmd.text, purpose: cmd.purpose, selection: cmd.selection, attachments: cmd.attachments,
     });
     const existing = this.existingReceipt(cmd.commandId, digest);
     if (existing) return { receipt: existing, events: [], fresh: false };
@@ -377,6 +379,7 @@ export class Store {
       throw new CommandRejected("turn_in_progress", "The tutor is still replying. Stop it or wait.", 409);
     }
     const now = utcnow();
+    for (const attachment of cmd.attachments ?? []) registerAsset(this.db, lessonId, attachment, now);
     const turnId = newId("turn");
     const messageId = newId("msg");
     const selection = cmd.selection ? resolveSelection(this, lessonId, cmd.selection).attachment : undefined;
@@ -390,7 +393,7 @@ export class Store {
       now,
     );
     this.db.run(
-      "INSERT INTO messages (id, lesson_id, turn_id, author, text, created_at, position, purpose, selection_json) VALUES (?, ?, ?, 'learner', ?, ?, ?, ?, ?)",
+      "INSERT INTO messages (id, lesson_id, turn_id, author, text, created_at, position, purpose, selection_json, attachments_json) VALUES (?, ?, ?, 'learner', ?, ?, ?, ?, ?, ?)",
       messageId,
       lessonId,
       turnId,
@@ -399,6 +402,7 @@ export class Store {
       position,
       cmd.purpose ?? null,
       selection ? JSON.stringify(selection) : null,
+      cmd.attachments ? JSON.stringify(cmd.attachments) : null,
     );
     if (cmd.clientId) {
       // Commit the draft cutoff with the receipt. Replaying the receipt skips this write.

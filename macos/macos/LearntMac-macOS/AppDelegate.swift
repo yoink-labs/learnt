@@ -1,4 +1,6 @@
 import SwiftUI
+import WebKit
+import UniformTypeIdentifiers
 import React
 import React_RCTAppDelegate
 import ReactAppDependencyProvider
@@ -78,6 +80,8 @@ struct LaunchHandoff {
 // native module and pass only non-secret routing information to the root view.
 @objc(LearntLaunch)
 final class LearntLaunch: NSObject {
+  fileprivate static var browserSession: String?
+  fileprivate static let hostUrl = handoff.hostUrl
   private static var handoff = LaunchHandoff.take()
   static let properties = handoff.initialProperties
 
@@ -89,6 +93,118 @@ final class LearntLaunch: NSObject {
     Self.handoff.launchToken = nil
     resolve(token)
   }
+  @objc(setBrowserSession:resolver:rejecter:)
+  func setBrowserSession(_ token: String, resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
+    Self.browserSession = token
+    resolve(nil)
+  }
+}
+
+// MARK: - Embedded classroom
+
+@objc(LearntClassroomManager)
+final class LearntClassroomManager: RCTViewManager {
+  override func view() -> NSView! { LearntClassroom() }
+}
+
+final class LearntClassroom: NSView, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+  private var web: WKWebView?
+  private var origin: URL?
+  private var ready = false
+
+  @objc var request: NSDictionary? {
+    didSet { openClassroom() }
+  }
+
+  private func openClassroom() {
+    guard let request, let rawOrigin = LearntLaunch.hostUrl,
+          let origin = URL(string: rawOrigin), origin.scheme == "http",
+          origin.host == "127.0.0.1" || origin.host == "localhost",
+          origin.port != nil, (origin.path.isEmpty || origin.path == "/"), origin.user == nil, origin.password == nil,
+          origin.query == nil, origin.fragment == nil,
+          let lesson = request["lessonId"] as? String,
+          let credential = LearntLaunch.browserSession else { return }
+    if web != nil {
+      if ready { publishRequest() }
+      return
+    }
+    var url = URLComponents(url: origin, resolvingAgainstBaseURL: false)!
+    url.path = "/auth/embedded"
+    url.queryItems = [URLQueryItem(name: "lesson", value: lesson)]
+    guard let endpoint = url.url else { return }
+    self.origin = origin
+    var navigation = URLRequest(url: endpoint)
+    navigation.setValue("Bearer " + credential, forHTTPHeaderField: "Authorization")
+
+    let view = WKWebView()
+    view.translatesAutoresizingMaskIntoConstraints = false
+    view.navigationDelegate = self
+    view.uiDelegate = self
+    addSubview(view)
+    NSLayoutConstraint.activate([
+      view.leadingAnchor.constraint(equalTo: leadingAnchor), view.trailingAnchor.constraint(equalTo: trailingAnchor),
+      view.topAnchor.constraint(equalTo: topAnchor), view.bottomAnchor.constraint(equalTo: bottomAnchor),
+    ])
+    web = view
+    view.load(navigation)
+  }
+
+  private func publishRequest() {
+    guard let request, let data = try? JSONSerialization.data(withJSONObject: [
+      "mode": request["mode"] as? String ?? "",
+      "draft": request["draft"] as? String ?? "",
+      "id": request["id"] as? Int ?? 0,
+    ]), let json = String(data: data, encoding: .utf8) else { return }
+    guard allowed(web?.url), web?.url?.path == "/" else { return }
+    web?.evaluateJavaScript("window.learntMacRequest = " + json + "; window.dispatchEvent(new Event('learnt:mac-request'));")
+  }
+
+  private func allowed(_ url: URL?) -> Bool {
+    guard let url, let origin else { return false }
+    return url.scheme == origin.scheme && url.host == origin.host && url.port == origin.port
+      && url.user == nil && url.password == nil
+  }
+
+  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    ready = true
+    publishRequest()
+  }
+
+  func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+               decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+    guard allowed(action.request.url) else { return decisionHandler(.cancel) }
+    if action.shouldPerformDownload { return decisionHandler(.download) }
+    guard action.targetFrame?.isMainFrame == true else { return decisionHandler(.cancel) }
+    decisionHandler(.allow)
+  }
+
+  func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+               decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+    decisionHandler(allowed(response.response.url) ? .allow : .cancel)
+  }
+
+  func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+               initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+    guard frame.isMainFrame, allowed(frame.request.url), let window else { return completionHandler(nil) }
+    let panel = NSOpenPanel()
+    panel.canChooseDirectories = false
+    panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+    panel.allowedContentTypes = [.image, .pdf]
+    panel.beginSheetModal(for: window) { result in completionHandler(result == .OK ? panel.urls : nil) }
+  }
+
+  func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+    download.delegate = self
+  }
+
+  func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
+                completionHandler: @escaping (URL?) -> Void) {
+    let panel = NSSavePanel()
+    panel.nameFieldStringValue = suggestedFilename
+    guard let window else { return completionHandler(nil) }
+    panel.beginSheetModal(for: window) { response in completionHandler(response == .OK ? panel.url : nil) }
+  }
+
 }
 
 // MARK: - App Delegate

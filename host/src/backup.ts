@@ -27,10 +27,11 @@ export async function backupLibrary(settings: Pick<Settings, "dataDir">, destina
       // The table is present in photo-aware libraries. Older libraries have no photo refs.
       const column = snapshot.prepare("SELECT 1 FROM pragma_table_xinfo('object_revisions') WHERE name = 'asset_hash'").get();
       if (!column) return;
-      const assets = snapshot.prepare(
-        "SELECT hash, size FROM assets WHERE hash IN (SELECT asset_hash FROM object_revisions WHERE asset_hash IS NOT NULL)",
-      ).all();
-      snapshot.exec("DELETE FROM assets WHERE hash NOT IN (SELECT asset_hash FROM object_revisions WHERE asset_hash IS NOT NULL)");
+      const membership = snapshot.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'lesson_assets'").get();
+      const hashes = "SELECT asset_hash FROM object_revisions WHERE asset_hash IS NOT NULL"
+        + (membership ? " UNION SELECT asset_hash FROM lesson_assets" : "");
+      const assets = snapshot.prepare(`SELECT hash, size FROM assets WHERE hash IN (${hashes})`).all();
+      snapshot.exec(`DELETE FROM assets WHERE hash NOT IN (${hashes})`);
       if (!assets.length) return;
       const directory = join(destination, "assets");
       mkdirSync(directory, { mode: 0o700 });

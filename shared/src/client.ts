@@ -14,7 +14,7 @@ import {
   type ServerFrame,
   type SessionInfo,
 } from "./host.ts";
-import type { ImageAsset } from "./assets.ts";
+import type { ImageAsset, LessonAsset } from "./assets.ts";
 import { LessonSync } from "./lessonSync.ts";
 import type { EquationMatch, LibraryEquationMatch } from "./math.ts";
 import type { Attempt, LessonQuestions } from "./questions.ts";
@@ -117,6 +117,16 @@ export function createHostApi(opts: HostApiOptions = {}) {
     uploadImage: (file: Blob) =>
       call<ImageAsset>("/assets", {
         method: "POST", body: file, headers: { "content-type": file.type || "application/octet-stream" },
+      }),
+    lessonAssets: (lessonId: string) =>
+      call<{ assets: LessonAsset[] }>(`/lessons/${encodeURIComponent(lessonId)}/assets`),
+    renameAsset: (lessonId: string, hash: string, name: string, page = 0) =>
+      call<{ renamed: true }>(`/lessons/${encodeURIComponent(lessonId)}/assets/${encodeURIComponent(hash)}?page=${page}`, {
+        method: "PATCH", body: JSON.stringify({ name }),
+      }),
+    deleteAsset: (lessonId: string, hash: string, confirmation: string, page = 0) =>
+      call<{ deleted: true }>(`/lessons/${encodeURIComponent(lessonId)}/assets/${encodeURIComponent(hash)}?page=${page}&confirmation=${encodeURIComponent(confirmation)}`, {
+        method: "DELETE",
       }),
     libraryEquations: (query: string) =>
       call<{ matches: LibraryEquationMatch[] }>("/equations?q=" + encodeURIComponent(query)),

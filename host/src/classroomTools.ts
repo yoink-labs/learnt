@@ -64,7 +64,7 @@ export function runClassroomTool(
     // Assistance, transcription and observations must also reuse the original receipt on retry.
     const publishesEvent = editKind || call.name === "highlight" || call.name === "move_view"
       || call.name === "record_evidence" || call.name === "write_transcription"
-      || call.name === "propose_study_plan" || call.name === "ask_question" || call.name === "record_observation" || call.name === "correct_observation"
+      || call.name === "place_photo" || call.name === "propose_study_plan" || call.name === "ask_question" || call.name === "record_observation" || call.name === "correct_observation"
       || call.name === "save_to_bank" || call.name === "compose_notebook";
     const actionScope = publishesEvent ? String(turn.learner_message_id) : turnId;
     const digest = payloadHash(`tool:${lessonId}:${actionScope}`, { name: call.name, args });
@@ -117,36 +117,45 @@ export function runClassroomTool(
           const selection = store.learnerMessage(turnId).selection;
           value = selection ? resolveSelection(store, lessonId, selection) : null;
         }
-      } else if (call.name === "read_photo") {
-        if (Object.keys(args).length) throw new InvalidPayload("This tool takes no arguments.");
-        const photo = selectedPhoto(canvas, lessonId, turnId);
-        if (!photo?.assetHash) throw new InvalidPayload("Attach a photo or transcription line first.");
-        value = { assetHash: photo.assetHash };
-      } else if (call.name === "write_transcription") {
-        const selection = store.learnerMessage(turnId).selection;
-        const photo = selectedPhoto(canvas, lessonId, turnId);
-        if (selection?.kind !== "object" || selection.intent !== "transcribe" || !photo) {
-          throw new InvalidPayload("The learner must request transcription of a selected photo.");
+      } else if (call.name === "read_photo" || call.name === "place_photo" || call.name === "write_transcription") {
+        const message = store.learnerMessage(turnId);
+        const allowed = call.name === "write_transcription" ? ["lines", "attachment"] : ["attachment"];
+        if (Object.keys(args).some((key) => !allowed.includes(key))) throw new InvalidPayload("Unexpected photo argument.");
+        const index = args.attachment ?? 1;
+        if (typeof index !== "number" || !Number.isInteger(index) || index < 1) {
+          throw new InvalidPayload("Choose an attachment number starting at 1.");
         }
-        const current = canvas.atCurrentRevision(lessonId, photo.id, photo.revision);
-        if (current.deleted) throw new CommandRejected("object_deleted", "The photo was deleted.", 409);
-        const existing = db.get(
-          `SELECT 1 FROM canvas_objects WHERE lesson_id = ? AND deleted = 0
-           AND json_extract(state_json, '$.anchorId') = ? AND json_type(state_json, '$.transcription') IS NOT NULL`,
-          lessonId, photo.id,
-        );
-        if (existing) throw new CommandRejected("already_transcribed", "This photo already has editable transcription lines.", 409);
-        const lines = parseTranscription(args);
-        value = lines.map(({ latex, uncertainty }, index) => {
-          const edit = canvas.applyObject(lessonId, {
-            commandId, kind: "object.create",
-            object: { kind: "text", x: photo.width + 26, y: index * 79, width: 316, height: 70,
-              anchorId: photo.id, text: "$$" + latex + "$$",
-              transcription: { photoRevision: photo.revision, line: index + 1, ...(uncertainty ? { uncertainty } : {}) } },
-          }, { author: "tutor", turnId });
-          events.push(edit.event);
-          return edit.object;
-        });
+        const attached = message.attachments?.[index - 1];
+        if ((args.attachment !== undefined || message.attachments?.length) && !attached) {
+          throw new InvalidPayload("This message has no attachment at that number.");
+        }
+        let photo = attached ? null : selectedPhoto(canvas, lessonId, turnId);
+        if (call.name === "read_photo") {
+          const hash = attached?.hash ?? photo?.assetHash;
+          if (!hash) throw new InvalidPayload("Attach a photo or transcription line first.");
+          value = { assetHash: hash };
+        } else {
+          if (attached) {
+            const existing = db.get(`SELECT c.id, c.revision FROM canvas_objects c JOIN object_revisions r ON r.object_id = c.id AND r.revision = 1
+              WHERE c.lesson_id = ? AND c.deleted = 0 AND r.asset_hash = ?
+                AND json_extract(c.state_json, '$.sourceMessageId') = ?
+                AND COALESCE(json_extract(r.payload_json, '$.importSource.page'), 0) = ?
+              ORDER BY c.created_at LIMIT 1`, lessonId, attached.hash, message.id, attached.page ?? 0);
+            if (existing) photo = canvas.atCurrentRevision(lessonId, String(existing.id), Number(existing.revision));
+            else {
+              const edit = canvas.placeAsset(lessonId, {
+                kind: "asset.place", commandId, hash: attached.hash, page: attached.page, x: 40 + (index - 1) * 36, y: 80 + (index - 1) * 36,
+              }, { author: "tutor", turnId }, message.id);
+              photo = edit.object;
+              events.push(edit.event);
+            }
+          } else if (call.name === "place_photo" || message.selection?.kind !== "object" || message.selection.intent !== "transcribe" || !photo) {
+            throw new InvalidPayload("Share a photo in this message or request transcription of a selected photo.");
+          }
+          if (!photo) throw new InvalidPayload("Share a photo in this message.");
+          if (call.name === "place_photo") value = photo;
+          else value = transcribePhoto(canvas, lessonId, turnId, commandId, photo, args.lines, events);
+        }
       } else if (call.name === "highlight" || call.name === "move_view") {
         const { objectId, expectedRevision } = parseTutorTarget(args);
         const object = canvas.atCurrentRevision(lessonId, objectId, expectedRevision);
@@ -239,9 +248,33 @@ function selectedPhoto(canvas: CanvasStore, lessonId: string, turnId: string): C
   return source;
 }
 
-function parseTranscription(args: Record<string, unknown>): { latex: string; uncertainty?: string }[] {
-  const { lines } = args;
-  if (Object.keys(args).length !== 1 || !Array.isArray(lines) || !lines.length || lines.length > 24) {
+function transcribePhoto(
+  canvas: CanvasStore, lessonId: string, turnId: string, commandId: string, photo: CanvasObject,
+  linesInput: unknown, events: LessonEvent[],
+) {
+  const current = canvas.atCurrentRevision(lessonId, photo.id, photo.revision);
+  if (current.deleted) throw new CommandRejected("object_deleted", "The photo was deleted.", 409);
+  const existing = canvas.store.db.get(
+    `SELECT 1 FROM canvas_objects WHERE lesson_id = ? AND deleted = 0
+     AND json_extract(state_json, '$.anchorId') = ? AND json_type(state_json, '$.transcription') IS NOT NULL`,
+    lessonId, photo.id,
+  );
+  if (existing) throw new CommandRejected("already_transcribed", "This photo already has editable transcription lines.", 409);
+  const lines = parseTranscription(linesInput);
+  return lines.map(({ latex, uncertainty }, index) => {
+    const edit = canvas.applyObject(lessonId, {
+      commandId, kind: "object.create",
+      object: { kind: "text", x: photo.width + 26, y: index * 79, width: 316, height: 70,
+        anchorId: photo.id, text: "$$" + latex + "$$",
+        transcription: { photoRevision: photo.revision, line: index + 1, ...(uncertainty ? { uncertainty } : {}) } },
+    }, { author: "tutor", turnId });
+    events.push(edit.event);
+    return edit.object;
+  });
+}
+
+function parseTranscription(lines: unknown): { latex: string; uncertainty?: string }[] {
+  if (!Array.isArray(lines) || !lines.length || lines.length > 24) {
     throw new InvalidPayload("Supply between 1 and 24 transcription lines.");
   }
   return lines.map((line: unknown) => {

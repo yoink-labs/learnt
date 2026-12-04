@@ -17,10 +17,10 @@ import observations0012 from "./migrations/0012_observations.sql";
 import studyPlans0013 from "./migrations/0013_study_plans.sql";
 import tutorRouting0014 from "./migrations/0014_tutor_routing.sql";
 import questionBank0015 from "./migrations/0015_question_bank.sql";
-
 import notebook0016 from "./migrations/0016_notebook.sql";
+import lessonAssets0017 from "./migrations/0017_lesson_assets.sql";
 
-/** Migrations in order. Add new files here; names are `NNNN_snake_case.sql`, numbered without gaps. */
+/** Migrations in order. Add new files here; names are `NNNN_snake_case.sql`, using the next free number across active branches. */
 export const MIGRATIONS: ReadonlyArray<readonly [name: string, sql: string]> = [
   ["0001_init.sql", init0001],
   ["0002_turn_outcome.sql", turnOutcome0002],
@@ -38,6 +38,7 @@ export const MIGRATIONS: ReadonlyArray<readonly [name: string, sql: string]> = [
   ["0014_tutor_routing.sql", tutorRouting0014],
   ["0015_question_bank.sql", questionBank0015],
   ["0016_notebook.sql", notebook0016],
+  ["0017_lesson_assets.sql", lessonAssets0017],
 ];
 
 /**
@@ -80,8 +81,10 @@ function numbered(migrations: ReadonlyArray<readonly [string, string]>): Array<[
   });
   found.sort((a, b) => a[0] - b[0]);
   const versions = found.map(([v]) => v);
-  if (versions.some((version, index) => version !== index + 1)) {
-    throw new Error(`Migrations must be numbered 0001.. without gaps, found ${versions.join(",")}`);
+  // A parallel branch may reserve an intermediate number. Each migration is
+  // tracked by both number and name, and missing numbers can be applied later.
+  if ((versions.length && versions[0] !== 1) || new Set(versions).size !== versions.length) {
+    throw new Error(`Migrations must start at 0001 and use unique numbers, found ${versions.join(",")}`);
   }
   return found;
 }
