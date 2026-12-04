@@ -14,8 +14,9 @@ import {
   type ServerFrame,
   type SessionInfo,
 } from "./host.ts";
+import type { ImageAsset } from "./assets.ts";
 import { LessonSync } from "./lessonSync.ts";
-import type { EquationMatch } from "./math.ts";
+import type { EquationMatch, LibraryEquationMatch } from "./math.ts";
 import type { ContinuePreview, ReadingState, ReadingUpdate } from "./reading.ts";
 import type { LessonViewState } from "./reconcile.ts";
 import type { Readiness } from "./tutor.ts";
@@ -96,6 +97,12 @@ export function createHostApi(opts: HostApiOptions = {}) {
         body: JSON.stringify(update),
         keepalive: saveOpts.keepalive ?? false,
       }),
+    uploadImage: (file: Blob) =>
+      call<ImageAsset>("/assets", {
+        method: "POST", body: file, headers: { "content-type": file.type || "application/octet-stream" },
+      }),
+    libraryEquations: (query: string) =>
+      call<{ matches: LibraryEquationMatch[] }>("/equations?q=" + encodeURIComponent(query)),
     equations: (lessonId: string, query: string) =>
       call<{ matches: EquationMatch[] }>(`/lessons/${encodeURIComponent(lessonId)}/equations?q=${encodeURIComponent(query)}`),
     snapshot: (lessonId: string) => call<LessonSnapshot>(`/lessons/${encodeURIComponent(lessonId)}/snapshot`),

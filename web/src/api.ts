@@ -5,6 +5,8 @@ export { HttpError, newCommandId, type TutorInfo } from "@learnt/protocol";
 /** The host API on this origin, authenticated by the session cookie (shared/src/client.ts). */
 export const api = createHostApi({ credentials: "same-origin" });
 
+export const assetUrl = (hash: string) => API_PREFIX + "/assets/" + encodeURIComponent(hash);
+
 export function eventsUrl(): string {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   return `${proto}//${location.host}${API_PREFIX}/events`;

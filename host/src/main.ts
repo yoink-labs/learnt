@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { backupLibrary } from "./backup.ts";
 import { createHost } from "./app.ts";
 import { macLaunchCommand } from "./launchFile.ts";
 import { defaultDataDir, makeSettings } from "./config.ts";
@@ -17,6 +18,7 @@ Run the learnt host on 127.0.0.1.
   --port <n>          Loopback port (default ${process.env.LEARNT_PORT ?? 8765}, LEARNT_PORT)
   --data-dir <dir>    Library folder (default ${defaultDataDir()}, LEARNT_DATA_DIR)
   --adapter <name>    Tutor adapter: demo or daex (default demo, LEARNT_ADAPTER)
+  --backup <new-dir>  Save a library snapshot and referenced assets, then exit
   --no-open           Print the sign-in link instead of opening a browser
   --dev               Also accept the Vite dev server origin (127.0.0.1:${DEV_WEB_PORT}) and point the sign-in link at it
   --web-dist <dir>    Built web UI folder (default web/dist)
@@ -80,6 +82,7 @@ async function main(argv: string[]): Promise<void> {
         port: { type: "string" },
         "data-dir": { type: "string" },
         adapter: { type: "string" },
+        backup: { type: "string" },
         "no-open": { type: "boolean", default: false },
         dev: { type: "boolean", default: false },
         "web-dist": { type: "string" },
@@ -108,6 +111,19 @@ async function main(argv: string[]): Promise<void> {
     extraHosts: values.dev ? [`127.0.0.1:${DEV_WEB_PORT}`, `localhost:${DEV_WEB_PORT}`] : [],
     ...(values["web-dist"] ? { webDist: resolve(values["web-dist"]) } : {}),
   });
+
+  if (values.backup !== undefined) {
+    try {
+      if (!values.backup) throw new Error("Choose a new backup directory.");
+      const destination = resolve(values.backup);
+      await backupLibrary(settings, destination);
+      console.log("Library backup saved to " + destination);
+    } catch (err) {
+      console.error("learnt: backup failed: " + (err instanceof Error ? err.message : String(err)));
+      process.exitCode = 1;
+    }
+    return;
+  }
 
   const host = createHost(settings);
   const token = host.auth.issueBootstrap();

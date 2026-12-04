@@ -222,7 +222,7 @@ const revisionNo = int({ min: 1 });
 const objectReference = { objectId: objectIdCheck, revision: revisionNo };
 const passageReference = { messageId: objectIdCheck, start: int({ min: 0 }), end: int({ min: 1 }) };
 const selectionShape = (extra: Record<string, Check>) => union("kind", {
-  object: obj({ kind: lit("object"), ...objectReference, ...extra }),
+  object: obj({ kind: lit("object"), ...objectReference, intent: optional(lit("transcribe")), ...extra }),
   passage: obj({ kind: lit("passage"), ...passageReference, ...extra }),
 });
 const selectionReference = selectionShape({});
@@ -240,7 +240,9 @@ const ref = nullable(objectIdCheck);
 // Which kinds may use which optional props is checked by the host (canvas.ts), which also knows the referenced objects.
 const optionalProps = { text: optional(label), points: optional(points), anchorId: optional(ref), fromId: optional(ref), toId: optional(ref) };
 
-const objectBody = obj({ kind: objectKind, x: coord, y: coord, width: size, height: size, ...optionalProps });
+const assetHash = optional(pattern(/^[a-f0-9]{64}$/, "a SHA-256 hash"));
+const transcription = optional(obj({ photoRevision: revisionNo, line: int({ min: 1 }), uncertainty: optional(str({ max: 200 })) }));
+const objectBody = obj({ kind: objectKind, x: coord, y: coord, width: size, height: size, ...optionalProps, assetHash, transcription });
 const objectPatch = nonEmpty(
   obj({ x: optional(coord), y: optional(coord), width: optional(size), height: optional(size), ...optionalProps }),
 );
@@ -268,6 +270,8 @@ export const canvasObject = obj({
   height: size,
   text: str(),
   sourceMessageId: optional(objectIdCheck),
+  assetHash,
+  transcription,
   points: optional(points),
   anchorId: optional(nullable(str())),
   fromId: optional(nullable(str())),

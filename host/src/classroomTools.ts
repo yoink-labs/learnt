@@ -1,5 +1,5 @@
 import type { TutorToolCall, TutorToolOutcome } from "@learnt/bridge";
-import type { LessonEvent } from "@learnt/protocol";
+import { LABEL_MAX, type CanvasObject, type LessonEvent } from "@learnt/protocol";
 import { resolveSelection, type CanvasStore } from "./canvas.ts";
 import { InvalidPayload, parseTutorEvidence, parseTutorTarget } from "./protocol.ts";
 import type { QuestionStore } from "./questions.ts";
@@ -39,8 +39,9 @@ export function runClassroomTool(
     const args = call.args;
     // A retried learner message can run on a new provider turn. An identical
     // edit reuses the original command receipt even when the transport ID changes.
-    // A retried learner message must not record the same hint or skip twice either.
-    const publishesEvent = editKind || call.name === "highlight" || call.name === "move_view" || call.name === "record_evidence";
+    // Assistance and transcription must also reuse the original receipt on retry.
+    const publishesEvent = editKind || call.name === "highlight" || call.name === "move_view"
+      || call.name === "record_evidence" || call.name === "write_transcription";
     const actionScope = publishesEvent ? String(turn.learner_message_id) : turnId;
     const digest = payloadHash(`tool:${lessonId}:${actionScope}`, { name: call.name, args });
     const commandId = `tool_${payloadHash(turnId, { actionId: call.actionId })}`;
@@ -79,6 +80,9 @@ export function runClassroomTool(
         if (["gestureId", "commandId", "kind"].some((key) => Object.hasOwn(args, key))) {
           throw new InvalidPayload("Unexpected classroom tool argument.");
         }
+        if (call.name === "create_object" && args.object && typeof args.object === "object" && "transcription" in args.object) {
+          throw new InvalidPayload("Use write_transcription for the selected photo.");
+        }
         const edit = canvas.applyObject(lessonId, { ...args, commandId, kind: editKind }, { author: "tutor", turnId });
         value = edit.object;
         events.push(edit.event);
@@ -89,6 +93,36 @@ export function runClassroomTool(
           const selection = store.learnerMessage(turnId).selection;
           value = selection ? resolveSelection(store, lessonId, selection) : null;
         }
+      } else if (call.name === "read_photo") {
+        if (Object.keys(args).length) throw new InvalidPayload("This tool takes no arguments.");
+        const photo = selectedPhoto(canvas, lessonId, turnId);
+        if (!photo?.assetHash) throw new InvalidPayload("Attach a photo or transcription line first.");
+        value = { assetHash: photo.assetHash };
+      } else if (call.name === "write_transcription") {
+        const selection = store.learnerMessage(turnId).selection;
+        const photo = selectedPhoto(canvas, lessonId, turnId);
+        if (selection?.kind !== "object" || selection.intent !== "transcribe" || !photo) {
+          throw new InvalidPayload("The learner must request transcription of a selected photo.");
+        }
+        const current = canvas.atCurrentRevision(lessonId, photo.id, photo.revision);
+        if (current.deleted) throw new CommandRejected("object_deleted", "The photo was deleted.", 409);
+        const existing = db.get(
+          `SELECT 1 FROM canvas_objects WHERE lesson_id = ? AND deleted = 0
+           AND json_extract(state_json, '$.anchorId') = ? AND json_type(state_json, '$.transcription') IS NOT NULL`,
+          lessonId, photo.id,
+        );
+        if (existing) throw new CommandRejected("already_transcribed", "This photo already has editable transcription lines.", 409);
+        const lines = parseTranscription(args);
+        value = lines.map(({ latex, uncertainty }, index) => {
+          const edit = canvas.applyObject(lessonId, {
+            commandId, kind: "object.create",
+            object: { kind: "text", x: photo.width + 26, y: index * 79, width: 316, height: 70,
+              anchorId: photo.id, text: "$$" + latex + "$$",
+              transcription: { photoRevision: photo.revision, line: index + 1, ...(uncertainty ? { uncertainty } : {}) } },
+          }, { author: "tutor", turnId });
+          events.push(edit.event);
+          return edit.object;
+        });
       } else if (call.name === "highlight" || call.name === "move_view") {
         const { objectId, expectedRevision } = parseTutorTarget(args);
         const object = canvas.atCurrentRevision(lessonId, objectId, expectedRevision);
@@ -131,5 +165,37 @@ export function runClassroomTool(
       turnId, commandId, lessonId, sequence: Number(store.lessonRow(lessonId).last_sequence), result,
     });
     return { result, events };
+  });
+}
+
+/** Only the photo explicitly shared in this turn can leave the library. */
+function selectedPhoto(canvas: CanvasStore, lessonId: string, turnId: string): CanvasObject | null {
+  const selection = canvas.store.learnerMessage(turnId).selection;
+  if (selection?.kind !== "object") return null;
+  const { selectedObject } = resolveSelection(canvas.store, lessonId, selection);
+  if (selectedObject?.kind === "image") return selectedObject;
+  if (!selectedObject?.transcription || !selectedObject.anchorId) return null;
+  const { selectedObject: source } = resolveSelection(canvas.store, lessonId, {
+    kind: "object", objectId: selectedObject.anchorId, revision: selectedObject.transcription.photoRevision,
+  });
+  return source;
+}
+
+function parseTranscription(args: Record<string, unknown>): { latex: string; uncertainty?: string }[] {
+  const { lines } = args;
+  if (Object.keys(args).length !== 1 || !Array.isArray(lines) || !lines.length || lines.length > 24) {
+    throw new InvalidPayload("Supply between 1 and 24 transcription lines.");
+  }
+  return lines.map((line: unknown) => {
+    if (!line || typeof line !== "object" || Array.isArray(line)
+      || Object.keys(line).some((key) => key !== "latex" && key !== "uncertainty")) {
+      throw new InvalidPayload("Each line needs LaTeX and may include an uncertainty note.");
+    }
+    const { latex, uncertainty } = line as Record<string, unknown>;
+    if (typeof latex !== "string" || !latex.trim() || latex.length > LABEL_MAX - 4 || latex.includes("$$")
+      || (uncertainty !== undefined && (typeof uncertainty !== "string" || uncertainty.length > 200))) {
+      throw new InvalidPayload("Use non-empty LaTeX without delimiters and an uncertainty note up to 200 characters.");
+    }
+    return { latex: latex.trim(), uncertainty: uncertainty?.trim() };
   });
 }

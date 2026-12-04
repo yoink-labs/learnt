@@ -1,10 +1,17 @@
 import { useEffect, useState } from "react";
 
-export type Route = { name: "home" } | { name: "lesson"; lessonId: string };
+export type LessonTarget = { kind: "canvas" | "message"; id: string };
+
+export type Route = { name: "home" } | { name: "lesson"; lessonId: string; target?: LessonTarget };
 
 export function parseRoute(hash: string): Route {
   const m = /^#\/lessons\/([^/?#]+)/.exec(hash);
-  return m?.[1] ? { name: "lesson", lessonId: decodeURIComponent(m[1]) } : { name: "home" };
+  if (!m?.[1]) return { name: "home" };
+  const query = new URLSearchParams(hash.split("?")[1]);
+  const object = query.get("object");
+  const message = query.get("message");
+  const target: LessonTarget | undefined = object ? { kind: "canvas", id: object } : message ? { kind: "message", id: message } : undefined;
+  return { name: "lesson", lessonId: decodeURIComponent(m[1]), target };
 }
 
 export function navigate(path: string): void {

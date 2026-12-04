@@ -40,5 +40,5 @@ export function App() {
     );
 
   const demo = session.session.demo;
-  return route.name === "lesson" ? <Classroom key={route.lessonId} lessonId={route.lessonId} demo={demo} /> : <Home demo={demo} />;
+  return route.name === "lesson" ? <Classroom key={route.lessonId} lessonId={route.lessonId} target={route.target} demo={demo} /> : <Home demo={demo} />;
 }

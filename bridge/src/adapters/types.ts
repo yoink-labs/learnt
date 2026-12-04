@@ -30,7 +30,7 @@ export interface TutorToolCall {
 }
 
 export type TutorToolOutcome =
-  | { ok: true; value: unknown }
+  | { ok: true; value: unknown; image?: Promise<{ data: string; mimeType: string }> }
   | { ok: false; code: string; message: string; current?: CanvasObject };
 
 export interface TutorPrompt {

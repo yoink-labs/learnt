@@ -65,14 +65,23 @@ export class DemoAdapter implements TutorAdapter {
     const intent = sink.tool ? evidenceIntent(params.text) : null;
     const assisted = intent ? demoEvidence(intent, params.text, sink, params.turnId) : null;
     const gps = !assisted && isGpsTopic(params.text);
-    const reply = assisted ?? (gps ? GPS_REPLY : demoReply(params.text, thread.learnerTurns + 1, thread.previous));
-    const chunks = chunk(reply);
+    let reply = assisted ?? (gps ? GPS_REPLY : demoReply(params.text, thread.learnerTurns + 1, thread.previous));
     const entry: Inflight = { threadId: params.threadId, timer: null, sink };
     this.inflight.set(params.turnId, entry);
     if (gps) demoGpsLesson(thread.lessonId, sink);
     else if (!assisted && thread.learnerTurns === 0 && !params.context?.selection) demoDiagram(thread.lessonId, sink);
     const object = params.context?.selectedObject;
-    if (object && sink.tool) {
+    const selection = params.context?.selection;
+    if (object?.kind === "image" && selection?.kind === "object" && selection.intent === "transcribe" && sink.tool) {
+      const photo = sink.tool({ name: "read_photo", actionId: "demo-photo", args: {} });
+      const written = photo.ok && sink.tool({ name: "write_transcription", actionId: "demo-transcription", args: { lines: [
+        { latex: "2x+5=17" }, { latex: "2x=13", uncertainty: "The last digit looks like a 3." }, { latex: "x=6" },
+      ] } });
+      reply = written && written.ok ? "I added three editable lines beside the photo. Check the last digit on line 2." : "I couldn't add transcription lines for that photo.";
+    } else if (object?.transcription && sink.tool) {
+      sink.tool({ name: "highlight", actionId: "demo-line", args: { objectId: object.id, expectedRevision: object.revision } });
+      reply = "Looking at line " + object.transcription.line + ", " + object.text + " What operation connects this step to the one before it?";
+    } else if (object && sink.tool) {
       const label = sink.tool({
         name: "add_label", actionId: "demo-label",
         args: { objectId: object.id, expectedRevision: object.revision, text: object.text || "Discussed with the tutor" },
@@ -81,6 +90,7 @@ export class DemoAdapter implements TutorAdapter {
       sink.tool({ name: "move_view", actionId: "demo-view", args: { objectId: object.id, expectedRevision: revision } });
     }
 
+    const chunks = chunk(reply);
     let i = 0;
     const step = () => {
       if (!this.inflight.has(params.turnId)) return;

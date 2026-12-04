@@ -25,6 +25,16 @@ const props = {
 };
 
 const tools = [
+  { name: "read_photo", description: "See the actual image attached to this turn, or the source photo of the selected transcription line.", inputSchema: shape({}) },
+  {
+    name: "write_transcription",
+    description: "After looking at the selected photo, transcribe handwritten work exactly in reading order, including mistakes. Use one LaTeX expression per line without delimiters. Add an uncertainty note for any ambiguous reading. Writes editable lines beside the photo. Only available when the learner requests transcription.",
+    inputSchema: shape({
+      lines: { type: "array", minItems: 1, maxItems: 24, items: shape({
+        latex: { type: "string", maxLength: LABEL_MAX - 4 }, uncertainty: { type: "string", maxLength: 200 },
+      }, ["latex"]) },
+    }, ["lines"]),
+  },
   { name: "read_selection", description: "Read the exact attached object revision or quoted reply passage for this question.", inputSchema: shape({}) },
   { name: "read_current_objects", description: "Read the current canvas objects and their revisions in this lesson.", inputSchema: shape({}) },
   {
@@ -32,7 +42,7 @@ const tools = [
     description: "Create a diagram object in world coordinates. A ring's bounding box must be square, with side length twice its radius. A mark represents the center of its box. For an attached text label, set anchorId and use offsets from the anchor. Arrow and pen points are offsets from the object origin.",
     inputSchema: shape({
       objectId: id,
-      object: shape({ kind: { enum: OBJECT_KINDS }, ...props }, ["kind", "x", "y", "width", "height"]),
+      object: shape({ kind: { enum: OBJECT_KINDS.filter((kind) => kind !== "image") }, ...props }, ["kind", "x", "y", "width", "height"]),
     }, ["object"]),
   },
   {
@@ -207,7 +217,17 @@ export class ClassroomMcp {
           : typeof name === "string" && tools.some((tool) => tool.name === name) && record(args)
             ? handler({ actionId: JSON.stringify(requestId), name, args })
             : { ok: false, code: "bad_request", message: "Unknown tool or invalid arguments." };
-        answer({ content: [{ type: "text", text: JSON.stringify(outcome) }], ...(!outcome.ok ? { isError: true } : {}) });
+        if (outcome.ok && "image" in outcome && outcome.image) {
+          const image = await outcome.image.catch(() => null);
+          // A preview finishing after cancellation must not escape its turn.
+          if (!image || this.grants.get(token) !== handler) {
+            answer({ content: [{ type: "text", text: "The selected photo is unavailable." }], isError: true });
+            break;
+          }
+          answer({ content: [{ type: "text", text: String(outcome.value) }, { type: "image", ...image }] });
+        } else {
+          answer({ content: [{ type: "text", text: JSON.stringify(outcome) }], ...(!outcome.ok ? { isError: true } : {}) });
+        }
         break;
       }
       default:

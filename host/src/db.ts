@@ -8,6 +8,7 @@ import revisionRetention0004 from "./migrations/0004_revision_retention.sql";
 import canvas0003 from "./migrations/0003_canvas.sql";
 import readingState0005 from "./migrations/0005_reading_state.sql";
 import mathAnswers0007 from "./migrations/0007_math_answers.sql";
+import imageAssets0011 from "./migrations/0011_image_assets.sql";
 import discussion0009 from "./migrations/0009_discussion.sql";
 import annotations0006 from "./migrations/0006_annotations.sql";
 import ringsQuestions0008 from "./migrations/0008_rings_questions.sql";
@@ -25,6 +26,7 @@ export const MIGRATIONS: ReadonlyArray<readonly [name: string, sql: string]> = [
   ["0008_rings_questions.sql", ringsQuestions0008],
   ["0009_discussion.sql", discussion0009],
   ["0010_learner_evidence.sql", learnerEvidence0010],
+  ["0011_image_assets.sql", imageAssets0011],
 ];
 
 // Loaded with require: Vite 5 (vitest) predates node:sqlite and can't resolve a static import of it.
@@ -60,7 +62,7 @@ function numbered(migrations: ReadonlyArray<readonly [string, string]>): Array<[
   });
   found.sort((a, b) => a[0] - b[0]);
   const versions = found.map(([v]) => v);
-  if (versions.some((v, i) => v !== i + 1)) {
+  if (versions.some((version, index) => version !== index + 1)) {
     throw new Error(`Migrations must be numbered 0001.. without gaps, found ${versions.join(",")}`);
   }
   return found;
@@ -100,19 +102,25 @@ export class Database {
     this.conn.prepare(sql).run(...params);
   }
 
-  schemaVersion(): number {
+  private migrationRows(): Row[] {
     this.conn.exec(
       "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)",
     );
-    return Number(this.get("SELECT MAX(version) AS v FROM schema_migrations")?.v ?? 0);
+    return this.all("SELECT version, name FROM schema_migrations ORDER BY version");
+  }
+
+  schemaVersion(): number {
+    return Number(this.migrationRows().at(-1)?.version ?? 0);
   }
 
   /** Apply pending migrations, each in its own transaction. Returns applied names. */
   migrate(migrations: ReadonlyArray<readonly [string, string]> = MIGRATIONS): string[] {
     const applied: string[] = [];
-    const current = this.schemaVersion();
+    const recorded = new Map(this.migrationRows().map((row) => [Number(row.version), row.name]));
     for (const [version, name, sql] of numbered(migrations)) {
-      if (version <= current) continue;
+      const previous = recorded.get(version);
+      if (previous === name) continue;
+      if (previous !== undefined) throw new Error(`Migration ${version} is recorded as ${previous}, expected ${name}`);
       this.transaction("BEGIN IMMEDIATE", () => {
         this.conn.exec(sql);
         this.run("INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)", version, name, utcnow());

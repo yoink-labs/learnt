@@ -201,3 +201,19 @@
 .attempt-list__item { align-items: baseline; }
 .attempt-list__detail { color: var(--text-secondary); }
 .attempt-list__item--superseded .attempt-list__detail { text-decoration: line-through; }
+
+.canvas__photo-tools { position: absolute; top: 13px; right: 76px; z-index: 3; display: flex; gap: 6px; }
+.canvas__photo-tools dialog video { display: block; width: min(640px, 75vw); max-height: 65vh; }
+@media (max-width: 700px) {
+  .canvas__photo-tools { top: 54px; right: 14px; }
+  .canvas__discussion { top: 92px; }
+}
+.cobj__photo-frame { fill: var(--bg-surface); stroke: var(--border-default); vector-effect: non-scaling-stroke; }
+.cobj__photo-caption { fill: var(--text-secondary); font-size: 13px; font-weight: 600; pointer-events: none; }
+.cobj__transcription { display: flex; height: 100%; align-items: center; gap: 12px; padding: 4px 12px; box-sizing: border-box; color: var(--text-primary); }
+.cobj__line-number { color: var(--text-secondary); font: 12px ui-monospace, monospace; }
+.cobj__line-content { min-width: 0; flex: 1; }
+.cobj__line-content .equation--block { margin: 0; }
+.cobj__line-content .katex-display { margin: 0.1em 0; text-align: left; }
+.cobj__line-content .katex-display > .katex { text-align: left; }
+.cobj__uncertain { display: block; color: var(--status-warn-text); font-size: 11px; font-weight: 600; }

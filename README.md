@@ -33,6 +33,7 @@ Launcher options (pass through `ARGS`, for example `make run ARGS="--no-open"`):
 | `--port` | `8765` (`LEARNT_PORT`) | Loopback port. The host never binds a public interface. |
 | `--data-dir` | macOS `~/Library/Application Support/learnt`, Linux `~/.local/share/learnt` (`LEARNT_DATA_DIR`) | Library folder (`library.sqlite3`). `make dev` uses `./.learnt-data`. |
 | `--adapter` | `demo` (`LEARNT_ADAPTER`) | `daex` uses the Mac's signed-in providers through the DAEX runtime (`daex` on `PATH`). Without one signed in, the tutor shows as unavailable. |
+| `--backup <new-dir>` | off | Save a consistent copy of the library and referenced photos, then exit. |
 | `--no-open` | off | Print the sign-in link without opening a browser. |
 | `--dev` | off | Also accept the Vite origin `127.0.0.1:5173` and point the link there. |
 | `--mac-app <app>` | none | Also open the native Mac client (a built `learnt.app`), signed in with its own single-use launch token in its environment. With `--no-open`, write the token to a private launch file and print `open -n <app> --args --launch-file <path>` instead. |
@@ -50,6 +51,30 @@ make run-mac      # host + browser + Mac window, both signed in on one library
 ```
 
 The launcher hands the app a single-use launch token in its environment, or (for `--no-open`) in a launch file under `~/Library/Application Support/learnt/launch` (folder 0700, file 0600, read and deleted by the app before use); the app trades it at `POST /api/v1/auth/native` for a bearer token kept in memory only. The handoff trusts processes running under the learner’s OS account. A process with access to the launch file can redeem it first. Quitting discards the app’s bearer. The host expires idle bearers after 12 hours. Reopen the app through the launcher. A host restart also signs it out.
+
+
+## Photos and library backups
+
+Use **Add photo** on the canvas, paste an image while the canvas is focused,
+or drop an image onto the canvas. **Camera** opens a live preview on desktop or the capture picker on touch devices. Import accepts still PNG, JPEG and WebP up to 12 MB and 24
+megapixels. The Mac host imports still HEIC photos as JPEG. Tagged photos have
+their metadata removed and orientation applied.
+
+Select the photo and choose **Transcribe**. Select a line to edit its LaTeX,
+confirm an uncertain reading, or ask the tutor about that exact line.
+**Find equation** on Home searches the library. The same control inside a
+lesson searches that lesson.
+
+To back up a library to a new directory, run:
+
+```sh
+node host/dist/learnt.mjs --data-dir /path/to/library --backup /path/to/new-backup
+```
+
+The command also works while the host is running. The destination contains
+`library.sqlite3` and any photos referenced by canvas history. Open the copy
+with `--data-dir /path/to/new-backup` to inspect it separately. It has its own
+sign-in and tutor session.
 
 ## Checks
 
@@ -78,6 +103,8 @@ spec/     PRD and design mockups
 | `POST /auth/native` | Native client only: `Authorization: Bearer <launch token>`, no `Origin`. Returns `{token, expiresIn}`, a bearer session held in memory (12 h idle). |
 | `GET /session`, `GET /tutor` | Session check; adapter readiness and catalog. |
 | `GET /lessons`, `POST /lessons` | List lessons; create one (`{commandId, title}`, idempotent). |
+| `POST /assets`, `GET /assets/{hash}` | Store or retrieve photo bytes with a session. Send the upload as a raw image body. |
+| `GET /equations?q=…` | Find equations across the library. |
 | `GET /lessons/{id}/snapshot` | Lesson, turns, messages and `latestSequence`. |
 | `POST /lessons/{id}/commands` | `message.send {commandId, text, purpose?}` or `turn.cancel {commandId, turnId}`. A `purpose` of `math_answer` marks a learner message containing one equation. Returns `{commandId, lessonId, sequence, result}`. |
 | `GET /lessons/{id}/equations?q=…` | Up to 50 whitespace-insensitive LaTeX substring matches from committed messages and live canvas text in this lesson. Each match includes its source, display mode, record kind and ID. |

@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { visibleObjects, type Lesson } from "@learnt/protocol";
-import { api, newCommandId, relativeTime, titleFromQuestion, type TutorInfo } from "../api.ts";
+import { layoutObjects, visibleObjects, type Lesson } from "@learnt/protocol";
+import { EquationSearch } from "../math/EquationSearch.tsx";
+import { api, assetUrl, newCommandId, relativeTime, titleFromQuestion, type TutorInfo } from "../api.ts";
 import { isSendKey, tutorLabel } from "../chat.ts";
 import { navigate } from "../router.ts";
 import { continueCard, type ContinueCard } from "../resume.ts";
@@ -11,7 +12,7 @@ import { useCanvas } from "../canvas/useCanvas.ts";
 
 function CanvasThumbnail({ lessonId }: { lessonId: string }) {
   const { state } = useCanvas(lessonId);
-  const objects = visibleObjects(state);
+  const objects = layoutObjects(visibleObjects(state));
   if (!objects.length) return <span className="chip chip--small">Canvas</span>;
   const x = Math.min(...objects.map(o => o.x)) - 8;
   const y = Math.min(...objects.map(o => o.y)) - 8;
@@ -21,7 +22,9 @@ function CanvasThumbnail({ lessonId }: { lessonId: string }) {
     <svg width="100%" height="120" viewBox={`${x} ${y} ${width} ${height}`}>
       {objects.map(o => (
         <g key={o.id} fill="var(--bg-surface)" stroke="currentColor">
-          {o.kind === "ellipse"
+          {o.kind === "image" && o.assetHash
+            ? <image href={assetUrl(o.assetHash)} x={o.x} y={o.y} width={o.width} height={o.height} />
+            : o.kind === "ellipse"
             ? <ellipse cx={o.x + o.width / 2} cy={o.y + o.height / 2} rx={o.width / 2} ry={o.height / 2} />
             : <rect x={o.x} y={o.y} width={o.width} height={o.height} rx="6" />}
           <svg x={o.x} y={o.y} width={o.width} height={o.height}>
@@ -53,6 +56,7 @@ function writeHomeDraft(text: string): void {
 }
 
 export function Home({ demo }: { demo: boolean }) {
+  const [searching, setSearching] = useState(false);
   const [lessons, setLessons] = useState<Lesson[] | null>(null);
   const [resume, setResume] = useState<ContinueCard | null>(null);
   // A question typed here survives a closed tab too (it has no lesson yet, so it stays in this browser).
@@ -135,9 +139,14 @@ export function Home({ demo }: { demo: boolean }) {
         </div>
       </aside>
 
+      {searching && <EquationSearch onClose={() => setSearching(false)} onSelect={(match) => {
+        const query = new URLSearchParams({ [match.kind === "canvas" ? "object" : "message"]: match.id });
+        navigate("/lessons/" + encodeURIComponent(match.lessonId) + "?" + query);
+      }} />}
       <main className="home">
         <header className="topbar">
           <span className="crumb crumb--current">Home</span>
+          <button className="btn btn--secondary btn--small" type="button" onClick={() => setSearching(true)}>Find equation</button>
         </header>
         <div className="home__body">
           <h1 className="home__title">What are you curious about?</h1>

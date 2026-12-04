@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import type { EquationMatch } from "@learnt/protocol";
+import type { EquationMatch, LibraryEquationMatch } from "@learnt/protocol";
 import { api } from "../api.ts";
 import { Equation } from "./MathText.tsx";
 
-export function EquationSearch({ lessonId, onSelect, onClose }: {
-  lessonId: string;
-  onSelect: (match: EquationMatch) => void;
+type SearchScope =
+  | { lessonId: string; onSelect: (match: EquationMatch) => void }
+  | { lessonId?: undefined; onSelect: (match: LibraryEquationMatch) => void };
+
+export function EquationSearch({ onClose, ...scope }: SearchScope & {
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [query, setQuery] = useState("");
-  const [matches, setMatches] = useState<EquationMatch[] | null>(null);
+  const [matches, setMatches] = useState<(EquationMatch | LibraryEquationMatch)[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -27,7 +29,8 @@ export function EquationSearch({ lessonId, onSelect, onClose }: {
     setMatches(null);
     setError("");
     try {
-      setMatches((await api.equations(lessonId, query)).matches);
+      const result = scope.lessonId === undefined ? await api.libraryEquations(query) : await api.equations(scope.lessonId, query);
+      setMatches(result.matches);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Equation search failed.");
     } finally {
@@ -38,7 +41,7 @@ export function EquationSearch({ lessonId, onSelect, onClose }: {
   return (
     <dialog ref={dialog} className="equation-dialog" aria-labelledby="equation-search-title" onCancel={onClose}>
       <div className="equation-dialog__header">
-        <h2 id="equation-search-title">Find equation in lesson</h2>
+        <h2 id="equation-search-title">{scope.lessonId === undefined ? "Find equation in library" : "Find equation in lesson"}</h2>
         <button className="btn btn--secondary btn--small" type="button" onClick={onClose}>Close</button>
       </div>
       <div className="equation-search">
@@ -53,8 +56,13 @@ export function EquationSearch({ lessonId, onSelect, onClose }: {
           <ul>
             {matches.map((match, i) => (
               <li key={`${match.id}-${i}`}>
-                <button className="btn btn--secondary btn--small" type="button" onClick={() => onSelect(match)}>
-                  {match.kind === "message" ? "Go to message" : "Go to canvas object"}
+                <button className="btn btn--secondary btn--small" type="button" onClick={() => {
+                  if (scope.lessonId !== undefined) scope.onSelect(match);
+                  else if ("lessonId" in match) scope.onSelect(match);
+                }}>
+                  {"lessonTitle" in match
+                    ? match.lessonTitle + (match.kind === "canvas" ? " · Canvas" : " · Chat")
+                    : match.kind === "message" ? "Go to message" : "Go to canvas object"}
                 </button>
                 {" "}<Equation latex={match.latex} display={match.display} />
               </li>
