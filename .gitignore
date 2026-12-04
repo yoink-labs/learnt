@@ -1,2 +1,38 @@
-learnt-spec.zip
+# DAEX / ADE lane state
+.daex/
+.ade
+.ade/
+
+# OS / editor
 .DS_Store
+*.swp
+.idea/
+.vscode/
+
+# Spec archive
+learnt-spec.zip
+
+# Node
+node_modules/
+*.tsbuildinfo
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# Build output
+dist/
+build/
+web/dist/
+bridge/dist/
+coverage/
+
+# Local library data
+.learnt-data/
+*.sqlite3
+*.sqlite3-*
+*.db

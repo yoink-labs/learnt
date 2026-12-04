@@ -1,0 +1,141 @@
+/**
+ * Client-side event reconciliation shared by web (and later the native Mac
+ * client). Pure functions: snapshot + ordered events + transient deltas →
+ * view state.
+ */
+import type { LessonEvent, LessonSnapshot, Message, ServerFrame, Turn } from "./host.ts";
+
+export interface Provisional {
+  turnId: string;
+  index: number;
+  text: string;
+}
+
+export interface LessonViewState {
+  lessonId: string;
+  title: string;
+  /** Last applied committed sequence. */
+  sequence: number;
+  turns: Record<string, Turn>;
+  messages: Message[];
+  /** Streaming previews keyed by turn ID; removed when the turn settles. */
+  provisional: Record<string, Provisional>;
+  /** Set when an event gap was detected; the client should reload the snapshot. */
+  needsSnapshot: boolean;
+}
+
+export function fromSnapshot(snapshot: LessonSnapshot): LessonViewState {
+  const turns: Record<string, Turn> = {};
+  for (const t of snapshot.turns) turns[t.id] = t;
+  return {
+    lessonId: snapshot.lesson.id,
+    title: snapshot.lesson.title,
+    sequence: snapshot.latestSequence,
+    turns,
+    messages: [...snapshot.messages],
+    provisional: {},
+    needsSnapshot: false,
+  };
+}
+
+function upsertMessage(messages: Message[], message: Message): Message[] {
+  if (messages.some((m) => m.id === message.id)) {
+    return messages.map((m) => (m.id === message.id ? message : m));
+  }
+  return [...messages, message];
+}
+
+function settle(state: LessonViewState, turn: Turn): LessonViewState {
+  const { [turn.id]: _dropped, ...provisional } = state.provisional;
+  return { ...state, turns: { ...state.turns, [turn.id]: turn }, provisional };
+}
+
+/** Apply one committed event. Already-applied sequences are ignored. */
+export function applyEvent(state: LessonViewState, event: LessonEvent): LessonViewState {
+  if (event.lessonId !== state.lessonId) return state;
+  if (event.sequence <= state.sequence) return state;
+  if (event.sequence !== state.sequence + 1) return { ...state, needsSnapshot: true };
+
+  let next: LessonViewState = { ...state, sequence: event.sequence };
+  switch (event.type) {
+    case "lesson.created":
+      next = { ...next, title: event.result.lesson.title };
+      break;
+    case "message.committed":
+      next = { ...next, messages: upsertMessage(next.messages, event.result.message) };
+      break;
+    case "turn.started":
+      next = { ...next, turns: { ...next.turns, [event.result.turn.id]: event.result.turn } };
+      break;
+    case "turn.completed":
+      // The committed message replaces its streaming preview.
+      next = settle(next, event.result.turn);
+      next = { ...next, messages: upsertMessage(next.messages, event.result.message) };
+      break;
+    case "turn.interrupted":
+    case "turn.failed":
+      next = settle(next, event.result.turn);
+      break;
+  }
+  return next;
+}
+
+/** Apply a transient delta. Ignored once the turn has settled or if not newer. */
+export function applyDelta(
+  state: LessonViewState,
+  delta: { lessonId: string; turnId: string; index: number; text: string },
+): LessonViewState {
+  if (delta.lessonId !== state.lessonId) return state;
+  const turn = state.turns[delta.turnId];
+  if (turn && turn.status !== "streaming") return state;
+  const current = state.provisional[delta.turnId];
+  if (current && current.index >= delta.index) return state;
+  return {
+    ...state,
+    provisional: {
+      ...state.provisional,
+      [delta.turnId]: { turnId: delta.turnId, index: delta.index, text: delta.text },
+    },
+  };
+}
+
+export function applyFrame(state: LessonViewState, frame: ServerFrame): LessonViewState {
+  switch (frame.kind) {
+    case "event":
+      return applyEvent(state, frame.event);
+    case "delta":
+      return applyDelta(state, frame);
+    case "reset":
+      return frame.lessonId === state.lessonId ? { ...state, needsSnapshot: true } : state;
+    default:
+      return state;
+  }
+}
+
+export type TimelineItem =
+  | { kind: "message"; message: Message }
+  | { kind: "provisional"; turnId: string; text: string }
+  | { kind: "status"; turn: Turn };
+
+/** Conversation order: committed messages, with live previews and interrupted/failed markers after their learner message. */
+export function timeline(state: LessonViewState): TimelineItem[] {
+  const items: TimelineItem[] = [];
+  const tutorByTurn = new Set(state.messages.filter((m) => m.author === "tutor").map((m) => m.turnId));
+  for (const message of state.messages) {
+    items.push({ kind: "message", message });
+    if (message.author !== "learner") continue;
+    const turn = state.turns[message.turnId];
+    if (!turn || tutorByTurn.has(turn.id)) continue;
+    const preview = state.provisional[turn.id];
+    if (turn.status === "streaming") {
+      items.push({ kind: "provisional", turnId: turn.id, text: preview?.text ?? "" });
+    } else if (turn.status === "interrupted" || turn.status === "failed") {
+      items.push({ kind: "status", turn });
+    }
+  }
+  return items;
+}
+
+export function activeTurn(state: LessonViewState): Turn | null {
+  return Object.values(state.turns).find((t) => t.status === "streaming") ?? null;
+}

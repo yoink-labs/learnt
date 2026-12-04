@@ -1,0 +1,14 @@
+{
+  "name": "learnt",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "workspaces": ["shared", "bridge", "web"],
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build": "npm run build -w bridge && npm run build -w web",
+    "typecheck": "npm run typecheck --workspaces",
+    "test": "npm run test --workspaces",
+    "dev:web": "npm run dev -w web"
+  }
+}

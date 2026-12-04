@@ -1,0 +1,172 @@
+/**
+ * Host ⇄ client protocol (versioned API under /api/v1).
+ *
+ * The Python models in host/learnt_host/protocol.py mirror these types.
+ * shared/fixtures/protocol.json is checked by tests on both sides.
+ */
+
+export const SCHEMA_VERSION = 1 as const;
+export const API_PREFIX = "/api/v1" as const;
+
+// ---------------------------------------------------------------- records
+
+export type TurnStatus = "streaming" | "completed" | "interrupted" | "failed";
+export type MessageAuthor = "learner" | "tutor";
+
+export interface Lesson {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  /** Latest committed event sequence for this lesson. */
+  latestSequence: number;
+}
+
+export interface Turn {
+  id: string;
+  lessonId: string;
+  status: TurnStatus;
+  learnerMessageId: string;
+  /** Adapter that handled the turn, e.g. "demo". */
+  adapter: string;
+  model: string | null;
+  createdAt: string;
+  completedAt: string | null;
+}
+
+export interface Message {
+  id: string;
+  lessonId: string;
+  turnId: string;
+  author: MessageAuthor;
+  text: string;
+  createdAt: string;
+}
+
+export interface LessonSnapshot {
+  schemaVersion: typeof SCHEMA_VERSION;
+  lesson: Lesson;
+  /** Subscribe to events after this sequence. */
+  latestSequence: number;
+  turns: Turn[];
+  messages: Message[];
+}
+
+// ---------------------------------------------------------------- commands
+
+export interface SendMessageCommand {
+  commandId: string;
+  kind: "message.send";
+  text: string;
+}
+
+export interface CancelTurnCommand {
+  commandId: string;
+  kind: "turn.cancel";
+  turnId: string;
+}
+
+export type LessonCommand = SendMessageCommand | CancelTurnCommand;
+export type LessonCommandKind = LessonCommand["kind"];
+
+export interface CreateLessonRequest {
+  commandId: string;
+  title: string;
+}
+
+export interface CommandReceipt<R = unknown> {
+  commandId: string;
+  lessonId: string;
+  /** Latest committed sequence after this command. */
+  sequence: number;
+  result: R;
+}
+
+export interface SendMessageResult {
+  turnId: string;
+  messageId: string;
+}
+
+export interface CancelTurnResult {
+  turnId: string;
+  status: TurnStatus;
+}
+
+export interface CreateLessonResult {
+  lesson: Lesson;
+}
+
+export type ApiErrorCode =
+  | "bad_request"
+  | "unauthorized"
+  | "forbidden"
+  | "not_found"
+  | "command_id_reused"
+  | "turn_in_progress"
+  | "tutor_unavailable";
+
+export interface ApiError {
+  error: { code: ApiErrorCode; message: string };
+}
+
+// ---------------------------------------------------------------- events
+
+interface EventBase<T extends string, R> {
+  schemaVersion: typeof SCHEMA_VERSION;
+  sequence: number;
+  type: T;
+  lessonId: string;
+  commandId: string | null;
+  result: R;
+}
+
+export type LessonCreatedEvent = EventBase<"lesson.created", { lesson: Lesson }>;
+export type MessageCommittedEvent = EventBase<"message.committed", { message: Message }>;
+export type TurnStartedEvent = EventBase<"turn.started", { turn: Turn }>;
+export type TurnCompletedEvent = EventBase<"turn.completed", { turn: Turn; message: Message }>;
+export type TurnInterruptedEvent = EventBase<"turn.interrupted", { turn: Turn; reason: string }>;
+export type TurnFailedEvent = EventBase<
+  "turn.failed",
+  { turn: Turn; error: { code: string; message: string; recoverable: boolean } }
+>;
+
+export type LessonEvent =
+  | LessonCreatedEvent
+  | MessageCommittedEvent
+  | TurnStartedEvent
+  | TurnCompletedEvent
+  | TurnInterruptedEvent
+  | TurnFailedEvent;
+
+export type LessonEventType = LessonEvent["type"];
+
+// ---------------------------------------------------------------- websocket
+
+/** Client → host frames on /api/v1/events. */
+export type ClientFrame =
+  | { kind: "subscribe"; lessonId: string; afterSequence: number }
+  | { kind: "unsubscribe"; lessonId: string };
+
+/**
+ * Host → client frames.
+ * - event: a committed, sequenced event (replayed in order, then live).
+ * - delta: transient provisional tutor text for a streaming turn. Not stored,
+ *   not sequenced. `text` is the full provisional text so far, so frames are
+ *   idempotent; ignore a frame whose index is not newer than the one applied.
+ * - subscribed: replay finished; live events follow.
+ * - reset: replay history unavailable; reload the snapshot.
+ * - error: a frame could not be handled.
+ */
+export type ServerFrame =
+  | { kind: "event"; event: LessonEvent }
+  | { kind: "delta"; lessonId: string; turnId: string; index: number; text: string }
+  | { kind: "subscribed"; lessonId: string; latestSequence: number }
+  | { kind: "reset"; lessonId: string; reason: string }
+  | { kind: "error"; code: string; message: string };
+
+export interface SessionInfo {
+  authenticated: true;
+  schemaVersion: typeof SCHEMA_VERSION;
+  adapter: string;
+  demo: boolean;
+}

@@ -1,0 +1,88 @@
+# learnt
+
+A personal classroom with a persistent canvas and a tutor that builds on what you have shown you understand. A Mac hosts your library and model sessions; the first release runs in a browser on that Mac.
+
+The product spec is in [`spec/learnt-spec/PRD.md`](spec/learnt-spec/PRD.md), with design mockups in [`spec/learnt-spec/mockups`](spec/learnt-spec/mockups/index.html).
+
+## Status
+
+This is the pilot foundation:
+
+- **S02 · Start the local classroom**: done. The launcher binds `127.0.0.1`, exchanges a short-lived bootstrap link for an HTTP-only session cookie, checks Host and Origin, and serves the UI and API from one origin.
+- **S03 · Persist a lesson**: done. SQLite library with migrations, command receipts, sequenced events, snapshot, commands and the replaying event stream.
+- **S01 · Connect a real tutor**: seam only. The bridge runs the deterministic **demo** adapter. The real DAEX SDK adapter goes in `bridge/src/adapters/daex/` (see `bridge/src/adapters/index.ts`).
+- **S04 · Chat in the browser**: thin. Send, streamed preview replaced by the committed reply, Stop, and Retry with the same command ID all work against the demo adapter. Retrying an interrupted turn and real-provider turns come later.
+
+## Quick start
+
+Requirements: Node 22 or newer, and [uv](https://docs.astral.sh/uv/getting-started/installation/), which downloads Python 3.12 on its own.
+
+```sh
+make install      # npm workspaces + host virtualenv (host/.venv)
+make dev          # dev: host + Vite with hot reload, demo tutor, library in ./.learnt-data
+make run          # prod: build the UI and bridge, then the host serves everything on :8765
+```
+
+On start, the host prints a one-time sign-in link and opens it in your browser. The link expires after two minutes and works once. After that the session cookie keeps you signed in, across host restarts too, for 30 days. To get a fresh link, restart the host.
+
+Launcher options (pass through `ARGS`, for example `make run ARGS="--no-open"`):
+
+| Flag | Default | |
+|---|---|---|
+| `--port` | `8765` (`LEARNT_PORT`) | Loopback port. The host never binds a public interface. |
+| `--data-dir` | macOS `~/Library/Application Support/learnt`, Linux `~/.local/share/learnt` (`LEARNT_DATA_DIR`) | Library folder (`library.sqlite3`). `make dev` uses `./.learnt-data`. |
+| `--adapter` | `demo` (`LEARNT_ADAPTER`) | `daex` is reserved for S01 and fails to start until then. |
+| `--no-open` | off | Print the sign-in link without opening a browser. |
+| `--dev` | off | Also accept the Vite origin `127.0.0.1:5173` and point the link there. |
+
+`LEARNT_DEMO_DELAY_MS` sets the demo tutor's delay between chunks (default 45 ms).
+
+## Checks
+
+```sh
+make check        # typecheck + build + vitest + pytest (what CI runs)
+make test-py      # host only
+make test-js      # protocol, reconciliation, bridge, web helpers
+```
+
+## Layout
+
+```
+host/     Python 3.12 · FastAPI · SQLite: launcher, auth, library, API, event stream, bridge supervisor
+bridge/   Node + TypeScript: model bridge subprocess (JSON lines over stdio), demo adapter, S01 seam
+web/      TypeScript · React · Vite: Home and Classroom
+shared/   @learnt/protocol: TypeScript protocol types, reconciliation, shared JSON fixture
+spec/     PRD and design mockups
+```
+
+### Host API (`/api/v1`)
+
+| | |
+|---|---|
+| `GET /auth/bootstrap?token=…` | Redeem the launcher's one-time token. Sets `learnt_session` (HttpOnly, SameSite=Strict) and redirects to `/`. |
+| `GET /session`, `GET /tutor` | Session check; adapter readiness and catalog. |
+| `GET /lessons`, `POST /lessons` | List lessons; create one (`{commandId, title}`, idempotent). |
+| `GET /lessons/{id}/snapshot` | Lesson, turns, messages and `latestSequence`. |
+| `POST /lessons/{id}/commands` | `message.send {commandId, text}` or `turn.cancel {commandId, turnId}`. Returns `{commandId, lessonId, sequence, result}`. |
+| `WS /events` | Send `{kind:"subscribe", lessonId, afterSequence}`. The host replays later events in order, sends `subscribed`, then streams live events and transient `delta` frames. |
+
+Every API call, and the WebSocket, needs the session cookie, a loopback `Host` and, for writes and WebSocket, a matching `Origin`.
+
+### Guarantees
+
+- **One transaction per command.** The command receipt, domain rows and events commit together, and events are published only after the commit. Writes go through one serialized SQLite connection with foreign keys on.
+- **Idempotent commands.** Resending a command ID with the same payload returns the original receipt and does nothing else. Reusing an ID with different content gets `409 command_id_reused`.
+- **Ordered events.** Each lesson has a monotonic sequence with no gaps. Clients subscribe from their snapshot's sequence and ignore sequences they already applied (`shared/src/reconcile.ts`).
+- **Streaming is provisional.** Token deltas are never stored. The committed `turn.completed` message replaces the preview. Stop marks the turn interrupted at once and the host ignores any later output from it. A turn still streaming when the host stops is marked interrupted on the next start, and the learner's message is kept.
+
+### Bridge protocol
+
+The host starts `node bridge/dist/bridge.mjs --adapter <name>` and exchanges newline-delimited JSON. The host sends `request` messages (`catalog`, `readiness`, `thread.open`, `thread.send`, `thread.cancel`). The bridge answers each with a `response`, and emits `ready`, `turn.delta`, `turn.completed`, `turn.cancelled` and `turn.error` events. The types live in `shared/src/bridge.ts`, with a Python mirror in `host/learnt_host/protocol.py`. Adapters implement `TutorAdapter` in `bridge/src/adapters/types.ts`.
+
+### Protocol fixture
+
+`shared/fixtures/protocol.json` holds one example of every command, event, frame and bridge message. Vitest (`shared/test`) and pytest (`host/tests/test_protocol_fixture.py`) both validate it, so the TypeScript and Python models can't drift apart silently.
+
+## Not yet
+
+React Native macOS, canvas objects and editing, goals, search, iOS, and persisting view state (split, draft, scroll) on the host. The split currently lives in `localStorage`.
