@@ -6,8 +6,10 @@
  * Callers publish the returned events only after this module has committed.
  */
 import { createHash, randomUUID } from "node:crypto";
+import { normalizeEquation, tokenizeMath } from "@learnt/protocol";
 import type {
   BridgeErrorBody,
+  EquationMatch,
   CancelTurnCommand,
   HistoryEntry,
   Lesson,
@@ -64,6 +66,10 @@ export function payloadHash(scope: string, payload: Record<string, unknown>): st
   return createHash("sha256").update(canonicalJson({ scope, payload })).digest("hex");
 }
 
+export function tutorMessageText(text: string, purpose: unknown): string {
+  return purpose === "math_answer" ? `My math answer: ${text}` : text;
+}
+
 export interface Outcome {
   receipt: Receipt;
   events: LessonEvent[];
@@ -110,6 +116,7 @@ function toMessage(row: Row): Message {
     turnId: s(row.turn_id),
     author: s(row.author) as Message["author"],
     text: s(row.text),
+    ...(row.purpose === "math_answer" ? { purpose: row.purpose } : {}),
     createdAt: s(row.created_at),
   };
 }
@@ -156,6 +163,33 @@ export class Store {
     });
   }
 
+  searchEquations(lessonId: string, query: string): EquationMatch[] {
+    const tokens = tokenizeMath(query.trim());
+    const only = tokens.length === 1 ? tokens[0] : undefined;
+    const needle = normalizeEquation(only?.kind === "math" ? only.latex : query);
+    if (!needle || query.length > 2_000) {
+      throw new CommandRejected("bad_request", "Enter an equation of up to 2,000 characters", 400);
+    }
+    return this.db.read(() => {
+      this.lessonRow(lessonId);
+      const rows = this.db.all(`
+        SELECT 'message' AS kind, id, text FROM messages WHERE lesson_id = ?
+        UNION ALL
+        SELECT 'canvas', id, json_extract(state_json, '$.text') FROM canvas_objects
+        WHERE lesson_id = ? AND deleted = 0 AND kind IN ('text', 'rect', 'ellipse')
+      `, lessonId, lessonId);
+      const matches: EquationMatch[] = [];
+      for (const row of rows) {
+        for (const token of tokenizeMath(String(row.text ?? ""))) {
+          if (token.kind !== "math" || !normalizeEquation(token.latex).includes(needle)) continue;
+          matches.push({ kind: row.kind as EquationMatch["kind"], id: s(row.id), latex: token.latex, display: token.display });
+          if (matches.length === 50) return matches;
+        }
+      }
+      return matches;
+    });
+  }
+
   latestSequence(lessonId: string): number | null {
     const row = this.db.read(() => this.db.get("SELECT last_sequence FROM lessons WHERE id = ?", lessonId));
     return row ? Number(row.last_sequence) : null;
@@ -178,10 +212,10 @@ export class Store {
   history(lessonId: string, turnId: string | null = null): HistoryEntry[] {
     return this.db.read(() => {
       const current = turnId ? this.db.get("SELECT learner_message_id FROM turns WHERE id = ?", turnId) : undefined;
-      const rows = this.db.all("SELECT id, author, text, turn_id FROM messages WHERE lesson_id = ? ORDER BY position", lessonId);
+      const rows = this.db.all("SELECT id, author, text, turn_id, purpose FROM messages WHERE lesson_id = ? ORDER BY position", lessonId);
       return rows
         .filter((r) => r.turn_id !== turnId && r.id !== current?.learner_message_id)
-        .map((r) => ({ author: s(r.author) as HistoryEntry["author"], text: s(r.text) }));
+        .map((r) => ({ author: s(r.author) as HistoryEntry["author"], text: tutorMessageText(s(r.text), r.purpose) }));
     });
   }
 
@@ -287,7 +321,9 @@ export class Store {
   }
 
   sendMessage(lessonId: string, cmd: SendMessageCommand): Outcome {
-    const digest = payloadHash(`lesson:${lessonId}`, { commandId: cmd.commandId, kind: cmd.kind, text: cmd.text });
+    const digest = payloadHash(`lesson:${lessonId}`, {
+      commandId: cmd.commandId, kind: cmd.kind, text: cmd.text, purpose: cmd.purpose,
+    });
     return this.db.write(() => {
       const existing = this.existingReceipt(cmd.commandId, digest);
       if (existing) return { receipt: existing, events: [], fresh: false };
@@ -308,13 +344,14 @@ export class Store {
         now,
       );
       this.db.run(
-        "INSERT INTO messages (id, lesson_id, turn_id, author, text, created_at, position) VALUES (?, ?, ?, 'learner', ?, ?, ?)",
+        "INSERT INTO messages (id, lesson_id, turn_id, author, text, created_at, position, purpose) VALUES (?, ?, ?, 'learner', ?, ?, ?, ?)",
         messageId,
         lessonId,
         turnId,
         cmd.text,
         now,
         position,
+        cmd.purpose ?? null,
       );
       if (cmd.clientId) {
         // Commit the draft cutoff with the receipt. Replaying the receipt skips this write.
@@ -394,7 +431,7 @@ export class Store {
         throw new CommandRejected("turn_not_retryable", "Only the latest reply can be retried.", 409);
       }
       const messageId = s(row.learner_message_id);
-      const learner = this.db.get("SELECT text FROM messages WHERE id = ?", messageId);
+      const learner = this.db.get("SELECT text, purpose FROM messages WHERE id = ?", messageId);
       const turnId = newId("turn");
       this.db.run(
         "INSERT INTO turns (id, lesson_id, status, learner_message_id, adapter, created_at) VALUES (?, ?, 'streaming', ?, ?, ?)",
@@ -412,7 +449,7 @@ export class Store {
         result: { turnId, messageId, retryOf: cmd.turnId },
       };
       this.saveReceipt(cmd.commandId, lessonId, cmd.kind, digest, receipt);
-      return { receipt, events: [event], fresh: true, text: s(learner!.text) };
+      return { receipt, events: [event], fresh: true, text: tutorMessageText(s(learner!.text), learner!.purpose) };
     });
   }
 

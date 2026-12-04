@@ -6,3 +6,4 @@ export * from "./canvasState.ts";
 export * from "./viewport.ts";
 export * from "./reading.ts";
 export * from "./canvasGeometry.ts";
+export * from "./math.ts";
