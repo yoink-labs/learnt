@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { encode, isId } from "./http";
-import { activeRoute, protocol } from "./registry";
+import { activeRoute, canForward, protocol } from "./registry";
 
 export type Env = {
   DB: D1Database;
@@ -13,6 +13,8 @@ const idBytes = 36;
 const maxFrameBytes = 256 * 1024;
 
 export class HostRelay extends DurableObject<Env> {
+  private readonly pendingFrames = new WeakMap<WebSocket, Promise<void>>();
+
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const hostId = url.searchParams.get("host");
@@ -48,7 +50,19 @@ export class HostRelay extends DurableObject<Env> {
     });
   }
 
-  override webSocketMessage(socket: WebSocket, message: string | ArrayBuffer) {
+  override async webSocketMessage(socket: WebSocket, message: string | ArrayBuffer) {
+    // D1 reads may finish out of order. Preserve each sender's WebSocket frame order.
+    const previous = this.pendingFrames.get(socket) ?? Promise.resolve();
+    const pending = previous.then(() => this.forwardFrame(socket, message));
+    this.pendingFrames.set(socket, pending);
+    try {
+      await pending;
+    } finally {
+      if (this.pendingFrames.get(socket) === pending) this.pendingFrames.delete(socket);
+    }
+  }
+
+  private async forwardFrame(socket: WebSocket, message: string | ArrayBuffer) {
     if (socket.readyState !== WebSocket.OPEN) return;
     if (typeof message === "string") {
       socket.close(1003, "Binary encrypted frames only");
@@ -59,6 +73,13 @@ export class HostRelay extends DurableObject<Env> {
     const overhead = role === "host" ? idBytes : 0;
     if (frame.length <= overhead || frame.length > maxFrameBytes + overhead) {
       socket.close(1009, "Invalid frame size");
+      return;
+    }
+    // A failed disconnect can leave sockets open after account deletion starts.
+    const authorized = await canForward(this.env.DB, deviceId).catch(() => null);
+    if (socket.readyState !== WebSocket.OPEN) return;
+    if (!authorized) {
+      socket.close(authorized === null ? 1011 : 4003, "Relay unavailable");
       return;
     }
     if (role === "host") {

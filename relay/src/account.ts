@@ -10,18 +10,24 @@ const challengeCookie = "__Host-learnt-passkey";
 const challengeSeconds = 300;
 const sessionSeconds = 12 * 60 * 60;
 type Kind = "register" | "login";
-export type Session = { account_id: string; digest: string };
+export type Session = { account_id: string; digest: string; deleting: 0 | 1 };
 
 export async function session(db: D1Database, request: Request) {
   const token = cookie(request, sessionCookie);
   if (!isToken(token)) return null;
-  return db.prepare("SELECT account_id, digest FROM sessions WHERE digest = ? AND expires_at > ?")
-    .bind(await digest(token), Date.now()).first<Session>();
+  return db.prepare(`
+    SELECT s.account_id, s.digest, a.deleting FROM sessions s JOIN accounts a ON a.id = s.account_id
+    WHERE s.digest = ? AND s.expires_at > ?
+  `).bind(await digest(token), Date.now()).first<Session>();
 }
 
 export async function logout(db: D1Database, request: Request) {
   const current = await session(db, request);
   if (current) await db.prepare("DELETE FROM sessions WHERE digest = ?").bind(current.digest).run();
+  return clearSession();
+}
+
+export function clearSession() {
   const headers = new Headers();
   setCookie(headers, sessionCookie, "", 0);
   return json({ signedIn: false }, 200, headers);

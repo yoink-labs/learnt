@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
 import { buildRelay } from "../scripts/build.mjs";
 import { compatibilityDate, development } from "../scripts/config.mjs";
+import { migrate } from "../scripts/migrate.mjs";
 import { authenticator } from "./authenticator.mjs";
 
 const protocol = "learnt-relay-v1";
@@ -53,9 +54,9 @@ async function prove(api, device, data) {
   return api(`${root}/proof`, "POST", { challenge, signature });
 }
 
-function event(socket, name) {
+function event(socket, name, label = "relay") {
   return new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => reject(new Error(`WebSocket ${name} timeout`)), 10_000);
+    const timeout = setTimeout(() => reject(new Error(`${label} WebSocket ${name} timeout`)), 10_000);
     timeout.unref();
     socket.addEventListener(name, (value) => { clearTimeout(timeout); resolve(value); }, { once: true });
   });
@@ -84,28 +85,27 @@ async function openSocket(dispatch, ticket, sockets, expected = 101) {
   return response.webSocket;
 }
 
+async function localRelay(t, source) {
+  const { Miniflare, convertV4MiniflareOptions } = await import("miniflare");
+  await buildRelay();
+  const miniflare = new Miniflare(convertV4MiniflareOptions({
+    telemetry: { enabled: false },
+    ...source,
+    compatibilityDate,
+    durableObjects: { HOST_RELAY: { className: "HostRelay", useSQLite: true } },
+    d1Databases: ["DB"],
+    ratelimits: { AUTH_LIMIT: { namespace_id: "1040", simple: { limit: 30, period: 60 } } },
+    bindings: { ACCOUNT_ORIGIN: base.origin },
+  }));
+  t.after(() => miniflare.dispose());
+  const db = await miniflare.getD1Database("DB");
+  await migrate((sql) => db.batch(sql.split(";").map((statement) => statement.trim()).filter(Boolean)
+    .map((statement) => db.prepare(statement))));
+  return { dispatch: miniflare.dispatchFetch.bind(miniflare), db };
+}
+
 test(`passkeys, device revocation and opaque forwarding (${remote ? "development" : "local Worker"})`, async (t) => {
-  let dispatch = fetch;
-  let db;
-  if (!remote) {
-    const { Miniflare, convertV4MiniflareOptions } = await import("miniflare");
-    await buildRelay();
-    const miniflare = new Miniflare(convertV4MiniflareOptions({
-      telemetry: { enabled: false },
-      scriptPath: workerPath.pathname,
-      modules: true,
-      compatibilityDate,
-      durableObjects: { HOST_RELAY: { className: "HostRelay", useSQLite: true } },
-      d1Databases: ["DB"],
-      ratelimits: { AUTH_LIMIT: { namespace_id: "1040", simple: { limit: 30, period: 60 } } },
-      bindings: { ACCOUNT_ORIGIN: base.origin },
-    }));
-    t.after(() => miniflare.dispose());
-    dispatch = miniflare.dispatchFetch.bind(miniflare);
-    db = await miniflare.getD1Database("DB");
-    const sql = await readFile(new URL("../migrations/0001_registry.sql", import.meta.url), "utf8");
-    await db.batch(sql.split(";").map((statement) => statement.trim()).filter(Boolean).map((statement) => db.prepare(statement)));
-  }
+  const { dispatch, db } = remote ? { dispatch: fetch } : await localRelay(t, { scriptPath: workerPath.pathname, modules: true });
 
   const sockets = [];
   const api = client(dispatch);
@@ -164,7 +164,7 @@ test(`passkeys, device revocation and opaque forwarding (${remote ? "development
       const { results } = await db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all();
       // Inspect data in each application table after forwarding a sample.
       const applicationTables = results.map(({ name }) => name).filter((name) => !name.startsWith("_") && !name.startsWith("sqlite_"));
-      assert.deepEqual(applicationTables.sort(), ["accounts", "device_challenges", "devices", "passkey_challenges", "passkeys", "relay_tickets", "routes", "sessions"]);
+      assert.deepEqual(applicationTables.sort(), ["accounts", "device_challenges", "devices", "passkey_challenges", "passkeys", "relay_schema_migrations", "relay_tickets", "routes", "sessions"]);
       for (const table of applicationTables) {
         const { results: records } = await db.prepare(`SELECT * FROM "${table}"`).all();
         const encoded = JSON.stringify(records);
@@ -191,5 +191,88 @@ test(`passkeys, device revocation and opaque forwarding (${remote ? "development
     }
     // Clean up a remote test account if an assertion failed after sign-in.
     if ((await api("/api/session", "GET")).signedIn) await api("/api/account", "DELETE");
+  }
+});
+
+test("account deletion blocks forwarding and can retry after a partial disconnect", { skip: remote }, async (t) => {
+  const { dispatch, db } = await localRelay(t, {
+    modulesRoot: fileURLToPath(new URL("..", import.meta.url)),
+    modules: [
+      { type: "ESModule", path: fileURLToPath(new URL("./disconnect-fault.mjs", import.meta.url)) },
+      { type: "ESModule", path: fileURLToPath(workerPath) },
+    ],
+  });
+  let fault;
+  const api = client((url, init) => {
+    if (fault && url.pathname === "/api/account" && init.method === "DELETE") {
+      init.headers.set("X-Test-Failing-Host", fault.hostId);
+      init.headers.set("X-Test-Failure", fault.mode);
+    }
+    return dispatch(url, init);
+  });
+  const key = authenticator(base.origin);
+  const options = await api("/api/passkeys/register/options", "POST");
+  await api("/api/passkeys/register/verify", "POST", { credential: key.register(options) });
+
+  const firstHost = await registerDevice(api, "host");
+  const failingHost = await registerDevice(api, "host");
+  const device = await registerDevice(api, "client");
+  const connect = (host) => ({ action: "connect", hostId: host.id });
+  await prove(api, firstHost, { action: "allow", hostId: firstHost.id, clientId: device.id });
+  await prove(api, failingHost, { action: "allow", hostId: failingHost.id, clientId: device.id });
+
+  const sockets = [];
+  const open = async (peer, host) => {
+    const { ticket } = await prove(api, peer, connect(host));
+    return openSocket(dispatch, ticket, sockets);
+  };
+  const firstSocket = await open(firstHost, firstHost);
+  const firstClient = await open(device, firstHost);
+  const failingSocket = await open(failingHost, failingHost);
+  const clientSocket = await open(device, failingHost);
+  const { ticket: outstanding } = await prove(api, device, connect(failingHost));
+  await prove(api, failingHost, connect(failingHost));
+  await api(`/api/devices/${device.id}/challenge`, "POST", connect(failingHost));
+  const frame = Buffer.concat([Buffer.from(device.id), randomBytes(32)]);
+  const atFirstClient = event(firstClient, "message");
+  firstSocket.send(frame);
+  assert.deepEqual(Buffer.from((await atFirstClient).data), frame.subarray(36));
+  const received = event(clientSocket, "message");
+  failingSocket.send(frame);
+  assert.deepEqual(Buffer.from((await received).data), frame.subarray(36));
+  const atFailingHost = event(failingSocket, "message");
+  clientSocket.send(frame.subarray(36));
+  assert.deepEqual(Buffer.from((await atFailingHost).data), frame);
+
+  const firstClosed = event(firstSocket, "close", "first host");
+  fault = { hostId: failingHost.id, mode: "response" };
+  await api("/api/account", "DELETE", undefined, 503);
+  assert.equal((await firstClosed).code, 4003);
+  assert.equal(failingSocket.readyState, WebSocket.OPEN);
+  assert.deepEqual(await api("/api/session", "GET"), { signedIn: true });
+  await api("/api/devices", "POST", {}, 409);
+  await api(`/api/devices/${device.id}/challenge`, "POST", connect(failingHost), 409);
+  await openSocket(dispatch, outstanding, sockets, 403);
+
+  const forwarded = [];
+  clientSocket.addEventListener("message", (message) => forwarded.push(message));
+  const senderClosed = event(failingSocket, "close", "blocked sender");
+  failingSocket.send(frame);
+  assert.equal((await senderClosed).code, 4003);
+  assert.equal(clientSocket.readyState, WebSocket.OPEN);
+
+  fault.mode = "throw";
+  await api("/api/account", "DELETE", undefined, 503);
+  await api("/api/logout", "POST");
+  const assertion = await api("/api/passkeys/login/options", "POST");
+  await api("/api/passkeys/login/verify", "POST", { credential: key.assert(assertion) });
+  const clientClosed = event(clientSocket, "close", "remaining client");
+  fault = undefined;
+  assert.deepEqual(await api("/api/account", "DELETE"), { signedIn: false });
+  assert.equal((await clientClosed).code, 4003);
+  assert.deepEqual(forwarded, []);
+  assert.deepEqual(await api("/api/session", "GET"), { signedIn: false });
+  for (const table of ["accounts", "devices", "device_challenges", "passkeys", "relay_tickets", "routes", "sessions"]) {
+    assert.equal(await db.prepare(`SELECT count(*) AS count FROM ${table}`).first("count"), 0, table);
   }
 });

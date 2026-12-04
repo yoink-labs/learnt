@@ -1,6 +1,6 @@
-import { logout, passkey, session } from "./account";
+import { clearSession, logout, passkey, session } from "./account";
 import { HttpError, isId, json } from "./http";
-import { deleteAccount, deviceChallenge, deviceProof, listDevices, redeemTicket, registerDevice, revokeDevice } from "./registry";
+import { beginAccountDeletion, deviceChallenge, deviceProof, finishAccountDeletion, listDevices, redeemTicket, registerDevice, revokeDevice } from "./registry";
 import type { Env } from "./relay";
 import { accountPage } from "./page";
 import { browserScript } from "./browser-script.generated";
@@ -24,7 +24,7 @@ async function serve(request: Request, env: Env): Promise<Response> {
   const { method } = request;
   const { pathname } = url;
   if (pathname === "/health" && method === "GET") {
-    await env.DB.prepare("SELECT id FROM accounts LIMIT 0").all();
+    await env.DB.prepare("SELECT deleting FROM accounts LIMIT 0").all();
     return json({ status: "ok" });
   }
   if (method !== "GET" && request.headers.get("Origin") !== origin.origin) {
@@ -61,10 +61,15 @@ async function serve(request: Request, env: Env): Promise<Response> {
   const current = await session(env.DB, request);
   if (method === "GET" && pathname === "/api/session") return json({ signedIn: Boolean(current) });
   if (!current) throw new HttpError(401, "Sign in with a passkey");
-  if (pathname === "/api/devices") {
-    if (method === "GET") return listDevices(env.DB, current);
-    if (method === "POST") return registerDevice(env.DB, current, request);
+  if (method === "DELETE" && pathname === "/api/account") {
+    const hosts = await beginAccountDeletion(env.DB, current);
+    await closeRoutes(env, hosts, null);
+    await finishAccountDeletion(env.DB, current);
+    return clearSession();
   }
+  if (method === "GET" && pathname === "/api/devices") return listDevices(env.DB, current);
+  if (current.deleting) throw new HttpError(409, "Account deletion is pending. Retry deleting the account.");
+  if (method === "POST" && pathname === "/api/devices") return registerDevice(env.DB, current, request);
 
   const devicePath = pathname.match(/^\/api\/devices\/([^/]+)(?:\/(challenge|proof))?$/);
   const id = devicePath?.[1];
@@ -76,17 +81,15 @@ async function serve(request: Request, env: Env): Promise<Response> {
       return json({ revoked: true });
     }
   }
-  if (method === "DELETE" && pathname === "/api/account") {
-    await closeRoutes(env, await deleteAccount(env.DB, current), null);
-    return logout(env.DB, request);
-  }
   throw new HttpError(404, "Unknown relay operation");
 }
 
 async function closeRoutes(env: Env, hosts: string[], deviceId: string | null) {
-  const results = await Promise.all(hosts.map((id) =>
+  const results = await Promise.allSettled(hosts.map((id) =>
     relayRequest(env, id, deviceId, new Request("https://relay.internal", { method: "DELETE" }))));
-  if (results.some((result) => !result.ok)) throw new HttpError(503, "Retry closing relay connections");
+  if (results.some((result) => result.status === "rejected" || !result.value.ok)) {
+    throw new HttpError(503, "Retry closing relay connections");
+  }
 }
 
 export default {

@@ -44,10 +44,11 @@ export async function registerDevice(db: D1Database, current: Session, request: 
   const created = await db.prepare(`
     INSERT INTO devices (id, account_id, name, role, public_key, created_at)
     SELECT ?, ?, ?, ?, ?, ?
-    WHERE (SELECT count(*) FROM devices WHERE account_id = ?) < 200
+    WHERE EXISTS (SELECT 1 FROM accounts WHERE id = ? AND deleting = 0)
+      AND (SELECT count(*) FROM devices WHERE account_id = ?) < 200
     ON CONFLICT(account_id, role, public_key) DO NOTHING
     RETURNING id
-  `).bind(crypto.randomUUID(), current.account_id, name.trim(), role, publicKey, Date.now(), current.account_id)
+  `).bind(crypto.randomUUID(), current.account_id, name.trim(), role, publicKey, Date.now(), current.account_id, current.account_id)
     .first<{ id: string }>();
   if (!created) throw new HttpError(409, "Device key already registered or account device limit reached");
   return json(created, 201);
@@ -137,10 +138,23 @@ export async function revokeDevice(db: D1Database, current: Session, id: string)
   return routes!.results.map((row) => row.id);
 }
 
-export async function deleteAccount(db: D1Database, current: Session) {
-  const [hosts] = await db.batch<{ id: string }>([
+export async function beginAccountDeletion(db: D1Database, current: Session) {
+  const [, , hosts] = await db.batch<{ id: string }>([
+    db.prepare("UPDATE accounts SET deleting = 1 WHERE id = ?").bind(current.account_id),
+    db.prepare("UPDATE devices SET revoked_at = ? WHERE account_id = ? AND revoked_at IS NULL")
+      .bind(Date.now(), current.account_id),
     db.prepare("SELECT id FROM devices WHERE account_id = ? AND role = 'host'").bind(current.account_id),
-    db.prepare("DELETE FROM accounts WHERE id = ?").bind(current.account_id),
   ]);
   return hosts!.results.map((row) => row.id);
+}
+
+export async function finishAccountDeletion(db: D1Database, current: Session) {
+  await db.prepare("DELETE FROM accounts WHERE id = ? AND deleting = 1").bind(current.account_id).run();
+}
+
+export async function canForward(db: D1Database, deviceId: string) {
+  return Boolean(await db.prepare(`
+    SELECT a.id FROM devices d JOIN accounts a ON a.id = d.account_id
+    WHERE d.id = ? AND a.deleting = 0
+  `).bind(deviceId).first());
 }
