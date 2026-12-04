@@ -36,9 +36,39 @@ Launcher options (pass through `ARGS`, for example `make run ARGS="--no-open"`):
 | `--backup <new-dir>` | off | Save a consistent copy of the library and referenced photos, then exit. |
 | `--no-open` | off | Print the sign-in link without opening a browser. |
 | `--dev` | off | Also accept the Vite origin `127.0.0.1:5173` and point the link there. |
+| `--terminal-access` | off | Allow the host's OS account to sign in from the terminal. |
+| `--terminal` | off | Join a running host's terminal classroom. Pass the same port and library folder as the host. |
 | `--mac-app <app>` | none | Also open the native Mac client (a built `learnt.app`), signed in with its own single-use launch token in its environment. With `--no-open`, write the token to a private launch file and print `open -n <app> --args --launch-file <path>` instead. |
 
 `LEARNT_DEMO_DELAY_MS` sets the demo tutor's delay between chunks (default 45 ms). For `daex`: `LEARNT_DAEX_MODEL` picks the tutor model (default: the first signed-in provider's default, Claude first), `LEARNT_DAEX_RUNTIME` pins a runtime binary, `LEARNT_DAEX_HOME` moves the SDK state (default `<data dir>/daex`). `npm run probe:daex -w bridge` checks a real provider end to end.
+
+## Study over SSH
+
+Start your classroom with terminal access enabled. Then SSH into the Mac as the
+same OS user who runs the host. From the checkout on that Mac, run:
+
+```sh
+# Start the host once, on the Mac
+make run ARGS="--terminal-access"
+
+# From an SSH shell on the Mac, join that host
+node host/dist/learnt.mjs --terminal
+```
+
+Use the host's `--port` and `--data-dir` if you customized them. The host stays
+on loopback. A private local socket under the library folder hands the terminal
+a single-use launch token, which it exchanges for the same kind of in-memory
+session as the Mac app.
+
+The terminal opens the most recent lesson, including lessons started in the
+browser or Mac app. Use `:lessons` and `:open <number>` to switch. Type a line to
+save it as the terminal's message draft, `:send` to send it, and `:show` to
+refresh the transcript, question, draft, and diagram. The terminal keeps its
+own per-lesson composer draft and shows committed tutor replies as they arrive.
+Math appears as LaTeX source. For a typed question, use `:check <answer>`.
+For a diagram question, review the ring centers, radii and candidate marks,
+place candidates with `:mark <x> <y>`, and use `:check` to submit them. Type
+`:help` for the full command list.
 
 ## Native Mac client (macOS)
 
