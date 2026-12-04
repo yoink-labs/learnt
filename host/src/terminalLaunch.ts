@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, realpathSync, statSync, unlinkSync } from "node:fs";
 import { createConnection, createServer } from "node:net";
-import { join, relative } from "node:path";
+import { createRequire } from "node:module";
+import { join } from "node:path";
 import { API_PREFIX, createHostApi } from "@learnt/protocol";
 import type { AuthManager, NativeSession } from "./auth.ts";
 import { ensureLaunchDir, UnsafeLaunchDir } from "./launchFile.ts";
@@ -11,7 +12,8 @@ function ensureFallbackSocketDir(): string {
   if (uid === undefined) throw new UnsafeLaunchDir("Cannot determine OS user for terminal socket directory.");
   const tmp = "/tmp";
   const tmpStat = statSync(tmp);
-  if (!tmpStat.isDirectory() || ((tmpStat.mode & 0o1000) === 0 && (tmpStat.uid !== uid || (tmpStat.mode & 0o022) !== 0))) {
+  const trustedOwner = tmpStat.uid === 0 || tmpStat.uid === uid;
+  if (!tmpStat.isDirectory() || !trustedOwner || ((tmpStat.mode & 0o1000) === 0 && (tmpStat.uid !== uid || (tmpStat.mode & 0o022) !== 0))) {
     throw new UnsafeLaunchDir(`${tmp} is not a trusted socket parent directory`);
   }
   const dir = join(tmp, `learnt-${uid}`);
@@ -24,33 +26,60 @@ function ensureFallbackSocketDir(): string {
   return dir;
 }
 
-function socketPath(dataDir: string, port: number): string {
+export function terminalSocketPath(dataDir: string, port: number): string {
   const dir = join(dataDir, "terminal");
   ensureLaunchDir(dir);
-  const absolute = join(dir, `${port}.sock`);
-  // Darwin limits Unix socket addresses to 103 bytes, including when the library is in a worktree.
-  const local = relative(process.cwd(), absolute);
-  const path = Buffer.byteLength(local) < Buffer.byteLength(absolute) ? local : absolute;
+  const canonicalDir = realpathSync(dir);
+  const path = join(canonicalDir, `${port}.sock`);
   const maxBytes = process.platform === "darwin" ? 103 : 107;
   if (Buffer.byteLength(path) <= maxBytes) return path;
   const fallbackDir = ensureFallbackSocketDir();
-  const key = createHash("sha256").update(`${realpathSync(dir)}:${port}`).digest("hex").slice(0, 16);
+  const key = createHash("sha256").update(`${canonicalDir}:${port}`).digest("hex").slice(0, 16);
   return join(fallbackDir, `${key}.sock`);
 }
 
-function unlinkStaleSocket(path: string): void {
+async function recoverStaleSocket(path: string): Promise<void> {
   try {
-    const st = lstatSync(path);
-    if (st.isSocket()) unlinkSync(path);
+    if (!lstatSync(path).isSocket()) throw new Error(`Terminal socket path is occupied: ${path}`);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw err;
   }
+  // Older hosts may own this path without holding the startup lock.
+  await new Promise<void>((resolve, reject) => {
+    const probe = createConnection(path);
+    probe.once("connect", () => {
+      probe.destroy();
+      reject(new Error("Terminal listener is already running."));
+    });
+    probe.once("error", (err: NodeJS.ErrnoException) => {
+      if (err.code === "ECONNREFUSED") resolve();
+      else reject(err);
+    });
+  });
+  unlinkSync(path);
 }
 
 /** The private directory restricts launch tokens to the OS account that owns the host. */
 export async function listenForTerminal(dataDir: string, port: number, auth: AuthManager): Promise<() => Promise<void>> {
-  const path = socketPath(dataDir, port);
-  unlinkStaleSocket(path);
+  const path = terminalSocketPath(dataDir, port);
+  // A process-scoped SQLite lock survives across startup and close, and the OS
+  // releases it after a crash. Keep its file so contenders always lock the same inode.
+  const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+  const lock = new DatabaseSync(join(dataDir, "terminal", `${port}.lock`));
+  try {
+    lock.exec("BEGIN EXCLUSIVE");
+    await recoverStaleSocket(path);
+    const close = await bindTerminal(path, auth);
+    let closing: Promise<void> | undefined;
+    return () => closing ??= close().finally(() => lock.close());
+  } catch (err) {
+    lock.close();
+    throw err;
+  }
+}
+
+async function bindTerminal(path: string, auth: AuthManager): Promise<() => Promise<void>> {
   const server = createServer((socket) => {
     socket.on("error", () => socket.destroy());
     socket.end(auth.issueBootstrap("native"));
@@ -71,7 +100,7 @@ export async function listenForTerminal(dataDir: string, port: number, auth: Aut
 }
 
 async function launchToken(dataDir: string, port: number): Promise<string> {
-  const socket = createConnection(socketPath(dataDir, port));
+  const socket = createConnection(terminalSocketPath(dataDir, port));
   socket.setTimeout(3000, () => socket.destroy(new Error("Terminal sign-in timed out.")));
   let token = "";
   for await (const chunk of socket.setEncoding("ascii")) {

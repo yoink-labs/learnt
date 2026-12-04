@@ -56,7 +56,8 @@ node host/dist/learnt.mjs --terminal
 ```
 
 Use the host's `--port` and `--data-dir` if you customized them. The host stays
-on loopback. A private local socket under the library folder hands the terminal
+on loopback. A private local socket under the library folder (or a per-user directory in
+`/tmp` for long paths) hands the terminal
 a single-use launch token, which it exchanges for the same kind of in-memory
 session as the Mac app.
 

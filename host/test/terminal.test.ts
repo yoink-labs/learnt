@@ -1,9 +1,13 @@
+import { execFileSync } from "node:child_process";
+import { lstatSync, mkdirSync, symlinkSync } from "node:fs";
+import { createServer } from "node:net";
+import { dirname, join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { DemoAdapter, FRACTIONS_FIXTURE, GPS_FIXTURE } from "@learnt/bridge";
 import { commonIntersections, HttpError, type LessonQuestions } from "@learnt/protocol";
 import { expect, it } from "vitest";
 import { runTerminal } from "../src/terminal.ts";
-import { connectTerminal, listenForTerminal } from "../src/terminalLaunch.ts";
+import { connectTerminal, listenForTerminal, terminalSocketPath } from "../src/terminalLaunch.ts";
 import { startHost, tempDir } from "./harness.ts";
 
 async function classroom() {
@@ -106,5 +110,72 @@ it("retries a command with the same commandId after a lost receipt", async () =>
     expect(state.messages.filter((m) => m.author === "learner").map((m) => m.text)).toEqual(["Hello retry"]);
   } finally {
     await close();
+  }
+});
+
+it("keeps one listener during concurrent stale recovery and releases it on close", async () => {
+  const dir = tempDir();
+  const browser = await startHost(dir);
+  const port = browser.port;
+  const socketPath = terminalSocketPath(dir, port);
+  // A process that exits without closing leaves a real stale Unix socket.
+  execFileSync(process.execPath, ["-e",
+    "require('node:net').createServer().listen(process.argv[1], () => process.exit(0))", socketPath]);
+  const start = () => listenForTerminal(dir, port, browser.host.auth);
+  const results = await Promise.allSettled([start(), start()]);
+  const winners = results.filter(result => result.status === "fulfilled");
+  try {
+    expect(winners).toHaveLength(1);
+    expect(lstatSync(socketPath).mode & 0o777).toBe(0o600);
+    await connectTerminal(dir, port);
+  } finally {
+    await Promise.all(winners.map(result => result.value()));
+  }
+  const close = await start();
+  try {
+    await winners[0]!.value();
+    await connectTerminal(dir, port);
+  } finally {
+    await close();
+  }
+});
+
+it("signs in through an owner-only short socket for a long library path", async () => {
+  const dir = join(tempDir(), "library".repeat(24));
+  mkdirSync(dir, { mode: 0o700 });
+  const browser = await startHost(dir);
+  const path = terminalSocketPath(dir, browser.port);
+  expect(dirname(path)).toBe(`/tmp/learnt-${process.getuid!()}`);
+  const parent = lstatSync(dirname(path));
+  expect(parent.uid).toBe(process.getuid!());
+  expect(parent.mode & 0o777).toBe(0o700);
+  const close = await listenForTerminal(dir, browser.port, browser.host.auth);
+  try {
+    await connectTerminal(dir, browser.port);
+  } finally {
+    await close();
+  }
+});
+
+it("rejects a symlink in place of the private terminal directory", () => {
+  const dir = tempDir();
+  symlinkSync(tempDir(), join(dir, "terminal"));
+  expect(() => terminalSocketPath(dir, 8765)).toThrow("is not a directory");
+});
+
+it("preserves an existing listener that predates the startup lock", async () => {
+  const dir = tempDir();
+  const browser = await startHost(dir);
+  const path = terminalSocketPath(dir, browser.port);
+  const server = createServer(socket => {
+    socket.on("error", () => socket.destroy());
+    socket.end(browser.host.auth.issueBootstrap("native"));
+  });
+  await new Promise<void>((resolve, reject) => server.once("error", reject).listen(path, resolve));
+  try {
+    await expect(listenForTerminal(dir, browser.port, browser.host.auth)).rejects.toThrow("already running");
+    await connectTerminal(dir, browser.port);
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
   }
 });
