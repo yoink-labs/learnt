@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: host/uv.lock
+
+      - name: Install
+        run: |
+          npm ci
+          cd host && uv sync --locked
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build (bridge bundle + web)
+        run: npm run build
+
+      - name: Unit tests (vitest)
+        run: npm test
+
+      - name: Host tests (pytest, includes real-bridge integration)
+        run: cd host && uv run pytest
