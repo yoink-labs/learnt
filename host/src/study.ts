@@ -113,11 +113,16 @@ export class StudyStore {
   }
 
   private revisedSlot(plan: StudyPlan, activityId: string): RevisedSlot | null {
-    const item = plan.items.find((entry) => entry.id === activityId);
+    const index = plan.items.findIndex((entry) => entry.id === activityId);
+    const item = plan.items[index];
     if (plan.archivedAt || !item || item.completed || !item.date || item.date > plan.today) return null;
     const otherItems = plan.items.filter((entry) => entry.id !== item.id);
-    const suggestedDate = plan.today < plan.deadline
-      ? fitStudy([item], nextStudyDay(plan.today), plan.deadline, plan.availability, otherItems)[item.id] ?? null
+    const successorDate = plan.sharedSchedule === "flexible"
+      ? plan.items.slice(index + 1).find((entry) => entry.date)?.date
+      : null;
+    const deadline = successorDate ?? plan.deadline;
+    const suggestedDate = plan.today < deadline
+      ? fitStudy([item], nextStudyDay(plan.today), deadline, plan.availability, otherItems)[item.id] ?? null
       : null;
     return {
       goalId: plan.id, activityId, revision: plan.revision, title: item.title,

@@ -176,7 +176,9 @@ export function runClassroomTool(
         events.push(store.appendEvent(lessonId, "exploration.suggested", commandId, suggestion));
       } else if (settings && call.name === "set_teaching_guidance") {
         const learner = store.learnerMessage(turnId);
-        if (study?.turnContext(lessonId, learner.id)) throw new InvalidPayload("Wait for a teaching preference from the learner.");
+        if (bank?.practiceForIn(turnId) || study?.turnContext(lessonId, learner.id)) {
+          throw new InvalidPayload("Wait for a teaching preference from the learner.");
+        }
         value = settings.captureGuidanceIn(lessonId, learner, args);
       } else if (study && call.name === "propose_study_plan") {
         const proposed = study.proposeIn(lessonId, String(turn.learner_message_id), args, commandId);

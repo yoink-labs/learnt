@@ -4,6 +4,7 @@ import { createHostApi, dueStudyItems, studyDate, type StudyPlan, type StudyTarg
 import { describe, expect, it, vi } from "vitest";
 import { Database, MIGRATIONS } from "../src/db.ts";
 import { serverFrame } from "../src/protocol.ts";
+import { nextStudyDay } from "../src/scheduleStudy.ts";
 import { FakeAdapter } from "./fakes.ts";
 import { cid, expectValid, startHost, tempDir, type Running } from "./harness.ts";
 
@@ -457,10 +458,83 @@ describe("shared focuses", () => {
     tutor.release(turnId);
   });
 
+  it("rejects generated question-bank Practice text as guidance on the initial turn and retry", async () => {
+    const tutor = new FakeAdapter({ auto: false });
+    const host = await startHost(tempDir(), { tutor });
+    const lesson = await host.createLesson();
+    const path = `/api/v1/lessons/${lesson}/commands`;
+    const original = (await host.send(lesson, "Give me a question.")).json().result.turnId;
+    await vi.waitFor(() => expect(tutor.sinks.has(original)).toBe(true));
+    expect(tutor.sinks.get(original)!.question!({
+      questionId: "sum", prompt: "One plus one?", criteria: { kind: "numeric", value: 2, tolerance: 0 },
+    }).ok).toBe(true);
+    tutor.release(original);
+    await host.waitSettled(lesson);
+
+    const saved = await host.post(path, { kind: "card.save", commandId: cid(), questionId: "sum" });
+    expect(saved.status, saved.text).toBe(200);
+    const practice = await host.post(path, { kind: "card.practice", commandId: cid(), cardId: saved.json().result.card.id });
+    expect(practice.status, practice.text).toBe(200);
+    const { turnId, messageId } = practice.json().result;
+    const instruction = (await host.snapshot(lesson)).messages.find(({ id }) => id === messageId)!.text;
+    await vi.waitFor(() => expect(tutor.sinks.has(turnId)).toBe(true));
+    const sink = tutor.sinks.get(turnId)!;
+    const call = { name: "set_teaching_guidance", actionId: "generated", args: { scope: "focus", instruction } };
+    expect(sink.tool!(call)).toMatchObject({ ok: false, code: "bad_request" });
+
+    expect((await host.post(path, { kind: "turn.cancel", commandId: cid(), turnId })).status).toBe(200);
+    const retried = await host.post(path, { kind: "turn.retry", commandId: cid(), turnId });
+    expect(retried.status, retried.text).toBe(200);
+    const retryId = retried.json().result.turnId;
+    await vi.waitFor(() => expect(tutor.sinks.has(retryId)).toBe(true));
+    expect(tutor.sinks.get(retryId)!.tool!(call)).toMatchObject({ ok: false, code: "bad_request" });
+    expect(host.host.db.get("SELECT count(*) AS n FROM learner_guidance")?.n).toBe(0);
+    tutor.release(retryId);
+  });
+
+  it("cannot reschedule pending practice after its next activity in a flexible shared plan", async () => {
+    const host = await startHost(tempDir(), { tutor: new DemoAdapter(0) });
+    const original = await ready(host);
+    const shared = (await host.get(`${study}/${original.id}/export`)).json();
+    const today = studyDate("UTC");
+    const tomorrow = nextStudyDay(today);
+    const deadline = nextStudyDay(tomorrow);
+    const availability = Array(7).fill(0);
+    for (const [day, capacity] of [[today, 5], [tomorrow, 30], [deadline, 5]] as const) {
+      availability[new Date(`${day}T00:00:00Z`).getUTCDay()] = capacity;
+    }
+    const activities = shared.proposal.activities.slice(0, 2).map((activity: { id: string }, index: number) =>
+      ({ ...activity, minutes: index === 0 ? 5 : 30 }));
+    const response = await host.post(commands, {
+      kind: "study.import", commandId: cid(),
+      share: { ...shared, proposal: { ...shared.proposal, activities } },
+      timing: { deadline, timezone: "UTC", availability },
+    });
+    expect(response.status, response.text).toBe(200);
+    const goalId = response.json().result.goalId;
+    const activityId = activities[0].id;
+    const lesson = await start(host, goalId, activityId);
+    const snapshot = await host.waitSettled(lesson);
+    const explorations = `/api/v1/lessons/${lesson}/explorations`;
+    const detour = await host.post(explorations, {
+      kind: "exploration.start", commandId: cid(), messageId: snapshot.messages.at(-1)!.id,
+    });
+    expect(detour.status, detour.text).toBe(200);
+    const before = await plan(host, goalId);
+    expect(before.items.map(({ date }) => date)).toEqual([today, tomorrow]);
+    const pending = (await host.get(explorations)).json().pending;
+    expect(pending).toMatchObject({ activityId, suggestedDate: null });
+    const moved = await host.post(commands, {
+      kind: "study.reschedule", commandId: cid(), goalId, activityId, expectedRevision: before.revision, date: deadline,
+    });
+    expect(moved.status, moved.text).toBe(409);
+    expect(await plan(host, goalId)).toEqual(before);
+  });
+
   it("migrates a Settings library with an existing goal and practice lesson", () => {
     const db = new Database(join(tempDir(), "existing-plan.sqlite3"));
     try {
-      db.migrate(MIGRATIONS.slice(0, -1));
+      db.migrate(MIGRATIONS.filter(([name]) => name !== "0023_shared_focus.sql"));
       for (const id of ["old-goal", "old-practice"]) {
         db.run("INSERT INTO lessons (id, title, created_at, updated_at) VALUES (?, ?, 'a', 'a')", id, id);
         db.run("INSERT INTO turns (id, lesson_id, status, learner_message_id, adapter, created_at) VALUES (?, ?, 'completed', ?, 'demo', 'a')",
