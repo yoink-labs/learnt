@@ -309,6 +309,29 @@ describe("notebook in the classroom", () => {
     }));
   });
 
+  it("replaces only the equation at the passage cursor and saves its LaTeX", async () => {
+    mocks.feed.state = { ...starter, notebook: [page] };
+    await render();
+    await click(button("Notebook"));
+    await click(button("Edit passage", notebook()));
+    const passage = get<HTMLTextAreaElement>(".notebook-editor textarea");
+    passage.setSelectionRange(10, 10);
+    await click(button("Equation editor", notebook()));
+    const dialog = get<HTMLDialogElement>(".equation-dialog");
+    const sourceInput = get<HTMLTextAreaElement>(".equation-dialog textarea");
+    expect(sourceInput.value).toBe("r");
+    await type(sourceInput, String.raw`\frac{1}{2}`);
+    await click(button("Save equation", dialog));
+    const text = String.raw`A radius $\frac{1}{2}$ follows $$r=ct$$`;
+    expect(passage.value).toBe(text);
+    expect(get(".notebook-editor__preview .equation__typeset")).toBeTruthy();
+    await click(button("Save passage", notebook()));
+    expect(mocks.command).toHaveBeenCalledWith(id, expect.objectContaining({
+      kind: "notebook.compose", pageId: page.id, expectedRevision: page.revision,
+      blocks: [{ id: "explanation", kind: "passage", text }, expect.objectContaining({ id: "placement" })],
+    }));
+  });
+
   it("keeps a passage draft visible when a tutor edits the same passage and waits for explicit review", async () => {
     mocks.feed.state = { ...starter, notebook: [page] };
     await render();

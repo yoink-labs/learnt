@@ -25,6 +25,7 @@ interface Props {
   objects: CanvasObject[];
   target: NotebookTarget | null;
   busy: boolean;
+  mathKeyboard: boolean;
   error: string | null;
   run(command: NotebookIntent): Promise<boolean>;
   label(objectId: string, revision: number, text: string): Promise<boolean>;
@@ -33,7 +34,7 @@ interface Props {
 
 const ident = () => newCommandId();
 
-export function NotebookPane({ active, lessonId, pages, objects, target, busy, error, run, label, openCanvas }: Props) {
+export function NotebookPane({ active, lessonId, pages, objects, target, busy, mathKeyboard, error, run, label, openCanvas }: Props) {
   const { initial, save } = useNotebookPosition(lessonId);
   const [selected, setSelected] = useState<{ id: string; scrollTop: number }>();
   const [draft, setDraft] = useState<PassageDraft | null>(null);
@@ -314,6 +315,7 @@ export function NotebookPane({ active, lessonId, pages, objects, target, busy, e
         </article>
       </div>
       {equation && draft === equation.draft && <EquationEditor latex={equation.target.latex} display={equation.target.display}
+        mathKeyboard={mathKeyboard}
         maxLength={NOTEBOOK_PASSAGE_LIMIT - draft.text.length + equation.target.end - equation.target.start}
         onClose={closeEquation} onSave={(latex, display) => {
           const edit = insertAt(draft.text, equation.target.start, equation.target.end, delimit(latex, display));
