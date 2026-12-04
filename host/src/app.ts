@@ -7,7 +7,7 @@ import type { Duplex } from "node:stream";
 import { isHistoryCommand, isObjectCommand, isQuestionCommand, type ServerFrame } from "@learnt/protocol";
 import type { TutorAdapter } from "@learnt/bridge";
 import { WebSocketServer, type WebSocket } from "ws";
-import { AuthManager, HostOriginGuard, loopbackHosts, SESSION_COOKIE, sessionCookie } from "./auth.ts";
+import { AuthManager, bearerToken, HostOriginGuard, loopbackHosts, SESSION_COOKIE } from "./auth.ts";
 import { EventBus, type Subscriber } from "./bus.ts";
 import { CanvasStore, canvasRoute, LEARNER } from "./canvas.ts";
 import { dbPath, type Settings } from "./config.ts";
@@ -138,7 +138,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   const guard = new HostOriginGuard(loopbackHosts(settings.port, settings.extraHosts));
 
   const requireSession = (req: IncomingMessage) => {
-    if (!auth.validSession(sessionCookie(req))) {
+    if (!auth.authenticate(req)) {
       throw new CommandRejected("unauthorized", "Open learnt from its launcher to sign in.", 401);
     }
   };
@@ -175,6 +175,14 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     if (route === "/health") {
       if (!get) return sendError(res, 405, "bad_request", "Method not allowed");
       return sendJson(res, 200, { ok: true, schemaVersion: SCHEMA_VERSION });
+    }
+    if (route === "/auth/native") {
+      // The native Mac client trades its single-use launch token for an in-memory bearer session.
+      if (method !== "POST") return sendError(res, 405, "bad_request", "Method not allowed");
+      if (req.headers.origin !== undefined) return sendError(res, 403, "forbidden", "Not available to web pages");
+      const session = auth.redeemNativeLaunch(bearerToken(req));
+      if (!session) throw new CommandRejected("unauthorized", "This launch token has expired or was already used.", 401);
+      return sendJson(res, 200, session, { "cache-control": "no-store" });
     }
     if (route === "/session" && get) {
       return sendJson(res, 200, {
@@ -371,7 +379,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     wss.handleUpgrade(req, socket, head, (ws) => {
       ws.on("error", () => ws.terminate());
       // Accept, then close with 4401 so the client can tell "signed out" from "host down".
-      if (!auth.validSession(sessionCookie(req))) return ws.close(4401, "unauthorized");
+      if (!auth.authenticate(req)) return ws.close(4401, "unauthorized");
       events(ws);
     });
   }

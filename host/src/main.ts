@@ -1,6 +1,7 @@
 /** learnt launcher: start the host on loopback, mint a bootstrap link and open the browser. */
 import { spawn } from "node:child_process";
-import { resolve } from "node:path";
+import { readdirSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { createHost } from "./app.ts";
 import { defaultDataDir, makeSettings } from "./config.ts";
@@ -18,6 +19,7 @@ Run the learnt host on 127.0.0.1.
   --no-open           Print the sign-in link instead of opening a browser
   --dev               Also accept the Vite dev server origin (127.0.0.1:${DEV_WEB_PORT}) and point the sign-in link at it
   --web-dist <dir>    Built web UI folder (default web/dist)
+  --mac-app <app>     Also open the native Mac client (a built .app) signed in with a single-use launch token
   -h, --help          Show this help`;
 
 function fail(message: string): never {
@@ -37,6 +39,31 @@ function openBrowser(url: string): void {
   child.unref();
 }
 
+/**
+ * Start the native Mac client with its single-use launch token in the environment. The app reads it
+ * at startup, removes it from its environment and trades it for an in-memory session.
+ */
+function openMacApp(app: string, hostUrl: string, launchToken: string): void {
+  const dir = join(app, "Contents", "MacOS");
+  let exe: string | undefined;
+  try {
+    exe = readdirSync(dir).find((f) => !f.startsWith("."));
+  } catch {
+    exe = undefined;
+  }
+  if (!exe) {
+    console.warn(`  No Mac app at ${app}. Build it with \`make mac\`.`);
+    return;
+  }
+  const child = spawn(join(dir, exe), [], {
+    stdio: "ignore",
+    detached: true,
+    env: { ...process.env, LEARNT_HOST_URL: hostUrl, LEARNT_LAUNCH_TOKEN: launchToken },
+  });
+  child.on("error", (err) => console.warn(`  Could not open the Mac app: ${err.message}`));
+  child.unref();
+}
+
 async function main(argv: string[]): Promise<void> {
   let values;
   try {
@@ -49,6 +76,7 @@ async function main(argv: string[]): Promise<void> {
         "no-open": { type: "boolean", default: false },
         dev: { type: "boolean", default: false },
         "web-dist": { type: "string" },
+        "mac-app": { type: "string" },
         help: { type: "boolean", short: "h", default: false },
       },
       strict: true,
@@ -90,6 +118,10 @@ async function main(argv: string[]): Promise<void> {
   console.log(`\n  learnt is running (${adapter} tutor). Library: ${settings.dataDir}`);
   console.log(`  Sign-in link (single use, expires in ${Math.trunc(settings.bootstrapTtl)}s):\n\n    ${link}\n`);
   if (!values["no-open"]) openBrowser(link);
+  if (values["mac-app"]) {
+    openMacApp(resolve(values["mac-app"]), `http://127.0.0.1:${port}`, host.auth.issueBootstrap("native"));
+    console.log("  Opened the Mac app.\n");
+  }
 
   let stopping = false;
   const stop = () => {
