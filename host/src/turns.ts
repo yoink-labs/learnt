@@ -23,6 +23,7 @@ import type { StudyStore } from "./study.ts";
 import { runClassroomTool } from "./classroomTools.ts";
 import type { NotebookStore } from "./notebook.ts";
 import type { QuestionStore } from "./questions.ts";
+import type { CoachingService } from "./coaching.ts";
 import type { ObservationStore } from "./observations.ts";
 import type { BankStore } from "./bank.ts";
 import { InvalidPayload } from "./protocol.ts";
@@ -98,6 +99,7 @@ export class TurnService {
   /** Set by the host so a Practice turn knows its saved card and the tutor can save cards (S13). */
   bank: BankStore | null = null;
   notebook: NotebookStore | null = null;
+  coaching: CoachingService | null = null;
 
   constructor(
     private readonly store: Store,
@@ -249,7 +251,8 @@ export class TurnService {
           ]);
           const consultContext = context && {
             ...context,
-            changes: this.canvas?.objects(live.lessonId).filter((object) => related.has(object.id)) ?? [],
+            changes: this.canvas?.objects(live.lessonId)
+              .filter((object) => related.has(object.id) && object.id !== this.coaching?.draftId(live.lessonId)) ?? [],
           };
           advice = await this.consult(live, turnId, { text, context: consultContext, learner, effort: consultant.effort }, consultant.modelId);
           live.abort.signal.throwIfAborted();
@@ -323,6 +326,7 @@ export class TurnService {
           ...prompt,
           learnerMessageId,
           study: this.study?.turnContext(live.lessonId, learnerMessageId),
+          coachingReply: this.coaching?.replyContext(live.lessonId, learnerMessageId),
         }, {
           ...(consultant ? { delta: () => {} } : sink),
           completed: (text, model) => finish({ status: "completed", text, model }),
@@ -394,7 +398,8 @@ export class TurnService {
     const attachments = message.attachments?.map(({ name, page }) => ({ name, page }));
     const resolved = selection ? resolveSelection(this.store, live.lessonId, selection) : null;
     const baseline = this.baselines.get(threadId);
-    const current = this.canvas.objects(live.lessonId, true);
+    const draftId = this.coaching?.draftId(live.lessonId);
+    const current = this.canvas.objects(live.lessonId, true).filter((object) => object.id !== draftId);
     const changes = current.filter((o: CanvasObject) =>
       (baseline?.has(o.id) || !o.deleted) && baseline?.get(o.id) !== o.revision
       && !(o.id === resolved?.selectedObject?.id && o.revision === resolved.selectedObject.revision),

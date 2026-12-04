@@ -8,6 +8,7 @@ import type { LessonSnapshot, ServerFrame } from "@learnt/protocol";
 import type { TutorAdapter } from "@learnt/bridge";
 import { WebSocket } from "ws";
 import { afterEach, expect } from "vitest";
+import type { WorkClock } from "../src/workPause.ts";
 import { createHost, type Host } from "../src/app.ts";
 import { makeSettings, type Settings } from "../src/config.ts";
 import type { Check } from "../src/protocol.ts";
@@ -217,15 +218,16 @@ export interface StartOptions extends Partial<Settings> {
   tutor?: TutorAdapter | null;
   openTimeoutMs?: number;
   idleTimeoutMs?: number;
+  workClock?: WorkClock;
   signedIn?: boolean;
   cookie?: string | null;
 }
 
 /** Start a host on the given library folder. Stopped automatically after each test; call stop() to restart early. */
 export async function startHost(dataDir: string, opts: StartOptions = {}): Promise<Running> {
-  const { tutor, signedIn = true, cookie = null, openTimeoutMs, idleTimeoutMs, ...overrides } = opts;
+  const { tutor, signedIn = true, cookie = null, openTimeoutMs, idleTimeoutMs, workClock, ...overrides } = opts;
   const adapter = tutor === null ? undefined : (tutor ?? new FakeAdapter());
-  const host = createHost(makeSettings({ dataDir, port: 0, webDist: null, ...overrides }), { adapter, openTimeoutMs, idleTimeoutMs });
+  const host = createHost(makeSettings({ dataDir, port: 0, webDist: null, ...overrides }), { adapter, openTimeoutMs, idleTimeoutMs, workClock });
   const port = await host.listen();
   let stopped = false;
   const running = new Running(host, port, host.adapter, cookie);

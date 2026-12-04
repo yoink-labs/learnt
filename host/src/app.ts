@@ -6,7 +6,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Duplex } from "node:stream";
-import { isBankCommand, isHistoryCommand, isObjectCommand, isObservationCommand, isQuestionCommand, type ServerFrame } from "@learnt/protocol";
+import { isBankCommand, isCoachingCommand, isHistoryCommand, isObjectCommand, isObservationCommand, isQuestionCommand, type ServerFrame } from "@learnt/protocol";
 import type { TutorAdapter } from "@learnt/bridge";
 import { WebSocketServer, type WebSocket } from "ws";
 import { AuthManager, bearerToken, HostOriginGuard, loopbackHosts, SESSION_COOKIE } from "./auth.ts";
@@ -34,6 +34,8 @@ import { CommandRejected, tutorMessageText, Store } from "./store.ts";
 import { loadAdapter } from "./tutor.ts";
 import { StudyStore } from "./study.ts";
 import { TurnService } from "./turns.ts";
+import { CoachingService } from "./coaching.ts";
+import type { WorkClock } from "./workPause.ts";
 
 export const API = "/api/v1";
 const MAX_BODY = 1024 * 1024;
@@ -117,6 +119,7 @@ interface HostOptions {
   adapter?: TutorAdapter;
   openTimeoutMs?: number;
   idleTimeoutMs?: number;
+  workClock?: WorkClock;
 }
 
 export function createHost(settings: Settings, opts: HostOptions = {}): Host {
@@ -148,10 +151,12 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   const auth = new AuthManager(db, settings.bootstrapTtl, settings.sessionTtl);
   const bus = new EventBus();
   const adapter = opts.adapter ?? loadAdapter(settings.adapter, settings.dataDir);
+  const coaching = new CoachingService(canvas, questions, observations, bus, adapter, opts.workClock);
   const turns = new TurnService(store, bus, adapter, opts.openTimeoutMs, opts.idleTimeoutMs);
   turns.canvas = canvas;
   turns.assets = assets;
   turns.questions = questions;
+  turns.coaching = coaching;
   turns.observations = observations;
   turns.study = study;
   turns.bank = bank;
@@ -349,6 +354,11 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       }
       if (lessonRoute[2] === "commands" && method === "POST") {
         const cmd = parseLessonCommand(await readJson(req));
+        if (isCoachingCommand(cmd)) {
+          const outcome = coaching.apply(lessonId, cmd);
+          bus.publish(outcome.events);
+          return sendJson(res, 200, outcome.receipt);
+        }
         if (isObjectCommand(cmd) || isHistoryCommand(cmd) || cmd.kind === "canvas.keep_reply" || cmd.kind === "asset.place") {
           // The author is the caller: an HTTP session is the learner.
           const outcome = isHistoryCommand(cmd) ? canvas.applyHistory(lessonId, cmd, LEARNER) : canvas.apply(lessonId, cmd, LEARNER);
@@ -380,7 +390,10 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
           return sendJson(res, 200, outcome.receipt);
         }
         if (cmd.kind === "message.send") {
-          const outcome = store.sendMessage(lessonId, cmd);
+          const noteId = cmd.coachingNoteId;
+          const outcome = store.sendMessage(lessonId, cmd, noteId
+            ? () => coaching.prepareReply(lessonId, noteId, cmd.commandId)
+            : undefined);
           bus.publish(outcome.events); // after commit
           if (outcome.fresh) turns.startTurn(lessonId, String(outcome.receipt.result.turnId), tutorMessageText(cmd.text, cmd.purpose));
           return sendJson(res, 200, outcome.receipt);
@@ -615,6 +628,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
         server.close(() => done());
         server.closeAllConnections();
       });
+      coaching.close();
       await turns.close();
       // Stop the embedded tutor runtime (e.g. the DAEX SDK client) before the library closes.
       try {

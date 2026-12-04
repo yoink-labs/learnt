@@ -24,6 +24,7 @@ import {
   type NotebookPosition,
   type SaveViewStateRequest,
   type TutorRouting,
+  type WorkAnchor,
 } from "@learnt/protocol";
 import type {
   CancelTurnCommand,
@@ -219,6 +220,7 @@ export const lessonSnapshot = obj({
   // Lazy: canvasObject is declared with the canvas validators below.
   objects: (v, p) => arr(canvasObject)(v, p),
   notebook: optional((v, p) => arr(notebookPage)(v, p)),
+  coaching: optional((v, p) => coachingState(v, p)),
 });
 
 // ---------------------------------------------------------------- commands
@@ -240,6 +242,7 @@ const sendMessageShape = obj({
   // Optional, outside the payload hash: the sending client's saved draft is cleared on commit.
   clientId: optional(clientId),
   draftAt: optional(int({ min: 0 })),
+  coachingNoteId: optional(str({ min: 1, max: 128 })),
   selection: optional((v, p) => selectionReference(v, p)),
 });
 
@@ -247,7 +250,7 @@ export const sendMessageCommand: Check = (v, p) => {
   const error = sendMessageShape(v, p);
   if (error) return error;
   const message = v as SendMessageCommand;
-  return pyStrip(message.text) || message.attachments?.length ? null : `${p}.text: Message text must not be blank`;
+  return pyStrip(message.text) || (!message.coachingNoteId && message.attachments?.length) ? null : `${p}.text: Message text must not be blank`;
 };
 
 export const cancelTurnCommand = obj({ commandId, kind: lit("turn.cancel"), turnId: str() });
@@ -509,6 +512,7 @@ export const attempt = obj({
       hint: obj({ kind: lit("hint"), evidenceId: str(), level: int({ min: 1 }) }),
       reveal: obj({ kind: lit("reveal"), evidenceId: str() }),
       clarification: obj({ kind: lit("clarification"), evidenceId: str() }),
+      coaching: obj({ kind: lit("coaching"), noteId: str() }),
     }),
   ),
   result: (v, p) =>
@@ -767,6 +771,46 @@ const notebookCommands = {
   "notebook.undo": obj({ commandId, kind: lit("notebook.undo"), pageId: objectIdCheck, expectedRevision: revisionNo }),
 };
 
+const workMode = lit("writing", "code");
+const coachIssue = pattern(/^[a-z0-9][a-z0-9-]{0,63}$/, "a short lowercase issue key");
+const coachMessage = str({ max: 400, nonBlank: "Enter a comment" });
+const workAnchor = obj({
+  objectId: objectIdCheck, revision: revisionNo, start: int({ min: 0 }), end: int({ min: 1 }),
+  quote: str({ min: 1, max: LABEL_MAX }), line: int({ min: 1 }),
+});
+const coachNote = obj({ id: objectIdCheck, kind: lit("nudge", "pause"), issue: coachIssue, message: coachMessage, anchor: workAnchor });
+const workQuestion = obj({ id: objectIdCheck, version: revisionNo });
+const coachingState = obj({
+  objectId: objectIdCheck, mode: workMode, objective: str({ min: 1, max: 160 }),
+  watching: bool, allowPause: bool, question: optional(workQuestion), note: nullable(coachNote),
+  edit: nullable(obj({ id: objectIdCheck, issue: coachIssue, message: coachMessage, anchor: workAnchor, revision: revisionNo, replacement: str({ min: 1, max: 60 }) })),
+});
+const coachingCommands = {
+  "coaching.start": obj({ commandId, kind: lit("coaching.start"), mode: workMode, objective: str({ max: 160, nonBlank: "Enter a learning objective" }), allowPause: bool, question: optional(workQuestion) }),
+  "coaching.watch": obj({ commandId, kind: lit("coaching.watch"), watching: bool, allowPause: bool }),
+  "coaching.edit": obj({ commandId, kind: lit("coaching.edit"), expectedRevision: revisionNo, text: label }),
+  "coaching.keep_going": obj({ commandId, kind: lit("coaching.keep_going"), noteId: objectIdCheck }),
+  "coaching.dismiss": obj({ commandId, kind: lit("coaching.dismiss"), noteId: objectIdCheck }),
+  "coaching.undo": obj({ commandId, kind: lit("coaching.undo"), editId: objectIdCheck, expectedRevision: revisionNo }),
+};
+
+const coachingDecision = obj({
+  kind: lit("nudge", "pause", "edit"), issue: coachIssue, message: coachMessage,
+  quote: str({ max: LABEL_MAX, nonBlank: "Quote the exact passage" }),
+  start: optional(int({ min: 0 })), replacement: optional(str({ min: 1, max: 60 })),
+});
+
+export interface CoachingDecision {
+  kind: "nudge" | "pause" | "edit";
+  issue: string;
+  message: string;
+  quote: WorkAnchor["quote"];
+  start?: number;
+  replacement?: string;
+}
+
+export const parseCoachingDecision = (value: unknown) => parse<CoachingDecision>(coachingDecision, value, "args");
+
 export const lessonCommand = union("kind", {
   "message.send": sendMessageCommand,
   "turn.cancel": cancelTurnCommand,
@@ -779,6 +823,7 @@ export const lessonCommand = union("kind", {
   ...observationCommands,
   ...bankCommands,
   ...notebookCommands,
+  ...coachingCommands,
 });
 
 export const createLessonRequest = obj({
@@ -824,6 +869,11 @@ export const lessonEvent = union("type", {
   "card.saved": event("card.saved", obj({ card: bankCard })),
   "notebook.page_changed": event("notebook.page_changed", obj({ pageId: objectIdCheck, page: nullable(notebookPage) })),
   "notebook.reordered": event("notebook.reordered", obj({ pageIds: notebookPageIds })),
+  "coaching.changed": event("coaching.changed", obj({
+    coaching: coachingState,
+    draft: optional(canvasObject),
+    reply: optional(obj({ note: coachNote, messageId: objectIdCheck, text: str({ min: 1, max: MAX_MESSAGE }) })),
+  })),
 });
 
 // ---------------------------------------------------------------- websocket frames

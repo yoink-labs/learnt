@@ -19,6 +19,7 @@ import tutorRouting0014 from "./migrations/0014_tutor_routing.sql";
 import questionBank0015 from "./migrations/0015_question_bank.sql";
 import notebook0016 from "./migrations/0016_notebook.sql";
 import lessonAssets0017 from "./migrations/0017_lesson_assets.sql";
+import coaching0020 from "./migrations/0020_coaching.sql";
 
 /** Migrations in order. Add new files here; names are `NNNN_snake_case.sql`, using the next free number across active branches. */
 export const MIGRATIONS: ReadonlyArray<readonly [name: string, sql: string]> = [
@@ -39,6 +40,8 @@ export const MIGRATIONS: ReadonlyArray<readonly [name: string, sql: string]> = [
   ["0015_question_bank.sql", questionBank0015],
   ["0016_notebook.sql", notebook0016],
   ["0017_lesson_assets.sql", lessonAssets0017],
+  // 0018 and 0019 are reserved for S14 and S38.
+  ["0020_coaching.sql", coaching0020],
 ];
 
 /**

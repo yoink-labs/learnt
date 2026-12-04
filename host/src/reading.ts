@@ -166,7 +166,7 @@ export class ReadingStore {
             Number(learner.position),
           )
         : undefined;
-      const turn = this.db.get("SELECT status FROM turns WHERE lesson_id = ? ORDER BY rowid DESC LIMIT 1", lessonId);
+      const turn = this.db.get("SELECT status FROM turns WHERE lesson_id = ? AND background = 0 ORDER BY rowid DESC LIMIT 1", lessonId);
       return {
         lesson: {
           id: lessonId,

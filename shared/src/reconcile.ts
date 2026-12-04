@@ -6,6 +6,8 @@
 import type { LessonEvent, LessonSnapshot, Message, ServerFrame, Turn, TutorViewEvent } from "./host.ts";
 
 import { applyNotebookPage, orderNotebookPages, type NotebookPage } from "./notebook.ts";
+import type { CanvasObject } from "./canvas.ts";
+import type { CoachingState } from "./coaching.ts";
 
 export interface Provisional {
   turnId: string;
@@ -25,6 +27,8 @@ export interface LessonViewState {
   provisional: Record<string, Provisional>;
   /** Set when an event gap was detected; the client should reload the snapshot. */
   needsSnapshot: boolean;
+  coaching?: CoachingState;
+  coachingDraft?: CanvasObject;
   tutorFocus?: TutorViewEvent;
   tutorHighlight?: TutorViewEvent;
 }
@@ -40,6 +44,7 @@ export function fromSnapshot(snapshot: LessonSnapshot): LessonViewState {
     messages: [...snapshot.messages],
     notebook: snapshot.notebook ?? [],
     provisional: {},
+    ...(snapshot.coaching && { coaching: snapshot.coaching, coachingDraft: snapshot.objects.find((o) => o.id === snapshot.coaching?.objectId) }),
     needsSnapshot: false,
   };
 }
@@ -69,6 +74,13 @@ export function applyEvent(state: LessonViewState, event: LessonEvent): LessonVi
       break;
     case "notebook.reordered":
       next.notebook = orderNotebookPages(state.notebook, event.result);
+      break;
+    case "coaching.changed":
+      next.coaching = event.result.coaching;
+      if (event.result.draft) next.coachingDraft = event.result.draft;
+      break;
+    case "object.updated":
+      if (event.result.object.id === next.coaching?.objectId) next.coachingDraft = event.result.object;
       break;
     case "canvas.focus":
       next.tutorFocus = event;

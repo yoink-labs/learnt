@@ -156,6 +156,7 @@ export interface CanvasPaneProps {
   selectedObjectId: string | null;
   searchTarget?: { id: string; sequence?: number } | null;
   connection?: string;
+  workDraftId?: string;
   /** Open this submitted attempt as it was graded (from the evidence view, S12). A new object each time. */
   attemptTarget?: { attempt: Attempt } | null;
   /** Open “Why does the tutor think this?” for an observation (S12). */
@@ -181,7 +182,7 @@ export interface CanvasPaneProps {
 
 export function CanvasPane({
   lessonId, connection, work, notebookLinks, viewport: workViewport, selectedObjectId, searchTarget, onViewport: saveViewport, onSelect, onTranscribe, canTranscribe,
-  onAsk, onOpenReply, onKeptReplies, onAttemptPreview, tutorFocus, tutorHighlight, restored, questionSlot, attemptTarget, onWhy, savedCards, onSaveQuestion, savingQuestion,
+  onAsk, onOpenReply, onKeptReplies, onAttemptPreview, tutorFocus, tutorHighlight, restored, questionSlot, attemptTarget, onWhy, savedCards, onSaveQuestion, savingQuestion, workDraftId,
 }: CanvasPaneProps) {
   const [follow, setFollow] = useState<TutorFollow>({ mode: "idle" });
   const handledFocus = useRef(0);
@@ -229,7 +230,7 @@ export function CanvasPane({
   }, [state.objects, onKeptReplies]);
 
   const live = visibleObjects(state);
-  const source = preview ? (preview.objects ?? []) : live;
+  const source = (preview ? (preview.objects ?? []) : live).filter((object) => object.id !== workDraftId);
   const rawById = new Map(source.map((o) => [o.id, o]));
   const placed = layoutObjects(
     readOnly ? source : source.map((o) => (offsets[o.id] ? { ...o, x: o.x + offsets[o.id]!.x, y: o.y + offsets[o.id]!.y } : o)),

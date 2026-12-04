@@ -20,6 +20,7 @@ import type {
   RetryTurnCommand,
   SendMessageCommand,
   SelectionAttachment,
+  SelectionReference,
   Turn,
   TutorRoute,
 } from "@learnt/protocol";
@@ -140,6 +141,11 @@ function toEvent(row: Row): LessonEvent {
   } as LessonEvent;
 }
 
+type PrepareCoachingReply = () => {
+  selection: SelectionReference;
+  commit(message: Message): LessonEvent;
+};
+
 export class Store {
   constructor(
     readonly db: Database,
@@ -156,7 +162,8 @@ export class Store {
     return this.db.read(() => {
       const lesson = this.db.get("SELECT * FROM lessons WHERE id = ?", lessonId);
       if (!lesson) throw new CommandRejected("not_found", "Lesson not found", 404);
-      const turns = this.db.all("SELECT * FROM turns WHERE lesson_id = ? ORDER BY rowid", lessonId);
+      const turns = this.db.all("SELECT * FROM turns WHERE lesson_id = ? AND background = 0 ORDER BY rowid", lessonId);
+      const coaching = this.db.get("SELECT state_json FROM coaching_sessions WHERE lesson_id = ?", lessonId);
       const messages = this.db.all("SELECT * FROM messages WHERE lesson_id = ? ORDER BY position", lessonId);
       return {
         schemaVersion: SCHEMA_VERSION,
@@ -165,6 +172,7 @@ export class Store {
         notebook: notebookPages(this.db, lessonId),
         turns: turns.map(toTurn),
         messages: messages.map(toMessage),
+        ...(coaching && { coaching: JSON.parse(s(coaching.state_json)) }),
         objects: this.db
           .all("SELECT * FROM canvas_objects WHERE lesson_id = ? AND deleted = 0 ORDER BY created_at, id", lessonId)
           .map(toCanvasObject),
@@ -363,14 +371,14 @@ export class Store {
     return { receipt, events: [event], fresh: true };
   }
 
-  sendMessage(lessonId: string, cmd: SendMessageCommand): Outcome {
-    return this.db.write(() => this.sendMessageIn(lessonId, cmd));
+  sendMessage(lessonId: string, cmd: SendMessageCommand, prepareCoachingReply?: PrepareCoachingReply): Outcome {
+    return this.db.write(() => this.sendMessageIn(lessonId, cmd, prepareCoachingReply));
   }
 
   /** Also used inside a study plan command transaction. */
-  sendMessageIn(lessonId: string, cmd: SendMessageCommand): Outcome {
+  sendMessageIn(lessonId: string, cmd: SendMessageCommand, prepareCoachingReply?: PrepareCoachingReply): Outcome {
     const digest = payloadHash(`lesson:${lessonId}`, {
-      commandId: cmd.commandId, kind: cmd.kind, text: cmd.text, purpose: cmd.purpose, selection: cmd.selection, attachments: cmd.attachments,
+      commandId: cmd.commandId, kind: cmd.kind, text: cmd.text, purpose: cmd.purpose, selection: cmd.selection, attachments: cmd.attachments, coachingNoteId: cmd.coachingNoteId,
     });
     const existing = this.existingReceipt(cmd.commandId, digest);
     if (existing) return { receipt: existing, events: [], fresh: false };
@@ -382,7 +390,9 @@ export class Store {
     for (const attachment of cmd.attachments ?? []) registerAsset(this.db, lessonId, attachment, now);
     const turnId = newId("turn");
     const messageId = newId("msg");
-    const selection = cmd.selection ? resolveSelection(this, lessonId, cmd.selection).attachment : undefined;
+    const coachingReply = prepareCoachingReply?.();
+    const reference = coachingReply?.selection ?? cmd.selection;
+    const selection = reference ? resolveSelection(this, lessonId, reference).attachment : undefined;
     const position = this.nextPosition(lessonId);
     this.db.run(
       "INSERT INTO turns (id, lesson_id, status, learner_message_id, adapter, created_at) VALUES (?, ?, 'streaming', ?, ?, ?)",
@@ -425,6 +435,7 @@ export class Store {
     const events = [
       this.appendEvent(lessonId, "message.committed", cmd.commandId, { message }),
       this.appendEvent(lessonId, "turn.started", cmd.commandId, { turn }),
+      ...(coachingReply ? [coachingReply.commit(message)] : []),
     ];
     const receipt: Receipt = {
       commandId: cmd.commandId,
@@ -503,7 +514,7 @@ export class Store {
       if (row.status !== "interrupted" && row.status !== "failed") {
         throw new CommandRejected("turn_not_retryable", "Only an interrupted or failed reply can be retried.", 409);
       }
-      const latest = this.db.get("SELECT id FROM turns WHERE lesson_id = ? ORDER BY rowid DESC LIMIT 1", lessonId);
+      const latest = this.db.get("SELECT id FROM turns WHERE lesson_id = ? AND background = 0 ORDER BY rowid DESC LIMIT 1", lessonId);
       if (latest?.id !== cmd.turnId) {
         throw new CommandRejected("turn_not_retryable", "Only the latest reply can be retried.", 409);
       }

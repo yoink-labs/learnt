@@ -26,6 +26,19 @@ const props = {
 
 const attachment = { type: "integer", minimum: 1 };
 
+const coachTool = {
+  name: "coach_work",
+  description: "Decide how to respond during a Watch along review. Quote the exact passage or code line. Use the same issue key as before only when the same issue persists in materially revised work. Reserve edit for incidental spelling in writing. If no help is needed, leave the draft alone.",
+  inputSchema: shape({
+    kind: { enum: ["nudge", "pause", "edit"] },
+    issue: { type: "string", pattern: "^[a-z0-9][a-z0-9-]{0,63}$" },
+    message: { type: "string", minLength: 1, maxLength: 400 },
+    quote: { type: "string", minLength: 1, maxLength: LABEL_MAX },
+    start: { type: "integer", minimum: 0 },
+    replacement: { type: "string", minLength: 1, maxLength: 60 },
+  }, ["kind", "issue", "message", "quote"]),
+};
+
 const tools = [
   { name: "read_notebook", description: "Read this lesson’s ordered notebook pages, their blocks and current revisions.", inputSchema: shape({}) },
   {
@@ -220,14 +233,14 @@ function record(value: unknown): value is Record<string, unknown> {
 
 /** SDK per-thread Streamable HTTP MCP. Bearers are issued in memory and revoked when the turn settles. */
 export class ClassroomMcp {
-  private readonly grants = new Map<string, Handler | null>();
+  private readonly grants = new Map<string, { handler: Handler | null; coaching: boolean }>();
   private readonly server = createServer((req, res) => void this.request(req, res).catch(() => {
     if (!res.headersSent) res.writeHead(500);
     res.end();
   }));
   private listening?: Promise<string>;
 
-  async grant(): Promise<{ servers: Record<string, McpServerConfig>; activate(handler: Handler): void; release(): void }> {
+  async grant(coaching = false): Promise<{ servers: Record<string, McpServerConfig>; activate(handler: Handler): void; release(): void }> {
     this.listening ??= new Promise((resolve, reject) => {
       this.server.once("error", reject);
       this.server.listen(0, "127.0.0.1", () => {
@@ -238,10 +251,11 @@ export class ClassroomMcp {
     });
     const url = await this.listening;
     const token = randomBytes(32).toString("base64url");
-    this.grants.set(token, null);
+    const grant = { handler: null as Handler | null, coaching };
+    this.grants.set(token, grant);
     return {
       servers: { [CLASSROOM_MCP_NAME]: { type: "http", url, headers: { Authorization: `Bearer ${token}` } } },
-      activate: (handler) => { if (this.grants.has(token)) this.grants.set(token, handler); },
+      activate: (handler) => { grant.handler = handler; },
       release: () => this.grants.delete(token),
     };
   }
@@ -305,6 +319,12 @@ export class ClassroomMcp {
     }
     const params = record(message.params) ? message.params : {};
     const answer = (result: object) => reply({ jsonrpc: "2.0", id: requestId, result });
+    const grant = this.grants.get(token);
+    if (!grant) {
+      res.writeHead(401).end();
+      return;
+    }
+    const available = grant.coaching ? [coachTool] : tools;
     switch (message.method) {
       case "initialize":
         answer({
@@ -317,21 +337,21 @@ export class ClassroomMcp {
         answer({});
         break;
       case "tools/list":
-        answer({ tools });
+        answer({ tools: available });
         break;
       case "tools/call": {
-        const handler = this.grants.get(token);
+        const handler = grant.handler;
         const name = params.name;
         const args = params.arguments ?? {};
         const outcome = !handler
           ? { ok: false, code: "turn_ended", message: "No active classroom turn." }
-          : typeof name === "string" && tools.some((tool) => tool.name === name) && record(args)
+          : typeof name === "string" && available.some((tool) => tool.name === name) && record(args)
             ? handler({ actionId: JSON.stringify(requestId), name, args })
             : { ok: false, code: "bad_request", message: "Unknown tool or invalid arguments." };
         if (outcome.ok && "image" in outcome && outcome.image) {
           const image = await outcome.image.catch(() => null);
           // A preview finishing after cancellation must not escape its turn.
-          if (!image || this.grants.get(token) !== handler) {
+          if (!image || this.grants.get(token) !== grant) {
             answer({ content: [{ type: "text", text: "The selected photo is unavailable." }], isError: true });
             break;
           }
