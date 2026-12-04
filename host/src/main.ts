@@ -9,6 +9,7 @@ import { backupLibrary } from "./backup.ts";
 import { createHost } from "./app.ts";
 import { macLaunchCommand } from "./launchFile.ts";
 import { defaultDataDir, makeSettings } from "./config.ts";
+import { configureRelay } from "./relaySetup.ts";
 import { runTerminal } from "./terminal.ts";
 import { connectTerminal, listenForTerminal } from "./terminalLaunch.ts";
 
@@ -33,6 +34,8 @@ Run the learnt host on 127.0.0.1 (and, with --lan, for paired phones on the LAN)
                       file and print the command that opens the app with that file's path
   --lan               Also listen on this Mac's LAN addresses, for paired phones only (bearer, no
                       browser); off by default (LEARNT_LAN=1). Plain HTTP: use a trusted network or Tailscale
+  --relay-origin <url> Connect to the registered HTTPS relay while learnt is running
+  --relay-setup <file> Register this Mac using a setup code in a private (0600) file
   --print-pairing     Issue a phone pairing code at startup and print it with its learnt:// link
                       (LEARNT_PRINT_PAIRING=1; for development and simulator tests)
   -h, --help          Show this help`;
@@ -100,6 +103,8 @@ async function main(argv: string[]): Promise<void> {
         "web-dist": { type: "string" },
         "mac-app": { type: "string" },
         lan: { type: "boolean", default: false },
+        "relay-origin": { type: "string" },
+        "relay-setup": { type: "string" },
         "print-pairing": { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
       },
@@ -159,6 +164,15 @@ async function main(argv: string[]): Promise<void> {
       process.exitCode = 1;
     }
     return;
+  }
+
+  if (values["relay-setup"] && !values["relay-origin"]) fail("--relay-setup requires --relay-origin.");
+  if (values["relay-origin"]) {
+    try {
+      settings.relay = await configureRelay(settings.dataDir, values["relay-origin"], values["relay-setup"]);
+    } catch (err) {
+      fail("Could not set up the Mac relay. Check the relay origin, private setup file and registration.");
+    }
   }
 
   const host = createHost(settings);

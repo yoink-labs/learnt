@@ -17,7 +17,7 @@ const marker = "S40-privacy-test-lesson-content";
 function client(dispatch) {
   const cookies = new Map();
   return async (path, method, data, status = 200, origin = base.origin) => {
-    const headers = new Headers({ Origin: origin });
+    const headers = new Headers(origin === null ? {} : { Origin: origin });
     if (cookies.size) headers.set("Cookie", Array.from(cookies, ([key, value]) => `${key}=${value}`).join("; "));
     if (data !== undefined) headers.set("Content-Type", "application/json");
     const response = await dispatch(new URL(path, base), {
@@ -44,10 +44,10 @@ async function registerDevice(api, role) {
   return { id, privateKey: keys.privateKey };
 }
 
-async function prove(api, device, data) {
-  const root = `/api/devices/${device.id}`;
+async function prove(api, device, data, isNative = false) {
+  const root = `/api/${isNative ? "native/" : ""}devices/${device.id}`;
   const { challenge } = await api(`${root}/challenge`, "POST", data);
-  const bytes = new TextEncoder().encode(`learnt-device-v1:${challenge}`);
+  const bytes = new TextEncoder().encode(`learnt-${isNative ? "native-" : ""}device-v1:${challenge}`);
   const signature = Buffer.from(await crypto.subtle.sign(
     { name: "ECDSA", hash: "SHA-256" }, device.privateKey, bytes,
   )).toString("base64url");
@@ -124,15 +124,30 @@ test(`passkeys, device revocation and opaque forwarding (${remote ? "development
     const assertion = await api("/api/passkeys/login/options", "POST");
     await api("/api/passkeys/login/verify", "POST", { credential: key.assert(assertion) });
 
-    const host = await registerDevice(api, "host");
-    const device = await registerDevice(api, "client");
-    await api(`/api/devices/${device.id}/challenge`, "POST", { action: "connect", hostId: host.id }, 403);
-    await prove(api, host, { action: "allow", hostId: host.id, clientId: device.id });
-    const { ticket: hostTicket } = await prove(api, host, { action: "connect", hostId: host.id });
+    // Development remains compatible with S40 until the migration is deployed there.
+    const native = (path, method, data, status) => client(dispatch)(path, method, data, status, null);
+    async function enroll(role) {
+      const keys = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
+      const publicKey = Buffer.from(await crypto.subtle.exportKey("raw", keys.publicKey)).toString("base64url");
+      const { code } = await api("/api/enrollments", "POST", { role });
+      const payload = { role, code, name: `S27 ${role}`, publicKey };
+      await native("/api/native/enroll", "POST", { ...payload, role: role === "host" ? "client" : "host" }, 403);
+      const { id } = await native("/api/native/enroll", "POST", payload, 201);
+      await native("/api/native/enroll", "POST", payload, 403);
+      return { id, privateKey: keys.privateKey };
+    }
+    const host = db ? await enroll("host") : await registerDevice(api, "host");
+    const device = db ? await enroll("client") : await registerDevice(api, "client");
+    const transportApi = db ? native : api;
+    const deviceRoot = `/api/${db ? "native/" : ""}devices`;
+    const connect = { action: "connect", hostId: host.id };
+    await transportApi(`${deviceRoot}/${device.id}/challenge`, "POST", connect, 403);
+    await prove(transportApi, host, { action: "allow", hostId: host.id, clientId: device.id }, Boolean(db));
+    if (db) await api("/api/logout", "POST");
+    const { ticket: hostTicket } = await prove(transportApi, host, connect, Boolean(db));
     const hostSocket = await openSocket(dispatch, hostTicket, sockets);
     await openSocket(dispatch, hostTicket, sockets, 403);
-    const connect = { action: "connect", hostId: host.id };
-    const { ticket } = await prove(api, device, connect);
+    const { ticket } = await prove(transportApi, device, connect, Boolean(db));
     const deviceSocket = await openSocket(dispatch, ticket, sockets);
 
     const cipher = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
@@ -149,12 +164,16 @@ test(`passkeys, device revocation and opaque forwarding (${remote ? "development
     const echoed = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, cipher, (await atDevice).data);
     assert.equal(Buffer.from(echoed).toString(), marker);
 
-    const { ticket: outstanding } = await prove(api, device, connect);
+    const { ticket: outstanding } = await prove(transportApi, device, connect, Boolean(db));
+    if (db) {
+      const assertion = await api("/api/passkeys/login/options", "POST");
+      await api("/api/passkeys/login/verify", "POST", { credential: key.assert(assertion) });
+    }
     const closed = event(deviceSocket, "close");
     await api(`/api/devices/${device.id}`, "DELETE");
     assert.equal((await closed).code, 4003);
     await openSocket(dispatch, outstanding, sockets, 403);
-    await api(`/api/devices/${device.id}/challenge`, "POST", connect, 403);
+    await transportApi(`${deviceRoot}/${device.id}/challenge`, "POST", connect, 403);
     const { devices } = await api("/api/devices", "GET");
     assert.equal(devices.length, 2);
     assert.ok(devices.find((row) => row.id === device.id)?.revoked_at);
@@ -164,7 +183,7 @@ test(`passkeys, device revocation and opaque forwarding (${remote ? "development
       const { results } = await db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all();
       // Inspect data in each application table after forwarding a sample.
       const applicationTables = results.map(({ name }) => name).filter((name) => !name.startsWith("_") && !name.startsWith("sqlite_"));
-      assert.deepEqual(applicationTables.sort(), ["accounts", "device_challenges", "devices", "passkey_challenges", "passkeys", "relay_schema_migrations", "relay_tickets", "routes", "sessions"]);
+      assert.deepEqual(applicationTables.sort(), ["accounts", "device_challenges", "device_enrollments", "devices", "native_device_challenges", "passkey_challenges", "passkeys", "relay_schema_migrations", "relay_tickets", "routes", "sessions"]);
       for (const table of applicationTables) {
         const { results: records } = await db.prepare(`SELECT * FROM "${table}"`).all();
         const encoded = JSON.stringify(records);
@@ -181,7 +200,7 @@ test(`passkeys, device revocation and opaque forwarding (${remote ? "development
     assert.equal((await hostClosed).code, 4003);
     assert.deepEqual(await api("/api/session", "GET"), { signedIn: false });
     if (db) {
-      for (const table of ["accounts", "devices", "device_challenges", "passkeys", "relay_tickets", "routes", "sessions"]) {
+      for (const table of ["accounts", "devices", "device_challenges", "device_enrollments", "native_device_challenges", "passkeys", "relay_tickets", "routes", "sessions"]) {
         assert.equal(await db.prepare(`SELECT count(*) AS count FROM ${table}`).first("count"), 0);
       }
     }
@@ -233,6 +252,10 @@ test("account deletion blocks forwarding and can retry after a partial disconnec
   const { ticket: outstanding } = await prove(api, device, connect(failingHost));
   await prove(api, failingHost, connect(failingHost));
   await api(`/api/devices/${device.id}/challenge`, "POST", connect(failingHost));
+  const { code: unusedSetupCode } = await api("/api/enrollments", "POST", { role: "client" });
+  const native = client(dispatch);
+  const keys = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
+  const publicKey = Buffer.from(await crypto.subtle.exportKey("raw", keys.publicKey)).toString("base64url");
   const frame = Buffer.concat([Buffer.from(device.id), randomBytes(32)]);
   const atFirstClient = event(firstClient, "message");
   firstSocket.send(frame);
@@ -251,6 +274,9 @@ test("account deletion blocks forwarding and can retry after a partial disconnec
   assert.equal(failingSocket.readyState, WebSocket.OPEN);
   assert.deepEqual(await api("/api/session", "GET"), { signedIn: true });
   await api("/api/devices", "POST", {}, 409);
+  await api("/api/enrollments", "POST", { role: "client" }, 409);
+  await native("/api/native/enroll", "POST", { code: unusedSetupCode, role: "client", name: "Pending", publicKey }, 403, null);
+  await native(`/api/native/devices/${device.id}/challenge`, "POST", connect(failingHost), 403, null);
   await api(`/api/devices/${device.id}/challenge`, "POST", connect(failingHost), 409);
   await openSocket(dispatch, outstanding, sockets, 403);
 
@@ -272,7 +298,7 @@ test("account deletion blocks forwarding and can retry after a partial disconnec
   assert.equal((await clientClosed).code, 4003);
   assert.deepEqual(forwarded, []);
   assert.deepEqual(await api("/api/session", "GET"), { signedIn: false });
-  for (const table of ["accounts", "devices", "device_challenges", "passkeys", "relay_tickets", "routes", "sessions"]) {
+  for (const table of ["accounts", "devices", "device_challenges", "device_enrollments", "native_device_challenges", "passkeys", "relay_tickets", "routes", "sessions"]) {
     assert.equal(await db.prepare(`SELECT count(*) AS count FROM ${table}`).first("count"), 0, table);
   }
 });
