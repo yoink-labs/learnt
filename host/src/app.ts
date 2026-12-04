@@ -3,16 +3,28 @@ import { AssetStore, readImage } from "./assets.ts";
 import { closeSync, constants, mkdirSync, openSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { hostname } from "node:os";
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Duplex } from "node:stream";
-import { isHistoryCommand, isObjectCommand, isObservationCommand, isQuestionCommand, type ServerFrame } from "@learnt/protocol";
+import { isHistoryCommand, isObjectCommand, isObservationCommand, isQuestionCommand, type PairingOffer, type ServerFrame } from "@learnt/protocol";
 import type { TutorAdapter } from "@learnt/bridge";
 import { WebSocketServer, type WebSocket } from "ws";
-import { AuthManager, bearerToken, HostOriginGuard, loopbackHosts, SESSION_COOKIE } from "./auth.ts";
+import {
+  AuthManager,
+  bearerToken,
+  connectionRoute,
+  HostOriginGuard,
+  LanGuard,
+  loopbackHosts,
+  type Principal,
+  type Route,
+  SESSION_COOKIE,
+} from "./auth.ts";
 import { EventBus, type Subscriber } from "./bus.ts";
 import { CanvasStore, canvasRoute, LEARNER } from "./canvas.ts";
 import { dbPath, type Settings } from "./config.ts";
 import { Database, lockLibrary } from "./db.ts";
+import { deviceName, DeviceStore, lanAddresses, PairingManager } from "./devices.ts";
 import {
   InvalidPayload,
   parseClientFrame,
@@ -96,11 +108,17 @@ export interface Host {
   observations: ObservationStore;
   reading: ReadingStore;
   auth: AuthManager;
+  devices: DeviceStore;
+  pairing: PairingManager;
   bus: EventBus;
   turns: TurnService;
   adapter: TutorAdapter;
   server: Server;
-  /** Bind 127.0.0.1 and resolve with the bound port (settings.port 0 picks a free one). */
+  /** Base URLs a phone can use: the LAN ones first (with --lan), then http://127.0.0.1:<port>. */
+  urls(): string[];
+  /** Issue a new pairing code (replacing any previous one). */
+  issuePairing(): PairingOffer;
+  /** Bind 127.0.0.1 (0.0.0.0 with settings.lan) and resolve with the bound port (settings.port 0 picks a free one). */
   listen(): Promise<number>;
   close(): Promise<void>;
 }
@@ -135,6 +153,9 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   const restarted = store.interruptIncompleteTurns();
   if (restarted.length) console.info(`[learnt] marked ${restarted.length} incomplete turn(s) interrupted after restart`);
   const auth = new AuthManager(db, settings.bootstrapTtl, settings.sessionTtl);
+  const devices = new DeviceStore(db);
+  auth.devices = devices;
+  const pairing = new PairingManager(devices, settings.pairingTtl);
   const bus = new EventBus();
   const adapter = opts.adapter ?? loadAdapter(settings.adapter, settings.dataDir);
   const turns = new TurnService(store, bus, adapter, opts.openTimeoutMs, opts.idleTimeoutMs);
@@ -143,12 +164,34 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   turns.questions = questions;
   turns.observations = observations;
   const guard = new HostOriginGuard(loopbackHosts(settings.port, settings.extraHosts));
+  const lanGuard = new LanGuard(settings.port);
+  let boundPort = settings.port;
+  /** Open event sockets per paired device, closed with 4401 when it is revoked. */
+  const deviceSockets = new Map<string, Set<WebSocket>>();
 
-  const requireSession = (req: IncomingMessage) => {
-    if (!auth.authenticate(req)) {
-      throw new CommandRejected("unauthorized", "Open learnt from its launcher to sign in.", 401);
+  const requireSession = (req: IncomingMessage, route: Route): Principal => {
+    const principal = auth.identify(req, route);
+    if (!principal) {
+      throw new CommandRejected(
+        "unauthorized",
+        route === "lan" ? "This device is not paired with this Mac. Pair it again." : "Open learnt from its launcher to sign in.",
+        401,
+      );
     }
+    return principal;
   };
+
+  function urls(): string[] {
+    const lan = settings.lan ? lanAddresses().map((ip) => `http://${ip}:${boundPort}`) : [];
+    return [...lan, `http://127.0.0.1:${boundPort}`];
+  }
+
+  function issuePairing(): PairingOffer {
+    const code = pairing.issue();
+    const all = urls();
+    const link = `learnt://pair?host=${encodeURIComponent(all[0]!)}&code=${encodeURIComponent(code.code)}&fp=${encodeURIComponent(devices.fingerprint)}`;
+    return { ...code, fingerprint: devices.fingerprint, hostName: hostname(), urls: all, link };
+  }
 
   // ------------------------------------------------------------ bootstrap
 
@@ -183,12 +226,83 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     return sendJson(res, 200, session, { "cache-control": "no-store" });
   }
 
+  // ------------------------------------------------------------ phone pairing
+
+  /** A phone trades the pairing code shown on the Mac for its own persistent, revocable bearer token. */
+  async function pair(req: IncomingMessage, res: ServerResponse, method: string): Promise<void> {
+    if (method !== "POST") return sendError(res, 405, "bad_request", "Method not allowed");
+    if (req.headers.origin !== undefined) return sendError(res, 403, "forbidden", "Not available to web pages");
+    const body = await readJson(req);
+    const fields = (typeof body === "object" && body !== null ? body : {}) as { code?: unknown; name?: unknown };
+    const name = deviceName(fields.name);
+    if (name === null) return sendError(res, 400, "bad_request", "name must be 1–64 characters");
+    const result = pairing.redeem(fields.code, name);
+    if (!result.ok) {
+      return result.reason === "pairing_rate_limited"
+        ? sendError(res, 429, "pairing_rate_limited", "Too many wrong codes. Create a new pairing code on the Mac.")
+        : sendError(res, 401, "pairing_failed", "That code is wrong, expired or already used. Check the code on the Mac.");
+    }
+    return sendJson(
+      res,
+      200,
+      { token: result.token, deviceId: result.deviceId, hostId: devices.hostId, fingerprint: devices.fingerprint, hostName: hostname() },
+      { "cache-control": "no-store" },
+    );
+  }
+
+  function revokeDevice(deviceId: string): string | null {
+    const revokedAt = devices.revoke(deviceId);
+    if (revokedAt) {
+      for (const ws of deviceSockets.get(deviceId) ?? []) ws.close(4401, "revoked");
+      deviceSockets.delete(deviceId);
+    }
+    return revokedAt;
+  }
+
+  /** Device management: the browser or the Mac app only, never a paired device. */
+  function devicesRoute(principal: Principal, res: ServerResponse, method: string, route: string): boolean {
+    if (route !== "/devices" && !route.startsWith("/devices/")) return false;
+    if (principal.kind === "device") {
+      sendError(res, 403, "forbidden", "Paired devices can't manage devices");
+      return true;
+    }
+    if (route === "/devices" && (method === "GET" || method === "HEAD")) {
+      sendJson(res, 200, {
+        devices: devices.list(),
+        pairing: pairing.current(),
+        fingerprint: devices.fingerprint,
+        lan: { enabled: settings.lan, urls: urls() },
+      });
+    } else if (route === "/devices/pairing" && method === "POST") {
+      sendJson(res, 200, issuePairing(), { "cache-control": "no-store" });
+    } else if (route === "/devices/pairing" && method === "DELETE") {
+      pairing.cancel();
+      sendJson(res, 200, { pairing: null });
+    } else if (/^\/devices\/[^/]+$/.test(route) && route !== "/devices/pairing" && method === "DELETE") {
+      const id = decodeURIComponent(route.slice("/devices/".length));
+      const revokedAt = revokeDevice(id);
+      if (!revokedAt) sendError(res, 404, "not_found", "No such paired device");
+      else sendJson(res, 200, { id, revokedAt });
+    } else {
+      sendError(res, 405, "bad_request", "Method not allowed");
+    }
+    return true;
+  }
+
   // ------------------------------------------------------------ API
 
-  async function api(req: IncomingMessage, res: ServerResponse, method: string, path: string, query: URLSearchParams): Promise<void> {
-    requireSession(req);
+  async function api(
+    req: IncomingMessage,
+    res: ServerResponse,
+    method: string,
+    path: string,
+    query: URLSearchParams,
+    connection: Route = "loopback",
+  ): Promise<void> {
+    const principal = requireSession(req, connection);
     const route = path.slice(API.length);
     const get = method === "GET" || method === "HEAD";
+    if (devicesRoute(principal, res, method, route)) return;
 
     if (route === "/assets" && method === "POST") {
       const bytes = await readImage(req);
@@ -221,6 +335,8 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
         schemaVersion: SCHEMA_VERSION,
         adapter: settings.adapter,
         demo: settings.adapter === "demo",
+        fingerprint: devices.fingerprint,
+        client: principal.kind,
       });
     }
     if (route === "/tutor" && get) {
@@ -374,8 +490,22 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   // ------------------------------------------------------------ HTTP
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const reason = guard.check(req, false);
-    if (reason) return sendError(res, 403, "forbidden", reason);
+    const connection = connectionRoute(req);
+    if (connection === "lan") {
+      // Only reachable with --lan: paired devices only (see LanGuard).
+      const refused = lanGuard.check(req, false);
+      if (refused) return sendError(res, refused.status, refused.status === 401 ? "unauthorized" : refused.status === 404 ? "not_found" : "forbidden", refused.reason);
+    } else {
+      // POST /auth/pair needs no Origin (a phone sends none; it refuses any Origin itself).
+      let pairRoute = false;
+      try {
+        pairRoute = new URL(req.url ?? "/", "http://127.0.0.1").pathname === `${API}/auth/pair`;
+      } catch {
+        pairRoute = false;
+      }
+      const reason = guard.check(req, false, pairRoute);
+      if (reason) return sendError(res, 403, "forbidden", reason);
+    }
     const method = req.method ?? "GET";
     let url: URL;
     try {
@@ -385,8 +515,13 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     }
     const path = url.pathname;
     try {
+      if (connection === "lan") {
+        if (path === `${API}/auth/pair`) return await pair(req, res, method);
+        return await api(req, res, method, path, url.searchParams, "lan");
+      }
       if (path === "/auth/bootstrap" && method === "GET") return bootstrap(res, url);
       if (path === `${API}/auth/native`) return nativeExchange(req, res, method);
+      if (path === `${API}/auth/pair`) return await pair(req, res, method);
       if (path === API || path.startsWith(`${API}/`)) return await api(req, res, method, path, url.searchParams);
       if (path.startsWith("/api/")) return sendError(res, 404, "not_found", "No such endpoint");
       if (method === "GET" || method === "HEAD") return web(res, path);
@@ -418,11 +553,26 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       return reject(400, "Bad Request");
     }
     if (path !== `${API}/events`) return reject(404, "Not Found");
-    if (guard.check(req, true)) return reject(403, "Forbidden");
+    const connection = connectionRoute(req);
+    if (connection === "lan") {
+      const refused = lanGuard.check(req, true);
+      if (refused) return reject(refused.status, refused.status === 401 ? "Unauthorized" : refused.status === 404 ? "Not Found" : "Forbidden");
+    } else if (guard.check(req, true)) return reject(403, "Forbidden");
     wss.handleUpgrade(req, socket, head, (ws) => {
       ws.on("error", () => ws.terminate());
       // Accept, then close with 4401 so the client can tell "signed out" from "host down".
-      if (!auth.authenticate(req)) return ws.close(4401, "unauthorized");
+      const principal = auth.identify(req, connection);
+      if (!principal) return ws.close(4401, "unauthorized");
+      if (principal.kind === "device") {
+        const { deviceId } = principal;
+        const open = deviceSockets.get(deviceId) ?? new Set<WebSocket>();
+        deviceSockets.set(deviceId, open);
+        open.add(ws);
+        ws.on("close", () => {
+          open.delete(ws);
+          if (!open.size && deviceSockets.get(deviceId) === open) deviceSockets.delete(deviceId);
+        });
+      }
       events(ws);
     });
   }
@@ -504,17 +654,23 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     observations,
     reading,
     auth,
+    devices,
+    pairing,
     bus,
     turns,
     adapter,
     server,
+    urls,
+    issuePairing,
     listen() {
       return new Promise((resolveListen, rejectListen) => {
         server.once("error", rejectListen);
-        // Loopback only. Never bind a public interface.
-        server.listen(settings.port, "127.0.0.1", () => {
+        // Loopback only, unless --lan: then every interface, where LanGuard admits paired devices only.
+        server.listen(settings.port, settings.lan ? "0.0.0.0" : "127.0.0.1", () => {
           server.off("error", rejectListen);
           const port = (server.address() as AddressInfo).port;
+          boundPort = port;
+          lanGuard.port = port;
           guard.allow(loopbackHosts(port, settings.extraHosts));
           resolveListen(port);
         });

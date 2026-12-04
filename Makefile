@@ -5,7 +5,7 @@ SHELL := /bin/bash
 DATA_DIR ?= $(CURDIR)/.learnt-data
 ARGS ?=
 
-.PHONY: install build test typecheck check dev run clean mac-install mac mac-typecheck run-mac
+.PHONY: install build test typecheck check dev run clean mac-install mac mac-typecheck run-mac ios-project ios-test
 
 install: ## Install the npm workspaces (shared, bridge, host, web)
 	npm install
@@ -54,3 +54,13 @@ run-mac: build ## Host plus the browser and the Mac window, both signed in, on o
 
 clean:
 	rm -rf web/dist host/dist
+
+# ---------------------------------------------------------------- native iOS client (macOS + Xcode only)
+
+IOS_SIM ?= $(shell scripts/ios-simulator.sh)
+
+ios-project: ## Regenerate ios/Learnt.xcodeproj from ios/project.yml (brew install xcodegen)
+	cd ios && xcodegen generate
+
+ios-test: ## Build the iOS app and run its unit tests on a simulator
+	cd ios && xcodebuild test -project Learnt.xcodeproj -scheme Learnt -destination "id=$(IOS_SIM)" -only-testing:LearntTests CODE_SIGNING_ALLOWED=NO -derivedDataPath ../.ade/cache/ios-simulator/DerivedData

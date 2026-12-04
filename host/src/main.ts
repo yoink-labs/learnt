@@ -13,7 +13,7 @@ const ADAPTERS = ["demo", "daex"];
 
 const USAGE = `Usage: learnt [options]
 
-Run the learnt host on 127.0.0.1.
+Run the learnt host on 127.0.0.1 (and, with --lan, for paired phones on the LAN).
 
   --port <n>          Loopback port (default ${process.env.LEARNT_PORT ?? 8765}, LEARNT_PORT)
   --data-dir <dir>    Library folder (default ${defaultDataDir()}, LEARNT_DATA_DIR)
@@ -25,6 +25,10 @@ Run the learnt host on 127.0.0.1.
   --mac-app <app>     Also open the native Mac client (a built .app) signed in with a single-use launch
                       token in its environment; with --no-open, write the token to a private launch
                       file and print the command that opens the app with that file's path
+  --lan               Also listen on this Mac's LAN addresses, for paired phones only (bearer, no
+                      browser); off by default (LEARNT_LAN=1). Plain HTTP: use a trusted network or Tailscale
+  --print-pairing     Issue a phone pairing code at startup and print it with its learnt:// link
+                      (LEARNT_PRINT_PAIRING=1; for development and simulator tests)
   -h, --help          Show this help`;
 
 function fail(message: string): never {
@@ -87,6 +91,8 @@ async function main(argv: string[]): Promise<void> {
         dev: { type: "boolean", default: false },
         "web-dist": { type: "string" },
         "mac-app": { type: "string" },
+        lan: { type: "boolean", default: false },
+        "print-pairing": { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
       },
       strict: true,
@@ -108,6 +114,7 @@ async function main(argv: string[]): Promise<void> {
     port,
     adapter,
     dataDir: values["data-dir"] ? resolve(values["data-dir"]) : defaultDataDir(),
+    lan: values.lan || process.env.LEARNT_LAN === "1",
     extraHosts: values.dev ? [`127.0.0.1:${DEV_WEB_PORT}`, `localhost:${DEV_WEB_PORT}`] : [],
     ...(values["web-dist"] ? { webDist: resolve(values["web-dist"]) } : {}),
   });
@@ -140,6 +147,18 @@ async function main(argv: string[]): Promise<void> {
 
   console.log(`\n  learnt is running (${adapter} tutor). Library: ${settings.dataDir}`);
   console.log(`  Sign-in link (single use, expires in ${Math.trunc(settings.bootstrapTtl)}s):\n\n    ${link}\n`);
+  if (settings.lan) {
+    console.log("  Listening on the LAN for paired phones only (plain HTTP; use a trusted network or Tailscale):");
+    for (const url of host.urls().slice(0, -1)) console.log(`    ${url}`);
+    if (host.urls().length === 1) console.log("    (no LAN address found)");
+    console.log("");
+  }
+  if (values["print-pairing"] || process.env.LEARNT_PRINT_PAIRING === "1") {
+    const offer = host.issuePairing();
+    console.log(`  Phone pairing code (single use, expires ${offer.expiresAt}): ${offer.code}`);
+    console.log(`  Host fingerprint: ${offer.fingerprint}`);
+    console.log(`  Pairing link: ${offer.link}\n`);
+  }
   if (!values["no-open"]) openBrowser(link);
   const macExe = values["mac-app"] ? macExecutable(resolve(values["mac-app"])) : null;
   if (macExe) {

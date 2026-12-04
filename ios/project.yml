@@ -1,0 +1,77 @@
+name: Learnt
+options:
+  bundleIdPrefix: dev.learnt
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    SWIFT_STRICT_CONCURRENCY: complete
+targets:
+  Learnt:
+    type: application
+    platform: iOS
+    sources:
+      - path: Learnt
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.learnt.ios
+        PRODUCT_NAME: learnt
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: Learnt/Info.plist
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: "learnt connects to the Mac that hosts your library on this network."
+        INFOPLIST_KEY_NSCameraUsageDescription: "learnt uses the camera to photograph written work for your lesson."
+        INFOPLIST_KEY_CFBundleDisplayName: learnt
+  LearntTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: LearntTests
+      - path: ../shared/fixtures/protocol.json
+        buildPhase: resources
+    dependencies:
+      - target: Learnt
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.learnt.ios.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/learnt.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/learnt"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+  LearntUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: LearntUITests
+    dependencies:
+      - target: Learnt
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.learnt.ios.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Learnt
+schemes:
+  Learnt:
+    build:
+      targets:
+        Learnt: all
+        LearntTests: [test]
+        LearntUITests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      gatherCoverageData: false
+      targets:
+        - LearntTests
+        - LearntUITests

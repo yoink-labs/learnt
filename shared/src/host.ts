@@ -166,7 +166,9 @@ export type ApiErrorCode =
   | "observation_not_found"
   | "observation_superseded"
   | "evidence_not_found"
-  | "answer_unreadable";
+  | "answer_unreadable"
+  | "pairing_failed"
+  | "pairing_rate_limited";
 
 export interface ApiError {
   /** `current` is set for stale_revision / object_deleted / object_not_deleted conflicts. */
@@ -239,4 +241,46 @@ export interface SessionInfo {
   schemaVersion: typeof SCHEMA_VERSION;
   adapter: string;
   demo: boolean;
+  /** The host identity's fingerprint, as pinned by paired phones ("3FA2-91C0-…"). */
+  fingerprint?: string;
+  /** How this request authenticated: session cookie, native Mac client, or a paired device. */
+  client?: "browser" | "native" | "device";
+}
+
+// ---------------------------------------------------------------- paired devices (S25-lite)
+
+export interface PairedDevice {
+  id: string;
+  name: string;
+  createdAt: string;
+  lastSeenAt: string | null;
+}
+
+/** GET /devices (browser or Mac app only). */
+export interface DevicesInfo {
+  devices: PairedDevice[];
+  /** The active pairing code, if any. */
+  pairing: { code: string; expiresAt: string } | null;
+  fingerprint: string;
+  lan: { enabled: boolean; urls: string[] };
+}
+
+/** POST /devices/pairing: a new single-use code ("XXXX-XXXX") and how a phone reaches this host. */
+export interface PairingOffer {
+  code: string;
+  expiresAt: string;
+  fingerprint: string;
+  hostName: string;
+  urls: string[];
+  /** learnt://pair?host=…&code=…&fp=… */
+  link: string;
+}
+
+/** POST /auth/pair {code, name} → the device's bearer token. */
+export interface PairResult {
+  token: string;
+  deviceId: string;
+  hostId: string;
+  fingerprint: string;
+  hostName: string;
 }

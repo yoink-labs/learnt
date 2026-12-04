@@ -69,3 +69,26 @@ jobs:
 
       - name: Build learnt.app (Release)
         run: scripts/build-mac.sh Release
+
+  ios-client:
+    # The native iOS client (Swift/SwiftUI, no dependencies): build, then the XCTest unit suite on a simulator.
+    # The UI test skips itself without a running host (see ios/LearntUITests).
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Pick an iPhone simulator
+        id: sim
+        run: |
+          xcodebuild -version
+          udid=$(scripts/ios-simulator.sh)
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+
+      - name: Test (unit tests on the simulator)
+        working-directory: ios
+        run: |
+          xcodebuild test -project Learnt.xcodeproj -scheme Learnt \
+            -destination "id=${{ steps.sim.outputs.udid }}" \
+            -only-testing:LearntTests CODE_SIGNING_ALLOWED=NO | tail -40
+          exit ${PIPESTATUS[0]}
