@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # Build the native Mac client (React Native for macOS).
-#   scripts/build-mac.sh [Release|Debug]
+#   scripts/build-mac.sh [Release|Debug] [xcodebuild settings...]
 # Release bundles the JS into the app (no Metro needed); Debug loads it from Metro (npm start in macos/).
 set -euo pipefail
 CONFIG="${1:-Release}"
+if (( $# > 0 )); then
+  shift
+fi
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MAC="$ROOT/macos"
 export LANG="${LANG:-en_US.UTF-8}"
@@ -31,6 +34,7 @@ if ! xcodebuild \
   -derivedDataPath "$DERIVED" \
   -destination "platform=macOS" \
   CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= \
+  "$@" \
   build >"$LOG" 2>&1; then
   grep -E "error:|\*\* BUILD" "$LOG" | tail -30
   exit 1

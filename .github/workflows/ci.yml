@@ -4,6 +4,16 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: '23 4 * * *'
+
+concurrency:
+  # A shared group would also replace pending runs on main, even with cancellation disabled.
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
 
 jobs:
   check:
@@ -29,14 +39,44 @@ jobs:
       - name: Build (host bundle + web)
         run: npm run build
 
-  macos-client:
-    # The native Mac client: typecheck against the shared code and a Release build (JS bundled in).
-    runs-on: macos-15
-    timeout-minutes: 45
+  macos-paths:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      macos: ${{ steps.paths.outputs.macos }}
     steps:
-      - uses: actions/checkout@v4
+      # The PR files API returns at most 3,000 files. Fall back to building for large diffs.
+      - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3
+        if: github.event.pull_request.changed_files < 3000
+        id: paths
+        with:
+          filters: |
+            macos:
+              - 'macos/**'
+              - 'shared/**'
+              - 'scripts/build-mac.sh'
+              - 'package-lock.json'
+              - '.github/workflows/ci.yml'
 
-      - uses: actions/setup-node@v4
+  macos-client:
+    needs: macos-paths
+    if: ${{ !cancelled() }}
+    # Keep the same check name for all PRs. Choose the runner before claiming a Mac.
+    # PRs and the nightly cache seed use the hosted Intel pool. Main keeps its Apple Silicon build.
+    runs-on: ${{ needs.macos-paths.outputs.macos == 'false' && 'ubuntu-latest' || (github.event_name == 'push' && 'macos-15' || 'macos-15-intel') }}
+    timeout-minutes: 60
+    steps:
+      - name: Skip Mac checks for unrelated changes
+        if: runner.os != 'macOS'
+        run: echo 'No changes to Mac build inputs.'
+
+      - if: runner.os == 'macOS'
+        uses: actions/checkout@v4
+
+      - if: runner.os == 'macOS'
+        uses: actions/setup-node@v4
         with:
           node-version: 26
           cache: npm
@@ -45,27 +85,60 @@ jobs:
             macos/package-lock.json
 
       - name: Install (Mac client)
+        if: runner.os == 'macOS'
         run: cd macos && npm ci
 
       - name: Typecheck (Mac client + shared)
+        if: runner.os == 'macOS'
         run: cd macos && npx tsc -p tsconfig.json
 
       - name: Test native launch file consumption
+        if: runner.os == 'macOS'
         run: |
           swiftc macos/macos/LearntMac-macOS/LaunchFile.swift macos/test/main.swift -o "$RUNNER_TEMP/test-launch"
           "$RUNNER_TEMP/test-launch"
 
       # Ruby and every gem (CocoaPods 1.17.0, json, …) come from macos/.ruby-version and
       # macos/Gemfile.lock: Podfile.lock's spec checksums depend on them, and --deployment checks them.
-      - uses: ruby/setup-ruby@v1
+      - if: runner.os == 'macOS'
+        uses: ruby/setup-ruby@v1
         with:
-          ruby-version-file: macos/.ruby-version
           bundler-cache: true
           working-directory: macos
 
+      - name: Identify Mac toolchain
+        if: runner.os == 'macOS'
+        id: mac-toolchain
+        run: echo "xcode=$(xcodebuild -version | paste -sd '-' - | tr ' ' '-')" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Pods
+        if: runner.os == 'macOS'
+        uses: actions/cache@v4
+        with:
+          path: macos/macos/Pods
+          key: macos-pods-${{ runner.arch }}-${{ steps.mac-toolchain.outputs.xcode }}-${{ hashFiles('macos/macos/Podfile*', 'macos/Gemfile.lock', 'macos/.ruby-version', 'macos/package*.json', 'macos/react-native.config.js') }}
+
       - name: Install locked Pods
+        if: runner.os == 'macOS'
         working-directory: macos/macos
         run: bundle exec pod install --deployment
 
       - name: Build learnt.app (Release)
+        if: runner.os == 'macOS' && github.event_name != 'pull_request'
         run: scripts/build-mac.sh Release
+
+      - name: Cache Debug DerivedData
+        if: runner.os == 'macOS' && github.event_name != 'push'
+        id: debug-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/learnt-debug
+          key: macos-debug-${{ runner.arch }}-${{ steps.mac-toolchain.outputs.xcode }}-${{ hashFiles('macos/macos/Podfile*', 'macos/Gemfile.lock', 'macos/.ruby-version', 'package-lock.json', 'macos/package-lock.json', 'macos/macos/LearntMac.xcodeproj/project.pbxproj', 'macos/react-native.config.js', 'scripts/build-mac.sh', '.github/workflows/ci.yml') }}
+
+      # A nightly cache miss seeds the Debug cache on main so PRs can restore it.
+      - name: Build learnt.app (Debug, active architecture)
+        if: runner.os == 'macOS' && (github.event_name == 'pull_request' || (github.event_name == 'schedule' && steps.debug-cache.outputs.cache-hit != 'true'))
+        env:
+          LEARNT_MAC_DERIVED_DATA: ${{ runner.temp }}/learnt-debug
+          SKIP_BUNDLING: '1'
+        run: scripts/build-mac.sh Debug ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO
