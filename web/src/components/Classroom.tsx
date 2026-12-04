@@ -1,7 +1,8 @@
+import { StudyTimer } from "./StudyTimer.tsx";
 import { Explorations, useExplorations } from "./Explorations.tsx";
 import { navigate, type LessonTarget } from "../router.ts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { MAX_ATTACHMENT_PAGES, WORLD_LIMIT, screenToWorld, type AssetReference, activeTurn, handoffLabel, retryableTurn, timeline, tokenizeMath, type TimelineItem, type Turn, type SelectionAttachment, type ObjectCommandResult, type Viewport, type Attempt, type LessonObservations, type EffectiveInstructions, type Message, type SkillStatus, type SaveCardResult, visibleObjects } from "@learnt/protocol";
+import { MAX_ATTACHMENT_PAGES, WORLD_LIMIT, screenToWorld, type AssetReference, activeTurn, delimit, equationAt, handoffLabel, mathAnswer, retryableTurn, timeline, tokenizeMath, type TimelineItem, type Turn, type SelectionAttachment, type ObjectCommandResult, type Viewport, type Attempt, type LessonObservations, type EffectiveInstructions, type Message, type SkillStatus, type SaveCardResult, visibleObjects } from "@learnt/protocol";
 import { api, assetUrl, newCommandId, type HttpError, type TutorInfo } from "../api.ts";
 import { composerHint, composerMode, errorText, Intents, isSendKey, turnNotice, tutorLabel } from "../chat.ts";
 import { useLesson } from "../useLesson.ts";
@@ -26,7 +27,6 @@ import { useViewState } from "../canvas/useViewState.ts";
 import { EquationEditor } from "../math/EquationEditor.tsx";
 import { EquationSearch } from "../math/EquationSearch.tsx";
 import { MathText } from "../math/MathText.tsx";
-import { delimit, equationAt, mathAnswer } from "@learnt/protocol";
 import { WorkPane } from "../coaching/WorkPane.tsx";
 import { EvidencePanel } from "../evidence/EvidencePanel.tsx";
 import { LessonConnections, type ConnectionSeed } from "../concepts/Concepts.tsx";
@@ -1119,6 +1119,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
             {lastSwitch && <span className="model-chip__reason">{handoffLabel(lastSwitch.reason)}</span>}
           </button>
         </header>
+        {state && <StudyTimer lessonId={lessonId} />}
         {saveError && <p className="form-error" role="alert">Couldn’t confirm the save. {saveError}</p>}
         <SplitPane storageKey={`learnt:split:${lessonId}`} initial={appearance.split / 100} left={chat} right={workspace} compactChat={notebook} value={view.view.split} onChange={view.setSplit} />
       </main>

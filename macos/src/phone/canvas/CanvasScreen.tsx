@@ -1,18 +1,23 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
-  centerOn, clampZoom, DEFAULT_VIEWPORT, errorText, HttpError, LABEL_MAX, layoutObjects, markBox,
+  centerOn, clampZoom, DEFAULT_VIEWPORT, equationAt, errorText, HttpError, insertAt, isNumericResult, LABEL_MAX, layoutObjects, markBox,
   newCommandId, objectPreview, pathToObject, placedBounds, simplifyPath, WORLD_LIMIT, zoomAt,
-  type CanvasAtSequence, type CanvasHistory, type CanvasObject, type CreateObjectCommand, type HistoryCommand,
-  type LessonViewState, type Point, type PlacedObject, type SelectionAttachment, type UpdateObjectCommand, type Viewport,
+  type Attempt, type CanvasAtSequence, type CanvasHistory, type CanvasObject, type CreateObjectCommand,
+  type DeleteObjectCommand, type HistoryCommand, type LessonViewState, type Point,
+  type PlacedObject, type Question, type QuestionState, type SelectionAttachment, type UpdateObjectCommand, type Viewport,
 } from '@learnt/protocol';
 import type { Session } from '../../App.ios';
 import { colors } from '../../theme';
 import { CanvasBoard, type CanvasSize, type Tool } from './CanvasBoard';
-import { objectName } from './CanvasDrawing';
+import { canvasCrossings, objectName } from './CanvasDrawing';
 import { useCanvasView } from './useCanvasView';
+import { MathText, mathInputPreview } from '../math/MathText';
+import { EquationEditor } from '../math/EquationEditor';
+import { QuestionCard } from '../questions/QuestionCard';
+import type { LessonQuestionsController } from '../questions/useQuestions';
 
-type Write = CreateObjectCommand | UpdateObjectCommand | HistoryCommand;
+type Write = CreateObjectCommand | UpdateObjectCommand | DeleteObjectCommand | HistoryCommand;
 type Conflict = { command: UpdateObjectCommand; current: CanvasObject };
 type Editor =
   | { kind: 'existing'; object: CanvasObject; text: string }
@@ -44,7 +49,7 @@ function fit(objects: PlacedObject[], size: CanvasSize): Viewport {
   return centerOn({ ...DEFAULT_VIEWPORT, zoom }, { x, y, width, height }, size);
 }
 
-export function CanvasScreen({ session, lessonId, state, onRevoked, onDiscuss, pinnedId, onRevealPin, onOpenReply }: {
+export function CanvasScreen(props: {
   session: Session;
   lessonId: string;
   state: LessonViewState;
@@ -53,16 +58,28 @@ export function CanvasScreen({ session, lessonId, state, onRevoked, onDiscuss, p
   pinnedId: string | null;
   onRevealPin: () => void;
   onOpenReply: (messageId: string) => void;
+  questions: LessonQuestionsController;
+  markRequest: number;
+  attempt: Attempt | null;
+  onAttempt: (attempt: Attempt) => void;
+  onCloseAttempt: () => void;
+  onQuestionDetails: () => void;
 }) {
+  const { session, lessonId, state, onRevoked, onDiscuss, pinnedId, onRevealPin, onOpenReply,
+    questions, markRequest, attempt, onAttempt, onCloseAttempt, onQuestionDetails } = props;
   const { conn, paired } = session;
   const { view, save } = useCanvasView(session, lessonId);
   const [size, setSize] = useState<CanvasSize>({ width: 0, height: 0 });
   const [tool, setTool] = useState<Tool>('select');
   const [editor, setEditor] = useState<Editor | null>(null);
+  const [labelEquation, setLabelEquation] = useState<ReturnType<typeof equationAt> | null>(null);
+  const labelSelection = useRef<{ start: number; end: number } | null>(null);
   const [showObjects, setShowObjects] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [history, setHistory] = useState<CanvasHistory | null>(null);
   const [preview, setPreview] = useState<{ sequence: number; data?: CanvasAtSequence } | null>(null);
+  const [attemptData, setAttemptData] = useState<{ attempt: Attempt; question: Question; objects: CanvasObject[] } | null>(null);
+  const [attemptError, setAttemptError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const working = useRef(false);
   const [failure, setFailure] = useState<{ message: string; retry?: Write; inspect?: number } | null>(null);
@@ -82,21 +99,54 @@ export function CanvasScreen({ session, lessonId, state, onRevoked, onDiscuss, p
     }
     return Object.values(objects).filter((object) => !object.deleted).sort(order);
   }, [committed, receipts]);
-  const objects = preview ? preview.data?.objects.filter((object) => !object.deleted) ?? [] : live;
+  const submitted = attemptData?.attempt.id === attempt?.id ? attemptData : null;
+  const historical = !!preview || !!attempt;
+  const objects = attempt ? submitted?.objects.filter((object) => !object.deleted) ?? []
+    : preview ? preview.data?.objects.filter((object) => !object.deleted) ?? [] : live;
   const placed = useMemo(() => layoutObjects(objects), [objects]);
+  const grade = submitted?.attempt.result;
+  const graded = submitted && grade && !isNumericResult(grade)
+    ? Object.fromEntries(submitted.attempt.selected.map(({ objectId }, i) => [objectId, grade.marks[i] ?? false]))
+    : undefined;
   const selected = placed.find((object) => object.id === view.selectedObjectId);
-  const liveSelection = !preview && live.find((object) => object.id === selected?.id);
+  const liveSelection = !historical && live.find((object) => object.id === selected?.id);
   const viewport = needsFit && view.viewport === DEFAULT_VIEWPORT ? fit(placed, size) : view.viewport;
-  const previewViewport = preview ? fit(placed, size) : viewport;
+  const previewViewport = historical ? fit(placed, size) : viewport;
   const [historyViewport, setHistoryViewport] = useState<Viewport | null>(null);
-  const displayedViewport = preview ? historyViewport ?? previewViewport : viewport;
-  const editBlocked = busy || !!conflict || !!failure?.retry || !!preview;
+  const displayedViewport = historical ? historyViewport ?? previewViewport : viewport;
+  const editBlocked = busy || !!conflict || !!failure?.retry || historical || !!questions.view.submitting;
+  const marks = live.filter((object) => object.kind === 'mark');
   const historySteps = history?.steps ?? [];
 
   useEffect(() => {
     active.current = true;
     return () => { active.current = false; };
   }, []);
+
+  useEffect(() => {
+    if (markRequest) {
+      setPreview(null);
+      setTool('mark');
+    }
+  }, [markRequest]);
+
+  useEffect(() => {
+    if (!attempt) return;
+    let active = true;
+    setPreview(null);
+    setHistoryOpen(false);
+    setFollow(false);
+    setHistoryViewport(null);
+    setAttemptError(null);
+    void conn.api.attempt(lessonId, attempt.id).then((record) => {
+      if (active) setAttemptData(record);
+    }, (error: unknown) => {
+      if (!active) return;
+      if (error instanceof HttpError && error.status === 401) onRevoked();
+      else setAttemptError(errorText(error));
+    });
+    return () => { active = false; };
+  }, [attempt, conn, lessonId, onRevoked]);
 
   const keepHistory = (result: CanvasHistory) =>
     setHistory((known) => !known || known.latestSequence <= result.latestSequence ? result : known);
@@ -134,7 +184,7 @@ export function CanvasScreen({ session, lessonId, state, onRevoked, onDiscuss, p
   };
 
   const moveView = (updated: Viewport) => {
-    if (preview) setHistoryViewport(updated);
+    if (historical) setHistoryViewport(updated);
     else {
       setFollow(false);
       saveView(updated);
@@ -143,22 +193,22 @@ export function CanvasScreen({ session, lessonId, state, onRevoked, onDiscuss, p
 
   const select = (id: string | null, centre = false) => {
     const target = centre && placed.find((object) => object.id === id);
-    if (preview) return;
+    if (historical) return;
     setFollow(false);
     saveView(target ? centerOn(viewport, placedBounds(target), size) : viewport, id);
   };
 
   useEffect(() => {
-    if (!follow || !focus || preview || !size.width) return;
+    if (!follow || !focus || historical || !size.width) return;
     const target = placed.find((object) => object.id === focus);
     if (target) {
       const after = centerOn(viewport, placedBounds(target), size);
       if (after.x !== viewport.x || after.y !== viewport.y || view.selectedObjectId !== focus) saveView(after, focus);
     }
-  }, [follow, focus, placed, preview, size, viewport, view.selectedObjectId]);
+  }, [follow, focus, placed, historical, size, viewport, view.selectedObjectId]);
 
   useEffect(() => {
-    if (!pinnedId || !size.width) return;
+    if (!pinnedId || !size.width || attempt) return;
     if (preview) {
       setPreview(null);
       return;
@@ -167,10 +217,10 @@ export function CanvasScreen({ session, lessonId, state, onRevoked, onDiscuss, p
       select(pinnedId, true);
       onRevealPin();
     }
-  }, [pinnedId, placed, preview, size, onRevealPin]);
+  }, [pinnedId, placed, preview, size, onRevealPin, attempt]);
 
   const submit = async (command: Write) => {
-    if (working.current || preview) return;
+    if (working.current || historical) return;
     working.current = true;
     setBusy(true);
     setFailure(null);
@@ -209,10 +259,11 @@ export function CanvasScreen({ session, lessonId, state, onRevoked, onDiscuss, p
     submit({ kind: 'object.create', commandId: newCommandId(), object });
 
   const tap = (at: Point, hit?: PlacedObject) => {
-    if (preview) return;
+    if (historical) return;
     if (tool === 'select') {
       select(hit?.id ?? null);
     } else if (!editBlocked && tool === 'text') {
+      labelSelection.current = null;
       const existing = hit?.kind === 'text' && (live.find((object) => object.id === hit.id));
       if (existing) setEditor({ kind: 'existing', object: existing, text: existing.text });
       else {
@@ -220,7 +271,20 @@ export function CanvasScreen({ session, lessonId, state, onRevoked, onDiscuss, p
         setEditor({ kind: 'new', object: { kind: 'text', ...rounded(offset), width: 180, height: 60, ...(hit ? { anchorId: hit.id } : {}) }, text: '' });
       }
     } else if (!editBlocked && tool === 'mark') {
-      void create({ kind: 'mark', ...markBox(rounded(at)) });
+      if (hit?.kind === 'mark') {
+        void submit({ kind: 'object.delete', objectId: hit.id, expectedRevision: hit.revision, commandId: newCommandId() });
+      } else {
+        let target = at;
+        let distance = 14 / viewport.zoom;
+        for (const crossing of canvasCrossings(placed)) {
+          const nearest = Math.hypot(at.x - crossing.x, at.y - crossing.y);
+          if (nearest <= distance) {
+            target = crossing;
+            distance = nearest;
+          }
+        }
+        void create({ kind: 'mark', ...markBox({ x: Math.round(target.x * 10) / 10, y: Math.round(target.y * 10) / 10 }) });
+      }
     }
   };
 
@@ -261,6 +325,12 @@ export function CanvasScreen({ session, lessonId, state, onRevoked, onDiscuss, p
     if (step) void submit({ kind: action === 'undo' ? 'canvas.undo' : 'canvas.redo',
       expectedGestureId: step.gestureId, commandId: newCommandId() });
   };
+  const checkDiagram = ({ question }: QuestionState) => {
+    if (editBlocked || working.current) return;
+    questions.store.select(question.id);
+    void questions.store.submit(question.id, question.version, () => marks.map((mark) => mark.id),
+      () => Object.fromEntries(live.map((object) => [object.id, object.revision])));
+  };
 
   return (
     <View style={styles.root}>
@@ -273,9 +343,9 @@ export function CanvasScreen({ session, lessonId, state, onRevoked, onDiscuss, p
         <CanvasButton title="Zoom out" text="−" onPress={() => moveView(zoomAt(displayedViewport, 1 / 1.35, { x: size.width / 2, y: size.height / 2 }))} />
         <CanvasButton title="Zoom in" text="+" onPress={() => moveView(zoomAt(displayedViewport, 1.35, { x: size.width / 2, y: size.height / 2 }))} />
         <CanvasButton title="Fit" onPress={() => moveView(fit(placed, size))} />
-        <CanvasButton title="Objects" onPress={() => setShowObjects(true)} disabled={!placed.length || !!preview} />
+        <CanvasButton title="Objects" onPress={() => setShowObjects(true)} disabled={!placed.length || historical} />
         <CanvasButton title="Undo" disabled={editBlocked || !history?.undo} onPress={() => historyStep('undo')} />
-        <CanvasButton title="History" checked={historyOpen} onPress={() => setHistoryOpen(!historyOpen)} />
+        <CanvasButton title="History" checked={historyOpen} disabled={!!attempt} onPress={() => setHistoryOpen(!historyOpen)} />
       </View>
       {historyOpen && (
         <View style={styles.history}>
@@ -302,15 +372,33 @@ export function CanvasScreen({ session, lessonId, state, onRevoked, onDiscuss, p
           <CanvasButton title="Return to live" onPress={() => setPreview(null)} />
         </View>
       )}
+      {attempt && (
+        <View style={styles.attempt}>
+          <View style={styles.controls}>
+            <Text style={styles.heading}>Submitted attempt {attempt.number}</Text>
+            <CanvasButton title="Return to live" onPress={onCloseAttempt} />
+          </View>
+          {submitted ? (
+            <>
+              <Text style={styles.meta}>Read-only · Canvas as submitted</Text>
+              <MathText text={submitted.question.prompt} style={styles.meta} numberOfLines={3} />
+              {submitted.attempt.answer && <MathText text={mathInputPreview(submitted.attempt.answer)} style={styles.meta} />}
+              <MathText text={submitted.attempt.result.feedback} style={styles.meta} />
+            </>
+          ) : <Text style={styles.meta}>{attemptError ?? 'Loading the submitted canvas…'}</Text>}
+        </View>
+      )}
       <CanvasBoard
         objects={objects}
-        selected={view.selectedObjectId}
-        highlighted={preview ? null : highlighted}
+        selected={attempt ? null : view.selectedObjectId}
+        highlighted={historical ? null : highlighted}
         viewport={displayedViewport}
         tool={tool}
         readOnly={editBlocked}
         hostUrl={paired.baseUrl}
         authorization={`Bearer ${paired.token}`}
+        crossings={!historical && questions.current?.question.kind === 'diagram_selection'}
+        graded={graded}
         onLayout={setSize}
         onView={moveView}
         onTap={tap}
@@ -326,7 +414,7 @@ export function CanvasScreen({ session, lessonId, state, onRevoked, onDiscuss, p
           void create({ kind, ...geometry, ...(fromId ? { fromId } : {}), ...(toId ? { toId } : {}) });
         }}
       />
-      {!preview && (selected || focus) && (
+      {!historical && (selected || focus) && (
         <View style={styles.inspector}>
           {selected && (
             <>
@@ -337,9 +425,10 @@ export function CanvasScreen({ session, lessonId, state, onRevoked, onDiscuss, p
           <View style={styles.controls}>
             {liveSelection && (
               <>
-                <CanvasButton title="Edit label" disabled={editBlocked} onPress={() => setEditor({
-                  kind: 'existing', object: liveSelection, text: liveSelection.text,
-                })} />
+                <CanvasButton title="Edit label" disabled={editBlocked} onPress={() => {
+                  labelSelection.current = null;
+                  setEditor({ kind: 'existing', object: liveSelection, text: liveSelection.text });
+                }} />
                 <CanvasButton title="Ask about this" onPress={() => onDiscuss({
                   kind: 'object', objectId: liveSelection.id, revision: liveSelection.revision, preview: objectPreview(liveSelection),
                 })} />
@@ -350,6 +439,8 @@ export function CanvasScreen({ session, lessonId, state, onRevoked, onDiscuss, p
           </View>
         </View>
       )}
+      {!historical && <QuestionCard controller={questions} draftScope={paired.fingerprint} compact marks={marks.length}
+        disabled={editBlocked} onMark={onQuestionDetails} onCheck={checkDiagram} onAttempt={onAttempt} />}
       {conflict && current && (
         <View style={styles.warning} accessibilityLiveRegion="polite">
           <Text style={styles.heading}>This object changed on the host</Text>
@@ -361,7 +452,7 @@ export function CanvasScreen({ session, lessonId, state, onRevoked, onDiscuss, p
           )}
           <View style={styles.controls}>
             <CanvasButton title="Keep theirs" onPress={() => { setConflict(null); setFailure(null); }} />
-            <CanvasButton title="Apply mine" disabled={busy || !!preview || current.deleted} onPress={() => {
+            <CanvasButton title="Apply mine" disabled={busy || historical || current.deleted} onPress={() => {
               void submit({ ...conflict.command, expectedRevision: current.revision, commandId: newCommandId() });
             }} />
           </View>
@@ -371,10 +462,10 @@ export function CanvasScreen({ session, lessonId, state, onRevoked, onDiscuss, p
         <View style={styles.warning} accessibilityLiveRegion="polite">
           <Text style={styles.meta}>{failure.message}</Text>
           <View style={styles.controls}>
-            {failure.retry && <CanvasButton title="Retry edit" disabled={busy || !!preview} onPress={() => {
+            {failure.retry && <CanvasButton title="Retry edit" disabled={busy || historical} onPress={() => {
               if (failure.retry) void submit(failure.retry);
             }} />}
-            {failure.inspect !== undefined && <CanvasButton title="Inspect edit" onPress={() => {
+            {failure.inspect !== undefined && <CanvasButton title="Inspect edit" disabled={!!attempt} onPress={() => {
               if (failure.inspect !== undefined) previewRevision(failure.inspect);
               setFailure(null);
             }} />}
@@ -382,18 +473,33 @@ export function CanvasScreen({ session, lessonId, state, onRevoked, onDiscuss, p
           </View>
         </View>
       )}
-      <Modal transparent visible={!!editor} onRequestClose={() => setEditor(null)} animationType="fade">
-        <View style={styles.overlay}>
+      <Modal transparent visible={!!editor} onRequestClose={() => labelEquation ? setLabelEquation(null) : setEditor(null)}
+        animationType="fade">
+        {labelEquation ? <EquationEditor embedded initial={labelEquation.latex} initialDisplay={labelEquation.display}
+          maxLength={LABEL_MAX - (editor?.text.length ?? 0) + labelEquation.end - labelEquation.start}
+          onCancel={() => setLabelEquation(null)} onInsert={(source) => {
+            setEditor((existing) => existing && {
+              ...existing, text: insertAt(existing.text, labelEquation.start, labelEquation.end, source).text,
+            });
+            setLabelEquation(null);
+          }} /> : <View style={styles.overlay}>
           <View style={styles.sheet} accessibilityViewIsModal>
             <Text style={styles.heading}>{editor?.kind === 'new' ? 'Add text' : 'Edit label'}</Text>
             <TextInput autoFocus multiline value={editor?.text ?? ''} accessibilityLabel="Label text" testID="label-text"
+              onSelectionChange={(event) => { labelSelection.current = event.nativeEvent.selection; }}
               maxLength={LABEL_MAX} onChangeText={(text) => setEditor((existing) => existing && { ...existing, text })} style={styles.input} />
+            {editor?.text.includes('$') && <MathText text={editor.text} style={styles.meta} provisional />}
             <View style={styles.controls}>
+              <CanvasButton title="Equation" onPress={() => {
+                if (!editor) return;
+                const { start, end } = labelSelection.current ?? { start: editor.text.length, end: editor.text.length };
+                setLabelEquation(equationAt(editor.text, start, end));
+              }} />
               <CanvasButton title="Cancel" onPress={() => setEditor(null)} />
               <CanvasButton title="Save label" disabled={editBlocked || (editor?.kind === 'new' && !editor.text.trim())} onPress={saveLabel} />
             </View>
           </View>
-        </View>
+        </View>}
       </Modal>
       <Modal transparent visible={showObjects} onRequestClose={() => setShowObjects(false)} animationType="fade">
         <View style={styles.overlay}>
@@ -466,6 +572,7 @@ const styles = StyleSheet.create({
   track: { width: '100%', height: 3, borderRadius: 3, backgroundColor: colors.border },
   thumb: { position: 'absolute', width: 14, height: 14, marginLeft: -7, borderRadius: 7, backgroundColor: '#155e75' },
   banner: { backgroundColor: colors.warnBg, color: colors.warnText, padding: 8, textAlign: 'center' },
+  attempt: { backgroundColor: colors.tutorBadgeBg, padding: 10, gap: 4 },
   inspector: { borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.border, padding: 10 },
   warning: { backgroundColor: colors.warnBg, padding: 10 },
   overlay: { flex: 1, padding: 24, justifyContent: 'center', backgroundColor: '#1116' },

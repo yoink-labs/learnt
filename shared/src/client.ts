@@ -15,6 +15,7 @@ import {
   type ServerFrame,
   type SessionInfo,
 } from "./host.ts";
+import type { CodeRun, CodeRunHistory, StartCodeRun } from "./codeRuns.ts";
 import type { AssessmentCommand, AssessmentLibrary, AssessmentResult, AssessmentRun } from "./assessment.ts";
 import type { ExplorationCommand, ExplorationResult, LessonExplorations } from "./exploration.ts";
 import type { ImageAsset, LessonAsset } from "./assets.ts";
@@ -22,7 +23,7 @@ import type { CanvasAtSequence, CanvasHistory, CanvasObject, ObjectRevision, Sav
 import type { PracticeChoice, PracticeDownload, PracticeUpload } from "./offlinePractice.ts";
 import { LessonSync } from "./lessonSync.ts";
 import type { EquationMatch, LibraryEquationMatch } from "./math.ts";
-import type { Attempt, LessonQuestions } from "./questions.ts";
+import type { Attempt, LessonQuestions, Question, QuestionDraft } from "./questions.ts";
 import type { NotebookPage, NotebookPosition } from "./notebook.ts";
 import type { LessonObservations } from "./observations.ts";
 import type { CardRevisit, QuestionBank } from "./bank.ts";
@@ -36,6 +37,7 @@ import type { ContinuePreview, ReadingState, ReadingUpdate } from "./reading.ts"
 import type { LessonViewState } from "./reconcile.ts";
 import type { SharedStudyPlan, StudySchedule, StudyCommand, StudyCommandResult, StudyLibrary, StudyPlan } from "./study.ts";
 import type { EffectiveInstructions, SettingsCommand, SettingsEvent, SettingsReceipt, SettingsSnapshot } from "./settings.ts";
+import type { StudyTime, StudyTimeUpdate } from "./studyTime.ts";
 import type { CatalogModel, Readiness, TutorRouting } from "./tutor.ts";
 
 // ---------------------------------------------------------------- HTTP
@@ -139,6 +141,13 @@ export function createHostApi(opts: HostApiOptions = {}) {
       method: "PUT",
       body: JSON.stringify(routing),
     }),
+    codeRuns: (id: string, before?: number) =>
+      call<CodeRunHistory>(`/lessons/${encodeURIComponent(id)}/code-runs${before === undefined ? "" : `?before=${before}`}`),
+    startCodeRun: (id: string, command: StartCodeRun) => call<CodeRun>(`/lessons/${encodeURIComponent(id)}/code-runs`, {
+      method: "POST", body: JSON.stringify(command),
+    }),
+    cancelCodeRun: (id: string, runId: string) =>
+      call<CodeRun>(`/lessons/${encodeURIComponent(id)}/code-runs/${encodeURIComponent(runId)}/cancel`, { method: "POST" }),
     explorations: (id: string) => call<LessonExplorations>(`/lessons/${encodeURIComponent(id)}/explorations`),
     explorationCommand: (id: string, command: ExplorationCommand) =>
       call<CommandReceipt<ExplorationResult>>(`/lessons/${encodeURIComponent(id)}/explorations`, {
@@ -175,6 +184,12 @@ export function createHostApi(opts: HostApiOptions = {}) {
         body: JSON.stringify(update),
         keepalive: saveOpts.keepalive ?? false,
       }),
+    studyTime: (lessonId: string, client: string) =>
+      call<StudyTime>(`/lessons/${encodeURIComponent(lessonId)}/study-time?client=${encodeURIComponent(client)}`),
+    updateStudyTime: (lessonId: string, update: StudyTimeUpdate) =>
+      call<StudyTime>(`/lessons/${encodeURIComponent(lessonId)}/study-time`, {
+        method: "PUT", body: JSON.stringify(update), keepalive: update.kind === "stop",
+      }),
     uploadImage: (file: Blob) =>
       call<ImageAsset>("/assets", {
         method: "POST", body: file, headers: { "content-type": file.type || "application/octet-stream" },
@@ -202,8 +217,15 @@ export function createHostApi(opts: HostApiOptions = {}) {
     equations: (lessonId: string, query: string) =>
       call<{ matches: EquationMatch[] }>(`/lessons/${encodeURIComponent(lessonId)}/equations?q=${encodeURIComponent(query)}`),
     questions: (lessonId: string) => call<LessonQuestions>(`/lessons/${encodeURIComponent(lessonId)}/questions`),
+    saveQuestionDraft: (lessonId: string, questionId: string, text: string) =>
+      call<{ draft: QuestionDraft | null }>(
+        `/lessons/${encodeURIComponent(lessonId)}/questions/${encodeURIComponent(questionId)}/draft`,
+        { method: "PUT", body: JSON.stringify({ text }) },
+      ),
     attempt: (lessonId: string, attemptId: string) =>
-      call<{ attempt: Attempt }>(`/lessons/${encodeURIComponent(lessonId)}/attempts/${encodeURIComponent(attemptId)}`),
+      call<{ attempt: Attempt; question: Question; objects: CanvasObject[] }>(
+        `/lessons/${encodeURIComponent(lessonId)}/attempts/${encodeURIComponent(attemptId)}`,
+      ),
     objectRevisions: (lessonId: string, objectId: string) =>
       call<{ revisions: ObjectRevision[] }>(`/lessons/${encodeURIComponent(lessonId)}/objects/${encodeURIComponent(objectId)}/revisions`),
     snapshot: (lessonId: string) => call<LessonSnapshot>(`/lessons/${encodeURIComponent(lessonId)}/snapshot`),

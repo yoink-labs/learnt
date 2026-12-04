@@ -64,22 +64,31 @@ function skillEvidence(definition: Definition, progress: Progress): AssessmentSk
 }
 
 /** Only finished rounds contribute assessment evidence to a linked study goal. */
-export function assessmentGoalEvidence(db: Database, goalId: string): Map<string, AssessmentSkill & { runId: string }> {
+export function assessmentGoalEvidence(db: Database, goalId: string) {
   const evidence = new Map<string, AssessmentSkill & { runId: string }>();
+  const anchors = new Map<string, string>();
   for (const row of db.all(
     `SELECT r.id, r.state_json, v.definition_json FROM assessment_versions v
        JOIN assessment_runs r USING (assessment_id, version) WHERE v.goal_id = ? AND r.state = 'finished'
        ORDER BY r.rowid DESC`, goalId,
   )) {
-    for (const candidate of skillEvidence(json(row.definition_json), json(row.state_json))) {
+    const definition = json<Definition>(row.definition_json);
+    const progress = json<Progress>(row.state_json);
+    for (const candidate of skillEvidence(definition, progress)) {
       if (!candidate.attemptId) continue;
       const previous = evidence.get(candidate.skill.id);
       if (!previous || strongest({ ...previous, correctionId: null }, { ...candidate, correctionId: null }).attemptId === candidate.attemptId) {
         evidence.set(candidate.skill.id, { ...candidate, runId: String(row.id) });
       }
     }
+    definition.items.forEach(({ question }, index) => {
+      for (const attempt of progress.responses[index]!.attempts) {
+        const previous = anchors.get(question.skill.id);
+        if (attempt.grade && (!previous || attempt.submittedAt < previous)) anchors.set(question.skill.id, attempt.submittedAt);
+      }
+    });
   }
-  return evidence;
+  return { evidence, anchors };
 }
 
 function diagramRings(item: Item, ringIds: string[]): Circle[] {

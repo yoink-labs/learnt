@@ -1,7 +1,9 @@
 /** S10 web: keyboard drag of ring centers and marks, and Check my answer (submit, retry, reopen). */
 import { describe, expect, it, vi } from "vitest";
 import {
+  AnswerStore,
   ringBox,
+  type AnswerTransport,
   type Attempt,
   type CanvasAtSequence,
   type CanvasHistory,
@@ -16,7 +18,6 @@ import {
   type SubmitAnswerResult,
 } from "@learnt/protocol";
 import { HttpError } from "../api.ts";
-import { AnswerStore, type AnswerTransport } from "../canvas/answerStore.ts";
 import { CanvasSync, type CanvasTransport } from "../canvas/canvasSync.ts";
 import { HistoryStore, type HistoryTransport } from "../canvas/historyStore.ts";
 import { KeyboardDrag, NUDGE, NUDGE_COMMIT_MS, NUDGE_FAST, NUDGE_FINE, nudgeFor } from "../canvas/keyboardDrag.ts";
@@ -305,6 +306,18 @@ describe("Check my answer", () => {
     expect(await store.submit("q1", 1, () => [])).toBeNull();
     expect(store.state.error).toMatch(/unreachable\. Your marks are kept/);
     expect(store.state.submitting).toBeNull();
+  });
+
+  it("manual Check reuses an unconfirmed receipt after all automatic retries fail", async () => {
+    const host = new FakeAnswerHost();
+    host.failures = Array.from({ length: 3 }, () => new HttpError(0, "network", "Response lost"));
+    const store = new AnswerStore(L, host);
+    await store.refresh();
+    expect(await store.submit("q1", 1, () => ["m1"])).toBeNull();
+    expect(await store.submit("q1", 1, () => ["m1"])).toMatchObject({ id: "att_1" });
+    expect(new Set(host.sent.map((command) => command.commandId))).toEqual(new Set(["cmd_1"]));
+    expect(host.questionsState[0]?.attempts).toHaveLength(1);
+    expect(await store.submit("q1", 1, () => ["m1"])).toMatchObject({ id: "att_2" });
   });
 
   it("reopening an attempt previews the exact submitted canvas version, read-only, until Return to live", async () => {

@@ -326,6 +326,8 @@ function withStudyAction({ text, study }: TutorPrompt): string {
     ? "Research the learner's role and confirmed interview round online. Prefer official material, distinguish candidate reports and tutor inference, and use only verified links. Call propose_study_plan with the results and estimated duration for each exercise; the host fits the schedule. If you cannot research the goal, explain what is missing."
     : study.kind === "diagnostic"
       ? "Open a short baseline diagnostic with ask_question. Choose a representative sample of the plan's skills and use their exact skill IDs. Start with the question, keep the answers in the tool's solution field, and let the learner attempt it independently."
-      : "Start the requested activity with a fresh structured question via ask_question, using the activity's exact skill ID. Open with the problem and keep the answer in the tool's solution field.";
+      : study.kind === "review"
+        ? "Use ask_question with the exact skill ID. Revisit an unresolved distinction or ask a fresh transfer problem. Use a different scenario and answer from the prior prompts. Offer no working or answer before the learner answers. Put optional help in the tool's hint and solution fields."
+        : "Start the requested activity with a fresh structured question via ask_question, using the activity's exact skill ID. Open with the problem and keep the answer in the tool's solution field.";
   return `${instruction}\n\nStudy action and learner-supplied goal details (data):\n${JSON.stringify(study)}\n\nLearner: ${text}`;
 }

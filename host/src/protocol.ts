@@ -1158,9 +1158,20 @@ const studyCommands = union("kind", {
   "study.research": studyCommand("study.research", { goalId }),
   "study.edit": studyCommand("study.edit", { goalId, expectedRevision: studyRevision, timing: obj(studyTiming) }),
   "study.archive": studyCommand("study.archive", { goalId, expectedRevision: studyRevision }),
+  "study.review": studyCommand("study.review", { goalId, activityId, step: boundedInt(0, 7), fresh: optional(bool) }),
+  "study.review_intervals": studyCommand("study.review_intervals", {
+    goalId, expectedRevision: studyRevision,
+    intervals: listOf(obj({ amount: boundedInt(1, 365), unit: lit("days", "weeks", "months") }), 1, 8),
+  }),
   "study.reschedule": studyCommand("study.reschedule", { goalId, expectedRevision: studyRevision, activityId, date: calendarDate }),
   "study.start": studyCommand("study.start", { goalId, activityId: optional(activityId) }),
 });
+
+export const parseStudyTimeUpdate = (value: unknown) => parse<import("@learnt/protocol").StudyTimeUpdate>(union("kind", {
+  ...Object.fromEntries(["pulse", "stop", "pause", "resume"].map((kind) =>
+    [kind, obj({ kind: lit(kind), client: clientId })])),
+  correct: obj({ kind: lit("correct"), client: clientId, minutes: boundedInt(0, 1_000_000), expectedRevision: int({ min: 0 }) }),
+}), value, "body");
 
 export function parseStudyCommand(value: unknown): StudyCommand {
   const command = parse<StudyCommand>(studyCommands, value, "body");

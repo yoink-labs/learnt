@@ -3,6 +3,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { createPortal } from "react-dom";
 import {
   centerOn,
+  delimit,
+  equationAt,
+  STATUS_TEXT,
   conflictFor,
   edgePoint,
   LABEL_MAX,
@@ -45,11 +48,9 @@ import { followTutor, pauseFollowing, returnPosition, type TutorFollow } from ".
 import { useCanvas } from "./useCanvas.ts";
 import { KeyboardDrag, nudgeFor } from "./keyboardDrag.ts";
 import { QuestionCard } from "./QuestionCard.tsx";
-import { STATUS_TEXT } from "./answerStore.ts";
 import type { HistoryStore, HistoryView } from "./historyStore.ts";
 import { EquationEditor } from "../math/EquationEditor.tsx";
 import { MathText } from "../math/MathText.tsx";
-import { delimit, equationAt } from "@learnt/protocol";
 import { jumpNotice } from "../search/jump.ts";
 import { ChessBoard, ChessSetup } from "../chess/ChessBoard.tsx";
 import "./canvas.css";

@@ -81,3 +81,6 @@
 .study-share__items { display: grid; gap: 6px; margin: 0; padding-left: 24px; }
 .study-share__items .meta { margin-left: 8px; }
 .study-share fieldset > label { max-width: 260px; }
+
+.study-reviews { margin-bottom: 14px; }
+.study-reviews__heading { border-top: 0; flex-wrap: wrap; }
