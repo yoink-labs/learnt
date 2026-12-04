@@ -10,6 +10,7 @@ import {
   placedBounds,
   screenToWorld,
   simplifyPath,
+  tokenizeMath,
   visibleObjects,
   worldToScreen,
   zoomAt,
@@ -23,6 +24,9 @@ import {
 } from "@learnt/protocol";
 import { useCanvas } from "./useCanvas.ts";
 import type { HistoryStore, HistoryView } from "./historyStore.ts";
+import { EquationEditor } from "../math/EquationEditor.tsx";
+import { MathText } from "../math/MathText.tsx";
+import { delimit, equationAt } from "../math/source.ts";
 import "./canvas.css";
 
 const KIND_NAME: Record<ObjectKind, string> = { text: "Note", rect: "Box", ellipse: "Circle", arrow: "Arrow", pen: "Stroke" };
@@ -97,6 +101,12 @@ interface Nudge {
 const gesture = () => `gst_${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`;
 const isBoxLike = (o: CanvasObject | undefined) => !!o && !o.anchorId && o.kind !== "arrow" && o.kind !== "pen";
 
+function scrollableMath(target: Element): boolean {
+  const math = target.closest(".equation__typeset");
+  const label = math?.closest(".cobj__label");
+  return !!(math && label && (math.scrollWidth > math.clientWidth || label.scrollHeight > label.clientHeight));
+}
+
 function describe(o: CanvasObject): string {
   const label = o.text.trim() ? `“${o.text.trim()}”` : o.kind === "arrow" || o.kind === "pen" ? "" : "no label";
   const parts = [nameOf(o), label, o.createdBy === "tutor" ? "made by the tutor" : ""];
@@ -109,11 +119,12 @@ export interface CanvasPaneProps {
   lessonId: string;
   viewport: Viewport;
   selectedObjectId: string | null;
+  searchTarget?: { id: string } | null;
   onViewport(v: Viewport): void;
   onSelect(id: string | null): void;
 }
 
-export function CanvasPane({ lessonId, viewport, selectedObjectId, onViewport, onSelect }: CanvasPaneProps) {
+export function CanvasPane({ lessonId, viewport, selectedObjectId, searchTarget, onViewport, onSelect }: CanvasPaneProps) {
   const { sync, state, history, historyView } = useCanvas(lessonId);
   const svg = useRef<SVGSVGElement>(null);
   const [size, setSize] = useState({ width: 800, height: 600 });
@@ -121,6 +132,9 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, onViewport, o
   const [drag, setDrag] = useState<Drag | null>(null);
   const [offsets, setOffsets] = useState<Record<string, Point>>({});
   const [editing, setEditing] = useState<Editing | null>(null);
+  const textField = useRef<HTMLTextAreaElement>(null);
+  const [equation, setEquation] = useState<ReturnType<typeof equationAt> | null>(null);
+  const focusedResult = useRef<typeof searchTarget>(null);
   const nudge = useRef<Nudge | null>(null);
   // Mirrors for handlers that run outside render (timers, blur after unmount).
   const offsetsRef = useRef(offsets);
@@ -155,11 +169,26 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, onViewport, o
     return () => ro.disconnect();
   }, []);
 
+  useEffect(() => {
+    if (!searchTarget || searchTarget === focusedResult.current) return;
+    if (readOnly) {
+      history.returnToLive();
+      return;
+    }
+    const object = byId.get(searchTarget.id);
+    if (!object || !size.width || !size.height || !svg.current?.clientWidth) return;
+    focusedResult.current = searchTarget;
+    onSelect(object.id);
+    onViewport(centerOn(viewport, placedBounds(object), size));
+    svg.current.querySelector<SVGGElement>(`[data-object-id="${CSS.escape(object.id)}"]`)?.focus();
+  });
+
   // Wheel: scroll pans, pinch / Ctrl or ⌘ + wheel zooms at the cursor. Non-passive so the page doesn't scroll.
   useEffect(() => {
     const el = svg.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey && scrollableMath(e.target as Element)) return;
       e.preventDefault();
       const rect = el.getBoundingClientRect();
       const at = { x: e.clientX - rect.left, y: e.clientY - rect.top };
@@ -283,6 +312,7 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, onViewport, o
 
   const onPointerDown = (e: PointerEvent<SVGSVGElement>) => {
     if (e.button !== 0 || drag) return;
+    if (scrollableMath(e.target as Element)) return;
     if (editing) commitEditing();
     flushNudge();
     const target = (e.target as Element).closest<SVGGElement>("[data-object-id]");
@@ -373,6 +403,7 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, onViewport, o
 
   /** Shortcuts for the whole pane (tools, undo); typing in the label editor keeps its own. */
   const onPaneKeyDown = (e: KeyboardEvent<HTMLElement>) => {
+    if ((e.target as Element).closest(".canvas__edit-form, .equation__typeset")) return;
     const typing = (e.target as HTMLElement).closest("textarea, input");
     const mod = e.metaKey || e.ctrlKey;
     if (typing && !(e.target as HTMLElement).matches("input[type=range]")) return;
@@ -455,6 +486,21 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, onViewport, o
   const editingObject = editing?.id ? byId.get(editing.id) : undefined;
   const editorWorld = editingObject ? placedBounds(editingObject) : (editing?.box ?? null);
   const editorBox = editorWorld ? worldToScreen(viewport, editorWorld) : null;
+  const changeText = (text: string) => {
+    const current = editingRef.current;
+    if (!current || text.length > LABEL_MAX) return;
+    const next = { ...current, text };
+    editingRef.current = next;
+    setEditing(next);
+  };
+  const openEquation = () => {
+    const el = textField.current!;
+    setEquation(equationAt(el.value, el.selectionStart, el.selectionEnd));
+  };
+  const closeEquation = () => {
+    setEquation(null);
+    requestAnimationFrame(() => textField.current?.focus());
+  };
   const steps = history.steps;
 
   return (
@@ -561,7 +607,7 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, onViewport, o
                   <foreignObject x={o.x} y={o.y} width={o.width} height={o.height} pointerEvents="none">
                     <div className={`cobj__label cobj__label--${o.kind}${o.anchorId ? " cobj__label--attached" : ""}`}>
                       {tutor && <span className="badge badge--tutor cobj__badge">Tutor</span>}
-                      {o.text || <span className="cobj__placeholder">{o.kind === "text" ? "Empty note" : ""}</span>}
+                      {o.text ? <span className="cobj__text"><MathText text={o.text} /></span> : <span className="cobj__placeholder">{o.kind === "text" ? "Empty note" : ""}</span>}
                     </div>
                   </foreignObject>
                 )}
@@ -595,38 +641,61 @@ export function CanvasPane({ lessonId, viewport, selectedObjectId, onViewport, o
       </svg>
 
       {editing && editorBox && editorWorld && (
-        <textarea
-          className={`canvas__editor canvas__editor--${editing.kind}`}
-          aria-label={editing.id ? `Label for ${KIND_NAME[editing.kind].toLowerCase()}` : editing.anchorId ? "New label" : "New note"}
-          placeholder={editing.id ? "" : editing.anchorId ? "Label…" : "Type a note…"}
-          maxLength={LABEL_MAX}
-          autoFocus
-          value={editing.text}
+        <div
+          className="canvas__edit-form"
           style={{
             left: editorBox.x,
             top: editorBox.y,
-            width: Math.max(80, editorWorld.width * z),
-            height: Math.max(32, editorWorld.height * z),
-            fontSize: `${14 * z}px`,
+            width: Math.max(120, editorWorld.width * z),
           }}
-          onChange={(e) => {
-            const next = { ...editing, text: e.target.value };
-            editingRef.current = next;
-            setEditing(next);
+          onBlur={(e) => {
+            if (!equation && !e.currentTarget.contains(e.relatedTarget)) commitEditing();
           }}
-          onBlur={() => commitEditing()}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault();
-              commitEditing(true);
-            } else if (e.key === "Escape") {
-              e.preventDefault();
-              editingRef.current = null;
-              setEditing(null);
-              svg.current?.focus();
-            }
-          }}
-        />
+        >
+          <textarea
+            ref={textField}
+            className={`canvas__editor canvas__editor--${editing.kind}`}
+            aria-label={editing.id ? `Label for ${KIND_NAME[editing.kind].toLowerCase()}` : editing.anchorId ? "New label" : "New note"}
+            placeholder={editing.id ? "" : editing.anchorId ? "Label…" : "Type a note…"}
+            maxLength={LABEL_MAX}
+            autoFocus
+            value={editing.text}
+            style={{ height: Math.max(32, editorWorld.height * z), fontSize: `${14 * z}px` }}
+            onChange={(e) => changeText(e.target.value)}
+            onKeyDown={(e) => {
+              if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "e") {
+                e.preventDefault();
+                openEquation();
+              } else if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                commitEditing(true);
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                editingRef.current = null;
+                setEditing(null);
+                svg.current?.focus();
+              }
+            }}
+          />
+          <div className="canvas__equation-entry">
+            <button type="button" className="btn btn--secondary btn--small" onClick={openEquation}>Equation</button>
+            {tokenizeMath(editing.text, true).some((token) => token.kind === "math") &&
+              <div className="math-preview"><MathText text={editing.text} provisional /></div>}
+          </div>
+          {equation && <EquationEditor latex={equation.latex} display={equation.display}
+            maxLength={LABEL_MAX - editing.text.length + equation.end - equation.start}
+            onClose={closeEquation}
+            onSave={(latex, block) => {
+              const replacement = delimit(latex, block);
+              const next = editing.text.slice(0, equation.start) + replacement + editing.text.slice(equation.end);
+              changeText(next);
+              closeEquation();
+              requestAnimationFrame(() => {
+                const cursor = equation.start + replacement.length;
+                textField.current?.setSelectionRange(cursor, cursor);
+              });
+            }} />}
+        </div>
       )}
 
       <div className="canvas__chip chip">
