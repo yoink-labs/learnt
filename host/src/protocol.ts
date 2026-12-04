@@ -97,7 +97,7 @@ function nonEmpty(check: Check): Check {
 
 export const bool: Check = (v, p) => (typeof v === "boolean" ? null : `${p}: expected a boolean`);
 
-function lit(...values: unknown[]): Check {
+export function lit(...values: unknown[]): Check {
   return (v, p) => (values.includes(v) ? null : `${p}: expected ${values.map((x) => JSON.stringify(x)).join(" or ")}`);
 }
 
@@ -145,7 +145,7 @@ export function obj(shape: Record<string, Check>): Check {
 }
 
 /** A tagged union: `tag` selects the variant. */
-function union(tag: string, variants: Record<string, Check>): Check {
+export function union(tag: string, variants: Record<string, Check>): Check {
   return (v, p) => {
     if (!isObject(v)) return `${p}: expected an object`;
     const t = v[tag];
@@ -936,7 +936,7 @@ export const serverFrame = union("kind", {
 
 export class InvalidPayload extends Error {}
 
-function parse<T>(check: Check, value: unknown, name: string): T {
+export function parse<T>(check: Check, value: unknown, name: string): T {
   const err = check(value, name);
   if (err) throw new InvalidPayload(err);
   return value as T;

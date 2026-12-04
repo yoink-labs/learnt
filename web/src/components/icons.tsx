@@ -75,3 +75,9 @@ export const LockIcon = () => (
     <path d="M8 10V7a4 4 0 0 1 8 0v3" />
   </Icon>
 );
+export function ConceptIcon() {
+  return <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+    <path d="M7 10l4-4m3 1l4 6M8 13l8 3" />
+    <circle cx="6" cy="12" r="2.5" /><circle cx="13" cy="5" r="2.5" /><circle cx="19" cy="17" r="3" />
+  </svg>;
+}

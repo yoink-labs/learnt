@@ -173,6 +173,7 @@ export interface CanvasPaneProps {
   /** Where the question card renders (above the composer in the chat column); inside the canvas when absent. */
   questionSlot?: HTMLElement | null;
   askShortcut?: string;
+  onConnect(object: CanvasObject): void;
   onAsk(attachment: SelectionAttachment): void;
   onTranscribe(attachment: SelectionAttachment): void;
   canTranscribe: boolean;
@@ -186,7 +187,7 @@ export interface CanvasPaneProps {
 
 export function CanvasPane({
   lessonId, connection, work, notebookLinks, viewport: workViewport, selectedObjectId, searchTarget, onViewport: saveViewport, onSelect, onTranscribe, canTranscribe,
-  onAsk, askShortcut, onOpenReply, onKeptReplies, onAttemptPreview, tutorFocus, tutorHighlight, restored, questionSlot, attemptTarget, onWhy, savedCards, onSaveQuestion, savingQuestion, workDraftId,
+  onAsk, onConnect, askShortcut, onOpenReply, onKeptReplies, onAttemptPreview, tutorFocus, tutorHighlight, restored, questionSlot, attemptTarget, onWhy, savedCards, onSaveQuestion, savingQuestion, workDraftId,
 }: CanvasPaneProps) {
   const [follow, setFollow] = useState<TutorFollow>({ mode: "idle" });
   const handledFocus = useRef(0);
@@ -1078,6 +1079,9 @@ export function CanvasPane({
               title={selected.transcription.uncertainty}
               onClick={() => sync.update(selected.id, { text: selected.text }, { baseRevision: selected.revision, gestureId: gesture() })}>
               Confirm reading</button>
+          )}
+          {selected && selected.revision > 0 && selected.text.trim() && (
+            <button type="button" className="btn btn--secondary btn--small" onClick={() => onConnect(selected)}>Connect</button>
           )}
           {selected && selected.revision > 0 && (
             <button type="button" className="btn btn--secondary btn--small"

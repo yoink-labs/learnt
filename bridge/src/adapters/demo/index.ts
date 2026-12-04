@@ -31,6 +31,7 @@ import {
   wantsFreshExercise,
 } from "./adapt.ts";
 
+import { demoConceptConnection } from "./concepts.ts";
 import { demoStudy } from "./study.ts";
 import { beforeFooter, demoAutoSave, demoPractice, savedLine } from "./bank.ts";
 import { demoCoach, demoCoachReply } from "./coach.ts";
@@ -233,6 +234,7 @@ export class DemoAdapter implements TutorAdapter {
    * on an earlier turn opens the reply that follows it.
    */
   private compose(thread: DemoThread, params: TutorPrompt, sink: TurnSink): string {
+    if (params.conceptComparison) return JSON.stringify(demoConceptConnection(params.conceptComparison));
     if (params.study) return demoStudy(thread.lessonId, params.study, sink);
     // S13: keep exchanges worth revisiting in the question bank (first answer wrong, or solved only with help).
     const t = demoTools(sink, params.turnId);

@@ -1,0 +1,78 @@
+.concept-page { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.concept-page .topbar h1 { font-size: 16px; font-weight: 650; }
+.concept-empty { margin: 36px; color: var(--text-secondary); }
+.concept-workspace { flex: 1; min-height: 0; display: flex; position: relative; }
+.concept-board {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  background-color: var(--bg-canvas);
+  background-image: radial-gradient(var(--bg-canvas-dot) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+.concept-board__graph { position: relative; margin: clamp(24px, 7vh, 84px) auto; }
+.concept-board__edges { position: absolute; inset: 0; overflow: visible; }
+.concept-board__edges g path { fill: none; stroke: var(--text-tertiary); stroke-width: 1.4; }
+.concept-board__edges marker { fill: var(--text-tertiary); }
+.concept-board__edges text {
+  fill: var(--text-secondary); text-anchor: middle; font-size: 12px;
+  paint-order: stroke; stroke: var(--bg-canvas); stroke-width: 5px; stroke-linejoin: round;
+}
+.concept-board__edges .concept-edge--active path { stroke: var(--tutor-ink); stroke-width: 2; }
+.concept-board__edges .concept-edge--active text { fill: var(--tutor-ink); }
+.concept-node {
+  position: absolute; transform: translate(-50%, -50%); border-radius: 50%;
+  border: 1.5px solid var(--border-default); background: var(--bg-surface);
+  box-shadow: var(--shadow-sm); color: var(--text-primary); cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  padding: 9px; font: inherit; line-height: 1.2; gap: 5px;
+}
+.concept-node strong {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3;
+  overflow: hidden; overflow-wrap: anywhere; font-size: 12px;
+}
+.concept-node span { font-size: 11px; opacity: .78; }
+.concept-node:hover { border-color: var(--tutor-ink); }
+.concept-node[aria-pressed="true"] { background: var(--btn-primary-bg); color: var(--btn-primary-text); border-color: var(--btn-primary-bg); }
+.concept-node:focus-visible { border-radius: 50%; }
+.concept-peek {
+  width: min(360px, 100%); flex: none; min-height: 0; overflow: auto;
+  padding: 16px; background: var(--bg-surface); border-left: 1px solid var(--border-hairline);
+}
+.concept-peek--lesson {
+  position: fixed; top: 52px; bottom: 0; right: 0; z-index: 12;
+  box-shadow: -6px 0 24px rgb(0 0 0 / .10);
+}
+.concept-peek__head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.concept-peek h2 { font-size: 16px; overflow-wrap: anywhere; }
+.concept-peek h3 { font-size: 13px; margin-bottom: 8px; }
+.concept-peek section, .concept-form { margin: 16px 0; }
+.concept-appearance, .concept-connection {
+  margin: 8px 0; padding: 10px 12px; overflow-wrap: anywhere;
+  border: 1px solid var(--border-hairline); border-radius: var(--radius-md);
+}
+.concept-appearance__head { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.concept-appearance__head strong { font-size: 13px; }
+.concept-appearance__head .meta { flex: none; }
+.concept-quote { margin: 8px 0; border-left: 2px solid var(--tutor-ink-border); padding-left: 10px; }
+.concept-actions { display: flex; gap: 8px 12px; flex-wrap: wrap; align-items: center; }
+.concept-connection summary { cursor: pointer; }
+.concept-explanation { margin: 8px 0; }
+.concept-model { margin-bottom: 8px; }
+.concept-form { padding-bottom: 12px; border-bottom: 1px solid var(--border-hairline); }
+.concept-form > .link-btn { margin-top: 8px; }
+.concept-form .search-results { max-height: 240px; overflow-y: auto; }
+@media (max-width: 920px) {
+  .concept-workspace > .concept-peek { position: absolute; inset: 0 0 0 auto; box-shadow: var(--shadow-sm); }
+}
+@media (max-width: 640px) {
+  .app-shell--concepts .sidebar { width: 50px; padding-inline: 5px; }
+  .app-shell--concepts .sidebar__brand { padding-inline: 8px; }
+  .app-shell--concepts .sidebar__brand > span:last-child,
+  .app-shell--concepts .sidebar__label, .app-shell--concepts .sidebar__footer { display: none; }
+  .app-shell--concepts .nav-item { font-size: 0; gap: 0; justify-content: center; }
+  .concept-peek--lesson, .concept-workspace > .concept-peek {
+    position: fixed; top: auto; right: 0; bottom: 0; width: 100%; max-height: 73dvh;
+    z-index: 12; border-radius: 14px 14px 0 0; border-top: 1px solid var(--border-default);
+  }
+}

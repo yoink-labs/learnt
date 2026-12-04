@@ -21,6 +21,7 @@ import questionBank0015 from "./migrations/0015_question_bank.sql";
 import notebook0016 from "./migrations/0016_notebook.sql";
 import lessonAssets0017 from "./migrations/0017_lesson_assets.sql";
 import librarySearch0018 from "./migrations/0018_library_search.sql";
+import conceptConnections0028 from "./migrations/0028_concept_connections.sql";
 import { rebuildSearchIndex } from "./search.ts";
 import sharedFocus0023 from "./migrations/0023_shared_focus.sql";
 import settings0019 from "./migrations/0019_settings.sql";
@@ -63,6 +64,7 @@ export const MIGRATIONS: ReadonlyArray<Migration> = [
   ["0023_shared_focus.sql", sharedFocus0023],
   ["0024_devices.sql", devices0024],
   ["0025_assessments.sql", assessments0025],
+  ["0028_concept_connections.sql", conceptConnections0028],
 ];
 
 /**

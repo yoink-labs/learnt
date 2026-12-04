@@ -4,13 +4,17 @@ import { SEARCH_FILTERS, type SearchFilter } from "@learnt/protocol";
 import { SECTIONS, type Section } from "./settings/sections.ts";
 
 /** Where to land in a lesson. A canvas target found by search names the revision it was found at (S14). */
-export type LessonTarget = { kind: "canvas" | "message" | "attempt" | "notebook"; id: string; revision?: number };
+export type LessonTarget =
+  | { kind: "canvas"; id: string; revision?: number }
+  | { kind: "message"; id: string; range?: { start: number; end: number } }
+  | { kind: "notebook" | "attempt"; id: string };
 
 export type Route =
   | { name: "home" }
   | { name: "settings"; section: Section }
   | { name: "study"; goalId?: string; creating?: boolean }
-  | { name: "lesson"; lessonId: string; target?: LessonTarget }
+  | { name: "lesson"; lessonId: string; target?: LessonTarget; connections?: true }
+  | { name: "concepts" }
   | { name: "bank"; cardId?: string }
   | { name: "assessments"; runId?: string }
   | { name: "library"; query: string; filter: SearchFilter };
@@ -50,6 +54,7 @@ export function parseRoute(hash: string): Route {
     const filter = query.get("filter") ?? "all";
     return { name: "library", query: query.get("q") ?? "", filter: (SEARCH_FILTERS as readonly string[]).includes(filter) ? (filter as SearchFilter) : "all" };
   }
+  if (/^#\/concepts\/?$/.test(hash)) return { name: "concepts" };
   const bank = /^#\/bank(?:\/([^/?#]+))?\/?$/.exec(hash.split("?")[0]!);
   if (bank) {
     if (!bank[1]) return { name: "bank" };
@@ -65,16 +70,19 @@ export function parseRoute(hash: string): Route {
   const lessonId = m?.[1] && decodeId(m[1]);
   if (!lessonId) return { name: "home" };
   const query = new URLSearchParams(hash.split("?")[1]);
-  for (const [param, kind] of [["attempt", "attempt"], ["object", "canvas"], ["notebook", "notebook"], ["message", "message"]] as const) {
-    const id = query.get(param);
-    if (id) {
-      const revision = Number(query.get("rev"));
-      return { name: "lesson", lessonId, target: { kind, id,
-        ...(kind === "canvas" && Number.isSafeInteger(revision) && revision >= 1 ? { revision } : {}),
-      } };
-    }
-  }
-  return { name: "lesson", lessonId };
+  const notebook = query.get("notebook");
+  const object = query.get("object");
+  const message = query.get("message");
+  const attempt = query.get("attempt");
+  const rev = Number(query.get("rev"));
+  const start = Number(query.get("start") ?? NaN);
+  const end = Number(query.get("end") ?? NaN);
+  const target: LessonTarget | undefined = attempt ? { kind: "attempt", id: attempt } : object
+    ? { kind: "canvas", id: object, ...(Number.isSafeInteger(rev) && rev >= 1 ? { revision: rev } : {}) }
+    : notebook ? { kind: "notebook", id: notebook } : message ? { kind: "message", id: message,
+      ...(Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 0 && end > start ? { range: { start, end } } : {}) }
+      : undefined;
+  return { name: "lesson", lessonId, target, ...(query.get("connections") === "1" ? { connections: true } : {}) };
 }
 
 export function navigate(path: string): void {

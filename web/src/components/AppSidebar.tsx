@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { api } from "../api.ts";
-import { BankIcon, ClassroomIcon, HomeIcon, SearchIcon, SettingsIcon, StudyIcon } from "./icons.tsx";
+import { ConceptIcon, BankIcon, ClassroomIcon, HomeIcon, SearchIcon, SettingsIcon, StudyIcon } from "./icons.tsx";
 
 export function AppSidebar({ active, lessons: suppliedLessons, classroomId, demo, offline, bankCount }: {
-  active: "home" | "settings" | "bank" | "library" | "assessments";
+  active: "home" | "settings" | "bank" | "library" | "assessments" | "concepts";
   bankCount?: number;
   lessons?: { id: string; label: string }[];
   classroomId?: string;
@@ -33,6 +33,9 @@ export function AppSidebar({ active, lessons: suppliedLessons, classroomId, demo
       <nav className="sidebar__nav">
         <a className={`nav-item${active === "library" ? " nav-item--active" : ""}`} href="#/library" data-testid="nav-search">
           <SearchIcon /> Search library
+        </a>
+        <a className={`nav-item${active === "concepts" ? " nav-item--active" : ""}`} href="#/concepts">
+          <ConceptIcon /> Concept map
         </a>
         <a className={`nav-item${active === "bank" ? " nav-item--active" : ""}`} href="#/bank" data-testid="nav-bank">
           <BankIcon /> Question bank{bankCount !== undefined && <span className="nav-item__count">{bankCount}</span>}

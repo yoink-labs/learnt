@@ -4,6 +4,7 @@ import type {
   CatalogModel,
   CoachingReply,
   CoachingReview,
+  ConceptComparison,
   HistoryEntry,
   InstructionPart,
   ObjectCommand,
@@ -62,6 +63,7 @@ export interface TutorPrompt {
   /** A study action chosen by the learner and attached by the host. */
   study?: StudyTurn;
   instructions?: InstructionPart[];
+  conceptComparison?: ConceptComparison;
   effort?: string | null;
   advice?: string;
   /** Successful actions and results already committed before handoff. */

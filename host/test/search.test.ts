@@ -314,8 +314,8 @@ describe("migration 0018", () => {
   it("applies over the question bank migration with the foreign keys intact", () => {
     const db = new Database(":memory:");
     try {
-      db.migrate(MIGRATIONS.filter(([name]) => name !== "0018_library_search.sql"));
-      expect(db.migrate()).toEqual(["0018_library_search.sql"]);
+      db.migrate(MIGRATIONS.filter(([name]) => name < "0018_library_search.sql"));
+      expect(db.migrate(MIGRATIONS.filter(([name]) => name <= "0018_library_search.sql"))).toEqual(["0018_library_search.sql"]);
       expect(db.get("SELECT COUNT(*) AS n FROM search_entries")?.n).toBe(0);
     } finally {
       db.close();
