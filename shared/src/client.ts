@@ -19,6 +19,7 @@ import { LessonSync } from "./lessonSync.ts";
 import type { EquationMatch, LibraryEquationMatch } from "./math.ts";
 import type { Attempt, LessonQuestions } from "./questions.ts";
 import type { LessonObservations } from "./observations.ts";
+import type { CardRevisit, QuestionBank } from "./bank.ts";
 import type { ContinuePreview, ReadingState, ReadingUpdate } from "./reading.ts";
 import type { LessonViewState } from "./reconcile.ts";
 import type { StudyCommand, StudyCommandResult, StudyLibrary, StudyPlan } from "./study.ts";
@@ -126,6 +127,13 @@ export function createHostApi(opts: HostApiOptions = {}) {
     snapshot: (lessonId: string) => call<LessonSnapshot>(`/lessons/${encodeURIComponent(lessonId)}/snapshot`),
     /** S12: this lesson's observations and those retrieved for it, with their evidence and exchanges. */
     observations: (lessonId: string) => call<LessonObservations>(`/lessons/${encodeURIComponent(lessonId)}/observations`),
+    /** S13: every saved card in the library, newest first. */
+    bank: () => call<QuestionBank>("/bank"),
+    /** S13: this lesson's saved cards. */
+    lessonCards: (lessonId: string) => call<QuestionBank>(`/lessons/${encodeURIComponent(lessonId)}/cards`),
+    /** S13: Revisit — a card with the diagram frozen as it was answered. */
+    revisitCard: (lessonId: string, cardId: string) =>
+      call<CardRevisit>(`/lessons/${encodeURIComponent(lessonId)}/cards/${encodeURIComponent(cardId)}`),
     command: <R>(lessonId: string, command: LessonCommand) =>
       call<CommandReceipt<R>>(`/lessons/${encodeURIComponent(lessonId)}/commands`, {
         method: "POST",

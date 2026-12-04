@@ -17,6 +17,7 @@ export {
   gpsIds,
   isGpsTopic,
 } from "./demo/index.ts";
+export { BANK_NOTES, demoAutoSave, demoPractice, fractionPracticeId, gpsPracticeIds, worthRevisiting } from "./demo/bank.ts";
 export { withLearnerContext } from "./daex/adapter.ts";
 
 export const ADAPTERS = ["demo", "daex"] as const;

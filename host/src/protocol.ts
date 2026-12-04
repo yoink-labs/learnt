@@ -422,6 +422,7 @@ export const questionCommands = {
     solution: optional(str({ min: 1, max: QUESTION_PROMPT_MAX, nonBlank: "The solution must not be blank" })),
     topic: optional(topicCheck),
     target: optional(obj({ observationId: objectIdCheck, step: stepText, freshFor: optional(objectIdCheck) })),
+    practiceOf: optional(objectIdCheck),
   }),
   "question.record": obj({
     commandId,
@@ -460,6 +461,7 @@ export const question = obj({
   hintCount: int({ min: 0 }),
   topic: nullable(str()),
   target: nullable(obj({ observationId: str(), step: str(), freshFor: nullable(str()) })),
+  practiceOf: optional(nullable(str())),
 });
 
 const answerStatus = lit("correct", "partial", "incorrect");
@@ -653,6 +655,55 @@ export const lessonObservations = obj({
   ),
 });
 
+// ---------------------------------------------------------------- question bank (S13)
+
+export const CARD_REASON_MAX = 500;
+export const CARD_NOTE_MAX = 2_000;
+const cardReason = str({ min: 1, max: CARD_REASON_MAX, nonBlank: "Say why it is worth revisiting" });
+
+export const bankCommands = {
+  "card.save": obj({ commandId, kind: lit("card.save"), questionId: questionIdCheck, reason: optional(cardReason) }),
+  "card.practice": obj({ commandId, kind: lit("card.practice"), cardId: objectIdCheck }),
+} satisfies Record<string, Check>;
+
+/** The save_to_bank classroom tool's arguments. */
+export const tutorSaveArgs = obj({
+  questionId: questionIdCheck,
+  reason: cardReason,
+  note: optional(str({ min: 1, max: CARD_NOTE_MAX, nonBlank: "The correction must not be blank" })),
+});
+export const parseTutorSave = (v: unknown) => parse<{ questionId: string; reason: string; note?: string }>(tutorSaveArgs, v, "args");
+
+export const bankCard = obj({
+  id: str(),
+  lessonId: str(),
+  questionId: str(),
+  questionVersion: int({ min: 1 }),
+  savedBy: author,
+  turnId: nullable(str()),
+  messageId: nullable(str()),
+  reason: nullable(str()),
+  note: nullable(str()),
+  sequence: int({ min: 1 }),
+  createdAt: str(),
+});
+
+const bankEntryShape = {
+  card: bankCard,
+  lessonTitle: str(),
+  question,
+  firstAttempt: nullable(attempt),
+  attempts: int({ min: 0 }),
+  hints: int({ min: 0 }),
+  status: statusBasis,
+  correction: nullable(obj({ text: str(), messageId: nullable(str()), turnId: nullable(str()), createdAt: str() })),
+  exchange: obj({ turnId: nullable(str()), messageId: nullable(str()) }),
+  practice: arr(obj({ question, attempts: arr(attempt), status: statusBasis })),
+};
+
+export const questionBank = obj({ cards: arr(obj(bankEntryShape)) });
+export const cardRevisit = obj({ ...bankEntryShape, canvasSequence: int({ min: 0 }), objects: arr(canvasObject), messages: arr(message) });
+
 export const QUESTION_DRAFT_MAX = EVIDENCE_TEXT_MAX;
 export const saveDraftRequest = obj({ text: str({ max: QUESTION_DRAFT_MAX }) });
 
@@ -665,6 +716,7 @@ export const lessonCommand = union("kind", {
   ...historyCommands,
   ...questionCommands,
   ...observationCommands,
+  ...bankCommands,
 });
 
 export const createLessonRequest = obj({
@@ -707,6 +759,7 @@ export const lessonEvent = union("type", {
   "observation.recorded": event("observation.recorded", obj({ observation })),
   "study.changed": event("study.changed", obj({ revision: int({ min: 1 }),
     change: lit("created", "research", "proposed", "edited", "archived", "started") })),
+  "card.saved": event("card.saved", obj({ card: bankCard })),
 });
 
 // ---------------------------------------------------------------- websocket frames

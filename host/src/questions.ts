@@ -110,6 +110,8 @@ export function toQuestion(row: Row): Question {
     target: row.target_observation_id
       ? { observationId: s(row.target_observation_id), step: s(row.target_step), freshFor: sn(row.fresh_for) }
       : null,
+    // Only on practice questions (S13), so questions recorded before it read the same as their stored events.
+    ...(row.practice_of ? { practiceOf: s(row.practice_of) } : {}),
   };
 }
 
@@ -327,16 +329,17 @@ export class QuestionStore {
     return cmd.kind === "question.open" ? this.db.write(() => this.openIn(lessonId, cmd, actor)) : this.submit(lessonId, cmd, actor);
   }
 
-  openIn(lessonId: string, cmd: OpenQuestionCommand, actor: Actor): Outcome {
+  openIn(lessonId: string, asked: OpenQuestionCommand, actor: Actor): Outcome {
     const turnId = actor.author === "tutor" ? actor.turnId : null;
-    const digest = payloadHash(`lesson:${lessonId}`, { ...cmd, author: actor.author, turnId });
-    const existing = this.store.existingReceipt(cmd.commandId, digest);
+    const digest = payloadHash(`lesson:${lessonId}`, { ...asked, author: actor.author, turnId });
+    const existing = this.store.existingReceipt(asked.commandId, digest);
     if (existing) return { receipt: existing, events: [], fresh: false };
     const lesson = this.store.lessonRow(lessonId);
     if (actor.author !== "tutor") throw new CommandRejected("forbidden", "Only the tutor asks questions.", 403);
     if (!this.db.get("SELECT 1 FROM turns WHERE id = ? AND lesson_id = ?", turnId, lessonId)) {
       throw new CommandRejected("not_found", "Turn not found in this lesson", 404);
     }
+    const cmd = asked.practiceOf ? this.practiceQuestion(lessonId, asked) : asked;
     if (cmd.criteria.kind === "ring_intersection") {
       for (const id of cmd.criteria.ringIds) {
         const row = this.db.get("SELECT kind FROM canvas_objects WHERE id = ? AND lesson_id = ? AND deleted = 0", id, lessonId);
@@ -348,8 +351,8 @@ export class QuestionStore {
     if (latest && latest.lesson_id !== lessonId) {
       throw new CommandRejected("question_exists", "A question with this ID belongs to another lesson.", 409);
     }
-    const content = (prompt: string, criteria: unknown, skill: unknown, hints: unknown, solution: unknown, topic: unknown, target: unknown) =>
-      canonicalJson({ prompt, criteria, skill: skill ?? null, hints: hints ?? [], solution: solution ?? null, topic: topic ?? null, target: target ?? null });
+    const content = (prompt: string, criteria: unknown, skill: unknown, hints: unknown, solution: unknown, topic: unknown, target: unknown, practiceOf: unknown) =>
+      canonicalJson({ prompt, criteria, skill: skill ?? null, hints: hints ?? [], solution: solution ?? null, topic: topic ?? null, target: target ?? null, practiceOf: practiceOf ?? null });
     const target = cmd.target ? { observationId: cmd.target.observationId, step: cmd.target.step, freshFor: cmd.target.freshFor ?? null } : null;
     const same =
       latest &&
@@ -361,11 +364,13 @@ export class QuestionStore {
         latest.solution,
         latest.topic,
         latest.target_observation_id ? { observationId: latest.target_observation_id, step: latest.target_step, freshFor: latest.fresh_for ?? null } : null,
-      ) === content(cmd.prompt, cmd.criteria, cmd.skill, cmd.hints, cmd.solution, topicOf(cmd.skill?.id ?? null, cmd.topic ?? null), target);
+        latest.practice_of,
+      ) === content(cmd.prompt, cmd.criteria, cmd.skill, cmd.hints, cmd.solution, topicOf(cmd.skill?.id ?? null, cmd.topic ?? null), target, cmd.practiceOf);
     if (cmd.target && !same) {
       this.checkTarget(lessonId, cmd.target, topicOf(cmd.skill?.id ?? null, cmd.topic ?? null));
       if (latest) throw new InvalidPayload("questionId: a fresh exercise needs a new question ID");
     }
+    if (cmd.practiceOf && latest && !same) throw new InvalidPayload("questionId: a practice question needs a new question ID");
     let question: Question;
     let events: Outcome["events"] = [];
     let sequence = Number(lesson.last_sequence);
@@ -391,6 +396,7 @@ export class QuestionStore {
         target_observation_id: target?.observationId ?? null,
         target_step: target?.step ?? null,
         fresh_for: target?.freshFor ?? null,
+        practice_of: cmd.practiceOf ?? null,
       };
       question = toQuestion(row);
       const event = this.store.appendEvent(lessonId, "question.opened", cmd.commandId, { question }, now);
@@ -398,8 +404,8 @@ export class QuestionStore {
       events = [event];
       this.db.run(
         `INSERT INTO questions (id, version, lesson_id, kind, prompt, criteria_json, author, turn_id, command_id, sequence, created_at,
-           skill_id, skill_label, hints_json, solution, topic, target_observation_id, target_step, fresh_for)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           skill_id, skill_label, hints_json, solution, topic, target_observation_id, target_step, fresh_for, practice_of)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         question.id,
         version,
         lessonId,
@@ -419,6 +425,7 @@ export class QuestionStore {
         row.target_observation_id ?? null,
         row.target_step ?? null,
         row.fresh_for ?? null,
+        row.practice_of ?? null,
       );
     }
     const result: OpenQuestionResult = { question };
@@ -644,6 +651,29 @@ export class QuestionStore {
         return { text: input.text.trim(), attempt_id: input.attemptId, interpretation: input.interpretation, supersedes_id: previous?.id ?? null };
       }
     }
+  }
+
+  /**
+   * A practice question (S13) must name a card saved in this lesson. It tests
+   * the same idea, so its skill and topic default to the card's question's.
+   * A practice question may not practise another practice question's card
+   * under a different skill.
+   */
+  private practiceQuestion(lessonId: string, cmd: OpenQuestionCommand): OpenQuestionCommand {
+    const card = this.db.get(
+      `SELECT q.* FROM bank_cards c JOIN questions q ON q.id = c.question_id AND q.version = c.question_version
+       WHERE c.id = ? AND c.lesson_id = ?`,
+      cmd.practiceOf!,
+      lessonId,
+    );
+    if (!card) throw new CommandRejected("card_not_found", "practiceOf: no saved card with this ID in this lesson", 404);
+    if (cmd.target) throw new InvalidPayload("practiceOf: a practice question doesn't also target an observation");
+    if (cmd.questionId === card.id) throw new InvalidPayload("questionId: a practice question needs a new question ID");
+    const original = toQuestion(card);
+    if (cmd.skill && cmd.skill.id !== original.skill.id) {
+      throw new InvalidPayload(`skill: practice tests the same idea as the card (${original.skill.id})`);
+    }
+    return { ...cmd, skill: cmd.skill ?? original.skill, topic: cmd.topic ?? original.topic ?? undefined };
   }
 
   /**

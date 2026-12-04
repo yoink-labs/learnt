@@ -23,6 +23,7 @@ import type { StudyStore } from "./study.ts";
 import { runClassroomTool } from "./classroomTools.ts";
 import type { QuestionStore } from "./questions.ts";
 import type { ObservationStore } from "./observations.ts";
+import type { BankStore } from "./bank.ts";
 import { InvalidPayload } from "./protocol.ts";
 import { CommandRejected, newId, payloadHash } from "./store.ts";
 import type { EventBus } from "./bus.ts";
@@ -93,6 +94,8 @@ export class TurnService {
   questions: QuestionStore | null = null;
   /** Set by the host so turns get the learner context and can record observations (S12). */
   observations: ObservationStore | null = null;
+  /** Set by the host so a Practice turn knows its saved card and the tutor can save cards (S13). */
+  bank: BankStore | null = null;
 
   constructor(
     private readonly store: Store,
@@ -174,7 +177,7 @@ export class TurnService {
     }
     const context = this.canvasContext(live, turnId, threadId);
     return this.execute(live, turnId, {
-      threadId, turnId, text, ...(context ? { context } : {}), learner: this.learnerContext(live.lessonId),
+      threadId, turnId, text, ...(context ? { context } : {}), learner: this.learnerContext(live.lessonId, turnId),
     });
   }
 
@@ -226,7 +229,7 @@ export class TurnService {
         live.index = -1;
         this.bus.publish(this.store.routeTurn(turnId, route, switched, { version: routingVersion, contextId }));
         const context = this.canvasContext(live, turnId, threadId);
-        const learner = this.learnerContext(live.lessonId);
+        const learner = this.learnerContext(live.lessonId, turnId);
         const consultant = routing.consultant;
         const consultantModel = consultant && catalog.get(consultant.modelId);
         const difficulty = context?.exercise?.status;
@@ -367,10 +370,13 @@ export class TurnService {
   }
 
   /** The learner context for a turn (S12); null (and logged) if it can't be read, so a turn never fails on it. */
-  learnerContext(lessonId: string): TutorLearnerContext | null {
+  learnerContext(lessonId: string, turnId: string | null = null): TutorLearnerContext | null {
     if (!this.observations) return null;
     try {
-      return this.observations.context(lessonId);
+      const context = this.observations.context(lessonId);
+      // A Practice turn (S13) carries the saved card the learner wants a fresh question for.
+      const practice = turnId && this.bank ? this.bank.practiceFor(turnId) : null;
+      return practice ? { ...context, practice } : context;
     } catch (err) {
       console.error(`[learnt] learner context for ${lessonId} failed`, err);
       return null;
@@ -403,7 +409,7 @@ export class TurnService {
     const live = this.live.get(turnId);
     if (this.closed || !live || !this.canvas) return { ok: false, code: "turn_ended", message: "This turn has ended." };
     try {
-      const { result, events } = runClassroomTool(this.canvas, live.lessonId, turnId, call, this.questions, this.observations, attemptId, this.study);
+      const { result, events } = runClassroomTool(this.canvas, live.lessonId, turnId, call, this.questions, this.observations, attemptId, this.study, this.bank);
       if (events.length && result.ok) live.checkpoint.push({ tool: call.name, result: result.value });
       this.bus.publish(events);
       live.idleTimer?.refresh();
