@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DemoAdapter, type TurnSink } from "@learnt/bridge";
 import {
   applyFrame, fromSnapshot, type CoachingResult, type CommandReceipt, type LessonObservations, type LessonQuestions,
@@ -210,16 +210,41 @@ describe("Independent work", () => {
     expect(coached.coaching?.edit).toMatchObject({ anchor: { quote: "Teh" }, replacement: "The" });
     expect(coached.objects[0]).toMatchObject({ text: "The garden has three raised beds.", author: "tutor" });
     expect(coached.turns).toEqual([]);
-    const newer = await edit("The garden has three raised beds. Each holds vegetables.");
+    await edit("Today: The garden has three raised beds.");
+    const newer = await edit("Today: The garden has three raised beds. Each holds vegetables.");
     const undo = { kind: "coaching.undo", editId: coached.coaching!.edit!.id, expectedRevision: newer.result.draft.revision, commandId: cid() };
     const reversed = await ok(host, id, undo);
     expect(await ok(host, id, undo)).toEqual(reversed);
-    expect(reversed.result.draft).toMatchObject({ text: "Teh garden has three raised beds. Each holds vegetables.", author: "learner" });
+    expect(reversed.result.draft).toMatchObject({ text: "Today: Teh garden has three raised beds. Each holds vegetables.", author: "learner" });
     const stale = await command(host, id, { kind: "coaching.edit", expectedRevision: newer.result.draft.revision, text: "stale" });
     expect(stale.json().error).toMatchObject({ code: "stale_revision", current: { id: draftId, text: reversed.result.draft.text } });
     await edit("Teh garden has four raised beds.");
     await clock.advance();
     expect((await snapshot()).coaching?.edit).toBeNull();
+  });
+
+  it("rejects a meaning-changing one-letter edit even when the tutor calls it a typo", async () => {
+    const tutor = new FakeAdapter({ auto: false });
+    const { clock, edit, snapshot } = await work({ mode: "writing", objective: "Support my claim", tutor });
+    const original = await edit("This is now possible.");
+    await clock.advance();
+    const sink = [...tutor.sinks.values()].at(-1)!;
+    expect(coach(sink, "edit", "now", { replacement: "not" })).toMatchObject({ ok: false, code: "bad_request" });
+    expect((await snapshot()).objects[0]).toEqual(original.result.draft);
+  });
+
+  it("preserves Undo when a later review renames the same correction", async () => {
+    const tutor = new FakeAdapter({ auto: false });
+    const { host, id, clock, edit, snapshot } = await work({ mode: "writing", objective: "Support my claim", tutor });
+    await edit("Teh claim.");
+    await clock.advance();
+    expect(coach([...tutor.sinks.values()].at(-1)!, "edit", "Teh", { replacement: "The" }).ok).toBe(true);
+    const { coaching, objects } = await snapshot();
+    await ok(host, id, { kind: "coaching.undo", editId: coaching!.edit!.id, expectedRevision: objects[0]!.revision });
+    await edit("Teh claim is clear.");
+    await clock.advance();
+    expect(coach([...tutor.sinks.values()].at(-1)!, "edit", "Teh", { replacement: "The", issue: "another-name" }).ok).toBe(false);
+    expect((await snapshot()).objects[0]?.text).toBe("Teh claim is clear.");
   });
 
   it("keeps overlapping learner edits when the tutor correction can no longer be undone cleanly", async () => {
@@ -258,7 +283,19 @@ describe("Independent work", () => {
     await ok(host, id, { kind: "coaching.keep_going", noteId: note.id });
     await edit(code);
     await clock.advance();
+    expect(coach([...tutor.sinks.values()].at(-1)!, "nudge", line)).toMatchObject({ ok: false, code: "note_deferred" });
     expect(coach([...tutor.sinks.values()].at(-1)!, "pause", line, { issue: "different-issue" })).toMatchObject({ ok: false, code: "fresh_work_required" });
+  });
+
+  it("keeps the independent draft out of ordinary tutor canvas reads", async () => {
+    const tutor = new FakeAdapter({ auto: false });
+    const { host, id, edit } = await work({ tutor });
+    await ok(host, id, { kind: "coaching.watch", watching: false, allowPause: false });
+    await edit("Private draft");
+    await host.send(id, "What is on the canvas?");
+    await vi.waitFor(() => expect(tutor.sinks.size).toBe(1));
+    const [sink] = tutor.sinks.values();
+    expect(sink!.tool!({ name: "read_current_objects", actionId: cid(), args: {} })).toMatchObject({ ok: true, value: [] });
   });
 
   it("honors Watch along and the separate hard-pause preference", async () => {

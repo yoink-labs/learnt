@@ -82,6 +82,20 @@ export interface CoachingResult {
   draft: CanvasObject;
 }
 
+/** Known, unambiguous slips eligible for a direct edit. Other changes need a comment. */
+const spellingCorrections = new Map(Object.entries({
+  teh: "the", recieve: "receive", seperate: "separate", definately: "definitely", becuase: "because",
+}));
+
+export function incidentalCorrection(word: string): string | undefined {
+  const lower = word.toLowerCase();
+  const correction = spellingCorrections.get(lower);
+  if (!correction) return;
+  if (word === lower) return correction;
+  if (word === word.toUpperCase()) return correction.toUpperCase();
+  if (word === lower[0]!.toUpperCase() + lower.slice(1)) return correction[0]!.toUpperCase() + correction.slice(1);
+}
+
 /** Collapse a text change into the old and new boundaries of its changed region. */
 export function changedSpan(before: string, after: string): { start: number; end: number; nextEnd: number } {
   let start = 0;

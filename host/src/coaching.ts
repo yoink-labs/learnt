@@ -1,6 +1,6 @@
 import type { TutorAdapter, TutorToolCall, TutorToolOutcome } from "@learnt/bridge";
 import {
-  changedSpan, type CanvasObject, type CoachingCommand, type CoachingNote, type CoachingReply,
+  incidentalCorrection, type CanvasObject, type CoachingCommand, type CoachingNote, type CoachingReply,
   type CoachingReview, type CoachingState, type LessonEvent, type Message, type SelectionReference, type WorkAnchor,
 } from "@learnt/protocol";
 import type { EventBus } from "./bus.ts";
@@ -34,16 +34,6 @@ interface Review {
 
 const stripSpace = (text: string) => text.replace(/\s+/g, "");
 const spellingObjective = /spell|proofread|copy.?edit|grammar|punctuation|word choice|vocab/i;
-
-/** Restrict direct corrections to a small change within a word. */
-function isSpellingChange(quote: string, replacement: string): boolean {
-  const before = quote.toLowerCase();
-  const after = replacement.toLowerCase();
-  const { start, end, nextEnd } = changedSpan(before, after);
-  if (Math.max(end - start, nextEnd - start) === 1) return true;
-  return end - start === 2 && nextEnd - start === 2
-    && before[start] === after[start + 1] && before[start + 1] === after[start];
-}
 
 function locate(draft: CanvasObject, decision: CoachingDecision): WorkAnchor {
   const { quote } = decision;
@@ -173,19 +163,23 @@ export class CoachingService {
           const edit = state.edit;
           if (!edit || edit.id !== cmd.editId) throw new CommandRejected("edit_expired", "This tutor edit is no longer available.", 409);
           this.canvas.atCurrentRevision(lessonId, draft.id, cmd.expectedRevision);
-          const after = this.version(lessonId, draft.id, edit.revision).text;
-          const change = changedSpan(after, draft.text);
           let start = edit.anchor.start;
-          const end = start + edit.replacement.length;
-          if (change.end <= start) start += change.nextEnd - change.end;
-          else if (change.start < end) {
-            throw new CommandRejected("history_conflict", "The corrected word has changed. Keep editing the current draft.", 409);
+          let previousText = this.version(lessonId, draft.id, edit.revision).text;
+          for (let revision = edit.revision + 1; revision <= draft.revision; revision++) {
+            const nextText = this.version(lessonId, draft.id, revision).text;
+            if (!nextText.startsWith(previousText.slice(0, start + edit.replacement.length))) {
+              if (!nextText.endsWith(previousText.slice(start))) {
+                throw new CommandRejected("history_conflict", "The corrected word has changed. Keep editing the current draft.", 409);
+              }
+              start += nextText.length - previousText.length;
+            }
+            previousText = nextText;
           }
           const text = draft.text.slice(0, start) + edit.anchor.quote + draft.text.slice(start + edit.replacement.length);
           const edited = this.writeDraft(lessonId, draft, text, cmd.commandId, LEARNER);
           draft = edited.object;
           state.edit = null;
-          memory.undoneIssues.push(edit.issue);
+          memory.undoneIssues.push(edit.issue, `typo-${edit.anchor.quote.toLowerCase()}`);
           events.push(edited.event, this.changed(lessonId, cmd.commandId, session));
           break;
         }
@@ -227,10 +221,6 @@ export class CoachingService {
 
   replyContext(lessonId: string, messageId: string): CoachingReply | undefined {
     return this.session(lessonId)?.memory.replies.find((reply) => reply.messageId === messageId);
-  }
-
-  draftId(lessonId: string): string | undefined {
-    return this.session(lessonId)?.state.objectId;
   }
 
   private requireNote(state: CoachingState, id: string): CoachingNote {
@@ -352,10 +342,11 @@ export class CoachingService {
     const { state, memory } = session;
     if (decision.kind === "edit") {
       const replacement = decision.replacement;
-      const word = /^\p{L}+$/u;
+      const insideWord = /[\p{L}\p{M}\p{N}_]$/u.test(draft.text.slice(0, anchor.start))
+        || /^[\p{L}\p{M}\p{N}_]/u.test(draft.text.slice(anchor.end));
       if (state.mode !== "writing" || spellingObjective.test(state.objective) || memory.undoneIssues.includes(decision.issue)
-        || !replacement || !word.test(anchor.quote) || !word.test(replacement) || !isSpellingChange(anchor.quote, replacement)
-        || /\p{L}/u.test(draft.text[anchor.start - 1] ?? "") || /\p{L}/u.test(draft.text[anchor.end] ?? "")) {
+        || memory.undoneIssues.includes(`typo-${anchor.quote.toLowerCase()}`)
+        || !replacement || incidentalCorrection(anchor.quote) !== replacement || insideWord) {
         throw new InvalidPayload("Only an incidental, whole-word spelling correction may edit a writing draft.");
       }
       const now = utcnow();
@@ -374,6 +365,9 @@ export class CoachingService {
       throw new CommandRejected("note_dismissed", "The learner dismissed this issue.", 409);
     }
     if (decision.replacement !== undefined) throw new InvalidPayload("A comment leaves the passage for the learner to revise.");
+    if (decision.kind === "nudge" && memory.deferred?.note.issue === decision.issue) {
+      throw new CommandRejected("note_deferred", "The learner chose to keep going on this issue.", 409);
+    }
     if (decision.kind === "pause") {
       const deferred = memory.deferred;
       if (!state.allowPause || !deferred || decision.issue !== deferred.note.issue || draft.revision <= deferred.revision) {

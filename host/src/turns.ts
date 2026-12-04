@@ -251,8 +251,7 @@ export class TurnService {
           ]);
           const consultContext = context && {
             ...context,
-            changes: this.canvas?.objects(live.lessonId)
-              .filter((object) => related.has(object.id) && object.id !== this.coaching?.draftId(live.lessonId)) ?? [],
+            changes: this.canvas?.classroomObjects(live.lessonId).filter((object) => related.has(object.id)) ?? [],
           };
           advice = await this.consult(live, turnId, { text, context: consultContext, learner, effort: consultant.effort }, consultant.modelId);
           live.abort.signal.throwIfAborted();
@@ -398,8 +397,7 @@ export class TurnService {
     const attachments = message.attachments?.map(({ name, page }) => ({ name, page }));
     const resolved = selection ? resolveSelection(this.store, live.lessonId, selection) : null;
     const baseline = this.baselines.get(threadId);
-    const draftId = this.coaching?.draftId(live.lessonId);
-    const current = this.canvas.objects(live.lessonId, true).filter((object) => object.id !== draftId);
+    const current = this.canvas.classroomObjects(live.lessonId, true);
     const changes = current.filter((o: CanvasObject) =>
       (baseline?.has(o.id) || !o.deleted) && baseline?.get(o.id) !== o.revision
       && !(o.id === resolved?.selectedObject?.id && o.revision === resolved.selectedObject.revision),

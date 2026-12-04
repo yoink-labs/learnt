@@ -320,6 +320,7 @@ function WatchNote({ conn, lessonId, note, connected, replying }: {
   connected: boolean;
   replying: boolean;
 }) {
+  const [showReply, setShowReply] = useState(false);
   const [text, setText] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -350,21 +351,26 @@ function WatchNote({ conn, lessonId, note, connected, replying }: {
       </View>
       <Text style={styles.watchQuote} selectable>{note.anchor.quote}</Text>
       <Text style={styles.tutorText}>{note.message}</Text>
-      {paused ? (
+      {paused || showReply ? (
         <View style={styles.composerRow}>
           <TextInput style={styles.input} value={text} onChangeText={setText} maxLength={2000}
             placeholder="Explain your reasoning…" accessibilityLabel="Explanation for the tutor" />
           <Pressable style={[styles.button, (disabled || replying || !text.trim()) && styles.buttonDisabled]}
             accessibilityRole="button" disabled={disabled || replying || !text.trim()} onPress={() => void act('message.send')}>
-            <Text style={styles.buttonText}>Reply and resume</Text>
+            <Text style={styles.buttonText}>{paused ? 'Reply and resume' : 'Send reply'}</Text>
           </Pressable>
         </View>
-      ) : (
+      ) : null}
+      {!paused && (
         <View style={styles.statusActions}>
           <Pressable style={[styles.button, styles.buttonSecondary, styles.buttonSmall, disabled && styles.buttonDisabled]}
             accessibilityRole="button" disabled={disabled} onPress={() => void act('coaching.keep_going')}>
             <Text style={styles.buttonSecondaryText}>Keep going</Text>
           </Pressable>
+          {!showReply && <Pressable style={[styles.button, styles.buttonSecondary, styles.buttonSmall, disabled && styles.buttonDisabled]}
+            accessibilityRole="button" disabled={disabled} onPress={() => setShowReply(true)}>
+            <Text style={styles.buttonText}>Reply</Text>
+          </Pressable>}
           <Pressable style={[styles.button, styles.buttonSecondary, styles.buttonSmall, disabled && styles.buttonDisabled]}
             accessibilityRole="button" disabled={disabled} onPress={() => void act('coaching.dismiss')}>
             <Text style={styles.buttonSecondaryText}>Dismiss</Text>

@@ -177,6 +177,11 @@ export class CanvasStore {
       .map(toCanvasObject);
   }
 
+  classroomObjects(lessonId: string, includeDeleted = false): CanvasObject[] {
+    const session = this.db.get("SELECT object_id FROM coaching_sessions WHERE lesson_id = ?", lessonId);
+    return this.objects(lessonId, includeDeleted).filter((object) => object.id !== session?.object_id);
+  }
+
   revisions(lessonId: string, objectId: string): ObjectRevision[] {
     return this.db.read(() => {
       const rows = this.db.all(

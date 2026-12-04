@@ -1,8 +1,7 @@
-import type { CoachingReply, CoachingReview } from "@learnt/protocol";
+import { incidentalCorrection, type CoachingReply, type CoachingReview } from "@learnt/protocol";
 import type { TurnSink } from "../types.ts";
 
 const spellingObjective = /spell|proofread|copy.?edit|grammar|punctuation|word choice|vocab/i;
-const typos: Record<string, string> = { teh: "the", recieve: "receive", seperate: "separate", definately: "definitely", becuase: "because" };
 
 /** Deterministic examples for the local tutor. The host still decides which tool calls can commit. */
 export function demoCoach(review: CoachingReview, sink: TurnSink): void {
@@ -12,8 +11,8 @@ export function demoCoach(review: CoachingReview, sink: TurnSink): void {
       const quote = match[0];
       const issue = `typo-${quote.toLowerCase()}`;
       if (review.undoneIssues.includes(issue)) continue;
-      const lower = typos[quote.toLowerCase()]!;
-      const replacement = /^[A-Z]/.test(quote) ? lower[0]!.toUpperCase() + lower.slice(1) : lower;
+      const replacement = incidentalCorrection(quote);
+      if (!replacement) continue;
       sink.tool?.({ name: "coach_work", actionId: "demo-coach", args: {
         kind: "edit", issue, quote, start: match.index, replacement, message: `Corrected “${quote}” to “${replacement}”.`,
       } });
