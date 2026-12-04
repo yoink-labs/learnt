@@ -524,6 +524,10 @@ export function Classroom({ lessonId, demo, target }: { lessonId: string; demo: 
 
   function showMatch(match: LessonTarget) {
     setSearching(false);
+    if (match.kind === "notebook") {
+      openNotebook(match.id);
+      return;
+    }
     setNotebook(false);
     if (match.kind === "attempt") {
       void api.attempt(lessonId, match.id).then(({ attempt }) => {

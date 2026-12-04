@@ -157,6 +157,31 @@ describe("notebook in the classroom", () => {
     expect(mocks.command).toHaveBeenCalledWith(id, expect.objectContaining({ kind: "notebook.undo", pageId: page.id, expectedRevision: 1 }));
   });
 
+  it("closes tutor review when switching between pages at the same revision", async () => {
+    mocks.feed.state = { ...starter, notebook: [page, { ...page, id: "second", title: "Second" }] };
+    await render();
+    await click(button("Notebook"));
+    await click(button("Review edit", notebook()));
+    expect(button("Review edit", notebook()).getAttribute("aria-expanded")).toBe("true");
+    await click(get('[data-page-id="second"]'));
+    expect(button("Review edit", notebook()).getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("preserves label edits made while an earlier label save is pending", async () => {
+    mocks.feed.state = { ...starter, notebook: [page] };
+    let finish!: (value: unknown) => void;
+    mocks.label.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    await render();
+    await click(button("Notebook"));
+    await click(button("Edit label", notebook()));
+    const input = get<HTMLInputElement>('[aria-label="Diagram label"]');
+    await type(input, "First label");
+    await click(button("Save label", notebook()));
+    await type(input, "Newer label");
+    await act(async () => finish({ result: { object: { ...ring, revision: 2, text: "First label" } } }));
+    expect(get<HTMLInputElement>('[aria-label="Diagram label"]').value).toBe("Newer label");
+  });
+
   it("places editable diagrams beside passages, uses the math renderer and links both live views and the source exchange", async () => {
     mocks.feed.state = { ...starter, notebook: [page] };
     mocks.getSelected.mockReturnValue(ring.id);

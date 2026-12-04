@@ -72,7 +72,9 @@ export function DiagramCaption({ object, busy, save, open }: {
   const changed = edit && object.revision !== edit.revision;
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (edit && await save(object.id, edit.revision, edit.text)) setEdit(null);
+    if (edit && !changed && !busy && await save(object.id, edit.revision, edit.text)) {
+      setEdit((current) => current === edit ? null : current);
+    }
   };
   return (
     <div className="notebook-diagram__caption">
