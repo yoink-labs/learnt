@@ -28,3 +28,44 @@ jobs:
 
       - name: Build (host bundle + web)
         run: npm run build
+
+  macos-client:
+    # The native Mac client: typecheck against the shared code and a Release build (JS bundled in).
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            macos/package-lock.json
+
+      - name: Install (Mac client)
+        run: cd macos && npm ci
+
+      - name: Typecheck (Mac client + shared)
+        run: cd macos && npx tsc -p tsconfig.json
+
+      - name: Test native launch file consumption
+        run: |
+          swiftc macos/macos/LearntMac-macOS/LaunchFile.swift macos/test/main.swift -o "$RUNNER_TEMP/test-launch"
+          "$RUNNER_TEMP/test-launch"
+
+      # Ruby and every gem (CocoaPods 1.17.0, json, …) come from macos/.ruby-version and
+      # macos/Gemfile.lock: Podfile.lock's spec checksums depend on them, and --deployment checks them.
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version-file: macos/.ruby-version
+          bundler-cache: true
+          working-directory: macos
+
+      - name: Install locked Pods
+        working-directory: macos/macos
+        run: bundle exec pod install --deployment
+
+      - name: Build learnt.app (Release)
+        run: scripts/build-mac.sh Release

@@ -5,7 +5,7 @@ SHELL := /bin/bash
 DATA_DIR ?= $(CURDIR)/.learnt-data
 ARGS ?=
 
-.PHONY: install build test typecheck check dev run clean
+.PHONY: install build test typecheck check dev run clean mac-install mac mac-typecheck run-mac
 
 install: ## Install the npm workspaces (shared, bridge, host, web)
 	npm install
@@ -29,6 +29,28 @@ dev: ## Host (demo tutor, ./.learnt-data) + Vite dev server with hot reload
 
 run: build ## Production-style: host serves the built UI on http://127.0.0.1:8765
 	node host/dist/learnt.mjs $(ARGS)
+
+# ---------------------------------------------------------------- native Mac client (macOS only)
+# Not part of `make check`: a clean Release build takes about five minutes. CI runs it in its own job.
+
+MAC_APP ?= $(HOME)/Library/Developer/Xcode/DerivedData/learnt-macos/Build/Products/Release/learnt.app
+
+# Ruby 3.3 (macos/.ruby-version) with the gems locked in macos/Gemfile.lock: Podfile.lock's checksums depend on them.
+MAC_RUBY_BIN ?= $(shell brew --prefix ruby@3.3 2>/dev/null)/bin
+
+mac-install: ## Install the Mac client's npm deps (it pins its own React), its locked gems and CocoaPods
+	cd macos && npm ci
+	cd macos && PATH="$(MAC_RUBY_BIN):$$PATH" bundle install
+	cd macos/macos && LANG=en_US.UTF-8 PATH="$(MAC_RUBY_BIN):$$PATH" bundle exec pod install --deployment
+
+mac-typecheck: ## Typecheck the Mac client (with the shared code it bundles)
+	cd macos && npx tsc -p tsconfig.json
+
+mac: ## Build the Mac client (Release, JS bundled in) into Xcode DerivedData
+	scripts/build-mac.sh Release
+
+run-mac: build ## Host plus the browser and the Mac window, both signed in, on one library
+	node host/dist/learnt.mjs --mac-app "$(MAC_APP)" $(ARGS)
 
 clean:
 	rm -rf web/dist host/dist

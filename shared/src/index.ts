@@ -9,3 +9,6 @@ export * from "./canvasGeometry.ts";
 export * from "./math.ts";
 export * from "./rings.ts";
 export * from "./questions.ts";
+export * from "./client.ts";
+export * from "./lessonSync.ts";
+export * from "./chat.ts";

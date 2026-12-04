@@ -1,0 +1,22 @@
+/** Tokens carried from web/src/styles.css (light theme subset). */
+export const colors = {
+  canvas: '#ffffff',
+  sidebar: '#f9f9f9',
+  subtle: '#f4f4f5',
+  active: '#eaeaea',
+  text: '#0d0d0d',
+  secondary: '#52525b',
+  tertiary: '#71717a',
+  hairline: '#e7e7ea',
+  border: '#dcdce0',
+  primary: '#0d0d0d',
+  onPrimary: '#ffffff',
+  tutorInk: '#1e4b8f',
+  tutorBadgeBg: '#e3edf9',
+  tutorBadgeText: '#183d75',
+  ok: '#22c55e',
+  warnBg: '#fef7ec',
+  warnText: '#92400e',
+  errorBg: '#fef2f2',
+  errorText: '#991b1b',
+};

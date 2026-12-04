@@ -1,0 +1,5 @@
+# CocoaPods for the Mac client. Ruby is pinned by .ruby-version: React Native's podspec checksums in
+# Podfile.lock differ between Ruby versions, and CI installs in --deployment mode.
+source 'https://rubygems.org'
+
+gem 'cocoapods', '1.17.0'

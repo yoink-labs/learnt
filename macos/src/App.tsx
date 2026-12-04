@@ -1,0 +1,119 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import type { Lesson } from '@learnt/protocol';
+import { connect, type HostConnection } from './host';
+import { LessonView } from './LessonView';
+import { colors } from './theme';
+
+interface Props {
+  /** From the launcher, via the app's initial properties (see AppDelegate.swift). */
+  hostUrl?: string;
+  /** Lesson to open first (`--lesson <id>`). */
+  lessonId?: string;
+  /** Why the launch file was refused (see AppDelegate.swift). */
+  launchError?: string;
+}
+
+export default function App({ hostUrl, lessonId, launchError }: Props) {
+  const [conn, setConn] = useState<HostConnection | null>(null);
+  const [fatal, setFatal] = useState<string | null>(null);
+  const [lessons, setLessons] = useState<Lesson[]>([]);
+  const [listError, setListError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(lessonId ?? null);
+
+  useEffect(() => {
+    if (launchError) return setFatal(launchError);
+    connect(hostUrl).then(setConn, (err: Error) => setFatal(err.message));
+  }, [hostUrl, launchError]);
+
+  const refresh = useCallback(() => {
+    if (!conn) return;
+    conn.api.lessons().then(
+      (r) => {
+        setLessons(r.lessons);
+        setListError(null);
+      },
+      (err: Error) => setListError(err.message),
+    );
+  }, [conn]);
+
+  // The library can change from another client; a cheap loopback poll keeps the list current.
+  useEffect(() => {
+    if (!conn) return;
+    refresh();
+    const t = setInterval(refresh, 5000);
+    return () => clearInterval(t);
+  }, [conn, refresh]);
+
+  if (fatal) {
+    return (
+      <View style={[styles.root, styles.center]}>
+        <Text style={styles.heading}>learnt</Text>
+        <Text style={styles.muted} testID="fatal">{fatal}</Text>
+      </View>
+    );
+  }
+  if (!conn) {
+    return (
+      <View style={[styles.root, styles.center]}>
+        <ActivityIndicator />
+        <Text style={styles.muted}>Connecting to learnt…</Text>
+      </View>
+    );
+  }
+
+  return (
+    <View style={[styles.root, styles.row]}>
+      <View style={styles.sidebar} accessibilityRole="list" accessibilityLabel="Lessons">
+        <View style={styles.sidebarHead}>
+          <Text style={styles.brand}>learnt</Text>
+          <Pressable onPress={refresh} accessibilityRole="button" accessibilityLabel="Refresh lessons">
+            <Text style={styles.link}>Refresh</Text>
+          </Pressable>
+        </View>
+        <ScrollView>
+          {lessons.map((l) => (
+            <Pressable
+              key={l.id}
+              testID={`lesson-${l.id}`}
+              accessibilityRole="button"
+              accessibilityLabel={l.title}
+              onPress={() => setSelected(l.id)}
+              style={[styles.lessonRow, selected === l.id && styles.lessonRowActive]}>
+              <Text style={styles.lessonTitle} numberOfLines={2}>{l.title}</Text>
+            </Pressable>
+          ))}
+          {lessons.length === 0 && !listError && <Text style={styles.mutedPad}>No lessons yet. Start one in the browser.</Text>}
+          {listError && <Text style={styles.errorPad}>{listError}</Text>}
+        </ScrollView>
+      </View>
+      <View style={styles.main}>
+        {selected ? (
+          <LessonView key={selected} conn={conn} lessonId={selected} />
+        ) : (
+          <View style={styles.center}>
+            <Text style={styles.muted}>Choose a lesson.</Text>
+          </View>
+        )}
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: colors.canvas },
+  row: { flexDirection: 'row' },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8, padding: 24 },
+  heading: { fontSize: 22, fontWeight: '600', color: colors.text },
+  muted: { color: colors.secondary, fontSize: 13, textAlign: 'center' },
+  mutedPad: { color: colors.tertiary, fontSize: 12, padding: 12 },
+  errorPad: { color: colors.errorText, fontSize: 12, padding: 12 },
+  sidebar: { width: 240, backgroundColor: colors.sidebar, borderRightWidth: 1, borderRightColor: colors.hairline },
+  sidebarHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, paddingVertical: 12 },
+  brand: { fontSize: 15, fontWeight: '700', color: colors.text },
+  link: { fontSize: 12, color: colors.secondary },
+  lessonRow: { marginHorizontal: 8, paddingHorizontal: 10, paddingVertical: 8, borderRadius: 6 },
+  lessonRowActive: { backgroundColor: colors.active },
+  lessonTitle: { fontSize: 13, color: colors.text },
+  main: { flex: 1 },
+});

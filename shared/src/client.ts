@@ -1,0 +1,242 @@
+/**
+ * Client-side host access shared by web and the native Mac client: the versioned HTTP API, the
+ * snapshot + event-stream loop for one lesson, and retry-safe command IDs. Framework-free: no React,
+ * no DOM. Each client supplies fetch/WebSocket and how it authenticates (cookie or bearer token).
+ */
+import {
+  API_PREFIX,
+  type ApiError,
+  type CommandReceipt,
+  type CreateLessonResult,
+  type Lesson,
+  type LessonCommand,
+  type LessonSnapshot,
+  type ServerFrame,
+  type SessionInfo,
+} from "./host.ts";
+import { LessonSync } from "./lessonSync.ts";
+import type { EquationMatch } from "./math.ts";
+import type { ContinuePreview, ReadingState, ReadingUpdate } from "./reading.ts";
+import type { LessonViewState } from "./reconcile.ts";
+import type { Readiness } from "./tutor.ts";
+
+// ---------------------------------------------------------------- HTTP
+
+export class HttpError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export interface TutorInfo {
+  adapter: string;
+  readiness: Readiness;
+  models: { id: string; label: string; provider: string; demo: boolean }[];
+}
+
+export interface HostApiOptions {
+  /** Origin of the host, e.g. "http://127.0.0.1:8765"; "" for same-origin (web). */
+  baseUrl?: string;
+  /** Extra headers per request, e.g. the native client's Authorization. */
+  headers?: () => Record<string, string>;
+  /** Fetch credentials mode; web uses "same-origin" for its cookie. */
+  credentials?: "omit" | "same-origin" | "include";
+  fetch?: typeof fetch;
+}
+
+export type HostApi = ReturnType<typeof createHostApi>;
+
+export function createHostApi(opts: HostApiOptions = {}) {
+  const base = `${opts.baseUrl ?? ""}${API_PREFIX}`;
+  const doFetch = opts.fetch ?? ((input: string, init?: RequestInit) => fetch(input, init));
+
+  async function call<T>(path: string, init?: RequestInit): Promise<T> {
+    let res: Response;
+    try {
+      res = await doFetch(`${base}${path}`, {
+        ...(opts.credentials ? { credentials: opts.credentials } : {}),
+        ...init,
+        headers: { "content-type": "application/json", ...opts.headers?.(), ...(init?.headers as Record<string, string>) },
+      });
+    } catch {
+      throw new HttpError(0, "network", "Can't reach the learnt host.");
+    }
+    if (!res.ok) {
+      const body = (await res.json().catch(() => null)) as ApiError | null;
+      throw new HttpError(res.status, body?.error?.code ?? "http_error", body?.error?.message ?? res.statusText);
+    }
+    try {
+      return (await res.json()) as T;
+    } catch {
+      // The host may already have committed, even if the receipt body was cut off.
+      throw new HttpError(0, "network", "Could not read the host response.");
+    }
+  }
+
+  return {
+    session: () => call<SessionInfo>("/session"),
+    tutor: () => call<TutorInfo>("/tutor"),
+    lessons: () => call<{ lessons: Lesson[] }>("/lessons"),
+    createLesson: (title: string, commandId = newCommandId()) =>
+      call<CommandReceipt<CreateLessonResult>>("/lessons", {
+        method: "POST",
+        body: JSON.stringify({ commandId, title }),
+      }),
+    continuePreview: (client: string) => call<ContinuePreview>(`/continue?client=${encodeURIComponent(client)}`),
+    reading: (lessonId: string, client: string) =>
+      call<ReadingState>(`/lessons/${encodeURIComponent(lessonId)}/reading?client=${encodeURIComponent(client)}`),
+    /** keepalive lets the save finish while a browser tab closes. */
+    saveReading: (lessonId: string, update: ReadingUpdate, saveOpts: { keepalive?: boolean } = {}) =>
+      call<ReadingState>(`/lessons/${encodeURIComponent(lessonId)}/reading`, {
+        method: "PUT",
+        body: JSON.stringify(update),
+        keepalive: saveOpts.keepalive ?? false,
+      }),
+    equations: (lessonId: string, query: string) =>
+      call<{ matches: EquationMatch[] }>(`/lessons/${encodeURIComponent(lessonId)}/equations?q=${encodeURIComponent(query)}`),
+    snapshot: (lessonId: string) => call<LessonSnapshot>(`/lessons/${encodeURIComponent(lessonId)}/snapshot`),
+    command: <R>(lessonId: string, command: LessonCommand) =>
+      call<CommandReceipt<R>>(`/lessons/${encodeURIComponent(lessonId)}/commands`, {
+        method: "POST",
+        body: JSON.stringify(command),
+      }),
+  };
+}
+
+// ---------------------------------------------------------------- command IDs
+
+/** A unique client command ID. Uses crypto.randomUUID where the runtime has it (not Hermes). */
+export function newCommandId(): string {
+  const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
+  if (c?.randomUUID) return `cmd_${c.randomUUID()}`;
+  const rand = () => Math.floor(Math.random() * 0x100000000).toString(16).padStart(8, "0");
+  return `cmd_${Date.now().toString(16)}${rand()}${rand()}${rand()}`;
+}
+
+// ---------------------------------------------------------------- lesson feed
+
+/** The subset of the WebSocket API the feed needs (browser WebSocket and React Native's both fit). */
+/* eslint-disable @typescript-eslint/no-explicit-any -- handler events differ per platform; read as { data } / { code } */
+export interface SocketLike {
+  onopen: ((ev: any) => void) | null;
+  onmessage: ((ev: any) => void) | null;
+  onclose: ((ev: any) => void) | null;
+  send(data: string): void;
+  close(): void;
+}
+
+export type Connection = "connecting" | "live" | "reconnecting";
+
+export interface LessonFeedState {
+  state: LessonViewState | null;
+  error: string | null;
+  connection: Connection;
+}
+
+export interface LessonFeedOptions {
+  lessonId: string;
+  loadSnapshot: (lessonId: string) => Promise<LessonSnapshot>;
+  openSocket: () => SocketLike;
+  onChange: (feed: LessonFeedState) => void;
+  /** Close code meaning "signed out"; the feed stops and reports `signedOutMessage`. */
+  signedOutMessage?: string;
+  setTimer?: (fn: () => void, ms: number) => unknown;
+  clearTimer?: (handle: unknown) => void;
+}
+
+export const SIGNED_OUT_CLOSE = 4401;
+
+/**
+ * Snapshot + event stream for one lesson, driving LessonSync from a socket. Loads the snapshot,
+ * subscribes from its sequence and applies replayed and live frames in order. A dropped socket
+ * reconnects with backoff and resubscribes from the last applied sequence; a gap or reset reloads
+ * the snapshot first (keeping a still-streaming preview). A failed snapshot load retries with
+ * backoff, except "not found" and "signed out", which are reported. Returns a function that stops it.
+ */
+export function openLessonFeed(opts: LessonFeedOptions): () => void {
+  const setTimer = opts.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
+  const clearTimer = opts.clearTimer ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>));
+  const lesson = new LessonSync(opts.lessonId);
+  let current: LessonFeedState = { state: null, error: null, connection: "connecting" };
+  let closed = false;
+  let ws: SocketLike | null = null;
+  let timer: unknown = null;
+  let attempt = 0;
+
+  const emit = (patch: Partial<LessonFeedState>) => {
+    current = { ...current, ...patch };
+    opts.onChange(current);
+  };
+
+  const later = (fn: () => void) => {
+    if (closed) return;
+    if (timer !== null) clearTimer(timer);
+    timer = setTimer(fn, Math.min(5000, 250 * 2 ** attempt++));
+  };
+
+  const load = () => {
+    opts
+      .loadSnapshot(opts.lessonId)
+      .then((snap) => {
+        if (closed) return;
+        emit({ state: lesson.load(snap), error: null });
+        connect();
+      })
+      .catch((err: Error & { status?: number }) => {
+        if (closed) return;
+        if (err.status === 404 || err.status === 401) return emit({ error: err.message });
+        emit({ connection: "reconnecting" });
+        later(load);
+      });
+  };
+
+  const connect = () => {
+    if (closed) return;
+    const socket = opts.openSocket();
+    ws = socket;
+    socket.onopen = () => {
+      if (!closed && ws === socket) socket.send(JSON.stringify(lesson.subscribeFrame()));
+    };
+    socket.onmessage = (msg: { data: unknown }) => {
+      if (closed || ws !== socket) return;
+      let frame: ServerFrame;
+      try {
+        frame = JSON.parse(String(msg.data)) as ServerFrame;
+      } catch {
+        return;
+      }
+      if (frame.kind === "subscribed") {
+        attempt = 0;
+        emit({ connection: "live" });
+      }
+      const out = lesson.receive(frame);
+      if (out.changed && out.state) emit({ state: out.state });
+      if (out.reload) {
+        ws = null;
+        socket.close();
+        load();
+      }
+    };
+    socket.onclose = (ev: { code: number }) => {
+      if (closed || ws !== socket) return;
+      ws = null;
+      if (ev.code === SIGNED_OUT_CLOSE) {
+        emit({ error: opts.signedOutMessage ?? "Session expired — reopen learnt from its launcher." });
+        return;
+      }
+      emit({ connection: "reconnecting" });
+      later(connect);
+    };
+  };
+
+  load();
+  return () => {
+    closed = true;
+    if (timer !== null) clearTimer(timer);
+    ws?.close();
+  };
+}

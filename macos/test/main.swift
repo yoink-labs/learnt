@@ -1,0 +1,26 @@
+import Foundation
+
+// Exercise the app's real consumer without starting AppKit or contacting a host.
+let fm = FileManager.default
+let directory = URL(fileURLWithPath: fm.currentDirectoryPath).appendingPathComponent(UUID().uuidString)
+try fm.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+defer { try? fm.removeItem(at: directory) }
+let file = directory.appendingPathComponent("native-test.json")
+let data = Data(#"{"hostUrl":"http://127.0.0.1:8765","token":"fixture"}"#.utf8)
+try data.write(to: file)
+precondition(chmod(file.path, 0o600) == 0)
+func take() -> LaunchFile.Contents? {
+  try? LaunchFile.take(path: file.path, directoryPath: directory.path).get()
+}
+let alias = directory.appendingPathComponent("other")
+try fm.linkItem(at: file, to: alias)
+precondition(take() == nil)
+try fm.removeItem(at: alias)
+precondition(take()?.token == "fixture")
+precondition(!fm.fileExists(atPath: file.path) && take() == nil)
+try data.write(to: alias)
+try fm.createSymbolicLink(at: file, withDestinationURL: alias)
+precondition(take() == nil && fm.fileExists(atPath: alias.path))
+try fm.removeItem(at: file)
+precondition(mkfifo(file.path, 0o600) == 0)
+precondition(take() == nil)

@@ -35,14 +35,28 @@ Launcher options (pass through `ARGS`, for example `make run ARGS="--no-open"`):
 | `--adapter` | `demo` (`LEARNT_ADAPTER`) | `daex` uses the Mac's signed-in providers through the DAEX runtime (`daex` on `PATH`). Without one signed in, the tutor shows as unavailable. |
 | `--no-open` | off | Print the sign-in link without opening a browser. |
 | `--dev` | off | Also accept the Vite origin `127.0.0.1:5173` and point the link there. |
+| `--mac-app <app>` | none | Also open the native Mac client (a built `learnt.app`), signed in with its own single-use launch token in its environment. With `--no-open`, write the token to a private launch file and print `open -n <app> --args --launch-file <path>` instead. |
 
 `LEARNT_DEMO_DELAY_MS` sets the demo tutor's delay between chunks (default 45 ms). For `daex`: `LEARNT_DAEX_MODEL` picks the tutor model (default: the first signed-in provider's default, Claude first), `LEARNT_DAEX_RUNTIME` pins a runtime binary, `LEARNT_DAEX_HOME` moves the SDK state (default `<data dir>/daex`). `npm run probe:daex -w bridge` checks a real provider end to end.
+
+## Native Mac client (macOS)
+
+A minimal React Native for macOS window on the same host: lesson list, a lesson opened from its snapshot and kept live from its event stream, and a composer. It reuses `shared/` (protocol types, reconciliation, the host client and lesson feed). `macos/` is its own npm package, not a workspace, because it pins React 19 for react-native-macos.
+
+```sh
+make mac-install  # npm deps, then CocoaPods from macos/Gemfile.lock on Ruby 3.3 (brew install ruby@3.3)
+make mac          # Release build, JS bundled in (about 5 min clean); output in Xcode DerivedData
+make run-mac      # host + browser + Mac window, both signed in on one library
+```
+
+The launcher hands the app a single-use launch token in its environment, or (for `--no-open`) in a launch file under `~/Library/Application Support/learnt/launch` (folder 0700, file 0600, read and deleted by the app before use); the app trades it at `POST /api/v1/auth/native` for a bearer token kept in memory only. The handoff trusts processes running under the learner’s OS account. A process with access to the launch file can redeem it first. Quitting discards the app’s bearer. The host expires idle bearers after 12 hours. Reopen the app through the launcher. A host restart also signs it out.
 
 ## Checks
 
 ```sh
 make check        # typecheck + vitest + production build (what CI runs; same as `npm run check`)
 make test         # vitest only: protocol, reconciliation, adapters, host, web helpers
+make mac-typecheck mac   # the Mac client (macOS only; CI runs it in a separate macOS job)
 ```
 
 ## Layout
@@ -51,7 +65,8 @@ make test         # vitest only: protocol, reconciliation, adapters, host, web h
 host/     TypeScript on Node 26 · node:http + ws · node:sqlite: launcher, auth, library, API, event stream, in-process tutor
 bridge/   TypeScript: tutor adapters the host imports in-process (demo, S01 seam for DAEX SDK)
 web/      TypeScript · React · Vite: Home and Classroom
-shared/   @learnt/protocol: TypeScript protocol types, reconciliation, shared JSON fixture
+shared/   @learnt/protocol: TypeScript protocol types, reconciliation, host client + lesson feed, shared JSON fixture
+macos/    React Native for macOS: the native Mac client (own package; Xcode project in macos/macos)
 spec/     PRD and design mockups
 ```
 
@@ -60,6 +75,7 @@ spec/     PRD and design mockups
 | | |
 |---|---|
 | `GET /auth/bootstrap?token=…` | Redeem the launcher's one-time token. Sets `learnt_session` (HttpOnly, SameSite=Strict) and redirects to `/`. |
+| `POST /auth/native` | Native client only: `Authorization: Bearer <launch token>`, no `Origin`. Returns `{token, expiresIn}`, a bearer session held in memory (12 h idle). |
 | `GET /session`, `GET /tutor` | Session check; adapter readiness and catalog. |
 | `GET /lessons`, `POST /lessons` | List lessons; create one (`{commandId, title}`, idempotent). |
 | `GET /lessons/{id}/snapshot` | Lesson, turns, messages and `latestSequence`. |
@@ -69,7 +85,7 @@ spec/     PRD and design mockups
 | `GET /lessons/{id}/reading?client=…`, `PUT /lessons/{id}/reading` | Per-client reading state: `draft`/`draftAt`, transcript `anchor` (`{messageId, offset, atEnd}`)/`anchorAt`, `opened`. Each part keeps the newest write (by the client's `…At` clock). Not a command: no receipt, no event. `message.send` may carry `clientId` and the submitted `draftAt` to consume that draft revision atomically when the message commits. |
 | `WS /events` | Send `{kind:"subscribe", lessonId, afterSequence}`. The host replays later events in order, sends `subscribed`, then streams live events and transient `delta` frames. |
 
-Every API call, and the WebSocket, needs the session cookie, a loopback `Host` and, for writes and WebSocket, a matching `Origin`.
+Every API call, and the WebSocket, needs a session (the cookie, or the native client's `Authorization: Bearer`) and a loopback `Host`. A sent `Origin` must match; cookie-authenticated writes and WebSockets must send one.
 
 ### Guarantees
 
