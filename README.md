@@ -72,6 +72,8 @@ curl -s -X POST http://127.0.0.1:8765/api/v1/auth/pair -H 'content-type: applica
 
 `ios/` is a native Swift/SwiftUI app (iOS 26+, no third-party dependencies) on the same versioned host API. It keeps its own Codable models, which `ios/LearntTests` checks against `shared/fixtures/protocol.json`, and reimplements the shared client rules: snapshot + replaying event stream that ignores already-applied sequences and reloads on a gap or reset, and command IDs reused across a dropped receipt.
 
+Phase 2 adds the canvas: Chat and Canvas behind a switch on a phone (side by side on iPad), every object kind drawn in world coordinates with pan and pinch zoom, tutor-made objects in tutor ink with a "Tutor" tag, tap to select, drag a selected object to move it, label editing, a stale-revision conflict that keeps the learner's draft (Apply mine / Keep theirs), and the viewport and selection saved per client.
+
 Phase 1 covers pairing (code or `learnt://pair` link, fingerprint check, credential in the Keychain, revoked/expired/unreachable states), Home (curiosity prompt, Continue with the unsent draft, lesson list) and the classroom chat (streaming preview replaced by the committed reply, Stop, interrupted and failed notices with Retry, draft and reading position saved per client).
 
 ```sh

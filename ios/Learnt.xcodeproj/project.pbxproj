@@ -16,6 +16,8 @@
 		3DBFB2AFDF5939BB8BBB1711 /* ReducerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FFF8FC53ABFB2AF07A0D0BF /* ReducerTests.swift */; };
 		4125A7E3700F29BCB979B13E /* ClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB6B2BC7C90AC257A530EB3E /* ClientTests.swift */; };
 		53AF5217D54E5DC8F92937E3 /* HostAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 626855340538BECFE8A2FD08 /* HostAPI.swift */; };
+		5AC770C77D7DAB08C8126F41 /* CanvasGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7E53563A113C10EAC7DAC9A /* CanvasGeometry.swift */; };
+		691CBD8841B4854608309A79 /* CanvasState.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6DB9A49A7395C14A487FF77 /* CanvasState.swift */; };
 		6C3537D2FACC979BE7E802F2 /* Pairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4E1308477928BC55757017B /* Pairing.swift */; };
 		6F740F67FE578EEC2641FF67 /* ClassroomView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33B98F9FAA1490CF7152CA8D /* ClassroomView.swift */; };
 		72F6326678229884809495E6 /* LessonFeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = 153B03F43D3865097A4D654C /* LessonFeed.swift */; };
@@ -25,12 +27,17 @@
 		8D0A862ADE3CA2ADF21AC69E /* PairView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CDCBEE4E22CB4211209E13F /* PairView.swift */; };
 		9194E373EC0A6EA618554092 /* Fixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20AB14485237A68E4AA0342A /* Fixture.swift */; };
 		A4E988C7F0673CA45A8FF193 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 741131A83AF15595CABB5E19 /* AppModel.swift */; };
+		BC2D1864D253BFD542CF671C /* CanvasTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F79F5084F496C5BD8F6CF7D /* CanvasTests.swift */; };
+		BEF31819E8FCC6C283F0C0C4 /* CanvasModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D4B0FAC484CDAD03FB46BB2 /* CanvasModel.swift */; };
 		CD8607CCAA9177F42146400C /* LearntApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = E695F8A2146985B6AF609023 /* LearntApp.swift */; };
+		D81FC40FEE77179DCCF1A28F /* CanvasUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18297F60DB4B5E64362FD50B /* CanvasUITests.swift */; };
 		D91FD0A2E14C4EF5EB8B25B9 /* Events.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D6CB49EF4ADF055DBB8C0ED /* Events.swift */; };
 		DC598FED3C9744D1E9C640E4 /* ClassroomModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B02E5EA3071C29F3BA78D3A1 /* ClassroomModel.swift */; };
+		E23B458ACF1E016A491B601D /* CanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC5347FE62AF75980EBEEA8C /* CanvasView.swift */; };
 		EEC6153C9DB0F83568F5F76F /* protocol.json in Resources */ = {isa = PBXBuildFile; fileRef = 665A60EFA4444A99DC445F94 /* protocol.json */; };
 		F181E42F706EDDB7D50DE217 /* FeedTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B25337200496919EF838E64 /* FeedTests.swift */; };
 		F7A809F7F2E8F8AAE84D0E43 /* PairAndChatUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBB2CF3CA043356A6E06112E /* PairAndChatUITests.swift */; };
+		FE0C23E4AF4879AF76F24AC2 /* Canvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E603AAED6D90584EF2BF8AC /* Canvas.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -54,6 +61,7 @@
 		02AD484E5B78F6549C5B0FB2 /* ChatText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatText.swift; sourceTree = "<group>"; };
 		1192BC99DA515E499EAE3FF7 /* DraftKeeper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DraftKeeper.swift; sourceTree = "<group>"; };
 		153B03F43D3865097A4D654C /* LessonFeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LessonFeed.swift; sourceTree = "<group>"; };
+		18297F60DB4B5E64362FD50B /* CanvasUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasUITests.swift; sourceTree = "<group>"; };
 		19D5180369372FE220CEF18F /* LessonState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LessonState.swift; sourceTree = "<group>"; };
 		20673B88E0A10F298A331346 /* ProtocolFixtureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProtocolFixtureTests.swift; sourceTree = "<group>"; };
 		20AB14485237A68E4AA0342A /* Fixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Fixture.swift; sourceTree = "<group>"; };
@@ -66,18 +74,24 @@
 		665A60EFA4444A99DC445F94 /* protocol.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = protocol.json; sourceTree = "<group>"; };
 		6CDCBEE4E22CB4211209E13F /* PairView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairView.swift; sourceTree = "<group>"; };
 		6D6CB49EF4ADF055DBB8C0ED /* Events.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Events.swift; sourceTree = "<group>"; };
+		6E603AAED6D90584EF2BF8AC /* Canvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Canvas.swift; sourceTree = "<group>"; };
+		6F79F5084F496C5BD8F6CF7D /* CanvasTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasTests.swift; sourceTree = "<group>"; };
 		741131A83AF15595CABB5E19 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		753A2E091B428746CB85FD01 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		77AE99846330794BFEADDC55 /* Learnt.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Learnt.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		7D4B0FAC484CDAD03FB46BB2 /* CanvasModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasModel.swift; sourceTree = "<group>"; };
 		851AED8C83D6BAD5F3F9670E /* LearntUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = LearntUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		972A6E0BF6D5F3BD3E223587 /* LearntTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = LearntTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		9B25337200496919EF838E64 /* FeedTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeedTests.swift; sourceTree = "<group>"; };
 		9FB5008B43EAEE13E0D2588A /* JSONValue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JSONValue.swift; sourceTree = "<group>"; };
+		A6DB9A49A7395C14A487FF77 /* CanvasState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasState.swift; sourceTree = "<group>"; };
+		A7E53563A113C10EAC7DAC9A /* CanvasGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasGeometry.swift; sourceTree = "<group>"; };
 		B02E5EA3071C29F3BA78D3A1 /* ClassroomModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClassroomModel.swift; sourceTree = "<group>"; };
 		C4E1308477928BC55757017B /* Pairing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Pairing.swift; sourceTree = "<group>"; };
 		CBB2CF3CA043356A6E06112E /* PairAndChatUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairAndChatUITests.swift; sourceTree = "<group>"; };
 		CDB8DECA6DB825279A332623 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		E695F8A2146985B6AF609023 /* LearntApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LearntApp.swift; sourceTree = "<group>"; };
+		EC5347FE62AF75980EBEEA8C /* CanvasView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasView.swift; sourceTree = "<group>"; };
 		FB6B2BC7C90AC257A530EB3E /* ClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClientTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -122,6 +136,8 @@
 		37F8BAE99566112D3FB8B839 /* Views */ = {
 			isa = PBXGroup;
 			children = (
+				7D4B0FAC484CDAD03FB46BB2 /* CanvasModel.swift */,
+				EC5347FE62AF75980EBEEA8C /* CanvasView.swift */,
 				B02E5EA3071C29F3BA78D3A1 /* ClassroomModel.swift */,
 				33B98F9FAA1490CF7152CA8D /* ClassroomView.swift */,
 				547DCA8CF0423B679AE959B0 /* HomeView.swift */,
@@ -145,6 +161,8 @@
 		5769FBBDDF3CD3ECAD8C410B /* Client */ = {
 			isa = PBXGroup;
 			children = (
+				A7E53563A113C10EAC7DAC9A /* CanvasGeometry.swift */,
+				A6DB9A49A7395C14A487FF77 /* CanvasState.swift */,
 				02AD484E5B78F6549C5B0FB2 /* ChatText.swift */,
 				1192BC99DA515E499EAE3FF7 /* DraftKeeper.swift */,
 				626855340538BECFE8A2FD08 /* HostAPI.swift */,
@@ -159,6 +177,7 @@
 		9B0E33E57891DCC11476500D /* LearntUITests */ = {
 			isa = PBXGroup;
 			children = (
+				18297F60DB4B5E64362FD50B /* CanvasUITests.swift */,
 				CBB2CF3CA043356A6E06112E /* PairAndChatUITests.swift */,
 			);
 			path = LearntUITests;
@@ -185,6 +204,7 @@
 		C8D0E92F2CB2A27A1ABBE7F9 /* Protocol */ = {
 			isa = PBXGroup;
 			children = (
+				6E603AAED6D90584EF2BF8AC /* Canvas.swift */,
 				6D6CB49EF4ADF055DBB8C0ED /* Events.swift */,
 				9FB5008B43EAEE13E0D2588A /* JSONValue.swift */,
 				CDB8DECA6DB825279A332623 /* Models.swift */,
@@ -195,6 +215,7 @@
 		E90FF9F7554F13CFC9D09D3A /* LearntTests */ = {
 			isa = PBXGroup;
 			children = (
+				6F79F5084F496C5BD8F6CF7D /* CanvasTests.swift */,
 				FB6B2BC7C90AC257A530EB3E /* ClientTests.swift */,
 				9B25337200496919EF838E64 /* FeedTests.swift */,
 				20AB14485237A68E4AA0342A /* Fixture.swift */,
@@ -323,6 +344,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				D81FC40FEE77179DCCF1A28F /* CanvasUITests.swift in Sources */,
 				F7A809F7F2E8F8AAE84D0E43 /* PairAndChatUITests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -331,6 +353,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				BC2D1864D253BFD542CF671C /* CanvasTests.swift in Sources */,
 				4125A7E3700F29BCB979B13E /* ClientTests.swift in Sources */,
 				F181E42F706EDDB7D50DE217 /* FeedTests.swift in Sources */,
 				9194E373EC0A6EA618554092 /* Fixture.swift in Sources */,
@@ -345,6 +368,11 @@
 			buildActionMask = 2147483647;
 			files = (
 				A4E988C7F0673CA45A8FF193 /* AppModel.swift in Sources */,
+				FE0C23E4AF4879AF76F24AC2 /* Canvas.swift in Sources */,
+				5AC770C77D7DAB08C8126F41 /* CanvasGeometry.swift in Sources */,
+				BEF31819E8FCC6C283F0C0C4 /* CanvasModel.swift in Sources */,
+				691CBD8841B4854608309A79 /* CanvasState.swift in Sources */,
+				E23B458ACF1E016A491B601D /* CanvasView.swift in Sources */,
 				2696A17A102D9F91E99B33C4 /* ChatText.swift in Sources */,
 				DC598FED3C9744D1E9C640E4 /* ClassroomModel.swift in Sources */,
 				6F740F67FE578EEC2641FF67 /* ClassroomView.swift in Sources */,

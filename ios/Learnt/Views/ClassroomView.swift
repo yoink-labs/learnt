@@ -38,11 +38,51 @@ struct ClassroomView: View {
     }
 }
 
+/// Chat and Canvas: full-width views behind a switch on a phone, side by side when there is room (S26 mockup).
 private struct ClassroomContent: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @Bindable var model: ClassroomModel
+    @SceneStorage("classroom.pane") private var pane = Pane.chat
+
+    enum Pane: String, CaseIterable { case chat = "Chat", canvas = "Canvas" }
 
     var body: some View {
+        Group {
+            if sizeClass == .regular {
+                HStack(spacing: 0) {
+                    chat.frame(width: 380)
+                    Divider()
+                    CanvasView(model: model.canvas)
+                }
+            } else {
+                VStack(spacing: 0) {
+                    Picker("View", selection: $pane) {
+                        ForEach(Pane.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal).padding(.bottom, 6)
+                    .accessibilityIdentifier("pane-picker")
+                    switch pane {
+                    case .chat: chat
+                    case .canvas: CanvasView(model: model.canvas)
+                    }
+                }
+            }
+        }
+        .navigationTitle(model.state?.title ?? "Lesson")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                VStack(spacing: 0) {
+                    Text(model.state?.title ?? "Lesson").font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(tutorLabel(demo: app.demo, readiness: app.tutor?.readiness)).font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private var chat: some View {
         VStack(spacing: 0) {
             if model.feed.connection == .reconnecting {
                 Label("Reconnecting to learnt… your draft is kept.", systemImage: "arrow.triangle.2.circlepath")
@@ -58,16 +98,6 @@ private struct ClassroomContent: View {
                 ProgressView().frame(maxHeight: .infinity)
             }
             Composer(model: model)
-        }
-        .navigationTitle(model.state?.title ?? "Lesson")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                VStack(spacing: 0) {
-                    Text(model.state?.title ?? "Lesson").font(.subheadline.weight(.semibold)).lineLimit(1)
-                    Text(tutorLabel(demo: app.demo, readiness: app.tutor?.readiness)).font(.caption2).foregroundStyle(.secondary)
-                }
-            }
         }
     }
 }
