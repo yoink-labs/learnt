@@ -584,7 +584,16 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       return sendJson(res, 200, reading.continuePreview(parseClientId(query.get("client"))));
     }
     if (route === "/practice" && get) {
-      return sendJson(res, 200, await practice.choices(query.get("goal"), query.get("goalId")), { "cache-control": "private, no-store" });
+      const client = new AbortController();
+      const disconnect = () => client.abort();
+      res.once("close", disconnect);
+      try {
+        const choices = await practice.choices(query.get("goal"), query.get("goalId"), client.signal);
+        if (!client.signal.aborted) return sendJson(res, 200, choices, { "cache-control": "private, no-store" });
+        return;
+      } finally {
+        res.off("close", disconnect);
+      }
     }
     if (route === "/practice/downloads" && method === "POST") {
       return sendJson(res, 200, await practice.download(await readJson(req)), { "cache-control": "private, no-store" });

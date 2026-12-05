@@ -79,6 +79,8 @@ describe("downloaded practice", () => {
     expect(frozen).toMatchObject({ version: 1, prompt: original.prompt, recentAttempts: [{ at: expect.any(String), correct: false }] });
     expect(input.candidates.some(({ prompt }) => prompt === "Unsaved arithmetic question" || prompt === "Revised question")).toBe(false);
     expect(Object.keys(frozen)).not.toContain("criteria");
+    await api.practiceChoices("Geometry");
+    expect(tutor.inputs[1]?.candidates[0]).toMatchObject({ cardId: frozenId, version: 1 });
     const alternate = input.candidates.find(({ cardId }) => cardId !== frozenId)!;
     const outside = fallback.cards.find(({ cardId }) => !input.candidates.some((card) => card.cardId === cardId))!;
     expect(fallback.cards.filter((card) => card.suggested).map((card) => card.cardId)).toEqual([frozenId]);
@@ -126,6 +128,33 @@ describe("downloaded practice", () => {
     expect(await api.practiceChoices("Adding fractions")).toEqual(fallback);
     expect(fallback.cards.filter((card) => card.suggested)).toHaveLength(1);
     expect(tutor.cancellationCount).toBe(1);
+
+    tutor.select = (_, sink) => sink.error({
+      code: "rate_limited", message: "Try again later", recoverable: true,
+      resetAt: new Date(Date.now() + 60_000).toISOString(),
+    });
+    expect(await api.practiceChoices("Adding fractions")).toEqual(fallback);
+    const requests = tutor.inputs.length;
+    expect(await api.practiceChoices("Adding fractions")).toEqual(fallback);
+    expect(tutor.inputs).toHaveLength(requests);
+  });
+
+  it("cancels the tutor when the client disconnects during selection", async () => {
+    const tutor = new SelectionTutor(0);
+    const host = await startHost(tempDir(), { tutor });
+    const lesson = await host.createLesson("Adding fractions");
+    await host.send(lesson, "Help me add fractions.");
+    await host.waitSettled(lesson);
+    expect((await command(host, lesson, { kind: "card.save", questionId: fractionIds(lesson).step("lcd") })).status).toBe(200);
+    tutor.select = () => {};
+    const client = new AbortController();
+    const request = fetch(`${host.origin}/api/v1/practice?goal=fractions`, {
+      headers: { cookie: `learnt_session=${host.cookie}` }, signal: client.signal,
+    });
+    await expect.poll(() => tutor.inputs.length).toBe(1);
+    client.abort();
+    await expect(request).rejects.toMatchObject({ name: "AbortError" });
+    await expect.poll(() => tutor.cancellationCount).toBe(1);
   });
 
   it("keeps the frozen revision and each reveal order across loss, restart and re-pairing", async () => {
