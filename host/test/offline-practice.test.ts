@@ -32,7 +32,7 @@ class SelectionTutor extends DemoAdapter {
     expect(sink.question).toBeUndefined();
     const input = JSON.parse(params.text.split("\n").at(-1)!) as SelectionInput;
     this.inputs.push(input);
-    this.select(input, sink);
+    return this.select(input, sink);
   }
 
   override cancel(params: { threadId: string; turnId: string }): boolean {
@@ -120,6 +120,8 @@ describe("downloaded practice", () => {
     expect((await command(host, lesson, { kind: "card.save", questionId: fractionIds(lesson).step("lcd") })).status).toBe(200);
     const api = createHostApi({ baseUrl: host.origin, headers: () => ({ cookie: `learnt_session=${host.cookie}` }) });
     const fallback = await api.practiceChoices("Adding fractions");
+    tutor.select = async () => { throw new Error("The tutor connection closed."); };
+    expect(await api.practiceChoices("Adding fractions")).toEqual(fallback);
     tutor.select = () => {};
     expect(await api.practiceChoices("Adding fractions")).toEqual(fallback);
     expect(fallback.cards.filter((card) => card.suggested)).toHaveLength(1);

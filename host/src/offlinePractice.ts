@@ -196,8 +196,9 @@ export class OfflinePractice {
         signal.addEventListener("abort", abort, { once: true });
         void this.adapter.openThread({ lessonId: turnId, model, history: [], role: "consultant", signal }).then((thread) => {
           signal.throwIfAborted();
+          if (thread.classroom) throw new Error("The tutor did not open a private selection.");
           threadId = thread.threadId;
-          this.adapter.send({ threadId, turnId, text }, {
+          return this.adapter.send({ threadId, turnId, text }, {
             delta() {},
             completed: resolve,
             cancelled: () => reject(new Error("Tutor cancelled selection.")),
@@ -207,7 +208,13 @@ export class OfflinePractice {
       });
       return validateSelection(reply, candidates);
     } catch {
-      if (signal.aborted && threadId) this.adapter.cancel({ threadId, turnId });
+      if (signal.aborted && threadId) {
+        try {
+          this.adapter.cancel({ threadId, turnId });
+        } catch (error) {
+          console.warn("[learnt] Could not cancel the tutor's practice selection.", error);
+        }
+      }
       return null;
     } finally {
       signal.removeEventListener("abort", abort);
