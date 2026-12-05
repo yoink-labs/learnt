@@ -30,11 +30,22 @@ jobs:
       - name: Install
         run: npm ci
 
+      - name: Install headless Chromium
+        run: npx playwright install --with-deps --only-shell chromium
+
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Tests (vitest, includes the host with real adapters in-process)
+      - name: Tests (Vitest and Chromium learner journeys)
         run: npm test
+
+      - name: Upload learner journey screenshots on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: learner-journey-failures
+          path: test-results/**/test-failed-*.png
+          if-no-files-found: ignore
 
       - name: Build (host bundle + web)
         run: npm run build

@@ -16,7 +16,7 @@ build: ## Bundle the host (host/dist/learnt.mjs) and build the web UI (web/dist)
 typecheck: ## TypeScript typecheck for every workspace
 	npm run typecheck
 
-test: ## Vitest: protocol fixture, reconciliation, adapters, host, web helpers
+test: ## Vitest and headless Chromium learner journeys
 	npm test
 
 check: typecheck test build ## Everything CI runs

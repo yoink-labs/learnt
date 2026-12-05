@@ -138,11 +138,19 @@ See the [relay guide](relay/README.md) for passkey sign-in, deployment and the l
 
 ## Checks
 
+Install the browser used by the learner journeys once after `npm ci` with
+`npx playwright install --only-shell chromium`. On Linux, add `--with-deps` to
+install the browser's system libraries as CI does.
+
 ```sh
 make check        # typecheck + tests + production build (what CI runs; same as `npm run check`)
-make test         # protocol, adapters, host, web and relay tests
+make test         # workspace tests and browser learner journeys
 make mac-typecheck mac   # the Mac client (macOS only; CI runs it in a separate macOS job)
 ```
+
+Run `npm run test:e2e` for just the browser journeys or `npm run test:unit` for
+just the workspace tests. See [learner journeys](spec/learner-journeys.md) for
+acceptance criteria and native equivalents.
 
 ## Layout
 
