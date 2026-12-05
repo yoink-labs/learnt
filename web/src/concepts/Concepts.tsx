@@ -1,3 +1,4 @@
+import { Prose } from "../markdown/Prose.tsx";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import {
   conceptSourceKey, conceptSourceLink, snippetParts,
@@ -66,7 +67,7 @@ function ConnectForm({ seed, onClose, onSaved }: {
   return (
     <div className="concept-form">
       <h3>Connect two passages</h3>
-      <blockquote className="concept-quote"><MathText text={seed.preview} /></blockquote>
+      <blockquote className="concept-quote"><Prose text={seed.preview} /></blockquote>
       {other ? (
         <form onSubmit={(event) => void submit(event)}>
           <strong>{other.lessonTitle}</strong>
@@ -105,7 +106,7 @@ function Evidence({ evidence, onExplore }: { evidence: ConceptEvidence; onExplor
         <strong>{lessonTitle}</strong>
         <span className="meta">{source.kind === "message" ? "Chat passage" : `Canvas · cited at rev ${source.revision}`}</span>
       </div>
-      <blockquote className="concept-quote"><MathText text={quote} /></blockquote>
+      <blockquote className="concept-quote"><Prose text={quote} /></blockquote>
       {available ? <div className="concept-actions">
         <a className="link-btn" href={`#${conceptSourceLink(source)}`}>{source.kind === "message" ? "Open passage" : "Open on canvas"}</a>
         {onExplore && <button className="link-btn" type="button" onClick={onExplore}>Explore from here</button>}
@@ -120,7 +121,7 @@ function Connection({ edge, graph, open = false }: { edge: ConceptConnection; gr
   return (
     <details className="concept-connection" open={open || undefined}>
       <summary><strong>{from}</strong> {edge.relation} <strong>{to}</strong></summary>
-      <p className="concept-explanation"><MathText text={edge.explanation} /></p>
+      <div className="concept-explanation"><Prose text={edge.explanation} /></div>
       <div className="meta concept-model">Suggested by {edge.model}</div>
       <Evidence evidence={edge.source} />
       <Evidence evidence={edge.target} />

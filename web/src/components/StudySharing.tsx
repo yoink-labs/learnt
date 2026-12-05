@@ -1,3 +1,4 @@
+import { Prose } from "../markdown/Prose.tsx";
 import { useEffect, useState } from "react";
 import {
   errorText, initialSharedStudyTiming, STUDY_DAYS, STUDY_SHARE_MAX_BYTES, studyDate,
@@ -19,8 +20,8 @@ function Contents({ share }: { share: SharedStudyPlan }) {
     </ol>
     <details>
       <summary>Plan details and sources</summary>
-      <p>{share.target.description}</p><p>{share.proposal.summary}</p>
-      <ul>{share.proposal.activities.map((item) => <li key={item.id}>{item.title} · {item.description}</li>)}</ul>
+      <p>{share.target.description}</p><Prose text={share.proposal.summary} />
+      <ul>{share.proposal.activities.map((item) => <li key={item.id}><strong><Prose compact text={item.title} /></strong><Prose text={item.description} /></li>)}</ul>
       <ul>{share.proposal.sources.map((source, index) => <li key={index}>{source.title} · {source.url}</li>)}</ul>
     </details>
     {share.prompt && <details><summary>Prompt · {share.prompt.title}</summary><p>{share.prompt.text}</p></details>}

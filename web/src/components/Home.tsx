@@ -1,3 +1,5 @@
+import { Prose } from "../markdown/Prose.tsx";
+import { plainProse } from "@learnt/protocol/markdown";
 import { useEffect, useState, type FormEvent } from "react";
 import { layoutObjects, visibleObjects, type Lesson } from "@learnt/protocol";
 import { EquationSearch } from "../math/EquationSearch.tsx";
@@ -33,7 +35,7 @@ function CanvasThumbnail({ lessonId }: { lessonId: string }) {
             ? <ellipse cx={o.x + o.width / 2} cy={o.y + o.height / 2} rx={o.width / 2} ry={o.height / 2} />
             : <rect x={o.x} y={o.y} width={o.width} height={o.height} rx="6" />}
           <svg x={o.x} y={o.y} width={o.width} height={o.height}>
-            <text x="5" y="18" fill="currentColor" stroke="none">{o.text}</text>
+            <text x="5" y="18" fill="currentColor" stroke="none">{o.author === "tutor" || o.createdBy === "tutor" ? plainProse(o.text) : o.text}</text>
           </svg>
         </g>
       ))}
@@ -197,7 +199,7 @@ export function Home({ demo, searchShortcut }: { demo: boolean; searchShortcut?:
                         {resume.answer && (
                           <>
                             <br />
-                            <span className="continue-card__who">Tutor</span> {resume.answer}
+                            <span className="continue-card__who">Tutor</span> <Prose compact text={resume.answer} />
                           </>
                         )}
                       </p>

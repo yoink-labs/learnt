@@ -1,3 +1,4 @@
+import { Prose } from "../../markdown/Prose";
 import React, { useMemo } from 'react';
 import { Image, StyleSheet, View } from 'react-native';
 import {
@@ -143,7 +144,8 @@ function Shape({ object, viewport, selected, highlighted, hostUrl, authorization
           width: object.kind === 'ring' ? Math.max(72, width / 2) : Math.max(16, width - 10),
           maxHeight: object.kind === 'ring' ? undefined : height,
         }]}>
-          <MathText text={label} style={{ fontSize: labelSize, fontWeight: '600', color: tutor ? colors.tutorInk : colors.text }} />
+          {(tutor || object.sourceMessageId) && !object.transcription ? <Prose text={label} style={{ fontSize: labelSize, color: tutor ? colors.tutorInk : colors.text }} />
+            : <MathText text={label} style={{ fontSize: labelSize, fontWeight: '600', color: tutor ? colors.tutorInk : colors.text }} />}
         </View>
       )}
     </>

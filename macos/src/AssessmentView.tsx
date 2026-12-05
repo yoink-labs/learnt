@@ -1,3 +1,4 @@
+import { Prose } from "./markdown/Prose";
 import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
@@ -102,7 +103,7 @@ export function AssessmentView({ conn, target, onOpenLesson }: {
       <Button label="Back to assessments" disabled={busy} onPress={() => open(null)} />
       {run ? <>
         <Text accessibilityRole="header" style={styles.title}>{run.title}</Text>
-        <Text style={styles.body}>{run.questionnaire.objective}</Text>
+        <Prose style={styles.body} text={run.questionnaire.objective} />
         <Text style={styles.meta}>{ASSESSMENT_FORMATS[run.questionnaire.format].label} · Version {run.version}</Text>
         <Text style={styles.meta}>{run.completed} completed · {run.skipped} skipped · {run.remaining} remaining</Text>
         {run.state === 'paused' ? <View style={styles.card}>
@@ -125,10 +126,10 @@ export function AssessmentView({ conn, target, onOpenLesson }: {
         </View>)}
         {preview && <View style={styles.item}>
           <Text style={styles.heading}>{preview.title}</Text>
-          <Text style={styles.body}>{preview.objective}</Text>
+          <Prose style={styles.body} text={preview.objective} />
           <Text style={styles.meta}>{ASSESSMENT_FORMATS[preview.format].rules}</Text>
           {preview.items.map((item, i) => <View key={i} style={styles.item}>
-            <Text style={styles.body}>{i + 1}. {item.prompt}</Text>
+            <View><Text style={styles.body}>{i + 1}.</Text><Prose style={styles.body} text={item.prompt} /></View>
             {item.diagram && <Text style={styles.meta}>Canvas revision {item.diagram.sequence}</Text>}
           </View>)}
           <Button label="Start round" primary disabled={busy || !preview.items.length} onPress={() => {
@@ -184,10 +185,10 @@ function DiagramAnswer({ item, answer, change }: { item: AssessmentItem; answer:
 function Attempt({ item, attempt, deferred }: { item: AssessmentItem; attempt: AssessmentAttempt; deferred?: boolean }) {
   return <View style={styles.item}>
     {item.diagram ? <DiagramAnswer item={item} answer={attempt.answer} />
-      : <Text selectable style={[styles.body, item.kind === 'code' && styles.code]}>
-        {item.options ? (attempt.answer as number[]).map((index) => item.options![index]).join('\n') : attempt.answer as string}
-      </Text>}
-    <Text style={styles.meta}>{attempt.grade?.feedback ?? (deferred ? 'Answer recorded. Feedback is held for the debrief.' : 'Open response recorded for review.')}</Text>
+      : item.options ? (attempt.answer as number[]).map((index) =>
+        <Prose key={index} style={styles.body} text={item.options![index]!} />)
+      : <Text selectable style={[styles.body, item.kind === 'code' && styles.code]}>{attempt.answer as string}</Text>}
+    <Prose style={styles.meta} text={attempt.grade?.feedback ?? (deferred ? 'Answer recorded. Feedback is held for the debrief.' : 'Open response recorded for review.')} />
     {!!attempt.support.length && <Text style={styles.meta}>At submission · {attempt.support.map(({ kind }) => kind).join(', ')}</Text>}
   </View>;
 }
@@ -203,7 +204,7 @@ function Pending({ item, response, index, last, pair, busy, act }: {
   const submission = response.state === 'submitted' ? response.attempts.at(-1) : undefined;
   return <View style={styles.card}>
     <Text style={styles.meta}>Question {index + 1} · {item.skill.label}</Text>
-    <Text accessibilityRole="header" style={styles.heading}>{item.prompt}</Text>
+    <Prose style={styles.heading} text={item.prompt} />
     {submission ? <Attempt item={item} attempt={submission} deferred={!pair} /> : item.diagram
       ? <DiagramAnswer item={item} answer={answer} change={setLocal} /> : item.options
         ? <View style={styles.item}>{item.options.map((option, i) => {
@@ -211,7 +212,7 @@ function Pending({ item, response, index, last, pair, busy, act }: {
           const checked = choices.includes(i);
           return <Pressable key={i} accessibilityRole={item.kind === 'single' ? 'radio' : 'checkbox'} accessibilityState={{ checked }}
             onPress={() => setLocal(item.kind === 'single' ? [i] : checked ? choices.filter((n) => n !== i) : [...choices, i])}
-            style={[styles.button, checked && styles.checked]}><Text style={styles.body}>{checked ? '✓ ' : ''}{option}</Text></Pressable>;
+            style={[styles.button, checked && styles.checked]}><Prose style={styles.body} text={(checked ? '✓ ' : '') + option} /></Pressable>;
         })}</View>
         : <TextInput multiline={item.kind !== 'numeric'} style={[styles.input, item.kind === 'code' && styles.code]}
           maxLength={8000} accessibilityLabel={item.unit ? `Answer in ${item.unit}` : 'Your answer'}
@@ -254,7 +255,7 @@ const supportLabel = { clarification: 'Requirements clarification', collaboratio
 
 function Support({ response }: { response: AssessmentResponse }) {
   return <>{response.support.map(({ kind, text }, index) => <View key={index} style={styles.item}>
-    <Text style={styles.heading}>{supportLabel[kind]}</Text><Text style={styles.body}>{text}</Text>
+    <Text style={styles.heading}>{supportLabel[kind]}</Text><Prose style={styles.body} text={text} />
   </View>)}</>;
 }
 
@@ -318,13 +319,13 @@ function Debrief({ run, selected, select, act, busy, onOpenLesson }: {
         <Text style={styles.meta}>Question {selected + 1} of {run.responses.length}</Text>
         <Button label="Next question" disabled={selected === run.responses.length - 1} onPress={() => select(selected + 1)} />
       </View>
-      <Text style={styles.heading}>{item.prompt}</Text>
+      <Prose style={styles.heading} text={item.prompt} />
       {response.attempts.map((attempt, i) => <View key={attempt.id} style={styles.item}>
         <Text style={styles.heading}>Submission {i + 1}{attempt.revisionOf ? ' · Revision' : ''}</Text>
         <Attempt item={item} attempt={attempt} />
       </View>)}
       {!response.attempts.length && <Text style={styles.meta}>{response.state === 'skipped' ? 'Skipped' : 'Unsubmitted'}</Text>}
-      {response.rubric && <View style={styles.item}><Text style={styles.heading}>Evaluation criteria</Text><Text style={styles.body}>{response.rubric}</Text></View>}
+      {response.rubric && <View style={styles.item}><Text style={styles.heading}>Evaluation criteria</Text><Prose style={styles.body} text={response.rubric} /></View>}
       <Support response={response} />
       {item.canReveal && !response.support.some(({ kind }) => kind === 'reveal') &&
         <Button label="Reveal solution" disabled={busy} onPress={() => act({ kind: 'reveal', index: selected })} />}

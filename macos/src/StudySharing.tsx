@@ -1,3 +1,4 @@
+import { Prose } from "./markdown/Prose";
 import React, { useEffect, useRef, useState } from 'react';
 import { Clipboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
@@ -121,8 +122,8 @@ export function StudySharing({ conn, plan, colors, scale, onImport }: {
       {button(details ? 'Hide plan details' : 'Show plan details', () => setDetails(!details))}
       {details && <>
         <Text style={styles.body}>{share.target.description}</Text>
-        <Text style={styles.body}>{share.proposal.summary}</Text>
-        {share.proposal.activities.map((item) => <Text key={item.id} style={styles.body}>{item.title} · {item.description}</Text>)}
+        <Prose style={styles.body} text={share.proposal.summary} />
+        {share.proposal.activities.map((item) => <View key={item.id}><Prose style={styles.body} text={item.title} /><Prose style={styles.body} text={item.description} /></View>)}
         {share.proposal.sources.map((source) => <Text key={source.url} style={styles.meta}>{source.title} · {source.url}</Text>)}
         {share.prompt && <Text style={styles.body}>Prompt · {share.prompt.title}{'\n'}{share.prompt.text}</Text>}
         {share.guidance && <Text style={styles.body}>Focus guidance{'\n'}{share.guidance}</Text>}

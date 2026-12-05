@@ -327,6 +327,14 @@ final class LearntClassroom: NSView, WKNavigationDelegate, WKUIDelegate, WKDownl
 
   func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+    // Markdown links open only on a user click. Keep the classroom web view on its loopback origin.
+    if action.targetFrame == nil, action.navigationType == .linkActivated,
+       let url = action.request.url, !allowed(url),
+       let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+       let host = url.host, !host.isEmpty, url.user == nil, url.password == nil {
+      NSWorkspace.shared.open(url)
+      return decisionHandler(.cancel)
+    }
     guard allowed(action.request.url) else { return decisionHandler(.cancel) }
     if action.shouldPerformDownload { return decisionHandler(.download) }
     guard action.targetFrame?.isMainFrame == true else { return decisionHandler(.cancel) }

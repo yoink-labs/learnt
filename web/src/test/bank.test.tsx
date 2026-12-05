@@ -55,6 +55,17 @@ describe("Revisit", () => {
     expect(html).toContain(`#/lessons/${revisit.card.lessonId}?message=${revisit.exchange.messageId}`);
   });
 
+  it("renders Markdown in the saved prompt and feedback with valid heading and block markup", () => {
+    const data: CardRevisit = {
+      ...revisit,
+      question: { ...revisit.question, prompt: "**Find** the receiver." },
+      firstAttempt: { ...revisit.firstAttempt!, result: { ...revisit.firstAttempt!.result, feedback: "> Check every ring." } },
+    };
+    const html = renderToStaticMarkup(<CardDetail data={data} practicing={false} onPractice={noop} error={null} />);
+    expect(html).toMatch(/<h1 class="detail-title"><span class="prose">.*<strong><span>Find<\/span><\/strong>.*<\/h1>/);
+    expect(html).toMatch(/<div class="answer-result[^"]*"><div class="prose"><blockquote>/);
+  });
+
   it("an unanswered card says so and freezes the diagram as asked", () => {
     const data: CardRevisit = { ...revisit, firstAttempt: null, correction: null, practice: [], attempts: 0 };
     const html = renderToStaticMarkup(<CardDetail data={data} practicing error="The tutor is still replying." onPractice={noop} />);
@@ -106,6 +117,11 @@ describe("saving from the question card", () => {
     expect(saved).toContain("Saved to your question bank.");
     expect(saved).toContain("#/bank/card_01");
     expect(card({})).not.toContain("question bank");
+  });
+
+  it("keeps a live question's Markdown list inside a block container", () => {
+    const markdown: AnswerView = { ...view, questions: [{ ...state, question: { ...state.question, prompt: "Find the receiver.\n\n1. Check A.\n2. Check B." } }] };
+    expect(card({ view: markdown })).toMatch(/<div class="question-card__prompt"><div class="prose">.*<ol\b/);
   });
 
   it("marks a practice question and links to its card", () => {

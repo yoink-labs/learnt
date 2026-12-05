@@ -179,7 +179,7 @@ describe("Continue card", () => {
       lessonId: "lsn_1",
       title: "Spinning wheels",
       asked: "Why does flipping a spinning wheel turn the chair?",
-      answer: "Angular momentum is conserved. So the chair turns the other way.",
+      answer: "Angular momentum is conserved.\n\nSo the chair turns the other way.",
       note: null,
       draft: null,
       lastActivityAt: "2026-12-04T10:00:00Z",

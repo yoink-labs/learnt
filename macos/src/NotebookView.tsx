@@ -1,3 +1,4 @@
+import { Prose } from "./markdown/Prose";
 import React, { useEffect, useRef, useState } from 'react';
 import { Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
@@ -7,7 +8,6 @@ import {
 import type { HostConnection } from './host';
 import { colors } from './theme';
 import { EquationTools, type Selection } from './math/EquationTools';
-import { MathText } from './math/MathText';
 
 interface Draft {
   pageId: string;
@@ -106,7 +106,7 @@ export function NotebookView({ conn, lessonId, pages, target }: {
             {changed && (
               <>
                 <Text style={styles.secondary}>A newer revision is saved.</Text>
-                <MathText style={styles.body} text={currentText ?? 'The passage was removed.'} />
+                <Prose style={styles.body} text={currentText ?? 'The passage was removed.'} />
                 <Pressable onPress={() => setDraft({ ...draft, base: currentText })} accessibilityRole="button">
                   <Text style={styles.link}>Keep my draft</Text>
                 </Pressable>
@@ -137,7 +137,7 @@ export function NotebookView({ conn, lessonId, pages, target }: {
                   {entry.kind === 'passage' ? (
                     <>
                       {(entry.createdBy === 'tutor' || entry.author === 'tutor') && <Text style={styles.tutor}>{entry.author === 'learner' ? 'Tutor · Edited by you' : 'Tutor'}</Text>}
-                      <MathText style={styles.body} text={entry.text} />
+                      <Prose style={styles.body} text={entry.text} />
                       <Pressable disabled={!!draft} accessibilityRole="button" onPress={() =>
                         startDraft({ pageId: page.id, id: entry.id, base: entry.text, text: entry.text })}>
                         <Text style={styles.link}>Edit passage</Text>
@@ -193,7 +193,7 @@ function TutorEdit({ conn, lessonId, page, busy, undo }: {
           {changes && <Text style={styles.secondary}>{before ? `Undo restores revision ${before.revision} as a new revision.` : 'Undo removes this page.'}</Text>}
           {before && before.title !== page.title && <Text style={styles.secondary}>Renamed from “{before.title}”.</Text>}
           {changes?.changed.map((block) => block.kind === 'passage'
-            ? <MathText key={block.id} style={styles.body} text={block.text} />
+            ? <Prose key={block.id} style={styles.body} text={block.text} />
             : <Text key={block.id} style={styles.body}>Canvas placement · {block.objectIds.length} objects</Text>)}
           {changes?.reordered && <Text style={styles.secondary}>Reordered the passages or placements.</Text>}
           {!!changes?.removed.length && <Text style={styles.secondary}>Removed blocks are saved in the prior revision.</Text>}

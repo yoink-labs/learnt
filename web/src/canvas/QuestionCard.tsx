@@ -1,3 +1,4 @@
+import { Prose } from "../markdown/Prose.tsx";
 /**
  * The question card: the lesson's questions as steps, the current prompt, Mark
  * candidates and Check my answer (S10), plus the learner's actions and history
@@ -117,25 +118,25 @@ export function QuestionCard({ view, answers, markCount, marking, viewing, submi
       <p className="question-card__skill" data-testid="question-status">
         <span>{question.skill.label}</span> · <strong>{statusLine(state)}</strong>
       </p>
-      <p className="question-card__prompt">
-        <MathText text={question.prompt} />
-      </p>
+      <div className="question-card__prompt">
+        <Prose text={question.prompt} />
+      </div>
       {latestHint && !viewing && (
         <div className="question-help" role="status" data-testid="hint-shown">
           <strong>
             Hint {latestHint.level} of {question.hintCount}.
           </strong>{" "}
-          <MathText text={latestHint.text} />
+          <Prose text={latestHint.text} />
         </div>
       )}
       {revealed && !viewing && (
         <div className="question-help question-help--reveal" role="status" data-testid="answer-shown">
-          <strong>Answer.</strong> <MathText text={revealed.text} />
+          <strong>Answer.</strong> <Prose text={revealed.text} />
         </div>
       )}
       {last && (
         <div className={`question-result question-result--${last.result.status}`} role="status" data-testid="answer-result">
-          <strong>{STATUS_TEXT[last.result.status]}.</strong> <MathText text={last.result.feedback} />
+          <strong>{STATUS_TEXT[last.result.status]}.</strong> <Prose text={last.result.feedback} />
         </div>
       )}
       {view.error && (

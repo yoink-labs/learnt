@@ -5,7 +5,8 @@ import { dirname, join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { DemoAdapter, FRACTIONS_FIXTURE, GPS_FIXTURE } from "@learnt/bridge";
 import { commonIntersections, HttpError, type LessonQuestions } from "@learnt/protocol";
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
+import { proseBlock } from "../src/terminalView.ts";
 import { runTerminal } from "../src/terminal.ts";
 import { connectTerminal, listenForTerminal, terminalSocketPath } from "../src/terminalLaunch.ts";
 import { startHost, tempDir } from "./harness.ts";
@@ -178,4 +179,20 @@ it("preserves an existing listener that predates the startup lock", async () => 
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));
   }
+});
+
+describe("terminal tutor Markdown", () => {
+  it("renders structure while preserving LaTeX and literal code", () => {
+    const text = proseBlock("Tutor", "# Review\n\n1. **First** $x$\n   - Inner\n\n> Try `$raw$`\n\n~~~sh\n$HOME\n~~~");
+    expect(text).toContain("  Review\n");
+    expect(text).toContain("  1. First $x$\n     • Inner");
+    expect(text).toContain("  │ Try $raw$");
+    expect(text).toContain("      $HOME");
+  });
+
+  it("removes controls from source and output and omits unsafe link destinations", () => {
+    const text = proseBlock("Tutor", "\x1b[31mplain\x1b[0m [safe](https://example.test) [unsafe](javascript:alert%281%29) &#27;[31m");
+    expect(text).not.toMatch(/[\x1b\x7f-\x9f]|javascript:/);
+    expect(text).toContain("plain safe <https://example.test> unsafe");
+  });
 });

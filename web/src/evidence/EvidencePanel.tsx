@@ -1,3 +1,4 @@
+import { Prose } from "../markdown/Prose.tsx";
 /**
  * “Why does the tutor think this?” (S12): the observations behind the tutor's
  * teaching, each with its current interpretation, what it replaced, the
@@ -106,7 +107,7 @@ function ObservationCard({
         <ol className="evidence-revisions">
           {lines.map((l) => (
             <li key={l.id} className={l.replaced ? "evidence-revisions__item--replaced" : undefined}>
-              <span className="evidence-revisions__who">{l.who === "learner" ? "You" : "Tutor"}</span> <MathText text={l.text} />
+              <span className="evidence-revisions__who">{l.who === "learner" ? "You" : "Tutor"}</span> {l.who === "tutor" ? <Prose text={l.text} /> : <MathText text={l.text} />}
               {l.replaced && <span className="meta"> · replaced, kept for the record</span>}
             </li>
           ))}
@@ -123,7 +124,7 @@ function ObservationCard({
           <ul className="evidence-items">
             {view.evidence.map((e) => (
               <li key={`${e.ref.kind}:${e.ref.id}`} data-testid="evidence-item">
-                <MathText text={e.summary} />
+                <Prose text={e.summary} />
                 {e.attempt && local(e.lessonId) && (
                   <button type="button" className="link-btn" onClick={() => onOpenAttempt(e.attempt!)}>
                     Open attempt as checked
@@ -162,7 +163,7 @@ function ObservationCard({
                         )}
                       </div>
                       <div className="evidence-exchange__text">
-                        <MathText text={m.text.length > 420 ? `${m.text.slice(0, 419)}…` : m.text} />
+                        {m.author === "tutor" ? <Prose text={m.text} /> : <MathText text={m.text} />}
                       </div>
                     </div>
                   ),
