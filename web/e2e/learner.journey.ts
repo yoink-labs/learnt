@@ -88,6 +88,7 @@ test("a first lesson restores its transcript, ask, and graded progress after a h
     await card(client).getByRole("button", { name: "1 Solved on your own" }).click();
     await expectProgress(client, savedHistory);
     await expect(card(client).getByTestId("question-status")).toHaveText(savedStatus);
+    await expect(conversation(client).getByTestId("reconnecting")).toBeHidden();
   }
 
   const restarted = await test.step("Restart the host and reopen the exact saved work from Home", async () => {
@@ -114,6 +115,8 @@ test("a first lesson restores its transcript, ask, and graded progress after a h
       await client.close();
     }
   });
+  // End the walkthrough on the recovered classroom, before fixture teardown stops the host.
+  if (process.env.LEARNT_E2E_PROOF === "1") await page.close();
 });
 
 test("tutor Markdown renders as formatted content and survives reopening", async ({ page, host }) => {
