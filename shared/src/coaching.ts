@@ -35,6 +35,7 @@ export interface CoachingState {
   objective: string;
   watching: boolean;
   allowPause: boolean;
+  requiresPrediction?: boolean;
   question?: { id: string; version: number };
   note: CoachingNote | null;
   edit: CoachingEdit | null;
@@ -58,7 +59,7 @@ export interface CoachingReview {
 }
 
 export type CoachingCommand =
-  | { commandId: string; kind: "coaching.start"; mode: WorkMode; objective: string; allowPause: boolean; question?: CoachingState["question"] }
+  | { commandId: string; kind: "coaching.start"; mode: WorkMode; objective: string; allowPause: boolean; requiresPrediction?: boolean; question?: CoachingState["question"] }
   | { commandId: string; kind: "coaching.watch"; watching: boolean; allowPause: boolean }
   | { commandId: string; kind: "coaching.edit"; expectedRevision: number; text: string }
   | { commandId: string; kind: "coaching.keep_going" | "coaching.dismiss"; noteId: string }

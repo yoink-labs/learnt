@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { CODE_TESTS_MAX, type CanvasObject, type CodeRun, type CodeRunHistory } from "@learnt/protocol";
+import { CODE_PREDICTION_MAX, CODE_TESTS_MAX, type CanvasObject, type CodeRun, type CodeRunHistory } from "@learnt/protocol";
 import { Database, MIGRATIONS } from "../src/db.ts";
 import { cid, startHost, tempDir, type Running } from "./harness.ts";
 
@@ -14,9 +14,9 @@ async function command(host: Running, id: string, body: Record<string, unknown>)
   return response.json().result.draft;
 }
 
-async function startDraft(host: Running, mode = "code") {
+async function startDraft(host: Running, mode = "code", requiresPrediction?: boolean) {
   const id = await host.createLesson("Practice JavaScript");
-  const initial = await command(host, id, { kind: "coaching.start", mode, objective: "Test a sum", allowPause: false });
+  const initial = await command(host, id, { kind: "coaching.start", mode, objective: "Test a sum", allowPause: false, requiresPrediction });
   await command(host, id, { kind: "coaching.watch", watching: false, allowPause: false });
   const edit = (text: string, base = initial) => command(host, id, { kind: "coaching.edit", expectedRevision: base.revision, text });
   return { id, initial, edit };
@@ -53,7 +53,7 @@ describe("code practice attempts", () => {
     expect((await host.post(codeRuns(id), { ...input, tests: "" })).json().error.code).toBe("command_id_reused");
 
     const failed = await settled(host, id, first, "failed");
-    expect(failed).toMatchObject({ source: draft.text, revision: ref(draft), tests, updates: [
+    expect(failed).toMatchObject({ source: draft.text, revision: ref(draft), tests, prediction: null, updates: [
       { type: "output", stream: "stdout", text: "sum -1" },
       { type: "test", result: { name: "adds positives", passed: false, detail: expect.stringContaining("Expected 5, received -1") } },
       { type: "test", result: { name: "adds zero", passed: true } },
@@ -67,6 +67,40 @@ describe("code practice attempts", () => {
     await host.stop();
     const restarted = await startHost(dir);
     expect((await history(restarted, id)).runs).toEqual([passed, failed]);
+  });
+
+  it("requires a fresh prediction for each attempt and restores it with that revision's output", async () => {
+    const dir = tempDir();
+    const host = await startHost(dir);
+    const { id, edit } = await startDraft(host, "code", true);
+    const draft = await edit('console.log("sum", 2 + 3);');
+    const input = { commandId: cid(), revision: ref(draft), tests: "" };
+    expect((await host.post(codeRuns(id), input)).json().error.code).toBe("prediction_required");
+    expect((await host.post(codeRuns(id), { ...input, prediction: " \n " })).status).toBe(400);
+    expect((await host.post(codeRuns(id), { ...input, prediction: "x".repeat(CODE_PREDICTION_MAX + 1) })).status).toBe(400);
+    expect((await history(host, id)).runs).toEqual([]);
+
+    const predicted = { ...input, prediction: "sum 4\n" };
+    const response = await host.post(codeRuns(id), predicted);
+    expect(response.status, response.text).toBe(200);
+    expect(response.json()).toMatchObject({ status: "running", prediction: predicted.prediction, revision: input.revision });
+    const first = await settled(host, id, response.json(), "passed");
+    expect(first).toMatchObject({ prediction: predicted.prediction, updates: [{ type: "output", stream: "stdout", text: "sum 5" }] });
+    expect((await host.post(codeRuns(id), { ...predicted, prediction: "sum 5" })).json().error.code).toBe("command_id_reused");
+
+    const next = await edit('console.log("sum", 4 + 3);', draft);
+    const secondInput = { commandId: cid(), revision: ref(next), tests: "" };
+    expect((await host.post(codeRuns(id), secondInput)).json().error.code).toBe("prediction_required");
+    const secondResponse = await host.post(codeRuns(id), { ...secondInput, prediction: "sum 7" });
+    expect(secondResponse.status, secondResponse.text).toBe(200);
+    const second = await settled(host, id, secondResponse.json(), "passed");
+    expect(second).toMatchObject({ prediction: "sum 7", revision: ref(next), updates: [{ text: "sum 7" }] });
+
+    await host.stop();
+    const restarted = await startHost(dir);
+    expect((await restarted.post(codeRuns(id), predicted)).json()).toEqual(first);
+    expect((await history(restarted, id)).runs).toEqual([second, first]);
+    expect((await restarted.post(codeRuns(id), { ...secondInput, commandId: cid() })).json().error.code).toBe("prediction_required");
   });
 
   it("cancels a live worker, times out a fresh run, and keeps partial output from both", async () => {
@@ -180,7 +214,8 @@ describe("code practice attempts", () => {
     // 1) A library already on 0030_study_tracking.sql gains 0034_code_runs.sql, and both keep working.
     const dir = tempDir();
     const preDb = new Database(join(dir, "library.sqlite3"));
-    preDb.migrate(MIGRATIONS.filter(([name]) => name !== "0034_code_runs.sql"));
+    const runMigrations = new Set(["0034_code_runs.sql", "0035_code_run_prediction.sql"]);
+    preDb.migrate(MIGRATIONS.filter(([name]) => !runMigrations.has(name)));
     expect(versions(preDb)).toEqual([both[0]]);
     preDb.close();
 
@@ -198,14 +233,23 @@ describe("code practice attempts", () => {
 
     // 2) A library from an earlier unmerged S32 build recorded 0030_code_runs.sql before chess, study tracking and
     // offline practice existed. Upgrading keeps its table, moves the record to 0034 and applies the rest.
-    const later = new Set(["0022_chess.sql", "0030_study_tracking.sql", "0032_offline_practice.sql", "0033_learning_settings.sql", "0034_code_runs.sql"]);
+    const later = new Set(["0022_chess.sql", "0030_study_tracking.sql", "0032_offline_practice.sql", "0033_learning_settings.sql", ...runMigrations]);
     const codeRunsSql = MIGRATIONS.find(([name]) => name === "0034_code_runs.sql")![1];
     const legacyDb = new Database(join(tempDir(), "library.sqlite3"));
     legacyDb.migrate([...MIGRATIONS.filter(([name]) => !later.has(name)), ["0030_code_runs.sql", codeRunsSql]]);
+    const timestamp = "2026-12-04T00:00:00Z";
+    legacyDb.run("INSERT INTO lessons (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)", "legacy", "Legacy code", timestamp, timestamp);
+    legacyDb.run(
+      `INSERT INTO code_runs (id, lesson_id, command_id, payload_hash, object_id, revision, source, tests, status, started_at, finished_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, '', 'passed', ?, ?)`,
+      "run_legacy", "legacy", "legacy-command", "legacy-hash", "legacy-draft", 2, "console.log(5);", timestamp, timestamp,
+    );
     expect(versions(legacyDb)).toEqual([{ version: 30, name: "0030_code_runs.sql" }]);
-    expect(legacyDb.migrate()).toEqual(["0022_chess.sql", "0030_study_tracking.sql", "0032_offline_practice.sql", "0033_learning_settings.sql"]);
+    expect(legacyDb.migrate()).toEqual(["0022_chess.sql", "0030_study_tracking.sql", "0032_offline_practice.sql", "0033_learning_settings.sql", "0035_code_run_prediction.sql"]);
     expect(versions(legacyDb)).toEqual(both);
     expect(legacyDb.all("SELECT name FROM sqlite_master WHERE name IN ('code_runs', 'study_time') ORDER BY name")).toHaveLength(2);
+    expect(legacyDb.get("SELECT prediction, source FROM code_runs WHERE id = ?", "run_legacy"))
+      .toMatchObject({ prediction: null, source: "console.log(5);" });
     expect(legacyDb.migrate()).toEqual([]);
     legacyDb.close();
   });

@@ -115,6 +115,9 @@ button.segmented__item:not(.segmented__item--active) { background: transparent; 
 .work__tests summary .meta { margin-left: 6px; font-weight: 400; }
 .work__tests p { margin: 0; padding: 8px 16px 0; border-top: 1px solid var(--border-hairline); }
 .work__tests .work__source { min-height: 96px; }
+.work__prediction { display: block; }
+.work__prediction > span { display: block; padding: 10px 16px; font-weight: 600; }
+.work__prediction .work__source { min-height: 76px; padding-top: 8px; border-top: 1px solid var(--border-hairline); }
 .work__runner select {
   max-width: 100%;
   background: var(--bg-surface);
@@ -130,6 +133,13 @@ button.segmented__item:not(.segmented__item--active) { background: transparent; 
 .work__run-detail pre, .work__run-detail p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .work__run-detail details pre { padding: 8px 0; max-height: 160px; overflow: auto; }
 .work__run-detail .link-btn { justify-self: start; margin-left: 0; }
+.work__run-comparison {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: 10px;
+}
+.work__run-result { min-width: 0; }
+.work__run-result h3 { margin: 0 0 5px; font-size: 13px; }
 .work__run-output {
   display: grid;
   gap: 5px;

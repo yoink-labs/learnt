@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { CODE_TESTS_MAX, CODE_TIMEOUT_MS, type CanvasObject, type CodeRun, type CodeRunHistory } from "@learnt/protocol";
+import { CODE_PREDICTION_MAX, CODE_TESTS_MAX, CODE_TIMEOUT_MS, type CanvasObject, type CodeRun, type CodeRunHistory } from "@learnt/protocol";
 import { api } from "../api.ts";
 import { errorText, Intents } from "../chat.ts";
 
@@ -18,9 +18,10 @@ interface Props {
   display: string;
   connected: boolean;
   ready: boolean;
+  requiresPrediction: boolean;
 }
 
-export function CodeRuns({ lessonId, draft, display, connected, ready }: Props) {
+export function CodeRuns({ lessonId, draft, display, connected, ready, requiresPrediction }: Props) {
   const testKey = `learnt:tests:${lessonId}:${draft.id}`;
   const [tests, setTests] = useState<string | null>(() => {
     try { return sessionStorage.getItem(testKey); } catch { return null; }
@@ -30,6 +31,7 @@ export function CodeRuns({ lessonId, draft, display, connected, ready }: Props) 
   const [selected, setSelected] = useState("");
   const [action, setAction] = useState<"start" | "cancel" | "older" | null>(null);
   const [error, setError] = useState("");
+  const [prediction, setPrediction] = useState("");
   const [loadError, setLoadError] = useState("");
   const intents = useRef(new Intents());
 
@@ -39,6 +41,7 @@ export function CodeRuns({ lessonId, draft, display, connected, ready }: Props) 
   const testSource = tests ?? latest?.runs[0]?.tests ?? "";
   const before = older ? older.before : latest?.before;
   const showingCurrent = showing?.revision.revision === draft.revision && showing.source === display;
+  const canStart = ready && latest !== null && !action && !active && (!requiresPrediction || !!prediction.trim());
 
   useEffect(() => {
     if (!connected || action) return;
@@ -76,15 +79,17 @@ export function CodeRuns({ lessonId, draft, display, connected, ready }: Props) 
 
   const start = async () => {
     const revision = { objectId: draft.id, revision: draft.revision };
-    const key = JSON.stringify([revision, testSource]);
-    if (intents.current.busy(key) || action || !ready || active) return;
+    const input = { revision, tests: testSource, ...(requiresPrediction && { prediction }) };
+    const key = JSON.stringify(input);
+    if (intents.current.busy(key) || !canStart) return;
     setAction("start");
     setError("");
     try {
       await intents.current.once(key, async (commandId) => {
-        const run = await api.startCodeRun(lessonId, { commandId, revision, tests: testSource });
+        const run = await api.startCodeRun(lessonId, { commandId, ...input });
         put(run);
         setSelected(run.id);
+        setPrediction("");
       });
     } catch (err) {
       setError(errorText(err));
@@ -132,8 +137,14 @@ export function CodeRuns({ lessonId, draft, display, connected, ready }: Props) 
           placeholder={'test("adds two numbers", () => assert.equal(add(2, 3), 5));'}
           onChange={(event) => editTests(event.target.value)} />
       </details>
+      {requiresPrediction && <label className="work__prediction work__paper">
+        <span>What will this code print?</span>
+        <textarea className="work__source work__source--code" value={prediction} maxLength={CODE_PREDICTION_MAX}
+          onChange={(event) => setPrediction(event.target.value)} spellCheck={false} disabled={action === "start"}
+          placeholder='Enter your prediction (or “No output”)' required />
+      </label>}
       <div className="work__actions">
-        <button type="button" className="btn btn--primary btn--small" disabled={!ready || !latest || !!action || !!active}
+        <button type="button" className="btn btn--primary btn--small" disabled={!canStart}
           onClick={() => void start()}>{action === "start" ? "Starting…" : testSource.trim() ? "Run code and tests" : "Run code"}</button>
         {active && <button type="button" className="btn btn--secondary btn--small" disabled={!connected || !!action}
           onClick={() => void cancel()}>{action === "cancel" ? "Cancelling…" : "Cancel run"}</button>}
@@ -156,14 +167,23 @@ export function CodeRuns({ lessonId, draft, display, connected, ready }: Props) 
               <pre aria-label="Submitted code">{showing.source}</pre>
               {showing.tests.trim() && <pre aria-label="Submitted tests">{showing.tests}</pre>}
             </details>
-            <div className="work__run-output" aria-label="Run output">
-              {showing.updates.length ? showing.updates.map((update, index) => {
-                if (update.type === "truncated") return <p key={index} className="meta">Output limit reached. Additional output was omitted.</p>;
-                if (update.type === "test") return <p key={index} className={update.result.passed ? "" : "work__error"}>
-                  {update.result.passed ? "PASS" : "FAIL"} · {update.result.name}{update.result.detail && ` · ${update.result.detail}`}
-                </p>;
-                return <pre key={index} className={update.stream === "stderr" ? "work__error" : undefined}>{update.text}</pre>;
-              }) : <span className="meta">{showing.status === "running" ? "Waiting for output…" : "No output."}</span>}
+            <div className={showing.prediction != null ? "work__run-comparison" : undefined}>
+              {showing.prediction != null && <div className="work__run-result">
+                <h3>Your prediction</h3>
+                <pre className="work__run-output" aria-label="Saved prediction">{showing.prediction}</pre>
+              </div>}
+              <div className="work__run-result">
+                {showing.prediction != null && <h3>Actual output</h3>}
+                <div className="work__run-output" aria-label="Run output">
+                  {showing.updates.length ? showing.updates.map((update, index) => {
+                    if (update.type === "truncated") return <p key={index} className="meta">Output limit reached. Additional output was omitted.</p>;
+                    if (update.type === "test") return <p key={index} className={update.result.passed ? "" : "work__error"}>
+                      {update.result.passed ? "PASS" : "FAIL"} · {update.result.name}{update.result.detail && ` · ${update.result.detail}`}
+                    </p>;
+                    return <pre key={index} className={update.stream === "stderr" ? "work__error" : undefined}>{update.text}</pre>;
+                  }) : <span className="meta">{showing.status === "running" ? "Waiting for output…" : "No output."}</span>}
+                </div>
+              </div>
             </div>
             {before && <button type="button" className="link-btn" disabled={!connected || !!action} onClick={() => void loadOlder()}>Load older attempts</button>}
           </div>

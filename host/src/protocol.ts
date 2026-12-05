@@ -850,11 +850,14 @@ const coachNote = obj({ id: objectIdCheck, kind: lit("nudge", "pause"), issue: c
 const workQuestion = obj({ id: objectIdCheck, version: revisionNo });
 const coachingState = obj({
   objectId: objectIdCheck, mode: workMode, objective: str({ min: 1, max: 160 }),
-  watching: bool, allowPause: bool, question: optional(workQuestion), note: nullable(coachNote),
+  watching: bool, allowPause: bool, requiresPrediction: optional(bool), question: optional(workQuestion), note: nullable(coachNote),
   edit: nullable(obj({ id: objectIdCheck, issue: coachIssue, message: coachMessage, anchor: workAnchor, revision: revisionNo, replacement: str({ min: 1, max: 60 }) })),
 });
 const coachingCommands = {
-  "coaching.start": obj({ commandId, kind: lit("coaching.start"), mode: workMode, objective: str({ max: 160, nonBlank: "Enter a learning objective" }), allowPause: bool, question: optional(workQuestion) }),
+  "coaching.start": obj({
+    commandId, kind: lit("coaching.start"), mode: workMode, objective: str({ max: 160, nonBlank: "Enter a learning objective" }),
+    allowPause: bool, requiresPrediction: optional(bool), question: optional(workQuestion),
+  }),
   "coaching.watch": obj({ commandId, kind: lit("coaching.watch"), watching: bool, allowPause: bool }),
   "coaching.edit": obj({ commandId, kind: lit("coaching.edit"), expectedRevision: revisionNo, text: label }),
   "coaching.keep_going": obj({ commandId, kind: lit("coaching.keep_going"), noteId: objectIdCheck }),

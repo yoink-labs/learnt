@@ -78,6 +78,7 @@ function StartWork({ lessonId, start, disabled }: {
   const [mode, setMode] = useState<WorkMode>("writing");
   const [objective, setObjective] = useState("");
   const [allowPause, setAllowPause] = useState(false);
+  const [requiresPrediction, setRequiresPrediction] = useState(false);
   const [questions, setQuestions] = useState<Question[]>([]);
   const [questionId, setQuestionId] = useState("");
   useEffect(() => {
@@ -93,6 +94,7 @@ function StartWork({ lessonId, start, disabled }: {
     const question = questions.find((q) => q.id === questionId);
     if (objective.trim()) start({
       kind: "coaching.start", mode, objective: objective.trim(), allowPause,
+      ...(mode === "code" && requiresPrediction && { requiresPrediction: true }),
       ...(question && { question: { id: question.id, version: question.version } }),
     });
   };
@@ -115,6 +117,9 @@ function StartWork({ lessonId, start, disabled }: {
           <option value="">Independent practice</option>
           {questions.map((q) => <option key={q.id} value={q.id}>{q.skill.label}</option>)}
         </select>
+      </label>}
+      {mode === "code" && <label className="work__check">
+        <input type="checkbox" checked={requiresPrediction} onChange={(e) => setRequiresPrediction(e.target.checked)} /> Require an output prediction before each run
       </label>}
       <label className="work__check"><input type="checkbox" checked={allowPause} onChange={(e) => setAllowPause(e.target.checked)} /> Allow hard pauses</label>
       <button className="btn btn--primary" disabled={disabled || !objective.trim()}>Start Watch along</button>
@@ -292,7 +297,7 @@ function DraftEditor({ lessonId, coaching, draft, connected, replying, run, repl
         </div>
       )}
       {coaching.mode === "code" && (
-        <CodeRuns lessonId={lessonId} draft={saved} display={display} connected={connected}
+        <CodeRuns lessonId={lessonId} draft={saved} display={display} connected={connected} requiresPrediction={coaching.requiresPrediction === true}
           ready={connected && !paused && !conflict && !saving && !composing && !saved.deleted
             && display === saved.text && !!display.trim()} />
       )}
