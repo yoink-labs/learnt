@@ -1,8 +1,8 @@
 import { Prose } from "../markdown/Prose.tsx";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import {
-  NOTEBOOK_BLOCK_LIMIT, NOTEBOOK_PAGE_LIMIT, NOTEBOOK_PASSAGE_LIMIT, NOTEBOOK_TITLE_LIMIT,
-  delimit, equationAt, insertAt, notebookBlockInput, notebookEditChanges, notebookSourceLink, searchLink,
+  NOTEBOOK_BLOCK_LIMIT, NOTEBOOK_DIAGRAM_OBJECT_LIMIT, NOTEBOOK_PAGE_LIMIT, NOTEBOOK_PASSAGE_LIMIT, NOTEBOOK_TITLE_LIMIT,
+  delimit, equationAt, groupNotebookBlocks, insertAt, notebookBlockInput, notebookEditChanges, notebookSourceLink, searchLink,
   type CanvasObject, type ComposeNotebookCommand, type NotebookBlock, type NotebookCommand, type NotebookPage,
   type NotebookSource,
 } from "@learnt/protocol";
@@ -10,7 +10,7 @@ import { api, newCommandId } from "../api.ts";
 import { errorText } from "../chat.ts";
 import { EquationEditor } from "../math/EquationEditor.tsx";
 import { DiagramArt, DiagramCaption } from "./Diagram.tsx";
-import { currentPassage, groupBlocks, passagePatch, type PassageDraft } from "./model.ts";
+import { currentPassage, passagePatch, type PassageDraft } from "./model.ts";
 import { useNotebookPosition } from "./useNotebookPosition.ts";
 import "./notebook.css";
 
@@ -188,7 +188,7 @@ export function NotebookPane({ active, lessonId, pages, objects, target, busy, m
         {objects.map((o) => (
           <label key={o.id}>
             <input type="checkbox" checked={addingDiagram.ids.includes(o.id)}
-              disabled={!addingDiagram.ids.includes(o.id) && addingDiagram.ids.length >= 12}
+              disabled={!addingDiagram.ids.includes(o.id) && addingDiagram.ids.length >= NOTEBOOK_DIAGRAM_OBJECT_LIMIT}
               onChange={(event) => setAddingDiagram({
                 ...addingDiagram,
                 ids: event.target.checked ? [...addingDiagram.ids, o.id] : addingDiagram.ids.filter((id) => id !== o.id),
@@ -300,7 +300,7 @@ export function NotebookPane({ active, lessonId, pages, objects, target, busy, m
                   undo={() => void run({ kind: "notebook.undo", pageId: page.id, expectedRevision: page.revision })}
                 />
               )}
-              {groupBlocks(page.blocks).map((group) => (
+              {groupNotebookBlocks(page.blocks).map((group) => (
                 <div key={group[0]!.id} className={group.length > 1 ? "notebook-sheet__split" : "notebook-sheet__block"}>{group.map(renderBlock)}</div>
               ))}
               {addingDiagram && (!addingDiagram.after || !page.blocks.some((block) => block.id === addingDiagram.after)) && diagramPicker}

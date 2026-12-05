@@ -11,6 +11,7 @@ import { MAX_ATTACHMENT_PAGES } from "@learnt/protocol";
 import {
   LABEL_MAX,
   NOTEBOOK_BLOCK_LIMIT,
+  NOTEBOOK_DIAGRAM_OBJECT_LIMIT,
   NOTEBOOK_PAGE_LIMIT,
   NOTEBOOK_PASSAGE_LIMIT,
   NOTEBOOK_TITLE_LIMIT,
@@ -819,7 +820,7 @@ const boundedArray = (check: Check, min: number, max: number): Check => (v, p) =
 const notebookTitle = str({ max: NOTEBOOK_TITLE_LIMIT, nonBlank: "Page title must not be blank" });
 const notebookPassage = str({ max: NOTEBOOK_PASSAGE_LIMIT });
 const notebookSource = obj({ turnId: objectIdCheck, messageId: objectIdCheck, canvasSequence: int({ min: 1 }) });
-const notebookObjectIds = boundedArray(objectIdCheck, 1, 12);
+const notebookObjectIds = boundedArray(objectIdCheck, 1, NOTEBOOK_DIAGRAM_OBJECT_LIMIT);
 const notebookBlocks = (meta: Record<string, Check>) => boundedArray(union("kind", {
   passage: obj({ id: objectIdCheck, kind: lit("passage"), text: notebookPassage, ...meta }),
   diagram: obj({ id: objectIdCheck, kind: lit("diagram"), objectIds: notebookObjectIds, ...meta }),

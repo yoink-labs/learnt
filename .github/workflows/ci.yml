@@ -105,6 +105,10 @@ jobs:
         if: runner.os == 'macOS'
         run: cd macos && npx tsc -p tsconfig.json
 
+      - name: Test Mac notebook interactions
+        if: runner.os == 'macOS'
+        run: npm test --prefix macos
+
       - name: Test native launch file consumption
         if: runner.os == 'macOS'
         run: |

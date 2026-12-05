@@ -1,0 +1,26 @@
+// Host components for the notebook's headless React tests. Native layout, scroll
+// and focus events are supplied by each test in the order AppKit can deliver them.
+export const View = 'NativeView';
+export const ScrollView = 'NativeScrollView';
+export const Text = 'NativeText';
+export const TextInput = 'NativeTextInput';
+export const Pressable = 'NativePressable';
+export const Image = 'NativeImage';
+export const StyleSheet = {
+  create: <T>(styles: T) => styles,
+  flatten: <T>(style: T) => style,
+  absoluteFill: {},
+};
+export const Linking = { openURL: () => Promise.resolve() };
+const stateListeners = new Set<(state: string) => void>();
+export const AppState = {
+  addEventListener: (_event: string, listener: (state: string) => void) => {
+    stateListeners.add(listener);
+    return { remove: () => stateListeners.delete(listener) };
+  },
+};
+export function moveAppToBackground() {
+  stateListeners.forEach((listener) => listener('background'));
+}
+export const Platform = { OS: 'macos', select: (options: { macos?: unknown; default?: unknown }) => options.macos ?? options.default };
+export const Clipboard = { setString() {} };

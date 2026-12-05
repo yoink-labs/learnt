@@ -37,7 +37,7 @@ import { useShortcut, type Appearance } from "../settings/appearance.ts";
 import { whyByTurn } from "../evidence/whyText.ts";
 
 const MESSAGE_LIMIT = 20_000;
-type MacRequest = { mode: "attach" | "canvas" | "assets"; draft: string; id: number };
+type MacRequest = { mode: "attach" | "canvas" | "assets"; draft: string; id: number; objectId?: string };
 const embeddedMac = new URLSearchParams(location.search).get("mac") === "1";
 const macWindow = window as Window & { learntMacRequest?: MacRequest };
 
@@ -327,6 +327,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
       setWorkOpen(false);
       setAssetsOpen(request.mode === "assets");
       setPane(request.mode === "canvas" ? "canvas" : "chat");
+      if (request.mode === "canvas" && request.objectId) openCanvasObject(request.objectId);
       if (request.mode === "attach") {
         if (request.draft && !draft && !files.length) updateDraft(request.draft);
         setAttachRequest(request.id);
