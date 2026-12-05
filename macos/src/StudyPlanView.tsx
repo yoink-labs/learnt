@@ -28,7 +28,7 @@ export function StudyPlanView({ conn, plan, onOpen, onAssessment, onSettings, re
   const [requestedRevision, setRequestedRevision] = useState(0);
   const [stoppedTurn, setStoppedTurn] = useState<string>();
   const [edit, setEdit] = useState<{ value: string; revision: number } | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ message: string; command?: PlanAction } | null>(null);
   const starting = pending === 'study.research' || (!!plan && plan.revision < requestedRevision);
   const stopping = pending === 'turn.cancel' || (!!stoppedTurn && stoppedTurn === plan?.researchTurnId);
   const working = plan?.research === 'working';
@@ -49,12 +49,16 @@ export function StudyPlanView({ conn, plan, onOpen, onAssessment, onSettings, re
   const intervals = edit ? parseReviewIntervals(edit.value) : null;
   const busy = pending !== null;
   const recovery = plan.researchRecovery;
+  const failedCommand = failure?.command;
+  const showError = failure && (failedCommand?.kind !== 'study.research'
+    || (plan.research === 'retry' && plan.revision === failedCommand.expectedRevision))
+    && (failedCommand?.kind !== 'turn.cancel' || plan.researchTurnId === failedCommand.turnId);
   const run = (command: PlanAction) => {
     if (running.current) return;
     const intent = JSON.stringify(command);
     running.current = true;
     setPending(command.kind);
-    setError(null);
+    setFailure(null);
     void intents.current.once(intent, async (commandId) => {
       if (command.kind === 'turn.cancel') {
         await conn.api.command(command.goalId, { kind: 'turn.cancel', turnId: command.turnId, commandId });
@@ -65,7 +69,7 @@ export function StudyPlanView({ conn, plan, onOpen, onAssessment, onSettings, re
       if (command.kind === 'study.research') setRequestedRevision(receipt.result.revision);
       if (receipt.result.sessionLessonId) onOpen(receipt.result.sessionLessonId);
       if (command.kind === 'study.review_intervals') setEdit(null);
-    }).catch((err: unknown) => setError(errorText(err))).finally(() => {
+    }).catch((err: unknown) => setFailure({ message: errorText(err), command })).finally(() => {
       running.current = false;
       setPending(null);
       refresh();
@@ -89,7 +93,7 @@ export function StudyPlanView({ conn, plan, onOpen, onAssessment, onSettings, re
           <Text style={styles.body}>{plan.proposal.summary}</Text>
           {plan.proposal.sources.map((source, index) => (
             <Pressable key={index} accessibilityRole="link" onPress={() => {
-              void Linking.openURL(source.url).catch(() => setError('The source link could not be opened.'));
+              void Linking.openURL(source.url).catch(() => setFailure({ message: 'The source link could not be opened.' }));
             }}>
               <Text style={styles.link}>{source.title}</Text>
               <Text style={styles.meta}>{STUDY_SOURCE_LABEL[source.kind]}</Text>
@@ -141,7 +145,7 @@ export function StudyPlanView({ conn, plan, onOpen, onAssessment, onSettings, re
             {review.lessonId && <Pressable accessibilityRole="link" onPress={() => {
               if (review.attemptId) {
                 void Linking.openURL(`${conn.hostUrl}/#/lessons/${encodeURIComponent(review.lessonId!)}?attempt=${encodeURIComponent(review.attemptId)}`)
-                  .catch((err: unknown) => setError(errorText(err)));
+                  .catch((err: unknown) => setFailure({ message: errorText(err) }));
               } else onOpen(review.lessonId!);
             }}>
               <Text style={styles.link}>{review.attemptId ? 'View review attempt in browser' : 'Open review'}</Text>
@@ -179,7 +183,7 @@ export function StudyPlanView({ conn, plan, onOpen, onAssessment, onSettings, re
         </>}
         <Pressable accessibilityRole="link" onPress={() => onOpen(plan.id)}><Text style={styles.link}>Open research conversation</Text></Pressable>
       </View>}
-      {error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
+      {showError && <Text accessibilityRole="alert" style={styles.error}>{failure.message}</Text>}
     </ScrollView>
   );
 }

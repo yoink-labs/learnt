@@ -16,6 +16,7 @@ interface Props {
   change: (patch: Partial<DeviceAppearance>) => void;
   colors: typeof colors;
   open: (lesson: string, message?: string, goal?: boolean) => void;
+  initialSection?: keyof typeof headings;
   backup?: Pick<ComponentProps<typeof LibraryBackup>, 'available' | 'restoredTitle' | 'onOpen' | 'onReturn' | 'onReturnToLesson'>;
 }
 
@@ -30,8 +31,8 @@ const headings = {
   library: 'Library and data',
 };
 
-export function Settings({ conn, appearance, change, colors: palette, open, backup }: Props) {
-  const [section, setSection] = useState<keyof typeof headings>(backup?.restoredTitle ? 'library' : 'models');
+export function Settings({ conn, appearance, change, colors: palette, open, backup, initialSection }: Props) {
+  const [section, setSection] = useState<keyof typeof headings>(initialSection ?? (backup?.restoredTitle ? 'library' : 'models'));
   const [search, setSearch] = useState('');
   const [cache, setCache] = useState(() => conn ? lastSeenByHost.get(conn.hostUrl) : undefined);
   const [offline, setOffline] = useState(!conn);

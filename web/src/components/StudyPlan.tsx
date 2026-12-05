@@ -12,6 +12,7 @@ import "./study.css";
 
 type WithoutId<T> = T extends unknown ? Omit<T, "commandId"> : never;
 type StudyIntent = WithoutId<StudyCommand>;
+type StudyAction = StudyIntent | { kind: "turn.cancel"; goalId: string; turnId: string };
 
 const goalHref = (id: string) => `#/study/${encodeURIComponent(id)}`;
 const lessonHref = (id: string) => `#/lessons/${encodeURIComponent(id)}`;
@@ -62,12 +63,12 @@ function useStudyAction() {
   const intents = useRef(new Intents());
   const busyRef = useRef(false);
   const [pending, setPending] = useState<StudyCommand["kind"] | "turn.cancel" | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  async function perform<T>(command: StudyIntent | { kind: "turn.cancel"; goalId: string; turnId: string }, send: (id: string) => Promise<T>) {
+  const [failure, setFailure] = useState<{ message: string; command: StudyAction } | null>(null);
+  async function perform<T>(command: StudyAction, send: (id: string) => Promise<T>) {
     if (busyRef.current) return;
     busyRef.current = true;
     setPending(command.kind);
-    setError(null);
+    setFailure(null);
     try {
       let result: T | undefined;
       await intents.current.once(JSON.stringify(command), async (commandId) => {
@@ -75,14 +76,14 @@ function useStudyAction() {
       });
       return result;
     } catch (err) {
-      setError(errorText(err));
+      setFailure({ message: errorText(err), command });
     } finally {
       busyRef.current = false;
       setPending(null);
     }
   }
   return {
-    busy: pending !== null, pending, error,
+    busy: pending !== null, pending, failure, clearError: () => setFailure(null),
     run: (command: StudyIntent) => perform(command, async (commandId) => (await api.studyCommand({ ...command, commandId })).result),
     stop: (goalId: string, turnId: string) => perform({ kind: "turn.cancel", goalId, turnId },
       (commandId) => api.command(goalId, { kind: "turn.cancel", turnId, commandId })),
@@ -101,11 +102,12 @@ function initialTarget(): StudyTarget {
   };
 }
 
-function StudyForm({ existing, busy, submitting = false, error, onSave, onCancel }: {
+function StudyForm({ existing, busy, submitting = false, error, onEdit, onSave, onCancel }: {
   existing?: StudyPlan;
   busy: boolean;
   submitting?: boolean;
   error?: string | null;
+  onEdit?: () => void;
   onSave(target: StudyTarget): void;
   onCancel?: () => void;
 }) {
@@ -116,6 +118,7 @@ function StudyForm({ existing, busy, submitting = false, error, onSave, onCancel
     ? { "aria-invalid": true, "aria-describedby": errorId } : {};
   const change = (fields: Partial<StudyTarget>) => {
     setInvalidField(null);
+    onEdit?.();
     setDraft((previous) => ({ ...previous, ...fields }));
   };
   function onSubmit(event: FormEvent<HTMLFormElement>) {
@@ -208,7 +211,7 @@ export function HomeStudy() {
             void action.run({ kind: "study.start", goalId: plan.id, activityId: item.id }).then(openSession);
           }} />
         </div>)}
-        {action.error && <p className="form-error" role="alert">{action.error}</p>}
+        {action.failure && <p className="form-error" role="alert">{action.failure.message}</p>}
       </div>
     </section>
   );
@@ -231,6 +234,12 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
   const stoppingResearch = action.pending === "turn.cancel" || (!!stoppedTurn && stoppedTurn === plan?.researchTurnId);
   const working = plan?.research === "working";
   const recovery = plan?.researchRecovery;
+  const failedCommand = action.failure?.command;
+  const createError = failedCommand?.kind === "study.create" ? action.failure?.message : undefined;
+  const showActionError = failedCommand && failedCommand.kind !== "study.create"
+    && (failedCommand.kind !== "study.research" || (plan?.id === failedCommand.goalId
+      && plan.research === "retry" && plan.revision === failedCommand.expectedRevision))
+    && (failedCommand.kind !== "turn.cancel" || plan?.researchTurnId === failedCommand.turnId);
   const overflow = plan?.items.filter((item) => !item.date && !item.completed) ?? [];
   const remaining = plan?.items.filter((item) => !item.completed).reduce((total, item) => total + item.minutes, 0) ?? 0;
   const readiness = plan ? assessmentReadiness(plan) : null;
@@ -296,7 +305,7 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
         </header>
         <div className="study-body">
           {error && <p className="form-error" role="alert">{error} <button className="link-btn" onClick={reload}>Retry</button></p>}
-          {action.error && !creatingGoal && <p className="form-error" role="alert">{action.error}</p>}
+          {showActionError && <p className="form-error" role="alert">{action.failure?.message}</p>}
           {!library && !error && <p role="status">Opening your study plan…</p>}
           {sharing === "import" && <ImportStudy busy={action.busy} close={() => setSharing(null)} onImport={(share, timing) => {
             void action.run({ kind: "study.import", share, timing }).then((result) => {
@@ -308,7 +317,7 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
             });
           }} />}
           {creatingGoal && (
-            <StudyForm busy={action.busy} submitting={action.pending === "study.create"} error={action.error} onSave={(target) => {
+            <StudyForm busy={action.busy} submitting={action.pending === "study.create"} error={createError} onEdit={action.clearError} onSave={(target) => {
               const from = location.hash;
               void action.run({ kind: "study.create", target }).then((result) => {
                 if (result && mounted.current && location.hash === from) navigate(`/study/${encodeURIComponent(result.goalId)}`);
@@ -361,7 +370,7 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
               {!ready && <div className="study-actions">
                 {active && !working && !startingResearch && <button className="btn btn--primary" disabled={action.busy}
                   onClick={() => void retryResearch(plan)}>Retry research</button>}
-                {active && !startingResearch && (recovery === "sign_in" || recovery === "choose_model" || recovery === "install") &&
+                {active && !working && !startingResearch && (recovery === "sign_in" || recovery === "choose_model" || recovery === "install") &&
                   <a className="study-link" href="#/settings/models">Open tutor settings</a>}
                 {plan.researchTurnId && <button className="btn btn--secondary" disabled={action.busy || stoppingResearch}
                   onClick={() => void stopResearch(plan, plan.researchTurnId!)}>Stop research</button>}

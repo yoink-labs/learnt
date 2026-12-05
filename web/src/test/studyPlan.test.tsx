@@ -126,3 +126,22 @@ it("shows the provider failure on return, retries once, and announces the saved 
   expect(mount.textContent).toContain("Start diagnostic");
   expect(mount.textContent).not.toContain("Stop research");
 });
+
+it("uses the saved stop outcome when the stop receipt is lost", async () => {
+  history.replaceState(null, "", `#/study/${goalId}`);
+  const request = deferred<never>();
+  const working: StudyPlan = { ...savedPlan, research: "working", researchTurnId: "turn1", researchError: null };
+  const stopped: StudyPlan = { ...savedPlan, researchError: "This research attempt was stopped.", researchRecovery: undefined };
+  api.studyPlan.mockResolvedValueOnce(working).mockResolvedValue(stopped);
+  api.command.mockReturnValueOnce(request.promise);
+  await act(async () => root.render(<StudyPage demo goalId={goalId} />));
+  await click(button("Stop research"));
+
+  expect(button("Stop research").disabled).toBe(true);
+  expect(api.command).toHaveBeenCalledWith(goalId, expect.objectContaining({ kind: "turn.cancel", turnId: "turn1" }));
+  await act(async () => request.reject({ code: "network", status: 0 }));
+
+  expect(mount.querySelector('[role="alert"]')?.textContent).toBe("This research attempt was stopped.");
+  expect(mount.textContent).not.toContain("Couldn't reach learnt");
+  expect(button("Retry research").disabled).toBe(false);
+});
