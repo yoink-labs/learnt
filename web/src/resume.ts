@@ -6,7 +6,6 @@
  *  - transcript anchor capture and restore,
  *  - the Continue card's text.
  */
-import { plainProse } from "@learnt/protocol/markdown";
 import type { ContinuePreview, ReadingState, ReadingUpdate, TranscriptAnchor } from "@learnt/protocol";
 
 export interface KeyValueStore {
@@ -251,7 +250,7 @@ export interface ContinueCard {
   title: string;
   /** "You asked …" */
   asked: string | null;
-  /** The tutor's reply to it, shortened. */
+  /** The tutor's Markdown source, clipped when displayed. */
   answer: string | null;
   /** A state worth knowing before continuing, e.g. an interrupted reply. */
   note: string | null;
@@ -274,7 +273,7 @@ export function continueCard(p: ContinuePreview): ContinueCard | null {
     lessonId: p.lesson.id,
     title: p.lesson.title,
     asked: p.lastLearner ? snippet(p.lastLearner.text, 140) : null,
-    answer: p.lastTutor ? snippet(plainProse(p.lastTutor.text), 220) : null,
+    answer: p.lastTutor?.text ?? null,
     note,
     draft: p.draft.trim() ? snippet(p.draft, 120) : null,
     lastActivityAt: p.lastActivityAt,

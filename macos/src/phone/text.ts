@@ -1,5 +1,4 @@
 /** Home's text rules, the same as web (web/src/api.ts, web/src/resume.ts). */
-import { plainProse } from '@learnt/protocol/markdown';
 import type { ContinuePreview } from '@learnt/protocol';
 
 function shorten(text: string, max: number): string {
@@ -51,7 +50,7 @@ export function continueCard(p: ContinuePreview): ContinueCard | null {
     lessonId: p.lesson.id,
     title: p.lesson.title,
     asked: p.lastLearner ? snippet(p.lastLearner.text, 140) : null,
-    answer: p.lastTutor ? snippet(plainProse(p.lastTutor.text), 220) : null,
+    answer: p.lastTutor?.text ?? null,
     note,
     draft: p.draft.trim() ? snippet(p.draft, 120) : null,
     lastActivityAt: p.lastActivityAt,
