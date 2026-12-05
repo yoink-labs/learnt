@@ -1,3 +1,4 @@
+import { Prose } from "../../markdown/Prose";
 import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
@@ -107,7 +108,7 @@ function CardBody({ controller, state, draftScope, compact, marks, onMark, onChe
         </ScrollView>
       )}
       {!compact && <Text style={styles.detail}>{question.skill.label} · {SKILL_STATUS_TEXT[status.status]}</Text>}
-      <MathText text={question.prompt} style={compact ? styles.detail : styles.prompt} numberOfLines={compact ? 3 : undefined} />
+      <Prose text={question.prompt} style={compact ? styles.detail : styles.prompt} numberOfLines={compact ? 3 : undefined} />
       {compact ? (
         <View style={styles.row}>
           <Text style={styles.detail}>{marks} candidate {marks === 1 ? 'mark' : 'marks'}</Text>
@@ -141,10 +142,10 @@ function CardBody({ controller, state, draftScope, compact, marks, onMark, onChe
       {!compact && (
         <>
           {hint && <View accessibilityLiveRegion="polite" style={styles.help} testID="hint-shown">
-            <Text style={styles.heading}>Hint {hint.level} of {question.hintCount}</Text><MathText text={hint.text} style={styles.detail} />
+            <Text style={styles.heading}>Hint {hint.level} of {question.hintCount}</Text><Prose text={hint.text} style={styles.detail} />
           </View>}
           {reveal && <View accessibilityLiveRegion="polite" style={styles.help} testID="answer-shown">
-            <Text style={styles.heading}>Answer</Text><MathText text={reveal.text} style={styles.detail} />
+            <Text style={styles.heading}>Answer</Text><Prose text={reveal.text} style={styles.detail} />
           </View>}
           {skipped && <Text style={styles.detail}>Skipped. You can return to this question.</Text>}
           <View style={styles.row}>
@@ -212,7 +213,7 @@ function AttemptRow({ attempt, onAttempt }: { attempt: Attempt; onAttempt: (atte
     <View style={styles.help} accessibilityLiveRegion="polite" testID="answer-result">
       <Text style={styles.resultTitle}>{STATUS_TEXT[attempt.result.status]} · Attempt {attempt.number}</Text>
       {attempt.answer && <MathText text={mathInputPreview(attempt.answer)} style={styles.detail} />}
-      <MathText text={attempt.result.feedback} style={styles.detail} />
+      <Prose text={attempt.result.feedback} style={styles.detail} />
       <View style={styles.row}><Key label={`View attempt ${attempt.number}`} glyph="View attempt" onPress={() => onAttempt(attempt)} /></View>
     </View>
   );

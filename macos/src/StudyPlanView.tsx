@@ -5,6 +5,7 @@ import {
   SKILL_STATUS_TEXT, STUDY_SOURCE_LABEL, studyDuration, studyReviewLabel, type StudyCommand, type StudyPlan,
 } from '@learnt/protocol';
 import { StudySharing } from './StudySharing';
+import { Prose } from './markdown/Prose';
 import type { HostConnection } from './host';
 
 type WithoutId<T> = T extends unknown ? Omit<T, 'commandId'> : never;
@@ -90,7 +91,7 @@ export function StudyPlanView({ conn, plan, onOpen, onAssessment, onSettings, re
       {plan.proposal ? <>
         <View style={styles.card}>
           <Text accessibilityRole="header" style={styles.heading}>Research and sources</Text>
-          <Text style={styles.body}>{plan.proposal.summary}</Text>
+          <Prose style={styles.body} text={plan.proposal.summary} />
           {plan.proposal.sources.map((source, index) => (
             <Pressable key={index} accessibilityRole="link" onPress={() => {
               void Linking.openURL(source.url).catch(() => setFailure({ message: 'The source link could not be opened.' }));
@@ -108,7 +109,8 @@ export function StudyPlanView({ conn, plan, onOpen, onAssessment, onSettings, re
           {!!readiness.missing.length && <Text style={styles.meta}>Still untested: {readiness.missing.join(', ')}</Text>}
           {plan.items.map((item) => (
             <View key={item.id} style={styles.item}>
-              <Text style={styles.body}>{item.title}</Text>
+              <Prose style={styles.body} text={item.title} />
+              <Prose style={styles.meta} text={item.description} />
               <Text style={styles.meta}>
                 {item.completed ? 'Completed' : item.date ?? 'Beyond capacity'} · {item.minutes} min · {SKILL_STATUS_TEXT[item.evidence.status]}
               </Text>
@@ -140,7 +142,7 @@ export function StudyPlanView({ conn, plan, onOpen, onAssessment, onSettings, re
           </Pressable>}
           {!plan.reviews.length && <Text style={styles.meta}>A graded practice, diagnostic, or assessment answer schedules your first review.</Text>}
           {plan.reviews.map((review) => <View style={styles.item} key={`${review.activityId}:${review.step}`}>
-            <Text style={styles.body}>{review.title}</Text>
+            <Prose style={styles.body} text={review.title} />
             <Text style={styles.meta}>{studyReviewLabel(review)} · {review.due}</Text>
             {review.lessonId && <Pressable accessibilityRole="link" onPress={() => {
               if (review.attemptId) {

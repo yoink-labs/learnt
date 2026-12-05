@@ -4,6 +4,7 @@ import {
   type StudyCommand, type StudyCommandResult, type StudyItem, type StudyLibrary, type StudyPlan, type StudyTarget, type StudyTiming,
 } from "@learnt/protocol";
 import { api } from "../api.ts";
+import { Prose } from "../markdown/Prose.tsx";
 import { navigate } from "../router.ts";
 import { BankIcon, HomeIcon, SettingsIcon, StudyIcon } from "./icons.tsx";
 import { ExportStudy, ImportStudy } from "./StudySharing.tsx";
@@ -206,7 +207,7 @@ export function HomeStudy() {
         {plan.research !== "ready" && <p className="meta">{plan.research === "working" ? "The tutor is researching your goal." : "Open the plan to retry research."}</p>}
         {plan.research === "ready" && !due.length && <p className="meta">Nothing due today.</p>}
         {due.map((item) => <div className="study-row" key={item.id}>
-          <div><strong>{item.title}</strong><div className="meta">{itemDate(item, plan.today)} · {item.minutes} min</div></div>
+          <div><strong><Prose compact text={item.title} /></strong><div className="meta">{itemDate(item, plan.today)} · {item.minutes} min</div></div>
           <StartPractice item={item} busy={action.busy} start={() => {
             void action.run({ kind: "study.start", goalId: plan.id, activityId: item.id }).then(openSession);
           }} />
@@ -381,7 +382,7 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
               <section className="study-panel study-overview">
                 <div>
                   <h2>Research and sources</h2>
-                  <p>{ready.summary}</p>
+                  <Prose text={ready.summary} />
                   <ul className="study-sources">
                     {ready.sources.map((source, index) => <li key={index}>
                       <a className="study-link" href={source.url} target="_blank" rel="noreferrer">{source.title} ↗</a>
@@ -423,7 +424,7 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                   {active && <button className="btn btn--secondary btn--small" onClick={() => setEditing(plan)}>Change deadline or study time</button>}
                 </div>
                 {overflow.map((item) => <div className="study-row" key={item.id}>
-                  <div><strong>{item.title}</strong><div className="meta">{item.minutes} min</div></div>
+                  <div><strong><Prose compact text={item.title} /></strong><div className="meta">{item.minutes} min</div></div>
                   <StartPractice item={item} busy={action.busy} archived={!active} start={() => start(plan, item.id)} />
                 </div>)}
               </section>}
@@ -438,7 +439,7 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                 <section className="study-panel">
                   <h2 className="study-panel__heading">Per-skill evidence</h2>
                   {plan.items.map((item) => <div className="study-row study-skill" key={item.id}>
-                    <div><strong>{item.title}</strong><div className="meta">{SKILL_STATUS_TEXT[item.evidence.status]}</div></div>
+                    <div><strong><Prose compact text={item.title} /></strong><div className="meta">{SKILL_STATUS_TEXT[item.evidence.status]}</div></div>
                     {item.evidence.assessment && <a className="study-link"
                       href={`#/assessments/runs/${encodeURIComponent(item.evidence.assessment.runId)}?attempt=${encodeURIComponent(item.evidence.attemptId!)}`}>View assessment submission</a>}
                     {item.evidence.lessonId && item.evidence.attemptId && <a className="study-link"
@@ -451,8 +452,8 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                   {sessions.map((item) => <div className="study-row" key={item.id}>
                     <div>
                       <div className="meta">{itemDate(item, plan.today)} · {item.minutes} min</div>
-                      <strong>{item.title}</strong>
-                      <div className="study-item-description">{item.description}</div>
+                      <strong><Prose compact text={item.title} /></strong>
+                      <div className="study-item-description"><Prose text={item.description} /></div>
                       <div className="study-item-sources">
                         {item.sourceIndexes.map((index) => <a key={index} className="study-link"
                           href={ready.sources[index]!.url} target="_blank" rel="noreferrer">{ready.sources[index]!.title}</a>)}

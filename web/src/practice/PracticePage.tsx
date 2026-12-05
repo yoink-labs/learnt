@@ -1,10 +1,10 @@
+import { Prose } from "../markdown/Prose.tsx";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   MAX_PRACTICE_CARDS, MAX_PRACTICE_MARKS, WORLD_LIMIT, newCommandId, practicePending, practicePoint, practiceRemaining,
   REVEAL_ORDER_LABEL, type Point, type PracticeChoice, type PracticeQuestion, type SavedPractice, type StudyGoalSummary,
 } from "@learnt/protocol";
 import { api, HttpError } from "../api.ts";
-import { MathText } from "../math/MathText.tsx";
 import { practiceShelf as shelf } from "./storage.ts";
 import "./practice.css";
 
@@ -86,7 +86,7 @@ export function PracticePage({ initialGoalId }: { initialGoalId?: string }) {
           <p>Practice complete. {practicePending(pack) ? "Answers are waiting to sync." : "All answers synced."}</p>
           <ol className="practice-list">
             {pack.download.questions.map((q) => <li key={q.cardId}>
-              <strong><MathText text={q.prompt} /></strong>
+              <strong><Prose compact text={q.prompt} /></strong>
               <span>{REVEAL_ORDER_LABEL[pack.progress[q.cardId]!.upload!.revealOrder]}</span>
             </li>)}
           </ol>
@@ -139,7 +139,7 @@ export function PracticePage({ initialGoalId }: { initialGoalId?: string }) {
                 <label className="practice-choice">
                   <input type="checkbox" checked={selected.includes(card.cardId)} disabled={busy || (!selected.includes(card.cardId) && selected.length >= MAX_PRACTICE_CARDS)}
                     onChange={(event) => setSelected((old) => event.target.checked ? [...old, card.cardId] : old.filter((id) => id !== card.cardId))} />
-                  <div><strong><MathText text={card.prompt} /></strong><span>{card.lesson} · {card.skill}{card.suggested ? " · Suggested" : ""}</span></div>
+                  <div><strong><Prose compact text={card.prompt} /></strong><span>{card.lesson} · {card.skill}{card.suggested ? " · Suggested" : ""}</span></div>
                 </label>
               </li>)}
             </ul>
@@ -185,7 +185,7 @@ function PracticeCard({ pack, question, busy, perform, onFinished }: {
 
   return <article className="practice-card">
     <p className="practice-kicker">{pack.download.questions.length - practiceRemaining(pack).length + 1} of {pack.download.questions.length} · {question.skill}</p>
-    <h3><MathText text={question.prompt} /></h3>
+    <Prose text={question.prompt} />
     {diagram && (question.kind === "diagram_selection" ? diagram : <details>
       <summary>View the saved diagram</summary>
       {diagram}
@@ -210,7 +210,7 @@ function PracticeCard({ pack, question, busy, perform, onFinished }: {
         <button className="btn btn--secondary" type="button" disabled={!marks.length} onClick={() => setMarks((p) => p.slice(0, -1))}>Undo mark</button>
       </form>}
     </div>}
-    {progress?.revealed && <section className="practice-explanation"><h4>Explanation</h4><p><MathText text={question.explanation} /></p></section>}
+    {progress?.revealed && <section className="practice-explanation"><h4>Explanation</h4><Prose text={question.explanation} /></section>}
     {progress?.upload && <p role="status">Answer saved on this device. {REVEAL_ORDER_LABEL[progress.upload.revealOrder]}.</p>}
     <div className="practice-actions">
       {!progress?.revealed && <button className="btn btn--secondary" disabled={busy}

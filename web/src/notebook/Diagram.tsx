@@ -1,3 +1,5 @@
+import { plainProse } from "@learnt/protocol/markdown";
+import { Prose } from "../markdown/Prose.tsx";
 import { ChessDiagram } from "../chess/ChessBoard.tsx";
 import { useId, useState, type FormEvent } from "react";
 import { LABEL_MAX, layoutObjects, placedBounds, ringCenter, type CanvasObject, type PlacedObject } from "@learnt/protocol";
@@ -32,7 +34,7 @@ function DiagramShape({ object: o, marker }: { object: PlacedObject; marker: str
   const c = ringCenter(o);
   const label = (
     <foreignObject x={o.x} y={o.y} width={o.width} height={o.height}>
-      <div className={`cobj__label cobj__label--${o.kind}`}><MathText text={o.text} /></div>
+      <div className={`cobj__label cobj__label--${o.kind}`}>{o.author === "tutor" || o.createdBy === "tutor" || o.sourceMessageId ? <Prose text={o.text} /> : <MathText text={o.text} />}</div>
     </foreignObject>
   );
   switch (o.kind) {
@@ -41,7 +43,7 @@ function DiagramShape({ object: o, marker }: { object: PlacedObject; marker: str
         <circle cx={c.x} cy={c.y} r={o.width / 2} className="cobj__ring" />
         <line x1={c.x} y1={c.y} x2={c.x - o.width * 0.35} y2={c.y - o.width * 0.35} className="cobj__radius" />
         <circle cx={c.x} cy={c.y} r={6} className="cobj__center" />
-        <text x={c.x} y={c.y + 23} textAnchor="middle" className="cobj__ring-name">{o.text}</text>
+        <text x={c.x} y={c.y + 23} textAnchor="middle" className="cobj__ring-name">{o.author === "tutor" || o.createdBy === "tutor" ? plainProse(o.text) : o.text}</text>
       </>;
     case "ellipse":
       return <><ellipse cx={c.x} cy={c.y} rx={o.width / 2} ry={o.height / 2} className="cobj__shape" />{label}</>;
@@ -82,7 +84,7 @@ export function DiagramCaption({ object, busy, save, open }: {
   return (
     <div className="notebook-diagram__caption">
       <div className="notebook-diagram__caption-head">
-        <span>{object.text ? <MathText text={object.text} /> : "Untitled diagram object"}</span>
+        <span>{object.text ? <Prose compact text={object.text} /> : "Untitled diagram object"}</span>
         {tutorObject(object) && <span className="badge badge--tutor">Tutor</span>}
       </div>
       {edit ? (

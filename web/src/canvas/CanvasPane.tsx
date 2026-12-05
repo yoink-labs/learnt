@@ -1,3 +1,5 @@
+import { plainProse } from "@learnt/protocol/markdown";
+import { Prose } from "../markdown/Prose.tsx";
 import { useShortcut } from "../settings/appearance.ts";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -617,7 +619,7 @@ export function CanvasPane({
   // ------------------------------------------------------------ pointer
 
   const onPointerDown = (e: PointerEvent<SVGSVGElement>) => {
-    if (e.button !== 0 || drag || (e.target as Element).closest("[data-reply-link], [data-chess-interactive]")) return;
+    if (e.button !== 0 || drag || (e.target as Element).closest("[data-reply-link], [data-chess-interactive], .prose a")) return;
     if (scrollableMath(e.target as Element)) return;
     if (editing) commitEditing();
     flushNudge();
@@ -897,10 +899,10 @@ export function CanvasPane({
           </>
         )}
         {!o.transcription && (o.kind === "text" || o.kind === "rect" || o.kind === "ellipse") && editing?.id !== o.id && (
-          <foreignObject x={o.x} y={o.y} width={o.width} height={o.sourceMessageId ? Math.max(1, o.height - 34) : o.height} pointerEvents={o.sourceMessageId ? "auto" : "none"}>
+          <foreignObject x={o.x} y={o.y} width={o.width} height={o.sourceMessageId ? Math.max(1, o.height - 34) : o.height} pointerEvents={o.sourceMessageId || tutor ? "auto" : "none"}>
             <div data-kept-content={o.sourceMessageId ? "" : undefined} className={`cobj__label cobj__label--${o.kind}${o.anchorId ? " cobj__label--attached" : ""}`}>
               {tutor && <span className="badge badge--tutor cobj__badge">Tutor</span>}
-              {o.text ? <span className="cobj__text"><MathText text={o.text} /></span> : <span className="cobj__placeholder">{o.kind === "text" ? "Empty note" : ""}</span>}
+              {o.text ? <div className="cobj__text">{tutor || o.sourceMessageId ? <Prose text={o.text} /> : <MathText text={o.text} />}</div> : <span className="cobj__placeholder">{o.kind === "text" ? "Empty note" : ""}</span>}
             </div>
           </foreignObject>
         )}
@@ -1068,7 +1070,8 @@ export function CanvasPane({
           <div className="canvas__equation-entry">
             <button type="button" className="btn btn--secondary btn--small" onClick={openEquation}>Equation</button>
             {tokenizeMath(editing.text, true).some((token) => token.kind === "math") &&
-              <div className="math-preview"><MathText text={editing.text} provisional /></div>}
+              <div className="math-preview">{editingObject?.createdBy === "tutor" && !editingObject.transcription
+                ? <Prose text={editing.text} provisional /> : <MathText text={editing.text} provisional />}</div>}
           </div>
           {equation && <EquationEditor latex={equation.latex} display={equation.display}
             maxLength={LABEL_MAX - editing.text.length + equation.end - equation.start}
@@ -1532,7 +1535,7 @@ function RingShape({ o, tutor, selected, z, labels }: { o: PlacedObject; tutor: 
       <circle cx={c.x} cy={c.y} r={7} className="cobj__center" />
       <circle cx={c.x} cy={c.y} r={2.5} className="cobj__center-dot" />
       <text x={c.x} y={c.y + 24} textAnchor="middle" className="cobj__ring-name">
-        {o.text}
+        {tutor ? plainProse(o.text) : o.text}
       </text>
       {tutor && (
         <foreignObject x={c.x - 26} y={c.y + 30} width={52} height={20} pointerEvents="none">

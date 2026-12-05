@@ -3,7 +3,11 @@
   "compilerOptions": {
     "types": [],
     "noUncheckedIndexedAccess": true,
-    "paths": { "@learnt/protocol": ["../shared/src/index.ts"] }
+    "paths": { "@learnt/protocol": ["../shared/src/index.ts"],
+      "@learnt/protocol/markdown": ["../shared/src/markdown.ts"],
+      "mdast": ["./node_modules/@types/mdast"],
+      "mdast-util-*": ["./node_modules/mdast-util-*"],
+      "micromark-extension-gfm-table": ["./node_modules/micromark-extension-gfm-table"] }
   },
   "include": ["index.js", "src/**/*.ts", "src/**/*.tsx", "test/**/*.ts"],
   "exclude": ["**/node_modules", "**/Pods"]

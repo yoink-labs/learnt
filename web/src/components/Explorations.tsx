@@ -1,3 +1,4 @@
+import { Prose } from "../markdown/Prose.tsx";
 import { useEffect, useRef, useState } from "react";
 import { errorText, Intents, type LessonExplorations, type RevisedSlot, type SaveViewStateRequest } from "@learnt/protocol";
 import { api } from "../api.ts";
@@ -79,7 +80,7 @@ export function Explorations({ explorations }: { explorations: ReturnType<typeof
     {origin && (
       <section className="exploration-card" aria-label="Exploration">
         <strong>Exploring from {origin.anchor.author === "learner" ? "your message" : "the tutor’s reply"}</strong>
-        <div className="exploration-card__quote"><MathText text={origin.anchor.text} /></div>
+        <div className="exploration-card__quote">{origin.anchor.author === "tutor" ? <Prose text={origin.anchor.text} /> : <MathText text={origin.anchor.text} />}</div>
         <div className="exploration-card__actions">
           <button type="button" className="btn btn--primary btn--small" disabled={busy} onClick={() => void save()}>Save tangent &amp; return</button>
           <a className="link-btn" href={`#/lessons/${origin.parentId}?message=${origin.anchor.id}`}>Original turn</a>

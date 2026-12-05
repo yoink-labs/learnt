@@ -47,8 +47,8 @@ export const MathText = memo(function MathText({ text, style, provisional, numbe
   </View>)}</View>;
 });
 
-const Expression = memo(function Expression({ latex, display, size, ink, unfinished, provisional }: {
-  latex: string; display: boolean; size: number; ink: string; unfinished: boolean; provisional?: boolean;
+export const Expression = memo(function Expression({ latex, display, size, ink, unfinished, provisional }: {
+  latex: string; display: boolean; size: number; ink: string; copy?: boolean; unfinished: boolean; provisional?: boolean;
 }) {
   const root = useMemo(() => unfinished ? null : mathLayout(latex, display), [latex, display, unfinished]);
   const marker = display ? '$$' : '$';
