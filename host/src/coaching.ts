@@ -118,7 +118,11 @@ export class CoachingService {
           object: { kind: "text", x: 0, y: 0, width: 360, height: 160 },
         }, LEARNER);
         session = {
-          state: { objectId: object.id, mode: cmd.mode, objective: cmd.objective.trim(), watching: true, allowPause: cmd.allowPause, question: cmd.question, note: null, edit: null },
+          state: {
+            objectId: object.id, mode: cmd.mode, objective: cmd.objective.trim(), watching: true,
+            allowPause: cmd.allowPause, question: cmd.question, note: null, edit: null,
+            ...(cmd.mode === "code" && cmd.requiresPrediction && { requiresPrediction: true }),
+          },
           memory: { deferred: null, replies: [], undoneIssues: [], dismissedIssues: [] },
         };
         events.push(event, this.changed(lessonId, cmd.commandId, session, { draft: object }));
