@@ -50,7 +50,11 @@ export function useNotebookPosition(conn: HostConnection, lessonId: string, acti
     let current = true;
     if (position.latest) setInitial(position.latest);
     else void conn.api.notebookPosition(lessonId, MAC_CLIENT).then(
-      (result) => { if (current) setInitial(position.latest ?? result.position); },
+      (result) => {
+        if (!current) return;
+        position.latest ??= result.position ?? undefined;
+        setInitial(position.latest ?? null);
+      },
       () => { if (current) setInitial(position.latest ?? null); },
     );
     const subscription = AppState.addEventListener('change', (state) => {

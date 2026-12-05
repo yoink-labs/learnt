@@ -11,6 +11,7 @@ import type { HostConnection } from './host';
 import { Prose } from './markdown/Prose';
 import { EquationTools, type Selection } from './math/EquationTools';
 import { NotebookDiagram } from './NotebookDiagram';
+import { NotebookScroll } from './NotebookScroll';
 import { colors } from './theme';
 import { useNotebookPosition } from './useNotebookPosition';
 
@@ -39,13 +40,10 @@ export function NotebookView({ conn, lessonId, pages: loadedPages, objects, targ
   const { initial, save: savePosition } = useNotebookPosition(conn, lessonId, active);
   const pages = loadedPages ?? EMPTY_PAGES;
   const [selected, setSelected] = useState<string>();
-  const scroller = useRef<ScrollView>(null);
   const pageButtons = useRef(new Map<string, View>());
-  const positioned = useRef(false);
+  const refocus = useRef<{ pageId: string; previous: string[]; nextIndex: number }>(undefined);
   const lastPosition = useRef<NotebookPosition>(null);
   const handledTarget = useRef<Target>(undefined);
-  const [viewportHeight, setViewportHeight] = useState(0);
-  const [bodySize, setBodySize] = useState<{ pageId: string; height: number }>();
   const [landing, setLanding] = useState<{ target: Target; y: number }>();
   const input = useRef<TextInput>(null);
   const selection = useRef<Selection | null>(null);
@@ -71,30 +69,28 @@ export function NotebookView({ conn, lessonId, pages: loadedPages, objects, targ
   const picking = placement?.pageId === page?.id ? placement : null;
   const atBlockLimit = !!page && page.blocks.length >= NOTEBOOK_BLOCK_LIMIT;
 
+  const pageId = page?.id;
+  const jump = target && handledTarget.current !== target && target.pageId === pageId;
+  const jumpToBlock = jump && target.blockId && page?.blocks.some((entry) => entry.id === target.blockId);
+  const storedOffset = lastPosition.current?.pageId === pageId ? lastPosition.current?.scrollTop
+    : initial?.pageId === pageId && !selected ? initial?.scrollTop : undefined;
+  const offset = jumpToBlock ? (landing?.target === target ? landing.y - 12 : undefined)
+    : jump ? 0 : storedOffset ?? 0;
+
   useLayoutEffect(() => {
     if (preferredPage && preferredPage.id === awaitingPage.current) awaitingPage.current = undefined;
-    if (!active || !page || !viewportHeight || bodySize?.pageId !== page.id) {
-      positioned.current = false;
-      return;
+    const focus = refocus.current;
+    if (!focus) return;
+    if (!active || focus.previous.length !== order.length || order.some((id, index) => id !== focus.previous[index])) {
+      refocus.current = undefined;
+      if (active && order[focus.nextIndex] === focus.pageId) pageButtons.current.get(focus.pageId)?.focus();
     }
-    const match = target && handledTarget.current !== target && target.pageId === page.id;
-    const hasBlock = match && target.blockId && page.blocks.some((entry) => entry.id === target.blockId);
-    if (hasBlock && landing?.target !== target) return;
-    if (positioned.current && lastPosition.current?.pageId === page.id && !match) return;
-    const initialOffset = initial?.pageId === page.id && !selected && !target ? initial.scrollTop : 0;
-    const offset = match ? (hasBlock ? (landing?.y ?? 0) - 12 : 0)
-      : lastPosition.current?.pageId === page.id ? lastPosition.current.scrollTop : initialOffset;
-    const scrollTop = Math.max(0, Math.min(Math.round(offset), Math.floor(bodySize.height - viewportHeight)));
-    scroller.current?.scrollTo({ y: scrollTop, animated: false });
-    positioned.current = true;
-    lastPosition.current = { pageId: page.id, scrollTop };
-    if (match) handledTarget.current = target;
-    savePosition(lastPosition.current);
-  }, [active, page, preferredPage, initial, selected, target, landing, bodySize, viewportHeight, savePosition]);
+  });
 
   const choose = (pageId: string) => {
     if (wanted === pageId) return;
     handledTarget.current = target;
+    refocus.current = undefined;
     setSelected(pageId);
   };
 
@@ -132,18 +128,25 @@ export function NotebookView({ conn, lessonId, pages: loadedPages, objects, targ
     }
   };
 
-  const move = (id: string, direction: -1 | 1) => {
+  const move = (id: string, direction: -1 | 1, keepFocus = false) => {
     const index = order.indexOf(id);
-    if (busy || index < 0 || !order[index + direction]) return;
-    void run({ kind: 'notebook.reorder', pageId: id, direction, expectedOrder: order });
+    const nextIndex = index + direction;
+    if (pending.current || refocus.current || index < 0 || !order[nextIndex]) return;
+    if (pageId === id) choose(id);
+    const focus = keepFocus ? { pageId: id, previous: order, nextIndex } : undefined;
+    refocus.current = focus;
+    void run({ kind: 'notebook.reorder', pageId: id, direction, expectedOrder: order }).then((saved) => {
+      if (!saved && refocus.current === focus) refocus.current = undefined;
+    });
   };
 
   const outlineKey = ({ nativeEvent: key }: KeyEvent, id: string) => {
+    if (key.key === 'Tab') refocus.current = undefined;
     if (key.metaKey || key.ctrlKey || key.shiftKey) return;
     if (key.key === 'ArrowUp' || key.key === 'ArrowDown') {
       const direction = key.key === 'ArrowUp' ? -1 : 1;
       if (key.altKey) {
-        move(id, direction);
+        move(id, direction, true);
         return;
       }
       const next = order[order.indexOf(id) + direction];
@@ -283,6 +286,7 @@ export function NotebookView({ conn, lessonId, pages: loadedPages, objects, targ
               else pageButtons.current.delete(entry.id);
             }} style={[styles.page, entry.id === page?.id && styles.activePage]} onPress={() => choose(entry.id)}
               accessibilityRole="button" accessibilityState={{ selected: entry.id === page?.id }}
+              onFocus={() => { if (refocus.current?.pageId !== entry.id) refocus.current = undefined; }}
               accessibilityHint="Use arrow keys to navigate or Option and an arrow key to move this page"
               {...{ keyDownEvents: outlineKeys, onKeyDown: (event: KeyEvent) => outlineKey(event, entry.id) }}>
               <Text style={styles.body}>{entry.title}</Text>
@@ -295,15 +299,12 @@ export function NotebookView({ conn, lessonId, pages: loadedPages, objects, targ
           <Button disabled={busy || order.at(-1) === page.id} onPress={() => move(page.id, 1)}>Move page down</Button>
         </View>}
       </View>
-      <ScrollView key={page?.id} ref={scroller} style={styles.content} scrollEventThrottle={50}
-        onLayout={({ nativeEvent }) => setViewportHeight(nativeEvent.layout.height)}
-        onScroll={({ nativeEvent }) => {
-          if (!active || !page || !positioned.current || lastPosition.current?.pageId !== page.id) return;
-          lastPosition.current = { pageId: page.id, scrollTop: Math.max(0, Math.round(nativeEvent.contentOffset.y)) };
-          savePosition(lastPosition.current);
-        }}>
-        <View style={styles.document} onLayout={page ? ({ nativeEvent }) =>
-          setBodySize({ pageId: page.id, height: nativeEvent.layout.height }) : undefined}>
+      <NotebookScroll key={pageId} active={active} offset={pageId ? offset : undefined} onPosition={(scrollTop) => {
+        if (!pageId) return;
+        if (jump) handledTarget.current = target;
+        lastPosition.current = { pageId, scrollTop };
+        savePosition(lastPosition.current);
+      }}>
           {failure && <Text style={styles.error} accessibilityRole="alert">{failure}</Text>}
           {page && <View style={styles.heading}>
             <Text style={styles.title} accessibilityRole="header">{page.title}</Text>
@@ -363,8 +364,7 @@ export function NotebookView({ conn, lessonId, pages: loadedPages, objects, targ
               </View>
             </>
           ) : <Text style={styles.secondary}>{loadedPages && initial !== undefined && !waitingForPage ? 'Add a page to start your notebook.' : 'Loading notebook…'}</Text>}
-        </View>
-      </ScrollView>
+      </NotebookScroll>
     </View>
   );
 }
@@ -425,8 +425,6 @@ const styles = StyleSheet.create({
   outlineActions: { padding: 10, gap: 8 },
   page: { padding: 10 },
   activePage: { backgroundColor: colors.active },
-  content: { flex: 1 },
-  document: { padding: 20, gap: 16 },
   heading: { flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', gap: 12 },
   editor: { gap: 6 },
   split: { flexDirection: 'row', gap: 16 },
