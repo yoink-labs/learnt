@@ -1,3 +1,4 @@
+import { Prose } from "../markdown/Prose.tsx";
 import { useEffect, useState } from "react";
 import {
   ASSESSMENT_FORMATS, type AssessmentDraft, type AssessmentFormat, type AssessmentItem,
@@ -5,7 +6,6 @@ import {
 } from "@learnt/protocol";
 import { api } from "../api.ts";
 import { FrozenDiagram } from "../bank/FrozenDiagram.tsx";
-import { MathText } from "../math/MathText.tsx";
 
 const kinds = [
   ["single", "Single choice"], ["multiple", "Multiple choice"], ["text", "Open reasoning"], ["code", "Code"],
@@ -74,7 +74,7 @@ export function AssessmentEditor({ original, cards, goals, initialGoal, busy, on
         {entries.map(({ item, question }, index) => (
           <li key={index}>
             <button className="assessment-prompt" type="button" aria-expanded={expanded === index} onClick={() => setExpanded(expanded === index ? null : index)}>
-              <MathText text={question?.prompt ?? (item.kind === "bank" ? cards.find(({ card }) => card.id === item.cardId)?.question.prompt ?? "Saved card" : "prompt" in item ? item.prompt : "")} />
+              <Prose compact text={question?.prompt ?? (item.kind === "bank" ? cards.find(({ card }) => card.id === item.cardId)?.question.prompt ?? "Saved card" : "prompt" in item ? item.prompt : "")} />
             </button>
             <div className="assessment-actions">
               <button type="button" className="btn btn--secondary btn--small" aria-label={`Move question ${index + 1} earlier`} disabled={index === 0} onClick={() => move(index, index - 1)}>↑</button>

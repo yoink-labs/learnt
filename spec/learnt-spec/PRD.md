@@ -12,6 +12,12 @@ The conversation continues beside a persistent canvas. Equations, datasets, diag
 
 First minute for a curiosity-led topic: begin teaching with a short, concrete explanation. Follow what the learner wonders about next. Ask what sparked their curiosity only when it helps answer what they are asking. The learner can follow up immediately.
 
+### Tutor prose
+
+Render model-authored prose as Markdown in chat, canvas notes, notebook passages, questions and feedback, assessments, summaries, plans, and practice cards. Apply the same rules to streaming and restored text. Support headings, paragraphs, emphasis, nested lists, web links, quotes, inline and fenced code, and tables. The terminal presents the same structure with printable text and displays LaTeX source. Keep equations typeset alongside prose on graphical clients and preserve the literal contents of code. Display incomplete stream fragments without treating them as errors.
+
+Store the original source. Editing, passage references, and synchronization continue to use that source, so saved lessons need no migration. Structured values such as IDs, exact quotes, short labels, and dedicated code fields retain their original contract. Treat raw HTML as text, allow only explicit HTTP or HTTPS prose links, and display image descriptions without loading remote media.
+
 ### Starting from a question
 
 Start teaching from the learner’s question alone. If a video sparks “Why does flipping a spinning wheel turn the chair?”, explain the phenomenon directly. The learner can optionally share a webpage, clip or screenshot when they want to discuss a particular claim, passage or frame. Ask for the smallest missing detail only when the question depends on it. Supported imports and link-only behavior can be decided later.

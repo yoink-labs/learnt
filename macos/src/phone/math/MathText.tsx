@@ -52,7 +52,7 @@ export const MathText = memo(function MathText({ text, style, provisional, copy,
   </View>)}</View>;
 });
 
-function Expression({ latex, display, size, ink, copy, unfinished, provisional }: {
+export function Expression({ latex, display, size, ink, copy, unfinished, provisional }: {
   latex: string; display: boolean; size: number; ink: string; copy?: boolean; unfinished: boolean; provisional?: boolean;
 }) {
   const root = useMemo(() => unfinished ? null : mathLayout(latex, display), [latex, display, unfinished]);

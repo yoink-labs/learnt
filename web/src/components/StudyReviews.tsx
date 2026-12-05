@@ -1,3 +1,4 @@
+import { Prose } from "../markdown/Prose.tsx";
 import { useState } from "react";
 import {
   formatReviewIntervals, parseReviewIntervals, REVIEW_INTERVAL_HELP, studyReviewLabel,
@@ -43,7 +44,7 @@ export function StudyReviews({ plan, busy, open, save }: {
     {reviews.map((review) => <div className="study-row" key={`${review.activityId}:${review.step}`}>
       <div>
         <div className="meta">{studyReviewLabel(review)} · <time dateTime={review.due}>{review.due}</time></div>
-        <strong>{review.title}</strong>
+        <strong><Prose compact text={review.title} /></strong>
         {review.needsFresh && <div className="meta">Try a fresh problem for independent evidence.</div>}
       </div>
       <div className="study-actions">

@@ -1,3 +1,4 @@
+import { Prose } from "../markdown/Prose.tsx";
 import { useEffect, useRef, useState } from "react";
 import {
   ASSESSMENT_FORMATS, Intents, SKILL_STATUS_TEXT, errorText, type AssessmentAction, type AssessmentAnswer, type AssessmentAttempt,
@@ -8,7 +9,6 @@ import {
 import { api } from "../api.ts";
 import { AppSidebar } from "../components/AppSidebar.tsx";
 import { FrozenDiagram } from "../bank/FrozenDiagram.tsx";
-import { MathText } from "../math/MathText.tsx";
 import { navigate } from "../router.ts";
 import { AssessmentEditor } from "./AssessmentEditor.tsx";
 import "../components/study.css";
@@ -104,10 +104,10 @@ function Library() {
         </div>)}
         {preview && <div className="assessment-preview assessment-preview--start">
           <h3>{preview.title}</h3>
-          <p>{preview.objective}</p>
+          <Prose text={preview.objective} />
           <p className="meta">{ASSESSMENT_FORMATS[preview.format].rules}</p>
           <ol>{preview.items.map((item, index) => <li key={index}>
-            <details><summary><MathText text={item.prompt} /></summary>
+            <details><summary><Prose compact text={item.prompt} /></summary>
               <p className="meta">{item.skill.label} · {item.kind}{item.diagram ? ` · Canvas revision ${item.diagram.sequence}` : ""}</p>
               {item.diagram && <FrozenDiagram objects={item.diagram.objects} attempt={null} label="Frozen assessment diagram" />}
               {item.options && <ul>{item.options.map((option) => <li key={option}>{option}</li>)}</ul>}
@@ -179,7 +179,7 @@ function RunPage({ id }: { id: string }) {
     <header className="assessment-heading"><h1>{run?.title ?? "Assessment"}</h1></header>
     {(loadError || action.error) && <p role="alert" className="assessment-error">{action.error ?? loadError}</p>}
     {!run ? <p className="meta">Opening round…</p> : <>
-      <p>{run.questionnaire.objective}</p>
+      <Prose text={run.questionnaire.objective} />
       <div className="assessment-context">
         <span>{ASSESSMENT_FORMATS[run.questionnaire.format].label} · Version {run.version}</span>
         <span>{run.completed} completed · {run.skipped} skipped · {run.remaining} remaining</span>
@@ -234,7 +234,7 @@ function AnswerField({ item, answer, change }: { item: AssessmentItem; answer: A
       {item.options.map((option, index) => <label key={index} className="assessment-choice">
         <input type={item.kind === "single" ? "radio" : "checkbox"} name="answer" checked={selected.includes(index)}
           onChange={() => change(item.kind === "single" ? [index] : selected.includes(index) ? selected.filter((value) => value !== index) : [...selected, index])} />
-        <MathText text={option} />
+        <Prose compact text={option} />
       </label>)}
     </fieldset>;
   }
@@ -258,7 +258,7 @@ function Pending({ item, response, index, total, pair, act, busy }: {
   function saveDraft() { return act({ kind: "draft", answer }); }
   return <section className="study-panel assessment-panel assessment-round">
     <div className="assessment-context"><strong>Question {index + 1} of {total}</strong><span>{item.skill.label}</span></div>
-    <h2><MathText text={item.prompt} /></h2>
+    <Prose text={item.prompt} />
     {submitted && latest ? <AttemptView item={item} attempt={latest} pair={pair} /> : <AnswerField item={item} answer={answer} change={setLocal} />}
     <div className="assessment-actions">
       {submitted ? <>
@@ -315,9 +315,9 @@ function AttemptView({ item, attempt, pair }: { item: AssessmentItem; attempt: A
   const choices = item.options;
   return <div className="assessment-attempt" id={attempt.id}>
     {item.diagram ? <FrozenDiagram objects={item.diagram.objects} attempt={null} label="Submitted diagram positions" points={pointsOf(attempt.answer)} />
-      : choices ? <ul>{(attempt.answer as number[]).map((value) => <li key={value}><MathText text={choices[value]!} /></li>)}</ul>
+      : choices ? <ul>{(attempt.answer as number[]).map((value) => <li key={value}><Prose text={choices[value]!} /></li>)}</ul>
       : <pre className={item.kind === "code" ? "assessment-code" : ""}>{attempt.answer as string}</pre>}
-    {attempt.grade ? <p className={attempt.grade.correct ? "assessment-correct" : "assessment-error"}>{attempt.grade.feedback}</p>
+    {attempt.grade ? <div className={attempt.grade.correct ? "assessment-correct" : "assessment-error"}><Prose text={attempt.grade.feedback} /></div>
       : <p className="meta">{pair === false ? "Answer recorded. Feedback is held for the debrief." : "Open response recorded for review."}</p>}
     {!!attempt.support.length && <p className="meta">At submission · {attempt.support.map(({ kind }) => kind).join(", ")}</p>}
   </div>;
@@ -326,7 +326,7 @@ function AttemptView({ item, attempt, pair }: { item: AssessmentItem; attempt: A
 function SupportLog({ response }: { response: AssessmentResponse }) {
   return <ul className="assessment-log">{response.support.map(({ kind, text }, i) => <li key={i}>
     <strong>{kind === "clarification" ? "Requirements clarification" : kind === "collaboration" ? "Collaboration" : kind === "hint" ? "Hint" : kind === "feedback" ? "Earlier feedback" : "Revealed solution"}</strong>
-    <p>{text}</p>
+    <Prose text={text} />
   </li>)}</ul>;
 }
 
@@ -398,13 +398,13 @@ function Debrief({ run, act, busy }: { run: AssessmentRun; act: Act; busy: boole
         <div className="assessment-context"><strong>Question {index + 1}</strong>
           <span>{response.attempts.length ? "Reviewed" : response.state === "skipped" ? "Skipped" : "Unsubmitted"}</span>
         </div>
-        <h3><MathText text={item.prompt} /></h3>
+        <Prose text={item.prompt} />
         {!!response.attempts.length && response.attempts.map((attempt, i) => <div key={attempt.id}>
           <h4>Submission {i + 1}{attempt.revisionOf ? " · Revision" : ""}</h4>
           <AttemptView item={item} attempt={attempt} />
         </div>)}
         {!response.attempts.length && item.diagram && <FrozenDiagram objects={item.diagram.objects} attempt={null} label="Frozen assessment diagram" />}
-        {response.rubric && <div className="assessment-preview"><strong>Evaluation criteria</strong><p>{response.rubric}</p></div>}
+        {response.rubric && <div className="assessment-preview"><strong>Evaluation criteria</strong><Prose text={response.rubric} /></div>}
         <SupportLog response={response} />
         {item.canReveal && !response.support.some(({ kind }) => kind === "reveal") &&
           <div><button className="btn btn--secondary btn--small" disabled={busy} onClick={() => void act({ kind: "reveal", index })}>Reveal solution</button></div>}

@@ -1,3 +1,5 @@
+import { plainProse } from "@learnt/protocol/markdown";
+import { terminalProse } from "./terminalProse.ts";
 import { stripVTControlCharacters } from "node:util";
 import { layoutObjects, markPoint, ringCircle, type CanvasObject, type Message, type PlacedObject, type QuestionState } from "@learnt/protocol";
 
@@ -10,8 +12,13 @@ export function textBlock(label: string, text: string): string {
   return `${label}\n  ${terminalText(text).replaceAll("\n", "\n  ")}`;
 }
 
+export function proseBlock(label: string, text: string): string {
+  // Clean the input and the rendered text (Markdown character references can decode to controls).
+  return textBlock(label, terminalProse(terminalText(text.replaceAll("\t", "    "))));
+}
+
 export function transcriptLine(message: Message): string {
-  return textBlock(message.author === "tutor" ? "Tutor" : "You", message.text);
+  return message.author === "tutor" ? proseBlock("Tutor", message.text) : textBlock("You", message.text);
 }
 
 export function questionDescription(state: QuestionState | null): string {
@@ -24,17 +31,17 @@ export function questionDescription(state: QuestionState | null): string {
   const help = evidence.filter((entry) => entry.questionVersion === question.version);
   const hint = help.filter((entry) => entry.kind === "hint").at(-1);
   const reveal = help.filter((entry) => entry.kind === "reveal").at(-1);
-  const sections = [textBlock(`Question (${kind}, version ${question.version})`, question.prompt)];
-  if (hint) sections.push(textBlock("Latest hint", hint.text));
-  if (reveal) sections.push(textBlock("Revealed answer", reveal.text));
-  if (last) sections.push(textBlock("Last check", last.result.feedback));
+  const sections = [proseBlock(`Question (${kind}, version ${question.version})`, question.prompt)];
+  if (hint) sections.push(proseBlock("Latest hint", hint.text));
+  if (reveal) sections.push(proseBlock("Revealed answer", reveal.text));
+  if (last) sections.push(proseBlock("Last check", last.result.feedback));
   if (help.some((entry) => entry.kind === "skip")) sections.push("Question skipped.");
   if (draft?.text) sections.push(textBlock("Question discussion draft", draft.text));
   return sections.join("\n");
 }
 
 const point = ({ x, y }: { x: number; y: number }) => `(${x}, ${y})`;
-const label = (object: CanvasObject) => object.text.trim() ? ` "${terminalText(object.text).replaceAll("\n", " ")}"` : "";
+const label = (object: CanvasObject) => object.text.trim() ? ` "${terminalText((object.author === "tutor" || object.createdBy === "tutor" || object.sourceMessageId) && !object.transcription ? plainProse(terminalText(object.text)) : object.text).replaceAll("\n", " ")}"` : "";
 
 export function diagramDescription(objects: readonly CanvasObject[], question: QuestionState | null): string {
   const visible = layoutObjects(objects.filter((object) => !object.deleted));

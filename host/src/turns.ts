@@ -311,7 +311,7 @@ export class TurnService {
         "Return one JSON object with sourceConcept, targetConcept, relation, explanation, sourceQuote, and targetQuote, or JSON null if the relationship is unsupported.",
         "Give each distinct concept a short canonical name (64 characters or fewer). If fromConcept is supplied, use it as sourceConcept and return null unless the source supports it.",
         `The relation reads from source to target. Choose one of: ${CONCEPT_RELATIONS.join(", ")}.`,
-        "Copy one contiguous, exact, trimmed quote of 8–420 characters from each respective passage. Explain in 20–720 characters how those specific details support the relationship.",
+        "Copy one contiguous, exact, trimmed quote of 8–420 characters from each respective passage. In the explanation field, use 20–720 characters of Markdown prose to explain how those specific details support the relationship.",
         JSON.stringify(pair),
       ].join("\n");
       const outcome = await this.execute(live, turnId, {

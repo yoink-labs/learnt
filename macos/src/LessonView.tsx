@@ -1,3 +1,4 @@
+import { Prose } from "./markdown/Prose";
 import React, { useEffect, useRef, useState } from 'react';
 import { Image, Linking, Pressable, requireNativeComponent, ScrollView, StyleSheet, Text, TextInput, View, type StyleProp, type ViewStyle } from 'react-native';
 import {
@@ -72,7 +73,7 @@ function Item({ item, conn, turn, explore, suggestion, styles }: { item: Timelin
           <Text style={styles.badge}>{turn?.route?.active.label ?? turn?.model ?? 'Tutor'}</Text>
           <Text style={styles.meta}>{time(m.createdAt)}</Text>
         </View>
-        <MathText style={styles.tutorText} text={m.text} />
+        <Prose style={styles.tutorText} text={m.text} />
         {suggestion && <Text style={styles.meta}>Suggested exploration · {suggestion}</Text>}
         {action}
       </View>
@@ -85,7 +86,7 @@ function Item({ item, conn, turn, explore, suggestion, styles }: { item: Timelin
           <Text style={styles.badge}>{turn?.route?.active.label ?? turn?.model ?? 'Tutor'}</Text>
           <Text style={styles.meta}>Replying…</Text>
         </View>
-        <MathText style={styles.tutorText} text={item.text + '▍'} provisional />
+        <Prose style={styles.tutorText} text={item.text || '…'} provisional />
       </View>
     );
   }
@@ -389,7 +390,7 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
       {origin && (
         <View style={styles.exploration}>
           <Text style={styles.statusTitle}>Exploring from {origin.anchor.author === 'learner' ? 'your message' : 'the tutor’s reply'}</Text>
-          <MathText style={styles.meta} numberOfLines={3} text={origin.anchor.text} />
+          {origin.anchor.author === "tutor" ? <Prose style={styles.meta} numberOfLines={3} text={origin.anchor.text} /> : <MathText style={styles.meta} numberOfLines={3} text={origin.anchor.text} />}
           <Action styles={styles} label="Save tangent & return" onPress={saveExploration} disabled={exploreBusy} />
         </View>
       )}
@@ -614,7 +615,7 @@ function WatchNote({ conn, lessonId, note, connected, replying, styles }: {
         <Text style={styles.meta}>Line {note.anchor.line} · Revision {note.anchor.revision}</Text>
       </View>
       <MathText style={styles.watchQuote} text={note.anchor.quote} />
-      <MathText style={styles.tutorText} text={note.message} />
+      <Prose style={styles.tutorText} text={note.message} />
       {paused || showReply ? (
         <View style={styles.composerRow}>
           <TextInput style={styles.input} value={text} onChangeText={setText} maxLength={2000}

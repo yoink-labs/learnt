@@ -1,3 +1,4 @@
+import { Prose } from "./markdown/Prose";
 import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
@@ -90,7 +91,7 @@ export function PracticeView({ api, fingerprint, colors = defaultColors, onClose
         : <View style={styles.card}>
           <Text style={styles.copy}>Practice complete. {practicePending(pack) ? 'Answers are waiting to sync.' : 'All answers synced.'}</Text>
           {pack.download.questions.map((q) => <View key={q.cardId}>
-            <Text style={styles.copy}>{q.prompt}</Text>
+            <Prose style={styles.copy} text={q.prompt} />
             <Text style={styles.muted}>{REVEAL_ORDER_LABEL[pack.progress[q.cardId]!.upload!.revealOrder]}</Text>
           </View>)}
         </View>}
@@ -130,7 +131,7 @@ export function PracticeView({ api, fingerprint, colors = defaultColors, onClose
             accessibilityState={{ checked, disabled: busy || (!checked && selected.length >= MAX_PRACTICE_CARDS) }}
             disabled={busy || (!checked && selected.length >= MAX_PRACTICE_CARDS)}
             onPress={() => setSelected((old) => checked ? old.filter((id) => id !== c.cardId) : [...old, c.cardId])}>
-            <Text style={styles.copy}>{checked ? '☑' : '☐'} {c.prompt}</Text>
+            <Prose style={styles.copy} text={`${checked ? '☑' : '☐'} ${c.prompt}`} />
             <Text style={styles.muted}>{c.lesson} · {c.skill}{c.suggested ? ' · Suggested' : ''}</Text>
           </Pressable>;
         })}
@@ -168,7 +169,7 @@ function Question({ pack, question, busy, perform, onFinished, styles }: {
   const picture = question.diagram;
   return <View style={styles.card}>
     <Text style={styles.muted}>{pack.download.questions.length - practiceRemaining(pack).length + 1} of {pack.download.questions.length} · {question.skill}</Text>
-    <Text style={styles.copy}>{question.prompt}</Text>
+    <Prose style={styles.copy} text={question.prompt} />
     {picture && question.kind === 'numeric' && <Button styles={styles} label={showDiagram ? 'Hide saved diagram' : 'View the saved diagram'} action={() => setShowDiagram((shown) => !shown)} />}
     {picture && (question.kind === 'diagram_selection' || showDiagram) && <Pressable style={styles.diagram} accessibilityLabel="Frozen diagram for this question" accessibilityRole="image"
       onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
@@ -209,7 +210,7 @@ function Question({ pack, question, busy, perform, onFinished, styles }: {
       </View>}
     </>}
     {progress?.revealed && <View style={styles.explanation}>
-      <Text style={styles.subheading}>Explanation</Text><Text style={styles.copy}>{question.explanation}</Text>
+      <Text style={styles.subheading}>Explanation</Text><Prose style={styles.copy} text={question.explanation} />
     </View>}
     {progress?.upload && <Text accessibilityLiveRegion="polite" style={styles.muted}>Answer saved on this device. {REVEAL_ORDER_LABEL[progress.upload.revealOrder]}.</Text>}
     <View style={styles.actions}>
