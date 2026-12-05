@@ -147,14 +147,14 @@ test("study research shows pending, offers a retry, and opens a sourced plan", a
 
   const working = page.getByRole("status").filter({ hasText: /researching your goal/i });
   await page.getByRole("button", { name: "Research and build plan" }).click();
-  await expect(page.getByRole("heading", { name: goal })).toBeVisible();
   await expect(working).toBeVisible();
-  host.finishResearch("fail");
+  await expect(page.getByRole("heading", { name: goal })).toBeVisible();
+  await host.finishResearch(1, "fail");
   await expect(page.getByText("The research timed out. Try again.")).toBeVisible();
 
   await page.getByRole("button", { name: "Retry research" }).click();
   await expect(working).toBeVisible();
-  host.finishResearch("succeed");
+  await host.finishResearch(2, "succeed");
   await expect(page.getByRole("heading", { name: "Research and sources" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Stripe API · Idempotent requests ↗", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Start diagnostic" })).toBeVisible();

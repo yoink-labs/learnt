@@ -1,10 +1,11 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { once } from "node:events";
+import { on, once } from "node:events";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test as base } from "@playwright/test";
 import { build } from "esbuild";
+import type { HostEvent, ResearchResolution } from "./host.ts";
 
 const webRoot = fileURLToPath(new URL("../", import.meta.url));
 
@@ -15,7 +16,7 @@ interface Endpoints {
 
 interface JourneyHost extends Endpoints {
   restart(): Promise<Endpoints>;
-  finishResearch(outcome: "fail" | "succeed"): void;
+  finishResearch(attempt: number, outcome: ResearchResolution["outcome"]): Promise<void>;
 }
 
 export const test = base.extend<{ host: JourneyHost }>({
@@ -24,6 +25,7 @@ export const test = base.extend<{ host: JourneyHost }>({
     const dataDir = await mkdtemp(join(testInfo.outputDir, "library-"));
     const entry = testInfo.outputPath("journey-host.mjs");
     let child: ChildProcess | undefined;
+    const researchTurns = new Map<number, string>();
     async function stop() {
       const running = child;
       if (!running || running.exitCode !== null || running.signalCode !== null) return;
@@ -37,13 +39,17 @@ export const test = base.extend<{ host: JourneyHost }>({
       }
     }
     async function start(port: string): Promise<Endpoints> {
+      researchTurns.clear();
       const launched = spawn(process.execPath, [entry, dataDir, join(webRoot, "dist"), port], {
         env: { TZ: "UTC" },
         stdio: ["ignore", "ignore", "inherit", "ipc"],
       });
       child = launched;
       return new Promise((resolve, reject) => {
-        launched.once("message", (message) => resolve(message as Endpoints));
+        launched.on("message", (message: HostEvent) => {
+          if (message.kind === "listening") resolve(message);
+          if (message.kind === "research-ready") researchTurns.set(message.attempt, message.turnId);
+        });
         launched.once("error", reject);
         launched.once("exit", (code, signal) => reject(new Error(`Journey host exited (${code ?? signal})`)));
       });
@@ -67,9 +73,25 @@ export const test = base.extend<{ host: JourneyHost }>({
           await stop();
           return start(new URL(endpoints.origin).port);
         },
-        finishResearch(outcome) {
-        if (!child?.connected) throw new Error("Journey host is offline.");
-        child.send(outcome);
+        async finishResearch(attempt, outcome) {
+          const running = child;
+          if (!running?.connected) throw new Error("Journey host is offline.");
+          if (!researchTurns.has(attempt)) {
+            const messages = on(running, "message", { signal: AbortSignal.timeout(5000), close: ["exit"] });
+            try {
+              for await (const _ of messages) {
+                if (researchTurns.has(attempt)) break;
+              }
+            } catch (error) {
+              throw new Error(`Research attempt ${attempt} did not reach the tutor.`, { cause: error });
+            }
+          }
+          const turnId = researchTurns.get(attempt);
+          if (!turnId) throw new Error(`The host exited before research attempt ${attempt} reached the tutor.`);
+          researchTurns.delete(attempt);
+          await new Promise<void>((resolve, reject) => {
+            running.send({ turnId, outcome } satisfies ResearchResolution, (error) => error ? reject(error) : resolve());
+          });
         },
       });
     } finally {
