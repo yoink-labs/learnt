@@ -4,7 +4,7 @@ import { ScrollView, StyleSheet, View } from 'react-native';
 interface Restore {
   desired: number;
   requested?: number;
-  confirmed: boolean;
+  staleOffsets?: number[];
 }
 
 export function NotebookScroll({ active, offset, onPosition, children }: {
@@ -16,6 +16,7 @@ export function NotebookScroll({ active, offset, onPosition, children }: {
   const scroll = useRef<ScrollView>(null);
   const visible = useRef(false);
   const restore = useRef<Restore | null>(null);
+  const nativeTop = useRef(0);
   const [viewport, setViewport] = useState(0);
   const [height, setHeight] = useState<number>();
 
@@ -23,21 +24,27 @@ export function NotebookScroll({ active, offset, onPosition, children }: {
     visible.current = active;
     return () => {
       visible.current = false;
-      restore.current = null;
     };
   }, [active]);
 
   useLayoutEffect(() => {
     if (!active || offset === undefined || !viewport || height === undefined) return;
-    const current = restore.current ??= { desired: Math.max(0, Math.round(offset)), confirmed: false };
-    if (current.requested === undefined) onPosition(current.desired);
-    if (current.confirmed && current.requested === current.desired) return;
+    const current = restore.current ??= { desired: Math.max(0, Math.round(offset)) };
+    const previous = current.requested;
+    if (previous === undefined) onPosition(current.desired);
+    if (previous === current.desired && !current.staleOffsets) return;
 
     const requested = Math.max(0, Math.min(current.desired, Math.floor(height - viewport)));
-    if (current.requested === requested) return;
+    if (previous === requested) return;
     current.requested = requested;
-    // A fresh scroll view starts at zero and may emit no callback for a zero request.
-    current.confirmed = requested === 0;
+    // The keyed native view keeps its offset while hidden. A scrollTo at that
+    // offset is a no-op in AppKit and does not produce an onScroll callback.
+    if (requested === nativeTop.current && !current.staleOffsets) return;
+
+    // Remember layout echoes and intermediate clamps while the restore moves
+    // toward its saved destination. Native events can arrive after layout grows.
+    const stale = current.staleOffsets ??= [0, nativeTop.current];
+    if (previous !== undefined) stale.push(previous);
     scroll.current?.scrollTo({ y: requested, animated: false });
   }, [active, offset, viewport, height, onPosition]);
 
@@ -49,14 +56,20 @@ export function NotebookScroll({ active, offset, onPosition, children }: {
         if (!visible.current || current?.requested === undefined) return;
         const top = Math.max(0, Math.round(nativeEvent.contentOffset.y));
         if (height === undefined || top > Math.max(0, Math.ceil(height - viewport))) return;
-        if (!current.confirmed) {
-          // AppKit can deliver layout events before the async scrollTo command takes effect.
-          if (top === current.requested) current.confirmed = true;
-          return;
+        if (current.staleOffsets) {
+          if (Math.abs(top - current.requested) <= 1) {
+            // AppKit can round the requested offset. Keep the saved position.
+            nativeTop.current = top;
+            current.staleOffsets = undefined;
+            return;
+          }
+          if (current.staleOffsets.some((stale) => Math.abs(top - stale) <= 1)) return;
+          // The requested echo can be coalesced with the learner's first scroll.
+          // An offset outside the obsolete positions can be recorded immediately.
+          current.staleOffsets = undefined;
         }
-        if (top === current.requested) return;
-        // A later scroll after the restore reached its bound takes precedence over a
-        // pending deeper offset. Until then, let additional content grow into that offset.
+        if (top === nativeTop.current) return;
+        nativeTop.current = top;
         current.desired = top;
         current.requested = top;
         onPosition(top);

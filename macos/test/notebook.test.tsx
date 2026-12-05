@@ -65,10 +65,12 @@ async function mount(t: TestContext, pages: NotebookPage[], read: () => Promise<
   const input = () => tree.root.findByProps({ accessibilityLabel: 'Diagram label' });
   return {
     positions, commands, offsets, focused, scroller, button, input,
-    show: async (next: NotebookPage[]) => { await act(async () => tree.update(<NotebookView {...props} pages={next} />)); },
+    show: async (next: NotebookPage[], active = true) => {
+      await act(async () => tree.update(<NotebookView {...props} active={active} pages={next} />));
+    },
     press: async (label: string) => { await act(async () => button(label).props.onPress()); },
-    optionDown: async (label: string) => {
-      await act(async () => button(label).props.onKeyDown({ nativeEvent: { key: 'ArrowDown', altKey: true } }));
+    optionMove: async (label: string, key = 'ArrowDown') => {
+      await act(async () => button(label).props.onKeyDown({ nativeEvent: { key, altKey: true } }));
     },
     measure: async (viewport: number, height: number) => {
       await act(async () => {
@@ -85,11 +87,11 @@ async function mount(t: TestContext, pages: NotebookPage[], read: () => Promise<
 
 test('refocuses the same outline row after each of two keyboard moves', async (t) => {
   const view = await mount(t, [first, second, third]);
-  await view.optionDown('First');
+  await view.optionMove('First');
   assert.deepEqual(view.focused, []);
   await view.show([second, first, third]);
   assert.deepEqual(view.focused, ['First']);
-  await view.optionDown(view.focused[0]!);
+  await view.optionMove(view.focused[0]!);
   await view.show([second, third, first]);
   assert.deepEqual(view.focused, ['First', 'First']);
   assert.deepEqual(view.commands.map((command) => command.kind === 'notebook.reorder' &&
@@ -110,7 +112,7 @@ test('moving the implicit first page preserves its selection, position and label
   await view.show([second, first]);
   assert.equal(view.button('First').props.accessibilityState.selected, true);
   assert.equal(view.input().props.value, 'My unsaved label');
-  assert.deepEqual(view.offsets, [0]);
+  assert.deepEqual(view.offsets, []);
   await act(async () => moveAppToBackground());
   assert.deepEqual(view.positions, [{ pageId: 'first', scrollTop: 0 }, { pageId: 'first', scrollTop: 180 }]);
 });
@@ -127,11 +129,11 @@ test('relaunch restores the host offset after delayed content and ignores stale 
   await act(async () => oldScroller.onLayout(layout(500)));
   assert.deepEqual(view.offsets, []);
   await view.measure(360, 300);
-  assert.deepEqual(view.offsets, [0]);
+  assert.deepEqual(view.offsets, []);
   await act(async () => view.scroller().props.onScroll(scroll(80)));
   assert.deepEqual(view.positions, []);
   await view.contentHeight(480);
-  assert.deepEqual(view.offsets, [0, 120]);
+  assert.deepEqual(view.offsets, [120]);
   await act(async () => {
     oldScroller.onScroll(scroll(0));
     view.scroller().props.onScroll(scroll(0));
@@ -140,7 +142,7 @@ test('relaunch restores the host offset after delayed content and ignores stale 
   assert.deepEqual(view.positions, []);
 
   await view.contentHeight(1000);
-  assert.deepEqual(view.offsets, [0, 120, 480]);
+  assert.deepEqual(view.offsets, [120, 480]);
   await act(async () => {
     view.scroller().props.onScroll(scroll(0));
     view.scroller().props.onScroll(scroll(120));
@@ -152,4 +154,63 @@ test('relaunch restores the host offset after delayed content and ignores stale 
   await act(async () => view.scroller().props.onScroll(scroll(520)));
   await act(async () => moveAppToBackground());
   assert.deepEqual(view.positions, [{ pageId: 'second', scrollTop: 520 }]);
+});
+
+test('moving a different row above the implicit first page keeps the draft and focuses the moved row', async (t) => {
+  const view = await mount(t, [first, second]);
+  await view.measure(400, 920);
+  await view.press('Edit label');
+  await act(async () => view.input().props.onChangeText('My unsaved label'));
+
+  await view.optionMove('Second', 'ArrowUp');
+  await view.show([second, first]);
+
+  assert.equal(view.button('First').props.accessibilityState.selected, true);
+  assert.equal(view.input().props.value, 'My unsaved label');
+  assert.deepEqual(view.focused, ['Second']);
+  assert.deepEqual(view.positions, [{ pageId: 'first', scrollTop: 0 }]);
+});
+
+test('scrolling after hiding and showing a retained page needs no native scrollTo echo', async (t) => {
+  const pages = [first, second];
+  const view = await mount(t, pages, async () => ({ pageId: 'first', scrollTop: 300 }));
+  await view.measure(360, 1000);
+  await act(async () => view.scroller().props.onScroll(scroll(300)));
+
+  await view.show(pages, false);
+  await act(async () => view.scroller().props.onScroll(scroll(0)));
+  await view.show(pages);
+  // The native view is still at 300, so it never emits another event at 300.
+  await act(async () => view.scroller().props.onScroll(scroll(350)));
+  await act(async () => moveAppToBackground());
+
+  assert.deepEqual(view.offsets, [300]);
+  assert.deepEqual(view.positions, [{ pageId: 'first', scrollTop: 350 }]);
+});
+
+test('a rounded restore echo enables saving without replacing the desired offset', async (t) => {
+  const view = await mount(t, [first], async () => ({ pageId: 'first', scrollTop: 480 }));
+  await view.measure(360, 1000);
+  await act(async () => view.scroller().props.onScroll(scroll(479)));
+  assert.deepEqual(view.positions, []);
+  await act(async () => view.scroller().props.onScroll(scroll(0)));
+  await act(async () => moveAppToBackground());
+  assert.deepEqual(view.positions, [{ pageId: 'first', scrollTop: 0 }]);
+});
+
+test('an immediate user scroll replaces a coalesced restore echo, after obsolete layout callbacks', async (t) => {
+  const view = await mount(t, [first], async () => ({ pageId: 'first', scrollTop: 480 }));
+  await view.measure(360, 480);
+  await view.contentHeight(1000);
+  assert.deepEqual(view.offsets, [120, 480]);
+  await act(async () => {
+    view.scroller().props.onScroll(scroll(0));
+    view.scroller().props.onScroll(scroll(119));
+  });
+  await act(async () => moveAppToBackground());
+  assert.deepEqual(view.positions, []);
+
+  await act(async () => view.scroller().props.onScroll(scroll(555)));
+  await act(async () => moveAppToBackground());
+  assert.deepEqual(view.positions, [{ pageId: 'first', scrollTop: 555 }]);
 });

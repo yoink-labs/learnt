@@ -132,7 +132,7 @@ export function NotebookView({ conn, lessonId, pages: loadedPages, objects, targ
     const index = order.indexOf(id);
     const nextIndex = index + direction;
     if (pending.current || refocus.current || index < 0 || !order[nextIndex]) return;
-    if (pageId === id) choose(id);
+    if (pageId) choose(pageId);
     const focus = keepFocus ? { pageId: id, previous: order, nextIndex } : undefined;
     refocus.current = focus;
     void run({ kind: 'notebook.reorder', pageId: id, direction, expectedOrder: order }).then((saved) => {
