@@ -15,6 +15,6 @@ The web scenarios open the built web application through the host’s single-use
 
 With Node 26, run `npm ci`, `npx playwright install --only-shell chromium`, then `npm run test:e2e`. Add `--with-deps` to the browser install on Linux. The root `npm test` and the Linux CI check include these journeys. Add `LEARNT_E2E_PROOF=1` to collect a Chromium video and the restored-progress screenshot in `test-results/`.
 
-The web suite exercises the bundled web app, loopback HTTP and WebSocket connections, session cookies, and the same host and database code as the launcher. The native lane owns Mac and iPhone UI execution. The second web session covers access to the same library. Phone pairing, relay, and a real model provider have separate coverage.
+The web suite exercises the bundled web app, loopback HTTP and WebSocket connections, session cookies, and the same host and database code as the launcher. The native lane owns Mac and iPhone UI execution. The second web session covers access to the same library. Phone pairing, remote relay, and live model providers are outside this browser suite.
 
 Study research pending is checked after the host accepts the command. The test controls the offline tutor to keep that state observable, then injects a recoverable timeout and releases the retry. Immediate submit feedback while the command itself is in flight is covered by the separate study-plan change.

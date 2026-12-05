@@ -19,7 +19,9 @@ async function startLesson(page: Page, question: string) {
 }
 
 async function expectProgress(page: Page, savedHistory: string[]) {
-  await expect(card(page).getByTestId("answer-result")).toContainText("Correct");
+  const result = card(page).getByTestId("answer-result");
+  await expect(result).toBeVisible();
+  await expect(result).toContainText("Correct");
   await expect(card(page).getByRole("list", { name: "Your history on this question" }).getByRole("listitem"))
     .toHaveText(savedHistory, { useInnerText: true });
   await expect(card(page).getByRole("button", { name: "Open attempt 1 as submitted" })).toBeVisible();
@@ -85,7 +87,9 @@ test("a first lesson restores its transcript, ask, and graded progress after a h
     await expect.poll(() => transcript(client).allInnerTexts()).toEqual(savedTranscript);
     await expect(conversation(client).getByTestId("tutor-message").locator(".equation__typeset")).toBeVisible();
     await expect(conversation(client)).not.toContainText(otherLesson);
-    await card(client).getByRole("button", { name: "1 Solved on your own" }).click();
+    const solvedStep = card(client).getByRole("button", { name: "1 Solved on your own" });
+    await expect(solvedStep).toBeVisible();
+    await solvedStep.click();
     await expectProgress(client, savedHistory);
     await expect(card(client).getByTestId("question-status")).toHaveText(savedStatus);
     await expect(conversation(client).getByTestId("reconnecting")).toBeHidden();
