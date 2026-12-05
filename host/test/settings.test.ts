@@ -243,15 +243,30 @@ describe("library Settings", () => {
     expect((await host.get(previewPath)).json().parts[0].text).toBe(prompt.text);
   });
 
-  it("restores the original prompt title and instruction bytes as a new version", async () => {
-    const host = await startHost(tempDir());
+  it("restores the original prompt title and instruction bytes for the next focus turn", async () => {
+    const tutor = new RoutingFake((model, _prompt, sink) => sink.completed("Ready", model));
+    const host = await startHost(tempDir(), { tutor });
+    const lesson = await host.createLesson("Fractions");
+    const focus = `lesson:${lesson}`;
+    const instructionsPath = `${base}/instructions?focus=${encodeURIComponent(focus)}`;
     const original = { id: DEFAULT_PROMPT_ID, title: "New name", text: "First line.\n\tLeave whitespace alone.\n" };
+    const replacement = { ...original, title: "Replacement name", text: "Replacement" };
     expect((await send(host, { kind: "prompt.save", ...original }, 0)).status).toBe(200);
-    expect((await send(host, { kind: "prompt.save", ...original, text: "Replacement" }, 1)).status).toBe(200);
-    expect((await send(host, { kind: "prompt.revert", id: DEFAULT_PROMPT_ID, version: 1 }, 2)).status).toBe(200);
+    expect((await send(host, { kind: "prompt.save", ...replacement }, 1)).status).toBe(200);
+    expect((await send(host, { kind: "focus.set", id: focus, promptId: original.id, override: "Ask for a sketch." }, 2)).status).toBe(200);
+    expect((await host.get(instructionsPath)).json().parts[0]).toMatchObject({ title: replacement.title, text: replacement.text });
+    expect((await send(host, { kind: "prompt.revert", id: DEFAULT_PROMPT_ID, version: 1 }, 2)).status).toBe(409);
+    expect((await send(host, { kind: "prompt.revert", id: DEFAULT_PROMPT_ID, version: 1 }, 3)).status).toBe(200);
     const saved = (await read(host)).prompts[0]!;
     expect(saved.current).toMatchObject({ version: 3, title: original.title, text: original.text, setBy: "learner" });
     expect(saved.history.map(({ version }) => version)).toEqual([3, 2, 1, 0]);
-    expect((await host.get(`${base}/instructions`)).json().parts[0].text).toBe(original.text);
+    const preview = (await host.get(instructionsPath)).json();
+    expect(preview).toMatchObject({ focus, parts: [
+      { source: "library prompt", title: original.title, text: original.text },
+      { source: "focus override", text: "Ask for a sketch." },
+    ] });
+    await host.send(lesson, "What next?");
+    await host.waitSettled(lesson);
+    expect(tutor.sends.at(-1)?.prompt.instructions).toEqual(preview.parts);
   });
 });
