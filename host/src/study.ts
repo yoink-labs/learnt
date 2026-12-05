@@ -1,5 +1,5 @@
 import {
-  DEFAULT_REVIEW_INTERVALS, questionStatus, strongest, studyDate, type OpenQuestionCommand, type ReviewInterval, type SharedStudyPlan, type StudySchedule, type LessonEvent, type StudyChangedEvent, type StudyCommand, type StudyCommandResult,
+  DEFAULT_REVIEW_INTERVALS, questionStatus, strongest, studyDate, type BridgeErrorBody, type OpenQuestionCommand, type ReviewInterval, type SharedStudyPlan, type StudySchedule, type LessonEvent, type StudyChangedEvent, type StudyCommand, type StudyCommandResult,
   type RevisedSlot, type StudyGoalSummary, type StudyItem, type StudyLibrary, type StudyPlan, type StudyProposal, type StudyTarget,
   type StudyTiming, type StudyTurn,
 } from "@learnt/protocol";
@@ -77,9 +77,15 @@ export class StudyStore {
   private planIn(goal: Goal): StudyPlan {
     const today = studyDate(goal.target.timezone);
     const turn = this.db.get(
-      "SELECT status, error_json FROM turns WHERE learner_message_id = ? ORDER BY rowid DESC LIMIT 1", goal.messageId,
+      "SELECT id, status, stop_reason, error_json FROM turns WHERE learner_message_id = ? ORDER BY rowid DESC LIMIT 1", goal.messageId,
     );
-    const researchError = turn?.error_json ? (JSON.parse(String(turn.error_json)) as { message: string }).message : null;
+    const researchTurnId = turn?.status === "streaming" && !goal.archivedAt && !goal.proposal ? String(turn.id) : undefined;
+    const failure = turn?.error_json ? JSON.parse(String(turn.error_json)) as BridgeErrorBody : null;
+    let researchError = failure?.message ?? null;
+    if (turn?.status === "interrupted") {
+      researchError = turn.stop_reason === "cancelled" ? "This research attempt was stopped."
+        : "Research was interrupted before the tutor saved a plan.";
+    }
     const sessions = new Map(this.db.all(
       "SELECT activity_id, lesson_id FROM study_sessions WHERE goal_id = ?", goal.id,
     ).map((row) => [String(row.activity_id), String(row.lesson_id)]));
@@ -132,7 +138,9 @@ export class StudyStore {
     });
     return {
       ...goal.target, id: goal.id, revision: goal.revision, archivedAt: goal.archivedAt, today,
-      research: goal.proposal ? "ready" : turn?.status === "streaming" && !goal.archivedAt ? "working" : "retry",
+      research: goal.proposal ? "ready" : researchTurnId ? "working" : "retry",
+      ...(researchTurnId ? { researchTurnId } : {}),
+      ...(failure?.recovery ? { researchRecovery: failure.recovery } : {}),
       researchError, proposal: goal.proposal, items, diagnosticLessonId, sharedSchedule: goal.sharedSchedule,
       activeStudyMs, reviewIntervals: goal.intervals, reviews,
       availableMinutes: studyCapacity(today, goal.deadline, goal.target.availability),
@@ -291,8 +299,8 @@ export class StudyStore {
       } else {
         goal = this.goal(command.goalId);
         this.requireOpen(goal);
-        if ("expectedRevision" in command && goal.revision !== command.expectedRevision) {
-          throw new CommandRejected("stale_revision", "The plan changed. Refresh it before editing.", 409);
+        if ("expectedRevision" in command && command.expectedRevision !== undefined && goal.revision !== command.expectedRevision) {
+          throw new CommandRejected("stale_revision", "The plan changed. Refresh it before trying again.", 409);
         }
 
         if (command.kind === "study.research") {

@@ -1196,7 +1196,7 @@ export function parseSharedStudy(value: unknown): SharedStudyPlan {
 const studyCommands = union("kind", {
   "study.import": studyCommand("study.import", { share: sharedStudy, timing: optional(obj(studyTiming)) }),
   "study.create": studyCommand("study.create", { target: obj({ ...studyTiming, title: studyText(120), description: studyText(2400) }) }),
-  "study.research": studyCommand("study.research", { goalId }),
+  "study.research": studyCommand("study.research", { goalId, expectedRevision: optional(studyRevision) }),
   "study.edit": studyCommand("study.edit", { goalId, expectedRevision: studyRevision, timing: obj(studyTiming) }),
   "study.archive": studyCommand("study.archive", { goalId, expectedRevision: studyRevision }),
   "study.review": studyCommand("study.review", { goalId, activityId, step: boundedInt(0, 7), fresh: optional(bool) }),
