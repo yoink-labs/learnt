@@ -31,6 +31,7 @@ const browserTransport: CanvasTransport = {
 const historyTransport: HistoryTransport = {
   attempt: canvasApi.attempt,
   history: (lessonId) => canvasApi.history(lessonId),
+  tutorUndoPreview: canvasApi.tutorUndoPreview,
   canvasAt: (lessonId, sequence) => canvasApi.canvasAt(lessonId, sequence),
   command: (lessonId, command) => canvasApi.historyCommand(lessonId, command),
   newId: () => newCommandId(),

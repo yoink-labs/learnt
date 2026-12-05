@@ -340,6 +340,10 @@ export const objectCommands = {
 
 export const historyCommands = {
   "canvas.undo": obj({ commandId, kind: lit("canvas.undo"), expectedGestureId: optional(str({ min: 1, max: 160 })) }),
+  "canvas.undo_tutor": obj({
+    commandId, kind: lit("canvas.undo_tutor"), gestureId: str({ min: 1, max: 160 }),
+    previewToken: pattern(/^[a-f0-9]{64}$/, "expected a preview token"),
+  }),
   "canvas.redo": obj({ commandId, kind: lit("canvas.redo"), expectedGestureId: optional(str({ min: 1, max: 160 })) }),
 } satisfies Record<string, Check>;
 

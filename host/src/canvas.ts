@@ -42,6 +42,7 @@ import {
   type RevisionMeta,
   type RevisionOp,
   type SaveViewStateRequest,
+  type TutorUndoPreview,
   type ViewState,
 } from "@learnt/protocol";
 import { utcnow, type Row } from "./db.ts";
@@ -151,6 +152,18 @@ function props(o: ObjectProps): ObjectProps {
 const sameState = (a: State, b: State) => canonicalJson({ ...props(a), kind: a.kind, deleted: a.deleted }) === canonicalJson({ ...props(b), kind: b.kind, deleted: b.deleted });
 
 const stateOf = (o: CanvasObject): State => ({ ...props(o), kind: o.kind, deleted: o.deleted });
+
+type EditableField = keyof ObjectProps | "deleted";
+
+function changedFields(before: State, after: State): EditableField[] {
+  const fields = Object.keys({ ...before, ...after }) as (keyof State)[];
+  return fields.filter((field): field is EditableField =>
+    field !== "kind" && !sameValue(before[field], after[field]));
+}
+
+function sameValue(a: unknown, b: unknown): boolean {
+  return a === undefined || b === undefined ? a === b : canonicalJson(a) === canonicalJson(b);
+}
 
 /** How one revision is filed in history. */
 interface RevisionInfo {
@@ -604,6 +617,7 @@ export class CanvasStore {
       const key = s(r.gesture_key);
       const target = sn(r.target_gesture_id);
       if (r.history_action === "undo" && target) {
+        if (target.startsWith("turn:")) continue; // A selected tutor undo has no learner redo entry.
         drop(done, target);
         undone.push(target);
       } else if (r.history_action === "redo" && target) {
@@ -634,7 +648,15 @@ export class CanvasStore {
       const existing = this.store.existingReceipt(cmd.commandId, digest);
       if (existing) return { receipt: existing, events: [], fresh: false };
       this.store.lessonRow(lessonId);
-      if (actor.author !== "learner") throw new CommandRejected("forbidden", "Only the learner's own gestures can be undone.", 403);
+      if (actor.author !== "learner") throw new CommandRejected("forbidden", "Only the learner can undo canvas edits.", 403);
+      if (cmd.kind === "canvas.undo_tutor") {
+        const preview = this.planTutorUndo(lessonId, cmd.gestureId);
+        if (preview.previewToken !== cmd.previewToken) {
+          throw new CommandRejected("history_moved", "The affected objects changed. Review the undo again.", 409);
+        }
+        return this.writeHistory(lessonId, cmd, digest, "undo", cmd.gestureId, actor,
+          preview.changes.map(({ current, proposed }) => ({ current, next: stateOf(proposed) })));
+      }
       const action = cmd.kind === "canvas.undo" ? "undo" : "redo";
       const { done, undone } = this.stacks(lessonId);
       const target = (action === "undo" ? done : undone).at(-1);
@@ -655,15 +677,7 @@ export class CanvasStore {
         if (!t) touched.set(id, { first: r, last: r });
         else t.last = r;
       }
-      const info: RevisionInfo = {
-        commandId: cmd.commandId,
-        gestureId: null,
-        gestureKey: `cmd:${cmd.commandId}`,
-        payload: { action, gestureId: target },
-        history: { action, target },
-      };
-      const events: LessonEvent[] = [];
-      const objects: CanvasObject[] = [];
+      const changes: { current: CanvasObject; next: State }[] = [];
       for (const [objectId, { first, last }] of touched) {
         const after = JSON.parse(s(last.state_json)) as State;
         const prior =
@@ -690,21 +704,101 @@ export class CanvasStore {
             { current },
           );
         }
-        const op: RevisionOp = !current.deleted && next.deleted ? "delete" : current.deleted && !next.deleted ? "restore" : "update";
-        const { object, event } = this.put(lessonId, current, op, next, info, actor);
-        objects.push(object);
-        events.push(event);
+        changes.push({ current, next });
       }
-      const result: HistoryCommandResult = { action, gestureId: target, objects };
-      const receipt: Receipt = {
-        commandId: cmd.commandId,
-        lessonId,
-        sequence: events.at(-1)!.sequence,
-        result: result as unknown as Record<string, unknown>,
-      };
-      this.store.saveReceipt(cmd.commandId, lessonId, cmd.kind, digest, receipt);
-      return { receipt, events, fresh: true };
+      return this.writeHistory(lessonId, cmd, digest, action, target, actor, changes);
     });
+  }
+
+  private writeHistory(
+    lessonId: string, cmd: HistoryCommand, digest: string, action: "undo" | "redo", target: string,
+    actor: Actor, changes: { current: CanvasObject; next: State }[],
+  ): Outcome {
+    const info: RevisionInfo = {
+      commandId: cmd.commandId,
+      gestureId: null,
+      gestureKey: `cmd:${cmd.commandId}`,
+      payload: { action, gestureId: target },
+      history: { action, target },
+    };
+    const committed = changes.map(({ current, next }) => {
+      const op = !current.deleted && next.deleted ? "delete" : current.deleted && !next.deleted ? "restore" : "update";
+      return this.put(lessonId, current, op, next, info, actor);
+    });
+    const events = committed.map(({ event }) => event);
+    const result: HistoryCommandResult = { action, gestureId: target, objects: committed.map(({ object }) => object) };
+    const receipt: Receipt = {
+      commandId: cmd.commandId,
+      lessonId,
+      sequence: events.at(-1)!.sequence,
+      result: result as unknown as Record<string, unknown>,
+    };
+    this.store.saveReceipt(cmd.commandId, lessonId, cmd.kind, digest, receipt);
+    return { receipt, events, fresh: true };
+  }
+
+  previewTutorUndo(lessonId: string, gestureId: string): TutorUndoPreview {
+    return this.db.read(() => this.planTutorUndo(lessonId, gestureId));
+  }
+
+  private planTutorUndo(lessonId: string, gestureId: string): TutorUndoPreview {
+    this.store.lessonRow(lessonId);
+    const touched = this.db.all(
+      `SELECT object_id, MIN(revision) AS first FROM object_revisions
+       WHERE lesson_id = ? AND gesture_key = ? AND author = 'tutor' AND history_action IS NULL
+       GROUP BY object_id ORDER BY object_id`,
+      lessonId, gestureId,
+    );
+    if (!gestureId.startsWith("turn:") || !touched.length) {
+      throw new CommandRejected("not_found", "Select a tutor edit in this lesson.", 404);
+    }
+    if (this.db.get("SELECT 1 FROM turns WHERE lesson_id = ? AND id = ? AND status = 'streaming'", lessonId, gestureId.slice(5))) {
+      throw new CommandRejected("history_moved", "Wait for the tutor to finish, then review the edit again.", 409);
+    }
+    if (this.db.get(
+      "SELECT 1 FROM object_revisions WHERE lesson_id = ? AND history_action = 'undo' AND target_gesture_id = ?",
+      lessonId, gestureId,
+    )) {
+      throw new CommandRejected("history_moved", "This tutor edit was already undone.", 409);
+    }
+    const changes: TutorUndoPreview["changes"] = [];
+    const revisions = touched.map(({ object_id, first }) => {
+      const current = this.current(lessonId, s(object_id));
+      const rows = this.db.all(
+        "SELECT gesture_key, state_json, revision FROM object_revisions WHERE object_id = ? AND revision >= ? ORDER BY revision",
+        current.id, Number(first) - 1,
+      );
+      const firstRow = rows[0]!;
+      const created = Number(firstRow.revision) === Number(first);
+      // A creation changes the object's existence. Subsequent edits to it will be hidden by the deletion.
+      const reversal = new Map<EditableField, State>();
+      const overlapping = new Set<EditableField>();
+      let before = JSON.parse(s(firstRow.state_json)) as State;
+      for (const row of rows.slice(1)) {
+        const after = JSON.parse(s(row.state_json)) as State;
+        for (const field of changedFields(before, after)) {
+          if (row.gesture_key === gestureId) {
+            // An intervening edit is the baseline for any later tutor change to the same field.
+            if (!reversal.has(field) || overlapping.has(field)) reversal.set(field, before);
+            overlapping.delete(field);
+          } else {
+            overlapping.add(field);
+          }
+        }
+        before = after;
+      }
+      const entries = [...reversal].map(([field, prior]) => [field, prior[field]]);
+      const proposed = created ? { ...current, deleted: true } : { ...current, ...Object.fromEntries(entries) };
+      if (!sameState(stateOf(current), stateOf(proposed))) {
+        const overlaps = created ? [...overlapping] : [...reversal.keys()].filter(
+          (field) => overlapping.has(field) && !sameValue(current[field], proposed[field]),
+        );
+        changes.push({ current, proposed, overlaps });
+      }
+      return [current.id, current.revision];
+    });
+    if (!changes.length) throw new CommandRejected("history_moved", "This tutor edit has no changes to undo.", 409);
+    return { gestureId, changes, previewToken: payloadHash(`tutor-undo:${lessonId}`, { gestureId, revisions }) };
   }
 
   // ------------------------------------------------------------ history
@@ -899,6 +993,12 @@ export async function canvasRoute(
   if (section === "history" && sub === undefined) {
     if (!get) return notAllowed;
     return { status: 200, body: canvas.history(lessonId) };
+  }
+  if (section === "history" && sub === "tutor-undo" && !m[4]) {
+    if (!get) return notAllowed;
+    const gestureId = query.get("gestureId");
+    if (!gestureId || gestureId.length > 160) throw new InvalidPayload("gestureId: expected a tutor history step");
+    return { status: 200, body: canvas.previewTutorUndo(lessonId, gestureId) };
   }
   if (section === "views" && sub !== undefined && !m[4]) {
     const clientId = checked(clientIdCheck, sub, "clientId");

@@ -1,6 +1,6 @@
 /** S08: text/arrow/pen objects, attached labels, gestures as history steps, undo as new revisions, tutor authorship. */
 import { describe, expect, it } from "vitest";
-import type { CanvasHistory, CanvasObject, ObjectRevision, ServerFrame } from "@learnt/protocol";
+import type { CanvasHistory, CanvasObject, ObjectRevision, ServerFrame, TutorUndoPreview } from "@learnt/protocol";
 import { join } from "node:path";
 import { Database, MIGRATIONS } from "../src/db.ts";
 import { canvasHistory, commandReceipt, lessonEvent } from "../src/protocol.ts";
@@ -246,6 +246,60 @@ describe("gestures and undo", () => {
 });
 
 describe("tutor edits", () => {
+  it("previews and reverses a selected tutor step only at the reviewed revisions", async () => {
+    const fake = new FakeAdapter({ auto: false });
+    const host = await startHost(tempDir(), { tutor: fake });
+    const lesson = await host.createLesson();
+    const a = await create(host, lesson, ring, { objectId: "ring-a" });
+    const b = await create(host, lesson, ring, { objectId: "ring-b" });
+    const turnId = (await host.send(lesson, "Adjust both rings")).json().result.turnId;
+    await waitFor(() => fake.sinks.has(turnId));
+    const sink = fake.sinks.get(turnId)!;
+    expect(sink.canvas!({ kind: "object.update", objectId: a.id, expectedRevision: 1, patch: { x: 30, text: "Tutor label" } })).toMatchObject({ ok: true });
+    expect(sink.canvas!({ kind: "object.update", objectId: b.id, expectedRevision: 1, patch: { x: 45 } })).toMatchObject({ ok: true });
+    const gestureId = `turn:${turnId}`;
+    const route = `/api/v1/lessons/${lesson}/history/tutor-undo?gestureId=`;
+    expect((await host.get(route + encodeURIComponent(gestureId))).status).toBe(409);
+    fake.release(turnId);
+    await host.waitSettled(lesson);
+
+    await ok(host, lesson, { kind: "object.update", objectId: a.id, expectedRevision: 2, patch: { y: 100, text: "Learner label" } });
+    const preview = async (): Promise<TutorUndoPreview> => {
+      const response = await host.get(route + encodeURIComponent(gestureId));
+      expect(response.status, response.text).toBe(200);
+      return response.json();
+    };
+    const planned = await preview();
+    expect(planned.changes).toMatchObject([
+      { current: { id: a.id, x: 30, y: 100, text: "Learner label", revision: 3 },
+        proposed: { x: 0, y: 100, text: a.text }, overlaps: ["text"] },
+      { current: { id: b.id, x: 45, revision: 2 }, proposed: { x: 0 }, overlaps: [] },
+    ]);
+    await ok(host, lesson, { kind: "object.update", objectId: b.id, expectedRevision: 2, patch: { y: 70 } });
+    const confirm = { kind: "canvas.undo_tutor", gestureId, previewToken: planned.previewToken };
+    const rejected = await cmd(host, lesson, confirm);
+    expect([rejected.status, rejected.json().error.code]).toEqual([409, "history_moved"]);
+    expect((await revisions(host, lesson, a.id))).toHaveLength(3);
+    expect((await revisions(host, lesson, b.id))).toHaveLength(3);
+
+    const updated = await preview();
+    const unrelated = await create(host, lesson, { ...ring, text: "Unrelated sketch" }, { gestureId: "g_unrelated" });
+    const undo = { ...confirm, previewToken: updated.previewToken, commandId: cid() };
+    const receipt = await ok(host, lesson, undo);
+    expect(receipt.result.objects).toMatchObject([
+      { id: a.id, revision: 4, x: 0, y: 100, text: a.text, author: "learner" },
+      { id: b.id, revision: 4, x: 0, y: 70, author: "learner" },
+    ]);
+    expect(await ok(host, lesson, undo)).toEqual(receipt);
+    expect((await cmd(host, lesson, { ...undo, commandId: cid() })).status).toBe(409);
+    const h = await history(host, lesson);
+    expect(h.steps.at(-1)).toMatchObject({ author: "learner", action: "undo", targetGestureId: gestureId });
+    expect(h.undo?.gestureId).toBe("g_unrelated");
+    expect(h.redo).toBeNull();
+    expect((await host.get(route + "g_unrelated")).status).toBe(404);
+    expect((await host.snapshot(lesson)).objects.find((o) => o.id === unrelated.id)).toEqual(unrelated);
+  });
+
   it("go through the same handlers with the author taken from the turn, as one history step", async () => {
     const fake = new FakeAdapter({ auto: false });
     const host = await startHost(tempDir(), { tutor: fake });

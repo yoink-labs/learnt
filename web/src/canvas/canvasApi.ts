@@ -7,6 +7,7 @@ import {
   type Question,
   type CanvasAtSequence,
   type CanvasHistory,
+  type TutorUndoPreview,
   type CanvasObject,
   type CommandReceipt,
   type HistoryCommand,
@@ -71,6 +72,8 @@ export const canvasApi = {
       body: JSON.stringify({ text }),
     }),
   history: (lessonId: string) => send<CanvasHistory>(`${lessonPath(lessonId)}/history`, { method: "GET" }),
+  tutorUndoPreview: (lessonId: string, gestureId: string) =>
+    send<TutorUndoPreview>(`${lessonPath(lessonId)}/history/tutor-undo?gestureId=${encodeURIComponent(gestureId)}`, { method: "GET" }),
   canvasAt: (lessonId: string, sequence: number) =>
     send<CanvasAtSequence>(`${lessonPath(lessonId)}/canvas?atSequence=${sequence}`, { method: "GET" }),
   view: (lessonId: string, clientId: string) =>
