@@ -61,9 +61,14 @@ test("a first lesson restores its transcript, ask, and graded progress after a h
 
   await test.step("Find the lesson on Home and keep another lesson separate", async () => {
     await home(page).click();
-    await expect(page.getByTestId("continue-exchange")).toContainText(lesson);
-    await expect(page.getByTestId("continue-exchange")).toContainText(openingReply);
+    const preview = page.getByTestId("continue-exchange");
+    await expect(preview).toContainText(lesson);
+    await expect(preview).toContainText(openingReply);
+    await expect(preview.locator(".equation__typeset")).toBeVisible();
     await expect(lessonLink(page, lesson)).toHaveCount(1);
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await expect.poll(() => transcript(page).allInnerTexts()).toEqual(savedTranscript);
+    await home(page).click();
     await startLesson(page, otherLesson);
     await expect(conversation(page)).not.toContainText(lesson);
     await expect(conversation(page)).not.toContainText(openingReply);
