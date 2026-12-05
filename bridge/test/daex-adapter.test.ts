@@ -169,11 +169,15 @@ describe("daex adapter in-process", () => {
         });
       });
       const thread = h.client.threadsByKey.get(threadId)!;
+      const prompt = thread.sent.at(-1)!;
+      // Formatting guidance is current even when reopening a thread created before Markdown support.
+      expect(prompt).toContain("Use Markdown for learner-visible prose");
+      expect(prompt.endsWith("\n\nContinue")).toBe(true);
       if (id === "first") {
-        expect(thread.sent.at(-1)).toContain(JSON.stringify(history));
+        expect(prompt).toContain(JSON.stringify(history));
         await h.open("L1", MODEL, history);
       } else {
-        expect(thread.sent.at(-1)).toBe("Continue");
+        expect(prompt).not.toContain(JSON.stringify(history));
       }
     }
     await h.adapter.dispose();

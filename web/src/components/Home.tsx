@@ -1,3 +1,4 @@
+import { Prose } from "../markdown/Prose.tsx";
 import { plainProse } from "@learnt/protocol/markdown";
 import { useEffect, useState, type FormEvent } from "react";
 import { layoutObjects, visibleObjects, type Lesson } from "@learnt/protocol";
@@ -198,7 +199,7 @@ export function Home({ demo, searchShortcut }: { demo: boolean; searchShortcut?:
                         {resume.answer && (
                           <>
                             <br />
-                            <span className="continue-card__who">Tutor</span> {resume.answer}
+                            <span className="continue-card__who">Tutor</span> <Prose compact text={resume.answer} />
                           </>
                         )}
                       </p>

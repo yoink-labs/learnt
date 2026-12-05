@@ -6,6 +6,7 @@ import type { Session } from '../App.ios';
 import { store } from './store';
 import { continueCard, relativeTime, titleFromQuestion, type ContinueCard } from './text';
 import { colors } from '../theme';
+import { Prose } from '../markdown/Prose';
 
 const HOME_DRAFT = 'learnt.draft.home';
 
@@ -159,10 +160,10 @@ export function HomeScreen({ session, onOpen, onSettings, onRevoked, onUnpair }:
               </Text>
             )}
             {resume.answer && (
-              <Text style={styles.exchangeMuted} numberOfLines={4}>
-                <Text style={styles.who}>Tutor </Text>
-                {resume.answer}
-              </Text>
+              <View>
+                <Text style={styles.who}>Tutor</Text>
+                <Prose style={styles.exchangeMuted} text={resume.answer} numberOfLines={4} />
+              </View>
             )}
             <View style={styles.cardFoot}>
               <Text style={styles.meta} testID={resume.draft ? 'continue-draft' : undefined} numberOfLines={2}>
