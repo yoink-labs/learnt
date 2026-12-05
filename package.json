@@ -16,9 +16,15 @@
   "scripts": {
     "build": "npm run build -w host && npm run smoke -w host && npm run build -w web && npm run build -w relay",
     "typecheck": "npm run typecheck --workspaces",
-    "test": "npm run test --workspaces",
+    "test": "npm run test:unit && npm run test:e2e",
     "check": "npm run typecheck && npm test && npm run build",
     "start": "npm run start -w host --",
-    "dev:web": "npm run dev -w web"
+    "dev:web": "npm run dev -w web",
+    "test:unit": "npm run test --workspaces",
+    "test:e2e": "npm run build -w web && playwright test -c web/e2e/playwright.config.ts"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "esbuild": "0.24.2"
   }
 }

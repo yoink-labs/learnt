@@ -1,0 +1,169 @@
+import { expect, type Page } from "@playwright/test";
+import { test } from "./fixtures.ts";
+
+const lesson = "How do I add fractions?";
+const questionAsk = "Why do both fractions need the same-sized pieces?";
+const otherLesson = "Why does a compass point north?";
+const openingReply = "To add fractions, both parts have to count the same size of piece";
+const conversation = (page: Page) => page.getByRole("region", { name: "Conversation" });
+const card = (page: Page) => page.getByRole("region", { name: "Question", exact: true });
+const transcript = (page: Page) => conversation(page).locator(".msg__bubble, .msg__text");
+const home = (page: Page) => page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Home", exact: true });
+const lessonLink = (page: Page, title: string) => page.getByRole("main").getByRole("link", { name: title });
+
+async function startLesson(page: Page, question: string) {
+  await page.getByRole("textbox", { name: "Your question", exact: true }).fill(question);
+  await page.getByRole("button", { name: "Start lesson", exact: true }).click();
+  await expect(conversation(page).getByTestId("learner-message")).toContainText(question);
+  await expect(conversation(page).getByTestId("tutor-message")).toHaveCount(1);
+}
+
+async function expectProgress(page: Page, savedHistory: string[]) {
+  const result = card(page).getByTestId("answer-result");
+  await expect(result).toBeVisible();
+  await expect(result).toContainText("Correct");
+  await expect(card(page).getByRole("list", { name: "Your history on this question" }).getByRole("listitem"))
+    .toHaveText(savedHistory, { useInnerText: true });
+  await expect(card(page).getByRole("button", { name: "Open attempt 1 as submitted" })).toBeVisible();
+  await expect(card(page).getByRole("button", { name: "Open attempt 2 as submitted" })).toHaveCount(0);
+}
+
+test("a first lesson restores its transcript, ask, and graded progress after a host restart", async ({ page, browser, host }, testInfo) => {
+  await page.goto(host.signIn);
+  await expect(page.getByRole("heading", { name: "What are you curious about?" })).toBeVisible();
+
+  await test.step("Start a lesson and read the tutor reply", async () => {
+    await startLesson(page, lesson);
+    const reply = conversation(page).getByTestId("tutor-message");
+    await expect(reply).toContainText(openingReply);
+    await expect(reply.locator(".equation__typeset")).toBeVisible();
+  });
+
+  await test.step("Submit an exercise and record a question about it", async () => {
+    await expect(card(page).getByText(/what is the lowest common denominator/)).toBeVisible();
+    await expect(card(page).getByTestId("question-status")).toContainText("Not tested");
+    await card(page).getByRole("textbox", { name: "Your answer", exact: true }).fill("12");
+    await card(page).getByRole("button", { name: "Check my answer" }).click();
+    await expect(card(page).getByText("Question 2 of 2 · typed answer")).toBeVisible();
+    await card(page).getByRole("button", { name: "1 Solved on your own" }).click();
+    await expect(card(page).getByTestId("answer-result")).toContainText("Correct");
+    await expect(card(page).getByTestId("question-status")).toContainText("Solved on your own");
+    await card(page).getByRole("textbox", { name: "Ask about this question or share your thinking" }).fill(questionAsk);
+    await card(page).getByRole("button", { name: "Ask", exact: true }).click();
+    await expect(card(page).getByRole("listitem").filter({ hasText: questionAsk })).toBeVisible();
+  });
+
+  const savedTranscript = await transcript(page).allInnerTexts();
+  expect(savedTranscript).toHaveLength(2);
+  const history = card(page).getByRole("list", { name: "Your history on this question" }).getByRole("listitem");
+  await expect(history).toHaveCount(2);
+  await expect(history.first()).toContainText("“12”");
+  const savedHistory = await history.allInnerTexts();
+  const savedStatus = await card(page).getByTestId("question-status").innerText();
+
+  await test.step("Find the lesson on Home and keep another lesson separate", async () => {
+    await home(page).click();
+    const preview = page.getByTestId("continue-exchange");
+    await expect(preview).toContainText(lesson);
+    await expect(preview).toContainText(openingReply);
+    await expect(preview.locator(".equation__typeset")).toBeVisible();
+    await expect(lessonLink(page, lesson)).toHaveCount(1);
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await expect.poll(() => transcript(page).allInnerTexts()).toEqual(savedTranscript);
+    await home(page).click();
+    await startLesson(page, otherLesson);
+    await expect(conversation(page)).not.toContainText(lesson);
+    await expect(conversation(page)).not.toContainText(openingReply);
+    await expect(card(page)).toHaveCount(0);
+    await home(page).click();
+    await expect(lessonLink(page, otherLesson)).toHaveCount(1);
+  });
+
+  async function reopenAndVerify(client: Page) {
+    await expect(client.getByRole("heading", { name: "What are you curious about?" })).toBeVisible();
+    const savedLesson = lessonLink(client, lesson);
+    await expect(savedLesson).toHaveCount(1);
+    await savedLesson.click();
+    await expect.poll(() => transcript(client).allInnerTexts()).toEqual(savedTranscript);
+    await expect(conversation(client).getByTestId("tutor-message").locator(".equation__typeset")).toBeVisible();
+    await expect(conversation(client)).not.toContainText(otherLesson);
+    const solvedStep = card(client).getByRole("button", { name: "1 Solved on your own" });
+    await expect(solvedStep).toBeVisible();
+    await solvedStep.click();
+    await expectProgress(client, savedHistory);
+    await expect(card(client).getByTestId("question-status")).toHaveText(savedStatus);
+    await expect(conversation(client).getByTestId("reconnecting")).toBeHidden();
+  }
+
+  const restarted = await test.step("Restart the host and reopen the exact saved work from Home", async () => {
+    const endpoints = await host.restart();
+    await page.reload();
+    await reopenAndVerify(page);
+    if (process.env.LEARNT_E2E_PROOF === "1") {
+      await page.screenshot({ path: testInfo.outputPath("restored-progress.png") });
+    }
+    return endpoints;
+  });
+
+  await test.step("Authorize a separate browser and open the same saved work", async () => {
+    const client = await browser.newContext({ viewport: page.viewportSize()!, locale: "en-US", timezoneId: "UTC" });
+    try {
+      const second = await client.newPage();
+      await second.goto(restarted.origin);
+      await expect(second.getByRole("heading", { name: "Open learnt from its launcher" })).toBeVisible();
+      await second.goto(restarted.signIn);
+      await reopenAndVerify(second);
+      await card(second).getByRole("button", { name: "Open attempt 1 as submitted" }).click();
+      await expect(card(second).getByRole("textbox", { name: "Your answer", exact: true })).toHaveValue("12");
+    } finally {
+      await client.close();
+    }
+  });
+  // End the walkthrough on the recovered classroom, before fixture teardown stops the host.
+  if (process.env.LEARNT_E2E_PROOF === "1") await page.close();
+});
+
+test("tutor Markdown renders as formatted content and survives reopening", async ({ page, host }) => {
+  const prompt = "Can you format the steps for checking my work?";
+  await page.goto(host.signIn);
+  await startLesson(page, prompt);
+
+  async function expectFormattedReply() {
+    const reply = conversation(page).getByTestId("tutor-message");
+    await expect(reply.locator("strong").filter({ hasText: "Check the units" })).toBeVisible();
+    const items = reply.getByRole("list").getByRole("listitem");
+    await expect(items).toHaveText(["Compare both sides.", "Try check()."]);
+    await expect(items.last().locator("code")).toHaveText("check()");
+    await expect(reply).not.toContainText("**Check the units**");
+  }
+
+  await expectFormattedReply();
+  await home(page).click();
+  await lessonLink(page, prompt).click();
+  await expectFormattedReply();
+});
+
+test("study research shows pending, offers a retry, and opens a sourced plan", async ({ page, host }) => {
+  const goal = "Backend API interview practice";
+  await page.goto(host.signIn);
+  await page.getByRole("link", { name: "Study plan", exact: true }).click();
+  await page.getByRole("textbox", { name: "Goal", exact: true }).fill(goal);
+  await page.getByRole("textbox", { name: "Role or interview details" }).fill("Practice safe retries for a backend interview.");
+  const deadline = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  await page.getByLabel("Deadline").fill(deadline);
+
+  const working = page.getByRole("status").filter({ hasText: /researching your goal/i });
+  await page.getByRole("button", { name: "Research and build plan" }).click();
+  await expect(working).toBeVisible();
+  await expect(page.getByRole("heading", { name: goal })).toBeVisible();
+  await host.finishResearch(1, "fail");
+  await expect(page.getByText("The research timed out. Try again.")).toBeVisible();
+
+  await page.getByRole("button", { name: "Retry research" }).click();
+  await expect(working).toBeVisible();
+  await host.finishResearch(2, "succeed");
+  await expect(page.getByRole("heading", { name: "Research and sources" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Stripe API · Idempotent requests ↗", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start diagnostic" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Retry research" })).toHaveCount(0);
+});
