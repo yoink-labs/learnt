@@ -22,6 +22,8 @@ export interface RevisedSlot {
 
 export interface LessonExplorations {
   origin: Exploration | null;
+  /** The root lesson when this is an exploration of another exploration. */
+  mainLessonId?: string;
   branches: Exploration[];
   suggestions: Record<string, string>;
   pending: RevisedSlot | null;

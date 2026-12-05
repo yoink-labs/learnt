@@ -68,6 +68,7 @@ export function Explorations({ explorations }: { explorations: ReturnType<typeof
   const [keepExploring, setKeepExploring] = useState(false);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const origin = data?.origin;
+  const branches = data?.branches ?? [];
   const pending = data?.pending;
   const slotKey = pending ? `${pending.goalId}:${pending.activityId}:${pending.date}:${pending.suggestedDate}` : null;
   const dismissedKey = slotKey && `learnt:slot-dismissed:${slotKey}`;
@@ -77,26 +78,35 @@ export function Explorations({ explorations }: { explorations: ReturnType<typeof
   }
 
   return <>
-    {origin && (
-      <section className="exploration-card" aria-label="Exploration">
-        <strong>Exploring from {origin.anchor.author === "learner" ? "your message" : "the tutor’s reply"}</strong>
-        <div className="exploration-card__quote">{origin.anchor.author === "tutor" ? <Prose text={origin.anchor.text} /> : <MathText text={origin.anchor.text} />}</div>
-        <div className="exploration-card__actions">
-          <button type="button" className="btn btn--primary btn--small" disabled={busy} onClick={() => void save()}>Save tangent &amp; return</button>
-          <a className="link-btn" href={`#/lessons/${origin.parentId}?message=${origin.anchor.id}`}>Original turn</a>
-        </div>
-      </section>
-    )}
-    {!!data?.branches.length && (
-      <details className="exploration-card">
-        <summary>Explorations ({data.branches.length})</summary>
-        <ul className="exploration-card__list">{data.branches.map((branch) => (
-          <li key={branch.lessonId}>
-            <a href={`#/lessons/${branch.lessonId}`}>{branch.title}</a>
-            <span className="meta">{branch.saved ? "Saved" : "In progress"}</span>
-          </li>
-        ))}</ul>
-      </details>
+    {(origin || branches.length > 0) && (
+      <nav className="exploration-card" aria-label="Explorations">
+        {origin && <>
+          <div className="exploration-card__heading">
+            <a className="btn btn--secondary btn--small action-target" href={`#/lessons/${data?.mainLessonId ?? origin.parentId}`}>Main lesson</a>
+            <strong aria-current="page">Current exploration</strong>
+            <span className="meta">{origin.saved ? "Saved" : "In progress"}</span>
+          </div>
+          <div className="exploration-card__quote">{origin.anchor.author === "tutor" ? <Prose text={origin.anchor.text} /> : <MathText text={origin.anchor.text} />}</div>
+          <div className="exploration-card__actions">
+            <button type="button" className="btn btn--secondary btn--small action-target" disabled={busy}
+              onClick={() => void save()}>{data?.mainLessonId ? "Save tangent & return to parent" : "Save tangent & return"}</button>
+            <a className="btn btn--quiet btn--small action-target" href={`#/lessons/${origin.parentId}?message=${origin.anchor.id}`}>Original turn</a>
+          </div>
+        </>}
+        {branches.length > 0 && <>
+          <h2 className="exploration-card__label">Explorations <span className="meta">({branches.length})</span></h2>
+          <ul className={`exploration-card__list${branches.length > 3 ? " exploration-card__list--scroll" : ""}`}>
+            {branches.map((branch) => (
+              <li key={branch.lessonId}>
+                <a className="btn btn--quiet btn--small action-target" href={`#/lessons/${branch.lessonId}`}>
+                  <span>{branch.title}</span>
+                  <span className="meta">{branch.saved ? "Saved" : "In progress"}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </>}
+      </nav>
     )}
     {showSlot && pending && (
       <section className="exploration-card exploration-card--pending" aria-label="Pending study activity">

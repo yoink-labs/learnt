@@ -1,7 +1,9 @@
-import { forwardRef, lazy, Suspense, useEffect, useId, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, lazy, Suspense, useImperativeHandle, useRef, useState } from "react";
 import { PhotoCamera } from "../canvas/PhotoCamera.tsx";
 import { PHOTO_TYPES } from "../canvas/photoImport.ts";
 import { isPdf, pickedFile, type PickedFile } from "./files.ts";
+import { PhotoIcon } from "../components/icons.tsx";
+import { useActionDisclosure } from "../components/useActionDisclosure.ts";
 
 const PdfPicker = lazy(() => import("./PdfPicker.tsx"));
 
@@ -15,14 +17,12 @@ export const AttachButton = forwardRef<AttachPicker, {
   openRequest?: number;
   onOpen?(): void;
   label?: string;
-}>(function AttachButton({ onPick, disabled, openRequest, onOpen, label = "Attach photo or file" }, ref) {
-  const [open, setOpen] = useState(false);
+  showLabel?: boolean;
+}>(function AttachButton({ onPick, disabled, openRequest, onOpen, label = "Attach photo or file", showLabel }, ref) {
+  const { open, setOpen, close, rootProps, triggerProps, panelProps } = useActionDisclosure(openRequest);
   const [camera, setCamera] = useState(false);
   const [pdf, setPdf] = useState<File | null>(null);
   const [error, setError] = useState("");
-  const menuId = useId();
-  const root = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const photosInput = useRef<HTMLInputElement>(null);
   const cameraInput = useRef<HTMLInputElement>(null);
@@ -45,34 +45,22 @@ export const AttachButton = forwardRef<AttachPicker, {
   }
   useImperativeHandle(ref, () => ({ select }));
 
-  useEffect(() => { if (openRequest) setOpen(true); }, [openRequest]);
-
-  useEffect(() => {
-    if (!open) return;
-    const close = (event: PointerEvent) => {
-      if (!root.current?.contains(event.target as Node)) setOpen(false);
-    };
-    window.addEventListener("pointerdown", close);
-    return () => window.removeEventListener("pointerdown", close);
-  }, [open]);
-
-  return <div className="attach" ref={root}>
-    <button ref={trigger} type="button" className="btn btn--secondary btn--small attach__trigger" disabled={disabled}
-      aria-expanded={open} aria-controls={open ? menuId : undefined} aria-label={label} title={label}
+  return <div className="attach" {...rootProps}>
+    <button {...triggerProps} type="button" className={`btn btn--secondary btn--small action-target attach__trigger${showLabel ? "" : " attach__trigger--icon"}`}
+      disabled={disabled} aria-label={label} title={showLabel ? undefined : label}
       onClick={() => { if (!open) onOpen?.(); setOpen(!open); }}>
-      <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M12 5v14M5 12h14" /></svg>
+      <PhotoIcon />{showLabel && label}
     </button>
-    {open && <div className="attach__menu" id={menuId} aria-label={label}
-      onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setOpen(false); trigger.current?.focus(); } }}>
-      <button type="button" onClick={() => {
-        setOpen(false);
+    {open && <div className="attach__menu" {...panelProps} role="group" aria-label="Photo and file options">
+      <button type="button" className="btn btn--quiet action-target" onClick={() => {
+        close();
         if (window.matchMedia("(pointer: coarse)").matches) cameraInput.current?.click();
         else setCamera(true);
       }}><span aria-hidden="true">◉</span><span><strong>Take photo</strong><small>Open the camera</small></span></button>
-      <button type="button" onClick={() => { setOpen(false); photosInput.current?.click(); }}>
+      <button type="button" className="btn btn--quiet action-target" onClick={() => { close(); photosInput.current?.click(); }}>
         <span aria-hidden="true">▧</span><span><strong>Photo library</strong><small>Pick an existing photo</small></span>
       </button>
-      <button type="button" onClick={() => { setOpen(false); fileInput.current?.click(); }}>
+      <button type="button" className="btn btn--quiet action-target" onClick={() => { close(); fileInput.current?.click(); }}>
         <span aria-hidden="true">▤</span><span><strong>Choose file</strong><small>Images or multi-page PDF</small></span>
       </button>
     </div>}

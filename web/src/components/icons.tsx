@@ -90,3 +90,17 @@ export const CatalogIcon = () => (
     <rect x="14" y="14" width="7" height="7" rx="1" />
   </Icon>
 );
+
+export const PhotoIcon = () => (
+  <Icon>
+    <rect x="3" y="4" width="18" height="16" rx="2" />
+    <circle cx="8.5" cy="9" r="1.5" />
+    <path d="m3 17 5-4 4 3 4-6 5 6" />
+  </Icon>
+);
+
+export const MoreIcon = () => (
+  <Icon>
+    <circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" />
+  </Icon>
+);

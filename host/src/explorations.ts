@@ -17,6 +17,7 @@ export class ExplorationStore {
       this.store.lessonRow(lessonId);
       const ancestors = [...this.store.explorationAncestors(lessonId)];
       const origin = ancestors[0] ?? null;
+      const mainLessonId = ancestors.at(-1)?.parentId;
       const branches = this.branchesIn(lessonId);
       const current = origin && (this.branchesIn(origin.parentId).get(lessonId) ?? origin);
       const suggestions = this.db.all(
@@ -24,9 +25,10 @@ export class ExplorationStore {
       ).map((row) => JSON.parse(String(row.result_json)) as { messageId: string; topic: string });
       return {
         origin: current,
+        ...(ancestors.length > 1 && mainLessonId ? { mainLessonId } : {}),
         branches: [...branches.values()].reverse(),
         suggestions: Object.fromEntries(suggestions.map(({ messageId, topic }) => [messageId, topic])),
-        pending: origin || branches.size ? this.study.pendingSlotIn(ancestors.at(-1)?.parentId ?? lessonId) : null,
+        pending: origin || branches.size ? this.study.pendingSlotIn(mainLessonId ?? lessonId) : null,
       };
     });
   }

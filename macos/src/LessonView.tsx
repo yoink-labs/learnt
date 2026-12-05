@@ -37,8 +37,9 @@ function time(iso: string) {
   return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
-function Action({ label, onPress, disabled, styles }: { label: string; onPress: () => void; disabled?: boolean; styles: LessonStyles }) {
-  return <Pressable accessibilityRole="button" onPress={onPress} disabled={disabled} style={styles.action}>
+function Action({ label, onPress, disabled, styles, link }: { label: string; onPress: () => void; disabled?: boolean; styles: LessonStyles; link?: boolean }) {
+  return <Pressable accessibilityRole={link ? 'link' : 'button'} accessibilityState={{ disabled }} onPress={onPress} disabled={disabled}
+    style={({ pressed }) => [styles.action, pressed && styles.actionPressed, disabled && styles.buttonDisabled]}>
     <Text style={styles.retry}>{label}</Text>
   </Pressable>;
 }
@@ -46,7 +47,7 @@ function Action({ label, onPress, disabled, styles }: { label: string; onPress: 
 function Item({ item, conn, turn, explore, suggestion, styles }: { item: TimelineItem; conn: HostConnection; turn?: Turn; explore?: (id: string) => void; suggestion?: string; styles: LessonStyles }) {
   if (item.kind === 'message') {
     const m = item.message;
-    const action = explore && <Action styles={styles} label="Explore from here" onPress={() => explore(m.id)} />;
+    const action = explore && <Action styles={styles} label="Explore here" onPress={() => explore(m.id)} />;
     if (m.author === 'learner') {
       return (
         <View style={styles.learner} testID="learner-message">
@@ -74,10 +75,7 @@ function Item({ item, conn, turn, explore, suggestion, styles }: { item: Timelin
           <Text style={styles.meta}>{time(m.createdAt)}</Text>
         </View>
         <Prose style={styles.tutorText} text={m.text} />
-        {suggestion && <View>
-          <Text style={styles.meta}>Suggested exploration</Text>
-          <Prose style={styles.meta} text={suggestion} />
-        </View>}
+        {suggestion && <Text style={styles.meta}>Suggested exploration · {suggestion}</Text>}
         {action}
       </View>
     );
@@ -174,7 +172,6 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
   const [explorations, setExplorations] = useState<LessonExplorations | null>(null);
   const [exploreError, setExploreError] = useState<string | null>(null);
   const [exploreBusy, setExploreBusy] = useState(false);
-  const [expanded, setExpanded] = useState(false);
   const [hideSlot, setHideSlot] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const exploring = useRef(false);
@@ -260,6 +257,12 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
   });
   const pending = explorations?.pending;
   const origin = explorations?.origin;
+  const branches = explorations?.branches ?? [];
+  const openBranch = (id: string) => void exploreAction(`open:${id}`, () => openFromHere(id));
+  const branchLinks = branches.map((branch) => (
+    <Action styles={styles} key={branch.lessonId} label={`${branch.title} · ${branch.saved ? 'Saved' : 'In progress'}`}
+      link disabled={exploreBusy} onPress={() => openBranch(branch.lessonId)} />
+  ));
   const acceptSlot = () => {
     if (!pending?.suggestedDate) return;
     const { goalId, activityId, revision, suggestedDate } = pending;
@@ -392,17 +395,23 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
       <View style={[styles.nativeChat, embedded && styles.concealed, notebook && styles.hidden]} accessibilityElementsHidden={embedded} pointerEvents={embedded ? 'none' : 'auto'}>
       {origin && (
         <View style={styles.exploration}>
-          <Text style={styles.statusTitle}>Exploring from {origin.anchor.author === 'learner' ? 'your message' : 'the tutor’s reply'}</Text>
+          <View style={styles.explorationHeading}>
+            <Action styles={styles} label="Main lesson" link disabled={exploreBusy}
+              onPress={() => openBranch(explorations?.mainLessonId ?? origin.parentId)} />
+            <Text style={styles.statusTitle} accessibilityRole="header">Current exploration</Text>
+            <Text style={styles.meta}>{origin.saved ? 'Saved' : 'In progress'}</Text>
+          </View>
           {origin.anchor.author === "tutor" ? <Prose style={styles.meta} numberOfLines={3} text={origin.anchor.text} /> : <MathText style={styles.meta} numberOfLines={3} text={origin.anchor.text} />}
-          <Action styles={styles} label="Save tangent & return" onPress={saveExploration} disabled={exploreBusy} />
+          <Action styles={styles} label={explorations?.mainLessonId ? 'Save tangent & return to parent' : 'Save tangent & return'}
+            onPress={saveExploration} disabled={exploreBusy} />
         </View>
       )}
-      {!!explorations?.branches.length && (
+      {branches.length > 0 && (
         <View style={styles.exploration}>
-          <Action styles={styles} label={`${expanded ? 'Hide' : 'Show'} explorations (${explorations.branches.length})`} onPress={() => setExpanded(!expanded)} />
-          {expanded && explorations.branches.map((branch) => (
-            <Action styles={styles} key={branch.lessonId} label={`${branch.title} · ${branch.saved ? 'Saved' : 'In progress'}`} onPress={() => void exploreAction(`open:${branch.lessonId}`, () => openFromHere(branch.lessonId))} />
-          ))}
+          <Text style={styles.statusTitle} accessibilityRole="header">Explorations ({branches.length})</Text>
+          {branches.length > 3
+            ? <ScrollView style={styles.explorationList} nestedScrollEnabled>{branchLinks}</ScrollView>
+            : branchLinks}
         </View>
       )}
       {pending && !hideSlot && (
@@ -531,10 +540,6 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
         <EquationTools text={draft} selection={selection} limit={MESSAGE_LIMIT} previewStyle={styles.body}
           onChange={draftState.change} onClose={() => input.current?.focus()} disabled={mode !== 'ready'} />
         <View style={styles.composerRow}>
-          {!answer && <Pressable style={[styles.button, styles.buttonSecondary]} onPress={() => openClassroom('attach')}
-            accessibilityRole="button" accessibilityLabel="Attach photo or file">
-            <Text style={styles.buttonSecondaryText}>＋</Text>
-          </Pressable>}
           <TextInput
             ref={input}
             testID="composer"
@@ -569,6 +574,10 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
             </Pressable>
           )}
         </View>
+        {!answer && <Pressable style={[styles.button, styles.buttonSecondary, styles.photoButton]}
+          onPress={() => openClassroom('attach')} accessibilityRole="button">
+          <Text style={styles.buttonSecondaryText}>Add photo</Text>
+        </Pressable>}
       </View>
       </View>
       {state && <View style={[styles.embedded, !embedded && styles.concealed]}
@@ -682,7 +691,10 @@ function makeStyles(colors: typeof import('./theme').colors, scale: number) { re
   switchView: { color: colors.text, paddingHorizontal: 12, textDecorationLine: 'underline' },
   scroll: { flex: 1 },
   exploration: { marginHorizontal: 20, marginTop: 8, padding: 8, gap: 4, backgroundColor: colors.subtle, borderRadius: 6 },
-  action: { alignSelf: 'flex-start', paddingVertical: 3 },
+  explorationHeading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
+  explorationList: { maxHeight: 138 },
+  action: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center', paddingHorizontal: 4, borderRadius: 6 },
+  actionPressed: { backgroundColor: colors.hairline },
   scrollContent: { padding: 20, gap: 16 },
   empty: { color: colors.tertiary, textAlign: 'center', marginTop: 40 },
   meta: { fontSize: 11 * scale, color: colors.tertiary },
@@ -729,6 +741,7 @@ function makeStyles(colors: typeof import('./theme').colors, scale: number) { re
   buttonText: { color: colors.onPrimary, fontSize: 13 * scale, fontWeight: '600' },
   buttonSecondary: { backgroundColor: colors.canvas, borderWidth: 1, borderColor: colors.border },
   buttonSecondaryText: { color: colors.text, fontSize: 13 * scale, fontWeight: '600' },
+  photoButton: { alignSelf: 'flex-start', height: 44 },
   sendError: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   sendErrorText: { color: colors.errorText, fontSize: 12 * scale },
   retry: { color: colors.text, fontSize: 12 * scale, textDecorationLine: 'underline' },

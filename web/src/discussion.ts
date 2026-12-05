@@ -7,9 +7,9 @@ export function selectionReference(attachment: SelectionAttachment | null): Sele
   return reference;
 }
 
-export function quotedPassage(messageId: string, text: string, start: number, end: number): SelectionAttachment | null {
-  const preview = selectionPreview(text.slice(start, end));
-  return preview && start >= 0 && end <= text.length ? { kind: "passage", messageId, start, end, preview } : null;
+export function quotedPassage(messageId: string, text: string, start: number, end: number, displayed = text.slice(start, end)): SelectionAttachment | null {
+  const preview = selectionPreview(displayed);
+  return preview && start >= 0 && end > start && end <= text.length ? { kind: "passage", messageId, start, end, preview } : null;
 }
 
 /** Map a visible text offset through Markdown escapes and character references. */
@@ -57,7 +57,15 @@ export function replySelectionRange(root: HTMLElement, range: Range, source: str
     const prefix = range.cloneRange();
     prefix.selectNodeContents(segment);
     prefix.setEnd(container, offset);
-    return start + replyTextSourceOffset(source.slice(start, stop), segment.textContent ?? "", prefix.toString().length);
+    const visibleOffset = prefix.toString().length;
+    const displayed = segment.textContent ?? "";
+    // Browsers can anchor a boundary in the adjacent run, across Markdown delimiters.
+    if ((!end && visibleOffset === displayed.length) || (end && visibleOffset === 0)) {
+      const runs = Array.from(root.querySelectorAll<HTMLElement>("[data-source-start]"));
+      const adjacent = runs[runs.indexOf(segment) + (end ? -1 : 1)];
+      if (adjacent) return Number(end ? adjacent.dataset.sourceEnd : adjacent.dataset.sourceStart);
+    }
+    return start + replyTextSourceOffset(source.slice(start, stop), displayed, visibleOffset);
   };
   return {
     start: boundary(range.startContainer, range.startOffset, false),
