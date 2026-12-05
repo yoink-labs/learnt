@@ -157,6 +157,66 @@ describe("cancel", () => {
 });
 
 describe("overlapping operations", () => {
+  it("deletes a transient SDK thread whose open completes after abort", async () => {
+    const { adapter, client } = setup();
+    const open = client.threads.open;
+    const controller = new AbortController();
+    client.threads.open = async (...args) => {
+      const thread = await open(...args);
+      controller.abort();
+      return thread;
+    };
+    await expect(adapter.openThread({ key: "one-off", model: MODEL, transient: true, signal: controller.signal })).rejects.toThrow();
+    expect(client.threadsByKey.size).toBe(0);
+  });
+
+  it("finishes an in-progress thread release before disposing the SDK client", async () => {
+    const { adapter, client } = setup();
+    await adapter.openThread({ key: "one-off", model: MODEL, transient: true });
+    const remove = client.threads.delete;
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => { finish = resolve; });
+    client.threads.delete = async (key) => {
+      await gate;
+      await remove(key);
+    };
+    const release = adapter.releaseThread("one-off");
+    const dispose = adapter.dispose();
+    expect(client.disposed).toBe(false);
+    finish();
+    await Promise.all([release, dispose]);
+    expect(client.threadsByKey.size).toBe(0);
+    expect(client.disposed).toBe(true);
+  });
+
+  it("cleans up a transient SDK open that finishes during disposal", async () => {
+    const { adapter, client } = setup();
+    const open = client.threads.open;
+    const remove = client.threads.delete;
+    let markEntered!: () => void;
+    let finish!: () => void;
+    const entered = new Promise<void>((resolve) => { markEntered = resolve; });
+    const gate = new Promise<void>((resolve) => { finish = resolve; });
+    client.threads.open = async (...args) => {
+      const thread = await open(...args);
+      markEntered();
+      await gate;
+      return thread;
+    };
+    client.threads.delete = async (key) => {
+      if (client.disposed) throw new Error("The SDK client was already disposed.");
+      await remove(key);
+    };
+    const opening = expect(adapter.openThread({ key: "one-off", model: MODEL, transient: true })).rejects.toThrow();
+    await entered;
+    const dispose = adapter.dispose();
+    expect(client.disposed).toBe(false);
+    finish();
+    await Promise.all([opening, dispose]);
+    expect(client.threadsByKey.size).toBe(0);
+    expect(client.disposed).toBe(true);
+  });
+
   it("releases a stalled open on abort and ignores its late result", async () => {
     const { adapter, client } = setup();
     const open = client.threads.open;

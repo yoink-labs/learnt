@@ -78,6 +78,30 @@ describe("daex adapter in-process", () => {
     expect((await h2.open("L2")).model).toBe(MODEL);
   });
 
+  it("releases one-off tutor threads after each turn without removing classroom threads", async () => {
+    const h = harness();
+    try {
+      const classroom = await h.open();
+      for (let index = 0; index < 3; index++) {
+        const turnId = `selection-${index}`;
+        const { threadId } = await h.adapter.openThread({
+          lessonId: turnId, role: "consultant", model: MODEL, history: [], transient: true,
+        });
+        const sink = { delta() {}, completed() {}, error() {}, cancelled() {} };
+        await new Promise<void>((resolve, reject) => h.adapter.send({ threadId, turnId, text: "Select cards." }, {
+          ...sink, completed: () => resolve(), error: reject, cancelled: reject,
+        }));
+        await h.adapter.releaseThread(threadId);
+        expect(h.client.threadsByKey.size).toBe(1);
+        expect(() => h.adapter.send({ threadId, turnId, text: "Select again." }, sink)).toThrow("No thread");
+      }
+      await h.adapter.releaseThread(classroom.threadId);
+      expect(h.client.threadsByKey.has(classroom.threadId)).toBe(true);
+    } finally {
+      await h.adapter.dispose();
+    }
+  });
+
   it("isolates consultant threads and forwards effort, checkpoint and advice on the SDK send", async () => {
     const h = harness();
     try {

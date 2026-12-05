@@ -108,6 +108,8 @@ export interface TutorAdapter {
     model: string | null;
     history: HistoryEntry[];
     signal?: AbortSignal;
+    /** A one-off thread owned by the caller, released after its work ends. */
+    transient?: boolean;
     /** A new conversation seeded from committed lesson state. */
     contextId?: string;
     role?: "classroom" | "consultant";
@@ -122,6 +124,8 @@ export interface TutorAdapter {
   send(params: TutorPrompt, sink: TurnSink): void;
   /** Cancel an in-flight turn. Returns false when the turn is unknown or already finished. */
   cancel(params: { threadId: string; turnId: string }): boolean;
+  /** Release a transient thread and its provider resources. */
+  releaseThread?(threadId: string): void | Promise<void>;
   /** Release underlying resources (e.g. embedded SDK runtime). Optional for stateless adapters. */
   dispose?(): Promise<void>;
 }

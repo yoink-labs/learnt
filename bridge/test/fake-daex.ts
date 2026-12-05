@@ -117,6 +117,7 @@ export class FakeClient implements SdkClientLike {
       return t;
     },
     get: async (key: string) => (this.threadsByKey.has(key) ? { sessionId: `sess-${key}` } : null),
+    delete: async (key: string) => { this.threadsByKey.delete(key); },
   };
 
   async doctor() {
