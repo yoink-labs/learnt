@@ -133,7 +133,7 @@ export function CardDetail({ data, practicing, onPractice, error }: { data: Card
             </a>
           </div>
           <h1 className="detail-title">
-            <Prose text={question.prompt} />
+            <Prose compact text={question.prompt} />
           </h1>
           {card.reason && <div className="meta detail-reason"><Prose text={card.reason} /></div>}
         </div>
@@ -186,9 +186,9 @@ export function CardDetail({ data, practicing, onPractice, error }: { data: Card
             {firstAttempt ? <>“<MathText text={firstAnswerText(firstAttempt)} />”</> : firstAnswerText(null)}
           </p>}
           {firstAttempt && (
-            <p className={`answer-result answer-result--${firstAttempt.result.status}`}>
+            <div className={`answer-result answer-result--${firstAttempt.result.status}`}>
               <Prose text={firstAttempt.result.feedback} />
-            </p>
+            </div>
           )}
           {data.attempts > 1 && <p className="meta">{data.attempts - 1} later revision{data.attempts > 2 ? "s" : ""} in the lesson · now {SKILL_STATUS_TEXT[data.status.status].toLowerCase()}</p>}
         </div>

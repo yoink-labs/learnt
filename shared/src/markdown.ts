@@ -82,9 +82,10 @@ export function parseProse(source: string): Prose {
       masked.push(source.slice(cursor));
       root = fromMarkdown(masked.join(""), options);
       let equation = 0;
-      function restore(node: ProseNode): ProseNode[] {
+      function restore(node: ProseNode, quotes: number): ProseNode[] {
         if ("children" in node) {
-          const children = node.children.flatMap(restore);
+          const depth = quotes + (node.type === "blockquote" ? 1 : 0);
+          const children = node.children.flatMap((child) => restore(child, depth));
           // The transformation replaces text with other phrasing nodes, preserving the parent grammar.
           Object.assign(node, { children });
         }
@@ -105,15 +106,18 @@ export function parseProse(source: string): Prose {
           const raw = source.slice(token.start, token.end);
           const width = token.display ? 2 : 1;
           const unclosed = token.kind === "unclosed";
-          pieces.push({ type: "equation", value: raw, latex: raw.slice(width, unclosed ? undefined : -width),
-            display: token.display, unclosed, position: position(token.start, token.end) });
+          const latex = raw.slice(width, unclosed ? undefined : -width);
+          // In a quoted display equation the stored lines still include their Markdown quote markers.
+          const formula = quotes ? latex.replace(new RegExp(`\\n(?:[ \\t]*>[ \\t]?){1,${quotes}}`, "g"), "\n") : latex;
+          pieces.push({ type: "equation", value: raw, latex: formula, display: token.display,
+            unclosed, position: position(token.start, token.end) });
           offset = token.end;
           value = value.slice(index + token.end - token.start);
         }
         if (value) pieces.push({ type: "text", value, position: position(offset, endOf(node)) });
         return pieces;
       }
-      root.children = root.children.flatMap(restore);
+      root.children = root.children.flatMap((node) => restore(node, 0));
     }
   }
   const definitions = new Map<string, string>();

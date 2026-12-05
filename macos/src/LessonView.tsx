@@ -74,7 +74,10 @@ function Item({ item, conn, turn, explore, suggestion, styles }: { item: Timelin
           <Text style={styles.meta}>{time(m.createdAt)}</Text>
         </View>
         <Prose style={styles.tutorText} text={m.text} />
-        {suggestion && <Text style={styles.meta}>Suggested exploration · {suggestion}</Text>}
+        {suggestion && <View>
+          <Text style={styles.meta}>Suggested exploration</Text>
+          <Prose style={styles.meta} text={suggestion} />
+        </View>}
         {action}
       </View>
     );
