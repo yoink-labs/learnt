@@ -1,3 +1,4 @@
+import { Prose } from "../markdown/Prose.tsx";
 /**
  * The question bank (S13): saved cards with Revisit and Practice, as in
  * spec/learnt-spec/mockups/question-bank.html.
@@ -82,7 +83,7 @@ export function BankList({ cards, query, topic, selected, practicing, onQuery, o
                 <span className={`status-chip status-chip--${badge.tone}`}>{badge.text}</span>
               </div>
               <p className="q-card__prompt">
-                <MathText text={c.question.prompt} />
+                <Prose compact text={c.question.prompt} />
               </p>
               <div className="q-card__foot">
                 <span className="meta">{cardFoot(c)}</span>
@@ -132,9 +133,9 @@ export function CardDetail({ data, practicing, onPractice, error }: { data: Card
             </a>
           </div>
           <h1 className="detail-title">
-            <MathText text={question.prompt} />
+            <Prose compact text={question.prompt} />
           </h1>
-          {card.reason && <p className="meta detail-reason">{card.reason}</p>}
+          {card.reason && <div className="meta detail-reason"><Prose text={card.reason} /></div>}
         </div>
         <div className="detail-actions">
           <a className="btn btn--secondary btn--small" href={linked}>
@@ -185,9 +186,9 @@ export function CardDetail({ data, practicing, onPractice, error }: { data: Card
             {firstAttempt ? <>“<MathText text={firstAnswerText(firstAttempt)} />”</> : firstAnswerText(null)}
           </p>}
           {firstAttempt && (
-            <p className={`answer-result answer-result--${firstAttempt.result.status}`}>
-              <MathText text={firstAttempt.result.feedback} />
-            </p>
+            <div className={`answer-result answer-result--${firstAttempt.result.status}`}>
+              <Prose text={firstAttempt.result.feedback} />
+            </div>
           )}
           {data.attempts > 1 && <p className="meta">{data.attempts - 1} later revision{data.attempts > 2 ? "s" : ""} in the lesson · now {SKILL_STATUS_TEXT[data.status.status].toLowerCase()}</p>}
         </div>
@@ -202,7 +203,7 @@ export function CardDetail({ data, practicing, onPractice, error }: { data: Card
               <span>Targets {question.skill.label}</span>
             </div>
             <div className="correction-body">
-              <MathText text={correction.text} />
+              <Prose text={correction.text} />
             </div>
           </div>
         </section>
@@ -218,7 +219,7 @@ export function CardDetail({ data, practicing, onPractice, error }: { data: Card
             <li key={p.question.id} className="attempt-history">
               <div>
                 <strong>
-                  <MathText text={p.question.prompt} />
+                  <Prose compact text={p.question.prompt} />
                 </strong>
                 <div className="meta">
                   {p.attempts.length

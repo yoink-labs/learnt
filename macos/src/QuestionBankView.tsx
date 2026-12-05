@@ -1,3 +1,4 @@
+import { Prose } from "./markdown/Prose";
 /**
  * The question bank in the native Mac window (S13): the same cards, Revisit and
  * Practice as the browser, over the same host API and shared helpers.
@@ -119,7 +120,7 @@ function Detail({ data, onOpenExchange, onOpenDiagram, onPractice, practicing, e
         {topicName(question.topic)} · {card.savedBy === 'tutor' ? 'Saved automatically by Tutor' : 'Saved by you'} · “{data.lessonTitle}”
       </Text>
       <View style={styles.detailHead}>
-        <Text style={styles.title}>{plain(question.prompt)}</Text>
+        <Prose style={styles.title} text={question.prompt} />
         <Pressable onPress={onPractice} disabled={practicing} accessibilityRole="button" testID="detail-practice" style={[styles.primary, practicing && styles.disabled]}>
           <Text style={styles.primaryText}>{practicing ? 'Starting…' : 'Practice'}</Text>
         </Pressable>
@@ -127,7 +128,7 @@ function Detail({ data, onOpenExchange, onOpenDiagram, onPractice, practicing, e
       <Pressable accessibilityRole="link" onPress={onOpenExchange}>
         <Text style={styles.secondaryText}>Open original exchange in browser</Text>
       </Pressable>
-      {card.reason && <Text style={styles.muted}>{card.reason}</Text>}
+      {card.reason && <Prose style={styles.muted} text={card.reason} />}
       {error && <Text style={styles.error}>{error}</Text>}
 
       <Text style={styles.label}>
@@ -145,7 +146,7 @@ function Detail({ data, onOpenExchange, onOpenDiagram, onPractice, practicing, e
           You · Initial submission{firstAttempt ? ` (${firstAnswerHelp(firstAttempt)})` : ''}
         </Text>
         <Text style={styles.body}>{firstAttempt ? `“${plain(firstAnswerText(firstAttempt))}”` : firstAnswerText(null)}</Text>
-        {firstAttempt && <Text style={styles.meta}>{plain(firstAttempt.result.feedback)}</Text>}
+        {firstAttempt && <Prose style={styles.meta} text={firstAttempt.result.feedback} />}
       </View>
 
       {correction && (
@@ -153,7 +154,7 @@ function Detail({ data, onOpenExchange, onOpenDiagram, onPractice, practicing, e
           <Text style={styles.label}>CORRECTION</Text>
           <View style={styles.correction} testID="correction">
             <Text style={styles.badge}>Tutor</Text>
-            <Text style={styles.body}>{plain(correction.text)}</Text>
+            <Prose style={styles.body} text={correction.text} />
           </View>
         </>
       )}
@@ -165,7 +166,7 @@ function Detail({ data, onOpenExchange, onOpenDiagram, onPractice, practicing, e
       {practice.map((p) => (
         <View key={p.question.id} style={styles.practiceRow}>
           <View style={styles.flex}>
-            <Text style={styles.body}>{plain(p.question.prompt)}</Text>
+            <Prose style={styles.body} text={p.question.prompt} />
             <Text style={styles.meta}>{p.attempts.length ? `${p.attempts.length} attempt(s) · ${firstAnswerHelp(p.attempts[0]!)}` : 'Not answered yet'}</Text>
           </View>
           <Text style={styles.meta}>{p.status.status === 'independent' ? 'Passed independently' : SKILL_STATUS_TEXT[p.status.status]}</Text>
@@ -252,7 +253,7 @@ export function QuestionBankView({ conn, onOpenLesson, cardId }: { conn: HostCon
                   </Text>
                   <Text style={[styles.chipBadge, { backgroundColor: TONE[badge.tone].bg, color: TONE[badge.tone].fg }]}>{badge.text}</Text>
                 </View>
-                <Text style={styles.prompt}>{plain(c.question.prompt)}</Text>
+                <Prose style={styles.prompt} text={c.question.prompt} />
                 <View style={styles.cardFoot}>
                   <Text style={[styles.meta, styles.flex]}>{cardFoot(c)}</Text>
                   <Pressable onPress={() => setSelectedId(c.card.id)} style={styles.secondary} accessibilityRole="button" testID="revisit">

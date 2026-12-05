@@ -1,3 +1,4 @@
+import { Prose } from "../markdown/Prose.tsx";
 import { useEffect, useState } from "react";
 import {
   ASSESSMENT_FORMATS, type AssessmentDraft, type AssessmentFormat, type AssessmentItem,
@@ -5,7 +6,6 @@ import {
 } from "@learnt/protocol";
 import { api } from "../api.ts";
 import { FrozenDiagram } from "../bank/FrozenDiagram.tsx";
-import { MathText } from "../math/MathText.tsx";
 
 const kinds = [
   ["single", "Single choice"], ["multiple", "Multiple choice"], ["text", "Open reasoning"], ["code", "Code"],
@@ -74,7 +74,7 @@ export function AssessmentEditor({ original, cards, goals, initialGoal, busy, on
         {entries.map(({ item, question }, index) => (
           <li key={index}>
             <button className="assessment-prompt" type="button" aria-expanded={expanded === index} onClick={() => setExpanded(expanded === index ? null : index)}>
-              <MathText text={question?.prompt ?? (item.kind === "bank" ? cards.find(({ card }) => card.id === item.cardId)?.question.prompt ?? "Saved card" : "prompt" in item ? item.prompt : "")} />
+              <Prose compact text={question?.prompt ?? (item.kind === "bank" ? cards.find(({ card }) => card.id === item.cardId)?.question.prompt ?? "Saved card" : "prompt" in item ? item.prompt : "")} />
             </button>
             <div className="assessment-actions">
               <button type="button" className="btn btn--secondary btn--small" aria-label={`Move question ${index + 1} earlier`} disabled={index === 0} onClick={() => move(index, index - 1)}>↑</button>
@@ -124,17 +124,17 @@ function Preview({ entry: { item, question }, cards }: { entry: Entry; cards: Ba
   }
   if (question) return <div className="assessment-preview">
     <p>{question.skill.label} · {question.kind}</p>
-    {question.options && <ul>{question.options.map((option) => <li key={option}>{option}</li>)}</ul>}
+    {question.options && <ul>{question.options.map((option, index) => <li key={index}><Prose text={option} /></li>)}</ul>}
     {question.diagram && <><p>Canvas revision {question.diagram.sequence}</p>
       <FrozenDiagram objects={question.diagram.objects} attempt={null} label="Frozen assessment diagram" /></>}
   </div>;
   if (!("prompt" in item)) return null;
   return <div className="assessment-preview">
     <p>{item.skill.label} · {kinds.find(([kind]) => kind === item.kind)?.[1]}</p>
-    {"options" in item && <ul>{item.options.map((option, i) => <li key={i}>{option}{item.key.includes(i) ? " (correct)" : ""}</li>)}</ul>}
-    {"rubric" in item && <p><strong>Evaluation criteria</strong> {item.rubric}</p>}
-    {item.hint && <p><strong>Hint</strong> {item.hint}</p>}
-    {item.solution && <p><strong>Solution</strong> {item.solution}</p>}
+    {"options" in item && <ul>{item.options.map((option, i) => <li key={i}><Prose compact text={option} />{item.key.includes(i) ? " (correct)" : ""}</li>)}</ul>}
+    {"rubric" in item && <div><strong>Evaluation criteria</strong><Prose text={item.rubric} /></div>}
+    {item.hint && <div><strong>Hint</strong><Prose text={item.hint} /></div>}
+    {item.solution && <div><strong>Solution</strong><Prose text={item.solution} /></div>}
   </div>;
 }
 

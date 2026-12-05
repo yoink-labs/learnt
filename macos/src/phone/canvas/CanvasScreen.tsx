@@ -1,3 +1,4 @@
+import { Prose } from "../../markdown/Prose";
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
@@ -381,9 +382,9 @@ export function CanvasScreen(props: {
           {submitted ? (
             <>
               <Text style={styles.meta}>Read-only · Canvas as submitted</Text>
-              <MathText text={submitted.question.prompt} style={styles.meta} numberOfLines={3} />
+              <Prose text={submitted.question.prompt} style={styles.meta} numberOfLines={3} />
               {submitted.attempt.answer && <MathText text={mathInputPreview(submitted.attempt.answer)} style={styles.meta} />}
-              <MathText text={submitted.attempt.result.feedback} style={styles.meta} />
+              <Prose text={submitted.attempt.result.feedback} style={styles.meta} />
             </>
           ) : <Text style={styles.meta}>{attemptError ?? 'Loading the submitted canvas…'}</Text>}
         </View>

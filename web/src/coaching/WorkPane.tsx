@@ -1,3 +1,4 @@
+import { Prose } from "../markdown/Prose.tsx";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import {
   LABEL_MAX, type CanvasObject, type CoachingCommand, type CoachingNote,
@@ -252,7 +253,7 @@ function DraftEditor({ lessonId, coaching, draft, connected, replying, run, repl
       {coaching.edit && (
         <div className="work__edit" role="status">
           <span className="badge badge--tutor">Tutor edit</span>
-          <span>{coaching.edit.message}</span>
+          <Prose text={coaching.edit.message} />
           <button className="link-btn" type="button" disabled={disabled || paused || !!pending || saving}
             onClick={() => void run(`undo:${coaching.edit!.id}:${saved.revision}`, { kind: "coaching.undo", editId: coaching.edit!.id, expectedRevision: saved.revision })}>Undo</button>
         </div>
@@ -311,7 +312,7 @@ function DraftEditor({ lessonId, coaching, draft, connected, replying, run, repl
             ) : <span className="meta">{coaching.mode === "code" ? `Line ${note.anchor.line}` : "Passage"} · Revision {note.anchor.revision}</span>}
             <blockquote className={coaching.mode === "code" ? "work__quote work__quote--code" : "work__quote"}>{note.anchor.quote}</blockquote>
           </div>
-          <p className="work__message">{note.message}</p>
+          <div className="work__message"><Prose text={note.message} /></div>
           {!paused && (
             <div className="work__actions">
               <button type="button" className="btn btn--secondary btn--small" disabled={disabled} onClick={() => clearNote("coaching.keep_going", note.id)}>Keep going</button>

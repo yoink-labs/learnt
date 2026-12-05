@@ -1,3 +1,4 @@
+import { plainProse } from "@learnt/protocol/markdown";
 import { chmodSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -6,7 +7,7 @@ import {
 } from "@learnt/protocol";
 import { Database } from "./db.ts";
 import { ensureLaunchDir } from "./launchFile.ts";
-import { diagramDescription, terminalText, textBlock } from "./terminalView.ts";
+import { diagramDescription, proseBlock, terminalText, textBlock } from "./terminalView.ts";
 
 export const PRACTICE_HELP = `  :practice [goal]  List downloads or prepare saved cards for a goal
   :download <n …>   Download the selected card numbers
@@ -58,15 +59,15 @@ export function terminalPractice(dataDir: string, connect: () => Promise<HostApi
     if (!question) {
       write(practicePending(pack) ? "Practice complete. Answers are waiting to sync." : "Practice complete. All answers synced.");
       for (const q of pack.download.questions) {
-        write(textBlock(terminalText(q.prompt), REVEAL_ORDER_LABEL[pack.progress[q.cardId]!.upload!.revealOrder]));
+        write(textBlock(terminalText(plainProse(terminalText(q.prompt))), REVEAL_ORDER_LABEL[pack.progress[q.cardId]!.upload!.revealOrder]));
       }
       return;
     }
-    write(textBlock(terminalText(pack.download.goal), question.prompt));
+    write(proseBlock(terminalText(pack.download.goal), question.prompt));
     if (question.objects.length) write(diagramDescription(question.objects, null));
     if (question.assets.length) write(question.assets.map((asset, i) => `Image ${i + 1}: ${terminalText(asset.name)}`).join("\n"));
     const progress = pack.progress[question.cardId];
-    if (progress?.revealed) write(textBlock("Explanation", question.explanation));
+    if (progress?.revealed) write(proseBlock("Explanation", question.explanation));
     if (progress?.upload) write(`Answer saved on this device. ${REVEAL_ORDER_LABEL[progress.upload.revealOrder]}.`);
   }
 

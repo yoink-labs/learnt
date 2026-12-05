@@ -1,3 +1,5 @@
+import { plainProse } from "@learnt/protocol/markdown";
+import { Prose } from "../markdown/Prose.tsx";
 import { ChessDiagram } from "../chess/ChessBoard.tsx";
 /**
  * The diagram as it was when the tutor asked (S13 Revisit):
@@ -18,7 +20,7 @@ function Shape({ o, name, grade }: { o: PlacedObject; name: string; grade: boole
         <g className={`frozen__ring${o.author === "tutor" ? " frozen__ring--tutor" : ""}`}>
           <circle cx={c.x} cy={c.y} r={o.width / 2} />
           <circle cx={c.x} cy={c.y} r={4} className="frozen__center" />
-          <text x={c.x} y={c.y + 20} textAnchor="middle">{o.text}</text>
+          <text x={c.x} y={c.y + 20} textAnchor="middle">{o.author === "tutor" || o.createdBy === "tutor" ? plainProse(o.text) : o.text}</text>
         </g>
       );
     }
@@ -50,7 +52,7 @@ function Shape({ o, name, grade }: { o: PlacedObject; name: string; grade: boole
     case "text":
       return (
         <foreignObject x={o.x} y={o.y} width={o.width} height={o.height}>
-          <div className="frozen__text"><MathText text={o.text} /></div>
+          <div className="frozen__text">{o.author === "tutor" || o.createdBy === "tutor" || o.sourceMessageId ? <Prose text={o.text} /> : <MathText text={o.text} />}</div>
         </foreignObject>
       );
     default:

@@ -50,7 +50,7 @@ export function continueCard(p: ContinuePreview): ContinueCard | null {
     lessonId: p.lesson.id,
     title: p.lesson.title,
     asked: p.lastLearner ? snippet(p.lastLearner.text, 140) : null,
-    answer: p.lastTutor ? snippet(p.lastTutor.text, 220) : null,
+    answer: p.lastTutor?.text ?? null,
     note,
     draft: p.draft.trim() ? snippet(p.draft, 120) : null,
     lastActivityAt: p.lastActivityAt,

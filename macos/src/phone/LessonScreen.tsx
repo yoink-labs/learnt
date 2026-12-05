@@ -1,3 +1,4 @@
+import { Prose } from "../markdown/Prose";
 /**
  * The classroom chat at phone width (S04/S05/S26): the streaming preview replaced by the committed reply, Stop,
  * stopped/interrupted/failed notices with Retry (no second learner message), and this phone's unsent draft and
@@ -344,7 +345,7 @@ function Item({ item, kept, onKeep }: { item: TimelineItem; kept: boolean; onKee
     return (
       <View style={styles.tutor} testID="tutor-message">
         <Text style={styles.badge}>Tutor</Text>
-        <MathText text={m.text} style={styles.tutorText} copy />
+        <Prose text={m.text} style={styles.tutorText} copy />
         <Pressable accessibilityRole="button" accessibilityState={{ disabled: kept }} disabled={kept} onPress={() => onKeep(m.id)}>
           <Text style={styles.keepReply}>{kept ? 'Kept on canvas' : 'Keep on canvas'}</Text>
         </Pressable>
@@ -355,7 +356,7 @@ function Item({ item, kept, onKeep }: { item: TimelineItem; kept: boolean; onKee
     return (
       <View style={styles.tutor} testID="tutor-provisional" accessibilityLiveRegion="polite">
         <Text style={styles.badge}>Tutor · replying…</Text>
-        <MathText text={item.text || '…'} style={[styles.tutorText, styles.provisional]} provisional />
+        <Prose text={item.text || '…'} style={[styles.tutorText, styles.provisional]} provisional />
       </View>
     );
   }

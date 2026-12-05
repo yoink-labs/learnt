@@ -10,7 +10,7 @@ import {
 import { MAX_MESSAGE } from "./protocol.ts";
 import type { connectTerminal } from "./terminalLaunch.ts";
 import { PRACTICE_HELP, terminalPractice } from "./terminalPractice.ts";
-import { diagramDescription, questionDescription, terminalText, textBlock, transcriptLine } from "./terminalView.ts";
+import { diagramDescription, proseBlock, questionDescription, terminalText, textBlock, transcriptLine } from "./terminalView.ts";
 
 const CLIENT_ID = "terminal";
 const HELP = `Terminal classroom
@@ -165,7 +165,7 @@ export async function runTerminal(
       if (view.draft.draftAt === command.draftAt) view.draft.draft = "";
       write("Message sent.");
     } else if (command.kind === "question.submit") {
-      write(textBlock("Answer checked", (result as SubmitAnswerResult).attempt.result.feedback));
+      write(proseBlock("Answer checked", (result as SubmitAnswerResult).attempt.result.feedback));
     } else {
       write(command.kind === "object.create" ? "Candidate mark added." : "Candidate mark removed.");
       current = await review(lessonId, view.draft);

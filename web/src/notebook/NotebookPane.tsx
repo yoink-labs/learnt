@@ -1,3 +1,4 @@
+import { Prose } from "../markdown/Prose.tsx";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import {
   NOTEBOOK_BLOCK_LIMIT, NOTEBOOK_PAGE_LIMIT, NOTEBOOK_PASSAGE_LIMIT, NOTEBOOK_TITLE_LIMIT,
@@ -8,7 +9,6 @@ import {
 import { api, newCommandId } from "../api.ts";
 import { errorText } from "../chat.ts";
 import { EquationEditor } from "../math/EquationEditor.tsx";
-import { MathText } from "../math/MathText.tsx";
 import { DiagramArt, DiagramCaption } from "./Diagram.tsx";
 import { currentPassage, groupBlocks, passagePatch, type PassageDraft } from "./model.ts";
 import { useNotebookPosition } from "./useNotebookPosition.ts";
@@ -147,14 +147,14 @@ export function NotebookPane({ active, lessonId, pages, objects, target, busy, m
       {editable && edit.base !== current && (
         <div className="notebook-editor__conflict" role="status">
           <strong>A newer revision is saved</strong>
-          <div className="notebook-prose">{current === null ? "The passage was removed." : <MathText text={current} />}</div>
+          <div className="notebook-prose">{current === null ? "The passage was removed." : <Prose text={current} />}</div>
           <button type="button" className="link-btn" onClick={() => {
             if (edit.kind === "title") setDraft({ ...edit, base: current ?? "" });
             else setDraft({ ...edit, base: current });
           }}>Keep my draft</button>
         </div>
       )}
-      {edit.kind === "passage" && edit.text.includes("$") && <div className="notebook-prose notebook-editor__preview"><MathText text={edit.text} provisional /></div>}
+      {edit.kind === "passage" && <div className="notebook-prose notebook-editor__preview"><Prose text={edit.text} provisional /></div>}
       <div className="notebook__actions">
         {edit.kind === "passage" && <button type="button" className="btn btn--secondary btn--small"
           onClick={() => {
@@ -221,7 +221,7 @@ export function NotebookPane({ active, lessonId, pages, objects, target, busy, m
           {block.createdBy === "tutor" || block.author === "tutor" ? (
             <div className="notebook-passage__byline"><span className="badge badge--tutor">Tutor</span>{block.author === "learner" && <small>Edited by you</small>}</div>
           ) : null}
-          <div className="notebook-prose">{block.text ? <MathText text={block.text} /> : "Empty passage"}</div>
+          <div className="notebook-prose">{block.text ? <Prose text={block.text} /> : "Empty passage"}</div>
           <div className="notebook__actions">
             <button type="button" className="link-btn" disabled={!!draft} onClick={() => startDraft({ kind: "passage", pageId: page.id, id: block.id, text: block.text, base: block.text })}>Edit passage</button>
             {!addingDiagram && <button type="button" className="link-btn" disabled={page.blocks.length >= NOTEBOOK_BLOCK_LIMIT} onClick={() => startDiagram(block.id)}>Place diagram beside passage</button>}
@@ -374,7 +374,7 @@ function TutorEdit({ page, lessonId, busy, undo }: {
         {changes && <p>{before ? `Undo restores revision ${before.revision} as a new revision.` : "Undo removes this page."}</p>}
         {before && before.title !== page.title && <p>Renamed from “{before.title}”.</p>}
         {changes?.changed.map((block) => block.kind === "passage"
-          ? <div className="notebook-prose" key={block.id}><MathText text={block.text} /></div>
+          ? <div className="notebook-prose" key={block.id}><Prose text={block.text} /></div>
           : <p key={block.id}>Placed {block.objectIds.length} canvas {block.objectIds.length === 1 ? "object" : "objects"}.</p>)}
         {changes?.reordered && <p>Reordered the passages or placements.</p>}
         {!!changes?.removed.length && <p>Removed {changes.removed.length} {changes.removed.length === 1 ? "passage or placement" : "passages or placements"}.</p>}

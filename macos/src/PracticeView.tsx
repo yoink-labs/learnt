@@ -1,10 +1,10 @@
+import { Prose } from "./markdown/Prose";
 import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
   HttpError, MAX_PRACTICE_ANSWER, MAX_PRACTICE_CARDS, MAX_PRACTICE_MARKS, WORLD_LIMIT, newCommandId, practicePending, practicePoint,
   practiceRemaining, REVEAL_ORDER_LABEL, type HostApi, type Point, type PracticeChoice, type PracticeQuestion, type SavedPractice, type StudyGoalSummary,
 } from '@learnt/protocol';
-import { MathText } from './math/MathText';
 import { practiceShelf as shelf } from './practiceStorage';
 import { colors as defaultColors } from './theme';
 
@@ -91,7 +91,7 @@ export function PracticeView({ api, fingerprint, colors = defaultColors, onClose
         : <View style={styles.card}>
           <Text style={styles.copy}>Practice complete. {practicePending(pack) ? 'Answers are waiting to sync.' : 'All answers synced.'}</Text>
           {pack.download.questions.map((q) => <View key={q.cardId}>
-            <MathText style={styles.copy} text={q.prompt} />
+            <Prose style={styles.copy} text={q.prompt} />
             <Text style={styles.muted}>{REVEAL_ORDER_LABEL[pack.progress[q.cardId]!.upload!.revealOrder]}</Text>
           </View>)}
         </View>}
@@ -131,7 +131,10 @@ export function PracticeView({ api, fingerprint, colors = defaultColors, onClose
             accessibilityState={{ checked, disabled: busy || (!checked && selected.length >= MAX_PRACTICE_CARDS) }}
             disabled={busy || (!checked && selected.length >= MAX_PRACTICE_CARDS)}
             onPress={() => setSelected((old) => checked ? old.filter((id) => id !== c.cardId) : [...old, c.cardId])}>
-            <MathText style={styles.copy} text={`${checked ? '☑' : '☐'} ${c.prompt}`} />
+            <View style={styles.choicePrompt}>
+              <Text style={styles.copy} aria-hidden>{checked ? '☑' : '☐'}</Text>
+              <Prose style={styles.copy} text={c.prompt} />
+            </View>
             <Text style={styles.muted}>{c.lesson} · {c.skill}{c.suggested ? ' · Suggested' : ''}</Text>
           </Pressable>;
         })}
@@ -169,7 +172,7 @@ function Question({ pack, question, busy, perform, onFinished, styles }: {
   const picture = question.diagram;
   return <View style={styles.card}>
     <Text style={styles.muted}>{pack.download.questions.length - practiceRemaining(pack).length + 1} of {pack.download.questions.length} · {question.skill}</Text>
-    <MathText style={styles.copy} text={question.prompt} />
+    <Prose style={styles.copy} text={question.prompt} />
     {picture && question.kind === 'numeric' && <Button styles={styles} label={showDiagram ? 'Hide saved diagram' : 'View the saved diagram'} action={() => setShowDiagram((shown) => !shown)} />}
     {picture && (question.kind === 'diagram_selection' || showDiagram) && <Pressable style={styles.diagram} accessibilityLabel="Frozen diagram for this question" accessibilityRole="image"
       onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
@@ -210,8 +213,7 @@ function Question({ pack, question, busy, perform, onFinished, styles }: {
       </View>}
     </>}
     {progress?.revealed && <View style={styles.explanation}>
-      <Text style={styles.subheading}>Explanation</Text>
-      <MathText style={styles.copy} text={question.explanation} />
+      <Text style={styles.subheading}>Explanation</Text><Prose style={styles.copy} text={question.explanation} />
     </View>}
     {progress?.upload && <Text accessibilityLiveRegion="polite" style={styles.muted}>Answer saved on this device. {REVEAL_ORDER_LABEL[progress.upload.revealOrder]}.</Text>}
     <View style={styles.actions}>
@@ -241,6 +243,7 @@ const stylesFor = (colors: Theme) => StyleSheet.create({
   muted: { fontSize: 14, color: colors.secondary },
   error: { color: colors.errorText },
   card: { borderWidth: 1, borderRadius: 12, borderColor: colors.border, padding: 14, gap: 10 },
+  choicePrompt: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   input: { borderWidth: 1, borderColor: colors.border, borderRadius: 8, padding: 10, color: colors.text, fontSize: 16 },
   coordinate: { width: 70 },

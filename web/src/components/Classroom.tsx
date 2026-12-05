@@ -1,3 +1,4 @@
+import { Prose } from "../markdown/Prose.tsx";
 import { StudyTimer } from "./StudyTimer.tsx";
 import { Explorations, useExplorations } from "./Explorations.tsx";
 import { navigate, type LessonTarget } from "../router.ts";
@@ -115,7 +116,7 @@ function Item({ item, model, onAsk, onKeep, onConnect, citation, onPlace, kept, 
       <button type="button" className="link-btn" disabled={exploreDisabled} onClick={() => onExplore(m.id)}>Explore from here</button>
     );
     const cited = citation && citation.end <= m.text.length ? (
-      <blockquote className="concept-quote msg__reference" aria-label="Linked passage"><MathText text={m.text.slice(citation.start, citation.end)} /></blockquote>
+      <blockquote className="concept-quote msg__reference" aria-label="Linked passage">{m.author === "tutor" ? <Prose text={m.text.slice(citation.start, citation.end)} /> : <MathText text={m.text.slice(citation.start, citation.end)} />}</blockquote>
     ) : null;
     const connect = () => onConnect({
       source: { kind: "message", lessonId: m.lessonId, messageId: m.id,
@@ -157,8 +158,8 @@ function Item({ item, model, onAsk, onKeep, onConnect, citation, onPlace, kept, 
           </span>
         </div>
         {cited}
-        <div className="msg__text" ref={replyText}><MathText text={m.text} copy selectableSource /></div>
-        {suggestion && <div className="meta">Suggested exploration · {suggestion}</div>}
+        <div className="msg__text" ref={replyText}><Prose text={m.text} copy selectableSource /></div>
+        {suggestion && <div className="meta">Suggested exploration · <Prose compact text={suggestion} /></div>}
         <div className="msg__actions">
           {explore}
           <button type="button" className="link-btn" disabled={kept || attemptPreview} onClick={() => onKeep(m.id)}>
@@ -186,7 +187,7 @@ function Item({ item, model, onAsk, onKeep, onConnect, citation, onPlace, kept, 
           <span className="msg__time">Replying…</span>
         </div>
         <div className="msg__text">
-          <MathText text={item.text} provisional />
+          <Prose text={item.text} provisional />
           <span className="caret" aria-hidden="true" />
         </div>
       </div>

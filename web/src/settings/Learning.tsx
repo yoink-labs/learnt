@@ -1,3 +1,4 @@
+import { Prose } from "../markdown/Prose.tsx";
 import { useId, useState } from "react";
 import {
   COACHING_SWITCHES, groupStudyTime, intervalText, PACE_LABEL, parseIntervalText, settingLabel, STUDY_NUMBERS,
@@ -19,13 +20,13 @@ function Evidence({ view }: { view: ObservationView }) {
     <ul>{view.evidence.map(({ ref, summary, lessonId, message, attempt, evidence }) => {
       const target = attempt ? `?attempt=${encodeURIComponent(attempt.id)}` :
         message || evidence?.messageId ? `?message=${encodeURIComponent(message?.id ?? evidence!.messageId!)}` : "";
-      return <li key={ref.id}><a href={lessonHref(lessonId, target)}>{summary}</a></li>;
+      return <li key={ref.id}><a href={lessonHref(lessonId, target)}><Prose compact text={summary} /></a></li>;
     })}</ul>
     {view.exchanges.map(({ turnId, learner, tutor }) => <blockquote key={turnId}>
       {learner && <p><a href={lessonHref(learner.lessonId, `?message=${encodeURIComponent(learner.id)}`)}>You</a> · {learner.text}</p>}
-      {tutor && <p><a href={lessonHref(tutor.lessonId, `?message=${encodeURIComponent(tutor.id)}`)}>Tutor</a> · {tutor.text}</p>}
+      {tutor && <div><a href={lessonHref(tutor.lessonId, `?message=${encodeURIComponent(tutor.id)}`)}>Tutor</a><Prose text={tutor.text} /></div>}
     </blockquote>)}
-    {!!view.history.length && <p>Earlier interpretations · {view.history.map((item) => item.interpretation).join(" / ")}</p>}
+    {!!view.history.length && <div>Earlier interpretations{view.history.map((item, index) => <Prose key={index} text={item.interpretation} />)}</div>}
   </details>;
 }
 
@@ -61,7 +62,7 @@ function Topic({ item, run, save, sequence }: { item: TopicLearning; run: Run; s
           <div className="setting-label"><strong>{note.skill.label}</strong><Attribution scope="Topic" by={view.settingsEdited || note.kind === "correction" ? "learner" : "tutor"} /></div>
           {editing === note.id ? <EditField label={`Observation for ${note.skill.label}`} value={note.interpretation} sequence={sequence} multiline
             commit={async (interpretation, base) => { await save({ kind: "learning.observation_edit", id: note.id, interpretation }, base); setEditing(null); }} /> :
-            <p className="setting-description">{note.interpretation}</p>}
+            <div className="setting-description"><Prose text={note.interpretation} /></div>}
           <Evidence view={view} />
         </div>
         <div className="learning-actions">

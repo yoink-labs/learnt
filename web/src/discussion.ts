@@ -12,27 +12,45 @@ export function quotedPassage(messageId: string, text: string, start: number, en
   return preview && start >= 0 && end <= text.length ? { kind: "passage", messageId, start, end, preview } : null;
 }
 
-/** The typesetter displays an escaped dollar as one character. Source offsets include the escape. */
+/** Map a visible text offset through Markdown escapes and character references. */
 export function replyTextSourceOffset(source: string, displayed: string, offset: number): number {
   if (source === displayed) return offset;
+  if (offset === 0) return 0;
+  if (offset >= displayed.length) return source.length;
   let at = 0;
-  for (let i = 0; i < offset; i++) {
-    if (displayed[i] === "$" && source[at] === "\\" && source[at + 1] === "$") at++;
+  for (let i = 0; i < offset && at < source.length;) {
+    if (source[at] === "\\" && source[at + 1] === displayed[i]) at++;
+    const reference = source[at] === "&" && /^&(?:#[0-9]{1,7}|#x[0-9a-f]{1,6}|[a-z][a-z0-9]{1,31});/i.exec(source.slice(at));
+    if (reference && typeof DOMParser !== "undefined") {
+      const decoded = new DOMParser().parseFromString(reference[0], "text/html").body.textContent ?? "";
+      if (decoded !== reference[0] && displayed.startsWith(decoded, i)) {
+        at += reference[0].length;
+        i += decoded.length;
+        continue;
+      }
+    }
+    if (source[at] === "\r" && source[at + 1] === "\n" && displayed[i] === "\n") at++;
     at++;
+    i++;
   }
   return at;
 }
 
-/** A rendered equation is selected as one source expression, including its delimiters. */
+/** Use stored source runs, including atomic equations and code, for passage attachments. */
 export function replySelectionRange(root: HTMLElement, range: Range, source: string): { start: number; end: number } {
   const boundary = (container: Node, offset: number, end: boolean): number => {
-    if (container === root) {
-      const next = root.childNodes[offset] as HTMLElement | undefined;
-      return next?.dataset.sourceStart === undefined ? source.length : Number(next.dataset.sourceStart);
-    }
     const element = container.nodeType === Node.ELEMENT_NODE ? container as HTMLElement : container.parentElement;
     const segment = element?.closest<HTMLElement>("[data-source-start]");
-    if (!segment) return 0;
+    if (!segment) {
+      let previous = 0;
+      for (const run of root.querySelectorAll<HTMLElement>("[data-source-start]")) {
+        const contents = range.cloneRange();
+        contents.selectNodeContents(run);
+        if (contents.comparePoint(container, offset) <= 0) return end ? previous : Number(run.dataset.sourceStart);
+        previous = Number(run.dataset.sourceEnd);
+      }
+      return end ? previous : source.length;
+    }
     const start = Number(segment.dataset.sourceStart);
     const stop = Number(segment.dataset.sourceEnd);
     if (segment.dataset.sourceKind !== "text") return end ? stop : start;

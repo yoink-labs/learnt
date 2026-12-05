@@ -1,3 +1,4 @@
+import { Prose } from "./markdown/Prose";
 import React, { useState } from 'react';
 import { Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import {
@@ -48,12 +49,12 @@ function Evidence({ view, open, styles, locked }: { view: ObservationView; open:
   return <View style={styles.block}>
     <Action label={expanded ? 'Hide evidence' : `View evidence · ${view.lessonTitle}`} styles={styles} act={() => setExpanded(!expanded)} />
     {expanded && <>
-      {view.evidence.map((item) => <Text key={item.ref.id} style={styles.text}>{item.summary}</Text>)}
+      {view.evidence.map((item) => <Prose key={item.ref.id} style={styles.text} text={item.summary} />)}
       {view.exchanges.map(({ turnId, learner, tutor }) => <View key={turnId} style={styles.block}>
         {learner && <Text style={styles.text}>You · {learner.text}</Text>}
-        {tutor && <Text style={styles.text}>Tutor · {tutor.text}</Text>}
+        {tutor && <View><Text style={styles.meta}>Tutor</Text><Prose style={styles.text} text={tutor.text} /></View>}
       </View>)}
-      {!!view.history.length && <Text style={styles.meta}>Earlier interpretations · {view.history.map((note) => note.interpretation).join(' / ')}</Text>}
+      {!!view.history.length && <View><Text style={styles.meta}>Earlier interpretations</Text>{view.history.map((note, i) => <Prose key={i} style={styles.meta} text={note.interpretation} />)}</View>}
       <Action label="Open supporting lesson" styles={styles} locked={locked}
         act={() => open(view.current.lessonId, view.current.messageId ?? view.exchanges[0]?.learner?.id ?? undefined)} />
     </>}
@@ -88,7 +89,7 @@ function Topic({ data, save, sequence, locked, open, styles }: {
         <Text style={styles.meta}>Topic · {SET_BY_LABEL[by]}</Text>
         {editing === note.id ? <Editor label="Observation" value={note.interpretation} version={sequence} styles={styles} locked={locked}
           commit={(interpretation, base) => save({ kind: 'learning.observation_edit', id: note.id, interpretation }, base)} /> :
-          <Text style={styles.text}>{note.interpretation}</Text>}
+          <Prose style={styles.text} text={note.interpretation} />}
         <Evidence view={view} open={open} styles={styles} locked={locked} />
         <View style={styles.row}>
           <Action label={editing === note.id ? 'Close observation editor' : 'Edit observation'} styles={styles} locked={locked}
