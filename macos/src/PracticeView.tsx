@@ -131,7 +131,10 @@ export function PracticeView({ api, fingerprint, colors = defaultColors, onClose
             accessibilityState={{ checked, disabled: busy || (!checked && selected.length >= MAX_PRACTICE_CARDS) }}
             disabled={busy || (!checked && selected.length >= MAX_PRACTICE_CARDS)}
             onPress={() => setSelected((old) => checked ? old.filter((id) => id !== c.cardId) : [...old, c.cardId])}>
-            <Prose style={styles.copy} text={`${checked ? '☑' : '☐'} ${c.prompt}`} />
+            <View style={styles.choicePrompt}>
+              <Text style={styles.copy} aria-hidden>{checked ? '☑' : '☐'}</Text>
+              <Prose style={styles.copy} text={c.prompt} />
+            </View>
             <Text style={styles.muted}>{c.lesson} · {c.skill}{c.suggested ? ' · Suggested' : ''}</Text>
           </Pressable>;
         })}
@@ -240,6 +243,7 @@ const stylesFor = (colors: Theme) => StyleSheet.create({
   muted: { fontSize: 14, color: colors.secondary },
   error: { color: colors.errorText },
   card: { borderWidth: 1, borderRadius: 12, borderColor: colors.border, padding: 14, gap: 10 },
+  choicePrompt: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   input: { borderWidth: 1, borderColor: colors.border, borderRadius: 8, padding: 10, color: colors.text, fontSize: 16 },
   coordinate: { width: 70 },
