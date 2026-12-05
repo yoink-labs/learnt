@@ -70,7 +70,7 @@ class FakeHistoryHost implements HistoryTransport {
   }
 
   async tutorUndoPreview(_lessonId: string, gestureId: string) {
-    return { gestureId, previewToken: "token", changes: [] };
+    return { gestureId, previewToken: "token", changes: [], affectedAttachments: [] };
   }
 
   release() {

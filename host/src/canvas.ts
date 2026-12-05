@@ -770,9 +770,9 @@ export class CanvasStore {
       );
       const firstRow = rows[0]!;
       const created = Number(firstRow.revision) === Number(first);
-      // A creation changes the object's existence. Subsequent edits to it will be hidden by the deletion.
       const reversal = new Map<EditableField, State>();
       const overlapping = new Set<EditableField>();
+      const laterEdits = new Set<EditableField>();
       let before = JSON.parse(s(firstRow.state_json)) as State;
       for (const row of rows.slice(1)) {
         const after = JSON.parse(s(row.state_json)) as State;
@@ -783,6 +783,7 @@ export class CanvasStore {
             overlapping.delete(field);
           } else {
             overlapping.add(field);
+            laterEdits.add(field);
           }
         }
         before = after;
@@ -790,7 +791,8 @@ export class CanvasStore {
       const entries = [...reversal].map(([field, prior]) => [field, prior[field]]);
       const proposed = created ? { ...current, deleted: true } : { ...current, ...Object.fromEntries(entries) };
       if (!sameState(stateOf(current), stateOf(proposed))) {
-        const overlaps = created ? [...overlapping] : [...reversal.keys()].filter(
+        // Undoing a creation or restore hides later edits to the entire object.
+        const overlaps = !current.deleted && proposed.deleted ? [...laterEdits] : [...reversal.keys()].filter(
           (field) => overlapping.has(field) && !sameValue(current[field], proposed[field]),
         );
         changes.push({ current, proposed, overlaps });
@@ -798,7 +800,23 @@ export class CanvasStore {
       return [current.id, current.revision];
     });
     if (!changes.length) throw new CommandRejected("history_moved", "This tutor edit has no changes to undo.", 409);
-    return { gestureId, changes, previewToken: payloadHash(`tutor-undo:${lessonId}`, { gestureId, revisions }) };
+    const removed = new Set(changes.filter(({ current, proposed }) => !current.deleted && proposed.deleted)
+      .map(({ current }) => current.id));
+    const changed = new Set(changes.map(({ current }) => current.id));
+    const affectedAttachments: TutorUndoPreview["affectedAttachments"] = [];
+    if (removed.size) {
+      const rows = this.db.all("SELECT * FROM canvas_objects WHERE lesson_id = ? AND deleted = 0 ORDER BY id", lessonId);
+      for (const row of rows) {
+        const object = toCanvasObject(row);
+        if (changed.has(object.id)) continue;
+        const kind = object.anchorId && removed.has(object.anchorId) ? "label"
+          : object.kind === "arrow" && [object.fromId, object.toId].some((id) => id && removed.has(id)) ? "arrow" : null;
+        if (!kind) continue;
+        affectedAttachments.push({ objectId: object.id, text: object.text, kind });
+        revisions.push([object.id, object.revision]);
+      }
+    }
+    return { gestureId, changes, affectedAttachments, previewToken: payloadHash(`tutor-undo:${lessonId}`, { gestureId, revisions }) };
   }
 
   // ------------------------------------------------------------ history

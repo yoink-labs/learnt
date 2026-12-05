@@ -203,6 +203,7 @@ export function CanvasPane({
   }, [attemptTarget, answers]);
   const preview = historyView.preview;
   const tutorUndo = historyView.tutorUndo;
+  const undoAffected = tutorUndo ? tutorUndo.changes.length + tutorUndo.affectedAttachments.length : 0;
   const [showProposedUndo, setShowProposedUndo] = useState(true);
   const tutorUndoHeading = useRef<HTMLElement>(null);
   useEffect(() => { tutorUndoHeading.current?.focus(); }, [tutorUndo]);
@@ -1171,7 +1172,7 @@ export function CanvasPane({
         <div className="canvas__preview-banner canvas__undo-review" role="region" aria-label="Review tutor undo">
           <strong ref={tutorUndoHeading} tabIndex={-1}>{showProposedUndo ? "Canvas after undo" : "Current canvas"}</strong>
           <div role="status">
-            {tutorUndo.changes.length === 1 ? "1 object affected." : `${tutorUndo.changes.length} objects affected.`}
+            {undoAffected} {undoAffected === 1 ? "object" : "objects"} affected.
             {tutorUndo.changes.some(({ overlaps }) => overlaps.length > 0) && " Undo will overwrite later changes to the affected parts."}
           </div>
           <ul className="canvas__undo-changes">
@@ -1182,6 +1183,12 @@ export function CanvasPane({
                   ? proposed.deleted ? " will be removed" : " will be restored"
                   : current.text !== proposed.text ? ` → “${proposed.text.slice(0, 60)}”` : " will change"}
                 {overlaps.length > 0 && " · overlaps later edits"}
+              </li>
+            ))}
+            {tutorUndo.affectedAttachments.map(({ objectId, text, kind }) => (
+              <li key={objectId}>
+                {text ? `“${text.slice(0, 60)}”` : kind === "label" ? "Attached label" : "Attached arrow"}
+                {kind === "label" ? " will be hidden with its anchor" : " will show its original endpoint"}
               </li>
             ))}
           </ul>

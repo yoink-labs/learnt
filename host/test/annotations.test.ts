@@ -300,6 +300,34 @@ describe("tutor edits", () => {
     expect((await host.snapshot(lesson)).objects.find((o) => o.id === unrelated.id)).toEqual(unrelated);
   });
 
+  it("warns about later edits that would be hidden by undoing a tutor restore", async () => {
+    const fake = new FakeAdapter({ auto: false });
+    const host = await startHost(tempDir(), { tutor: fake });
+    const lesson = await host.createLesson();
+    const object = await create(host, lesson, ring);
+    await ok(host, lesson, { kind: "object.delete", objectId: object.id, expectedRevision: 1 });
+    const turnId = (await host.send(lesson, "Bring back the ring")).json().result.turnId;
+    await waitFor(() => fake.sinks.has(turnId));
+    expect(fake.sinks.get(turnId)!.canvas!({ kind: "object.restore", objectId: object.id, expectedRevision: 2 })).toMatchObject({ ok: true });
+    fake.release(turnId);
+    await host.waitSettled(lesson);
+    await ok(host, lesson, { kind: "object.label", objectId: object.id, expectedRevision: 3, text: "My label" });
+
+    const gestureId = `turn:${turnId}`;
+    const preview = await host.get(`/api/v1/lessons/${lesson}/history/tutor-undo?gestureId=${encodeURIComponent(gestureId)}`);
+    expect(preview.status, preview.text).toBe(200);
+    expect(preview.json().changes).toMatchObject([
+      { current: { deleted: false, text: "My label" }, proposed: { deleted: true, text: "My label" }, overlaps: ["text"] },
+    ]);
+    const attached = await create(host, lesson, { ...ring, kind: "text", anchorId: object.id, text: "Learner annotation" });
+    const undo = { kind: "canvas.undo_tutor", gestureId, previewToken: preview.json().previewToken };
+    expect((await cmd(host, lesson, undo)).status).toBe(409);
+    const updated = (await host.get(`/api/v1/lessons/${lesson}/history/tutor-undo?gestureId=${encodeURIComponent(gestureId)}`)).json();
+    expect(updated.affectedAttachments).toEqual([{ objectId: attached.id, text: attached.text, kind: "label" }]);
+    await ok(host, lesson, { ...undo, previewToken: updated.previewToken });
+    expect((await host.snapshot(lesson)).objects).toEqual([attached]);
+  });
+
   it("go through the same handlers with the author taken from the turn, as one history step", async () => {
     const fake = new FakeAdapter({ auto: false });
     const host = await startHost(tempDir(), { tutor: fake });
