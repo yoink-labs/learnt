@@ -189,6 +189,34 @@ describe("overlapping operations", () => {
     expect(client.disposed).toBe(true);
   });
 
+  it("cleans up a transient SDK open that finishes during disposal", async () => {
+    const { adapter, client } = setup();
+    const open = client.threads.open;
+    const remove = client.threads.delete;
+    let markEntered!: () => void;
+    let finish!: () => void;
+    const entered = new Promise<void>((resolve) => { markEntered = resolve; });
+    const gate = new Promise<void>((resolve) => { finish = resolve; });
+    client.threads.open = async (...args) => {
+      const thread = await open(...args);
+      markEntered();
+      await gate;
+      return thread;
+    };
+    client.threads.delete = async (key) => {
+      if (client.disposed) throw new Error("The SDK client was already disposed.");
+      await remove(key);
+    };
+    const opening = expect(adapter.openThread({ key: "one-off", model: MODEL, transient: true })).rejects.toThrow();
+    await entered;
+    const dispose = adapter.dispose();
+    expect(client.disposed).toBe(false);
+    finish();
+    await Promise.all([opening, dispose]);
+    expect(client.threadsByKey.size).toBe(0);
+    expect(client.disposed).toBe(true);
+  });
+
   it("releases a stalled open on abort and ignores its late result", async () => {
     const { adapter, client } = setup();
     const open = client.threads.open;

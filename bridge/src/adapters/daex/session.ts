@@ -36,7 +36,7 @@ export class DaexSession implements DaexSessionApi {
   readonly name = "daex";
   private threads = new Map<string, OpenThread>();
   private readonly updating = new Set<string>();
-  private readonly releasing = new Set<Promise<void>>();
+  private readonly transientOperations = new Set<Promise<unknown>>();
   private disposed = false;
 
   constructor(
@@ -107,9 +107,12 @@ export class DaexSession implements DaexSessionApi {
     this.beginUpdate(options.key);
     const release = () => this.updating.delete(options.key);
     options.signal?.addEventListener("abort", release, { once: true });
+    const opening = this.open(options);
+    if (options.transient) this.transientOperations.add(opening);
     try {
-      return await this.open(options);
+      return await opening;
     } finally {
+      this.transientOperations.delete(opening);
       options.signal?.removeEventListener("abort", release);
       // An aborted open released its slot and a retry may now own it.
       if (!options.signal?.aborted) release();
@@ -238,11 +241,11 @@ export class DaexSession implements DaexSessionApi {
 
   private async deleteTransient(key: string): Promise<void> {
     const pending = this.client.threads.delete(key);
-    this.releasing.add(pending);
+    this.transientOperations.add(pending);
     try {
       await pending;
     } finally {
-      this.releasing.delete(pending);
+      this.transientOperations.delete(pending);
     }
   }
 
@@ -265,10 +268,10 @@ export class DaexSession implements DaexSessionApi {
   async dispose(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
-    const releases: Promise<void>[] = [...this.releasing];
+    const pending = [...this.transientOperations];
     for (const [key, entry] of this.threads) {
       if (entry.transient) {
-        releases.push(this.releaseThread(key));
+        pending.push(this.releaseThread(key));
         continue;
       }
       if (entry.active) {
@@ -278,7 +281,7 @@ export class DaexSession implements DaexSessionApi {
       }
     }
     this.threads.clear();
-    await Promise.allSettled(releases);
+    await Promise.allSettled(pending);
     await this.client.dispose();
   }
 
