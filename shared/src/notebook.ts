@@ -4,6 +4,7 @@ export const NOTEBOOK_PAGE_LIMIT = 100;
 export const NOTEBOOK_BLOCK_LIMIT = 40;
 export const NOTEBOOK_TITLE_LIMIT = 160;
 export const NOTEBOOK_PASSAGE_LIMIT = 8_000;
+export const NOTEBOOK_DIAGRAM_OBJECT_LIMIT = 12;
 
 export type NotebookBlockInput =
   | { id: string; kind: "passage"; text: string }
@@ -78,6 +79,17 @@ export function notebookBlockInput(block: NotebookBlock): NotebookBlockInput {
   return block.kind === "passage"
     ? { id: block.id, kind: block.kind, text: block.text }
     : { id: block.id, kind: block.kind, objectIds: block.objectIds };
+}
+
+/** A diagram immediately after a passage is displayed alongside that passage. */
+export function groupNotebookBlocks(blocks: NotebookBlock[]): NotebookBlock[][] {
+  const groups: NotebookBlock[][] = [];
+  for (const block of blocks) {
+    const previous = groups.at(-1);
+    if (block.kind === 'diagram' && previous?.length === 1 && previous[0]?.kind === 'passage') previous.push(block);
+    else groups.push([block]);
+  }
+  return groups;
 }
 
 export function notebookEditChanges(page: NotebookPage, before: NotebookPage | null) {

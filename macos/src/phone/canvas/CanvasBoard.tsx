@@ -1,7 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View, type GestureResponderEvent, type NativeTouchEvent } from 'react-native';
 import {
-  hitCanvasObject, layoutObjects, panBy, screenToWorld, zoomAt,
+  API_PREFIX, hitCanvasObject, layoutObjects, panBy, screenToWorld, zoomAt,
   type CanvasObject, type PlacedObject, type Point, type Viewport,
 } from '@learnt/protocol';
 import { CanvasDrawing } from './CanvasDrawing';
@@ -151,7 +151,8 @@ export function CanvasBoard(props: Props) {
         </View>
       )}
       <CanvasDrawing objects={shown} viewport={preview.view ?? viewport} selected={preview.id ?? selected} highlight={highlighted}
-        hostUrl={hostUrl} authorization={authorization} trail={preview.path ?? []} arrow={tool === 'arrow'}
+        imageSource={(hash) => ({ uri: `${hostUrl}${API_PREFIX}/assets/${encodeURIComponent(hash)}`, headers: { authorization } })}
+        trail={preview.path ?? []} arrow={tool === 'arrow'}
         crossings={props.crossings} graded={props.graded} />
     </View>
   );

@@ -307,6 +307,7 @@ final class LearntClassroom: NSView, WKNavigationDelegate, WKUIDelegate, WKDownl
   private func publishRequest() {
     guard let request, let data = try? JSONSerialization.data(withJSONObject: [
       "mode": request["mode"] as? String ?? "",
+      "objectId": request["objectId"] as? String ?? "",
       "draft": request["draft"] as? String ?? "",
       "id": request["id"] as? Int ?? 0,
     ]), let json = String(data: data, encoding: .utf8) else { return }

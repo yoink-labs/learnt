@@ -1,11 +1,12 @@
 import { Prose } from "../../markdown/Prose";
 import React, { useMemo } from 'react';
-import { Image, StyleSheet, View } from 'react-native';
+import { Image, StyleSheet, Text, View } from 'react-native';
 import {
-  API_PREFIX, pairwiseIntersections, ringCircle, worldToScreen, type PlacedObject, type Point, type Viewport,
+  pairwiseIntersections, ringCircle, worldToScreen, type PlacedObject, type Point, type Viewport,
 } from '@learnt/protocol';
 import { colors } from '../../theme';
 import { MathText } from '../math/MathText';
+import type { HostConnection } from '../../host';
 
 export const objectName = (object: PlacedObject) => object.text.trim() || ({
   text: object.anchorId ? 'Attached label' : 'Note',
@@ -18,15 +19,14 @@ const selectedInk = '#047f98';
 const box = (x: number, y: number, width: number, height: number) =>
   ({ position: 'absolute' as const, left: x, top: y, width, height });
 
-export function CanvasDrawing({ objects, viewport, selected, highlight, trail, arrow, hostUrl, authorization, crossings, graded }: {
+export function CanvasDrawing({ objects, viewport, selected, highlight, trail, arrow, imageSource, crossings, graded }: {
   objects: PlacedObject[];
   viewport: Viewport;
   selected: string | null;
   highlight?: string | null;
   trail: Point[];
   arrow: boolean;
-  hostUrl: string;
-  authorization: string;
+  imageSource: HostConnection['imageSource'];
   crossings?: boolean;
   graded?: Record<string, boolean>;
 }) {
@@ -40,8 +40,7 @@ export function CanvasDrawing({ objects, viewport, selected, highlight, trail, a
           viewport={viewport}
           selected={object.id === selected}
           highlighted={object.id === highlight}
-          hostUrl={hostUrl}
-          authorization={authorization}
+          imageSource={imageSource}
           correct={graded?.[object.id]}
         />
       ))}
@@ -61,13 +60,12 @@ export function canvasCrossings(objects: readonly PlacedObject[]): Point[] {
     .flatMap((entry) => entry.points);
 }
 
-function Shape({ object, viewport, selected, highlighted, hostUrl, authorization, correct }: {
+function Shape({ object, viewport, selected, highlighted, imageSource, correct }: {
   object: PlacedObject;
   viewport: Viewport;
   selected: boolean;
   highlighted: boolean;
-  hostUrl: string;
-  authorization: string;
+  imageSource: HostConnection['imageSource'];
   correct?: boolean;
 }) {
   const start = worldToScreen(viewport, object);
@@ -118,19 +116,21 @@ function Shape({ object, viewport, selected, highlighted, hostUrl, authorization
         <Image
           resizeMode="contain"
           style={[frame, styles.image]}
-          source={{ uri: `${hostUrl}${API_PREFIX}/assets/${encodeURIComponent(object.assetHash)}`, headers: { Authorization: authorization } }}
+          source={imageSource(object.assetHash)}
         />
       );
       break;
+    case 'chess':
+      shape = object.chess && <ChessPosition fen={object.chess.fen} left={start.x} top={start.y} size={Math.min(width, height)} />;
+      break;
     case 'text':
     case 'rect':
-    case 'chess':
       shape = <View style={[frame, { borderRadius: 5, borderColor: ink, borderWidth: lineWidth, backgroundColor: tutor ? '#eff5ff' : '#fffdf3' }]} />;
       break;
   }
 
   // Text belongs inside its note/box, or beside the outline for a diagram primitive.
-  const label = object.kind === 'chess' ? objectName(object) : object.text;
+  const label = object.kind === 'chess' && object.chess ? '' : object.text;
   const labelLeft = object.kind === 'ring' ? start.x + width / 2 + 7 : start.x + 5;
   const labelTop = object.kind === 'ring' ? start.y + height / 2 - labelSize - 2 : start.y + 4;
   return (
@@ -150,6 +150,27 @@ function Shape({ object, viewport, selected, highlighted, hostUrl, authorization
       )}
     </>
   );
+}
+
+const chessGlyphs: Record<string, string> = {
+  k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟',
+  K: '♔', Q: '♕', R: '♖', B: '♗', N: '♘', P: '♙',
+};
+
+function ChessPosition({ fen, left, top, size }: { fen: string; left: number; top: number; size: number }) {
+  const placement = fen.split(' ')[0] ?? '';
+  const squares = placement.replace(/[1-8]/g, (count) => '.'.repeat(Number(count))).replaceAll('/', '');
+  const side = size / 8;
+  return Array.from(squares, (piece, index) => {
+    const row = Math.floor(index / 8);
+    const col = index % 8;
+    return (
+      <View key={index} style={[box(left + col * side, top + row * side, side, side), styles.chessSquare,
+        { backgroundColor: (row + col) % 2 ? '#829981' : '#e7e7d0' }]}>
+        {chessGlyphs[piece] && <Text style={{ color: '#18231d', fontSize: side * .85 }}>{chessGlyphs[piece]}</Text>}
+      </View>
+    );
+  });
 }
 
 function Line({ a, b, ink, width }: { a: Point; b: Point; ink: string; width: number }) {
@@ -179,6 +200,7 @@ function Arrow({ start, end, ink, width }: { start: Point; end: Point; ink: stri
 }
 
 const styles = StyleSheet.create({
+  chessSquare: { alignItems: 'center', justifyContent: 'center' },
   image: { backgroundColor: colors.subtle, borderRadius: 4 },
   outline: { borderWidth: 1.5, borderStyle: 'dashed', borderRadius: 5 },
   label: { position: 'absolute', overflow: 'hidden' },

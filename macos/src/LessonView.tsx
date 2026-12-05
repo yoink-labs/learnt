@@ -1,5 +1,5 @@
 import { Prose } from "./markdown/Prose";
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Image, Linking, Pressable, requireNativeComponent, ScrollView, StyleSheet, Text, TextInput, View, type StyleProp, type ViewStyle } from 'react-native';
 import {
   activeTurn,
@@ -130,6 +130,7 @@ const submitOnEnter = { submitKeyEvents: [{ key: 'Enter' }] } as object;
 
 interface ClassroomRequest {
   mode: 'canvas' | 'attach' | 'assets';
+  objectId?: string;
   id: number;
   draft: string;
 }
@@ -184,16 +185,18 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
     );
     return () => { live = false; };
   }, [conn, lessonId, state?.sequence, refresh]);
+  const notebookObjects = useMemo(() => Object.values(state?.canvasObjects ?? {})
+    .filter((object) => !object.deleted && object.id !== state?.coaching?.objectId), [state?.canvasObjects, state?.coaching?.objectId]);
   const [notebook, setNotebook] = useState(target?.kind === 'notebook');
   const [embedded, setEmbedded] = useState(false);
   const showStudyTimer = !!state && !embedded && !settingsOpen;
   const studyTimer = useStudyTimer(conn.api, lessonId, showStudyTimer);
   const [request, setRequest] = useState<ClassroomRequest>({ mode: 'canvas', id: 0, draft: '' });
   const forwarded = useRef<{ draft: string; since: number; revision: number } | null>(null);
-  const openClassroom = (mode: ClassroomRequest['mode']) => {
+  const openClassroom = (mode: ClassroomRequest['mode'], objectId?: string) => {
     if (mode === 'attach' && draft) forwarded.current = { draft, since: Date.now(), revision: draftState.revision() };
-    setRequest((previous) => ({ mode, draft: mode === 'attach' ? draft : '', id: previous.id + 1 }));
-    setNotebook(false);
+    setRequest((previous) => ({ mode, objectId, draft: mode === 'attach' ? draft : '', id: previous.id + 1 }));
+    if (!objectId) setNotebook(false);
     setEmbedded(true);
   };
   const [sending, setSending] = useState(false);
@@ -361,7 +364,7 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
         <Text style={styles.title} numberOfLines={1} testID="lesson-title">{state?.title ?? 'Loading…'}</Text>
         <View style={styles.headerActions}>
           <Pressable onPress={() => embedded ? setEmbedded(false) : openClassroom('canvas')} accessibilityRole="button">
-            <Text style={styles.buttonSecondaryText}>{embedded ? 'Back to chat' : 'Canvas'}</Text>
+            <Text style={styles.buttonSecondaryText}>{embedded ? (notebook ? 'Back to notebook' : 'Back to chat') : 'Canvas'}</Text>
           </Pressable>
           {!embedded && <Pressable onPress={() => openClassroom('assets')} accessibilityRole="button">
             <Text style={styles.buttonSecondaryText}>Assets</Text>
@@ -389,8 +392,10 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
       </View>
       {showStudyTimer && <StudyTimer {...studyTimer} colors={colors} scale={scale} />}
       <View style={styles.content}>
-      <View style={notebook ? styles.workspace : styles.hidden}>
-        <NotebookView conn={conn} lessonId={lessonId} pages={state?.notebook ?? []} target={target?.kind === 'notebook' ? target : undefined} />
+      <View style={notebook && !embedded ? styles.workspace : styles.hidden} accessibilityElementsHidden={!notebook || embedded}>
+        <NotebookView conn={conn} lessonId={lessonId} pages={state?.notebook} objects={notebookObjects}
+          active={notebook && !embedded} target={target?.kind === 'notebook' ? target : undefined}
+          openCanvas={(id) => openClassroom('canvas', id)} />
       </View>
       <View style={[styles.nativeChat, embedded && styles.concealed, notebook && styles.hidden]} accessibilityElementsHidden={embedded} pointerEvents={embedded ? 'none' : 'auto'}>
       {origin && (
