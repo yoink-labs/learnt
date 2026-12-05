@@ -33,9 +33,32 @@ async function transaction<T>(mode: IDBTransactionMode, run: (store: IDBObjectSt
   }
 }
 
+type StoredFile = Omit<PickedFile, "file"> & {
+  bytes: ArrayBuffer;
+  type: string;
+  lastModified: number;
+};
+type StoredIntent = Omit<AttachmentIntent, "files"> & { files: (PickedFile | StoredFile)[] };
+
 export const attachmentOutbox = {
-  load: (id: string) => transaction<AttachmentIntent[]>("readonly", (store) => store.index("lesson").getAll(id)),
-  save: (intent: AttachmentIntent) => transaction("readwrite", (store) => store.put(intent)),
+  async load(id: string): Promise<AttachmentIntent[]> {
+    const entries = await transaction<StoredIntent[]>("readonly", (store) => store.index("lesson").getAll(id));
+    return entries.map((entry) => ({
+      ...entry,
+      files: entry.files.map((stored) => {
+        if ("file" in stored) return stored;
+        const { bytes, type, lastModified, ...metadata } = stored;
+        return { ...metadata, file: new File([bytes], metadata.name, { type, lastModified }) };
+      }),
+    }));
+  },
+  async save(intent: AttachmentIntent) {
+    // Private WebKit stores bytes in IndexedDB but can reject File values.
+    const files = await Promise.all(intent.files.map(async ({ file, ...metadata }) => ({
+      ...metadata, bytes: await file.arrayBuffer(), type: file.type, lastModified: file.lastModified,
+    })));
+    return transaction("readwrite", (store) => store.put({ ...intent, files }));
+  },
   remove: (id: string) => transaction("readwrite", (store) => store.delete(id)),
 };
 

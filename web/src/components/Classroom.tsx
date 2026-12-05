@@ -108,7 +108,7 @@ function Item({ item, model, onAsk, onKeep, onConnect, citation, onPlace, kept, 
       }
       const range = selection.getRangeAt(0);
       const { start, end } = replySelectionRange(node, range, message.text);
-      setPassage(quotedPassage(message.id, message.text, start, end));
+      setPassage(quotedPassage(message.id, message.text, start, end, selection.toString()));
     };
     document.addEventListener("selectionchange", readSelection);
     return () => document.removeEventListener("selectionchange", readSelection);
@@ -121,6 +121,7 @@ function Item({ item, model, onAsk, onKeep, onConnect, citation, onPlace, kept, 
     const connect = (selected?: SelectionAttachment | null) => onConnect({
       source: { kind: "message", lessonId: m.lessonId, messageId: m.id,
         ...(selected?.kind === "passage" ? { range: { start: selected.start, end: selected.end } } : {}) },
+      plainPreview: !!selected,
       preview: selected?.preview ?? m.text.slice(0, 250),
     }, actions.triggerProps.ref.current ?? undefined);
     const openWhy = m.author === "tutor" ? why?.(m.turnId) : null;

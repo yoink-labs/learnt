@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseProse } from "@learnt/protocol/markdown";
-import { replySelectionRange } from "../discussion.ts";
+import { quotedPassage, replySelectionRange } from "../discussion.ts";
 import { Prose } from "../markdown/Prose.tsx";
 
 function render(text: string, provisional = false) {
@@ -66,6 +66,23 @@ describe("tutor prose", () => {
     expect(root.querySelector("p")?.textContent).toContain("Costs $5 and $10. Write $x");
     expect(root.querySelectorAll(".equation")).toHaveLength(1);
     expect([...root.querySelectorAll("pre code")].map((node) => node.textContent)).toEqual(["$raw$", "$HOME"]);
+  });
+
+  it("quotes the visible words while keeping Markdown source boundaries", () => {
+    const source = "First, **check the units** before submitting.";
+    const root = render(source);
+    const [before, bold, after] = [...root.querySelectorAll("[data-source-start]")].map((run) => run.firstChild!);
+    const range = document.createRange();
+    range.setStart(before!, before!.textContent!.length);
+    range.setEnd(after!, 0);
+    const word = replySelectionRange(root, range, source);
+    expect(source.slice(word.start, word.end)).toBe("check the units");
+
+    range.setStart(bold!, 10);
+    range.setEnd(after!, 7);
+    const { start, end } = replySelectionRange(root, range, source);
+    expect(source.slice(start, end)).toBe("units** before");
+    expect(quotedPassage("reply", source, start, end, range.toString())?.preview).toBe("units before");
   });
 
   it("maps a formatted selection back to the original source including escaped entities and math", () => {

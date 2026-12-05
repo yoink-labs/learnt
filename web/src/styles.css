@@ -366,6 +366,8 @@ h1, h2, h3 { margin: 0; }
   font-size: 13px;
 }
 .exploration-card--pending { background: var(--bg-subtle); }
+/* Under a tall question card or pending photo the branch links give up space before the composer does. */
+nav.exploration-card { flex-shrink: 1; min-height: 5.5rem; overflow-y: auto; }
 .exploration-card__heading { display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; }
 .exploration-card__heading > a, .exploration-card__actions > a { display: inline-flex; align-items: center; }
 .exploration-card__quote {

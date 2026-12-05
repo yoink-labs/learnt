@@ -13,6 +13,7 @@ import "./concepts.css";
 export interface ConnectionSeed {
   source: ConceptSource;
   preview: string;
+  plainPreview?: boolean;
   fromConceptId?: string;
 }
 
@@ -67,7 +68,7 @@ function ConnectForm({ seed, onClose, onSaved }: {
   return (
     <div className="concept-form">
       <h3>Connect two passages</h3>
-      <blockquote className="concept-quote"><Prose text={seed.preview} /></blockquote>
+      <blockquote className="concept-quote">{seed.plainPreview ? seed.preview : <Prose text={seed.preview} />}</blockquote>
       {other ? (
         <form onSubmit={(event) => void submit(event)}>
           <strong>{other.lessonTitle}</strong>
