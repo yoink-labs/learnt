@@ -1185,10 +1185,11 @@ export function CanvasPane({
                 {overlaps.length > 0 && " · overlaps later edits"}
               </li>
             ))}
-            {tutorUndo.affectedAttachments.map(({ objectId, text, kind }) => (
+            {tutorUndo.affectedAttachments.map(({ objectId, text, effect }) => (
               <li key={objectId}>
-                {text ? `“${text.slice(0, 60)}”` : kind === "label" ? "Attached label" : "Attached arrow"}
-                {kind === "label" ? " will be hidden with its anchor" : " will show its original endpoint"}
+                {text ? `“${text.slice(0, 60)}”` : effect === "arrow_changed" ? "Attached arrow" : "Attached label"}
+                {{ label_hidden: " will be hidden with its anchor", label_shown: " will be shown with its anchor",
+                  label_moved: " will move with its anchor", arrow_changed: " will change where it points" }[effect]}
               </li>
             ))}
           </ul>

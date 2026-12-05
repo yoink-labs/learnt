@@ -252,11 +252,13 @@ describe("tutor edits", () => {
     const lesson = await host.createLesson();
     const a = await create(host, lesson, ring, { objectId: "ring-a" });
     const b = await create(host, lesson, ring, { objectId: "ring-b" });
+    const label = await create(host, lesson, { ...ring, kind: "text", anchorId: a.id, text: "Learner label offset" });
     const turnId = (await host.send(lesson, "Adjust both rings")).json().result.turnId;
     await waitFor(() => fake.sinks.has(turnId));
     const sink = fake.sinks.get(turnId)!;
     expect(sink.canvas!({ kind: "object.update", objectId: a.id, expectedRevision: 1, patch: { x: 30, text: "Tutor label" } })).toMatchObject({ ok: true });
-    expect(sink.canvas!({ kind: "object.update", objectId: b.id, expectedRevision: 1, patch: { x: 45 } })).toMatchObject({ ok: true });
+    expect(sink.canvas!({ kind: "object.update", objectId: b.id, expectedRevision: 1, patch: { x: 45, width: 220 } })).toMatchObject({ ok: true });
+    expect(sink.canvas!({ kind: "object.update", objectId: b.id, expectedRevision: 2, patch: { width: 200 } })).toMatchObject({ ok: true });
     const gestureId = `turn:${turnId}`;
     const route = `/api/v1/lessons/${lesson}/history/tutor-undo?gestureId=`;
     expect((await host.get(route + encodeURIComponent(gestureId))).status).toBe(409);
@@ -273,22 +275,25 @@ describe("tutor edits", () => {
     expect(planned.changes).toMatchObject([
       { current: { id: a.id, x: 30, y: 100, text: "Learner label", revision: 3 },
         proposed: { x: 0, y: 100, text: a.text }, overlaps: ["text"] },
-      { current: { id: b.id, x: 45, revision: 2 }, proposed: { x: 0 }, overlaps: [] },
+      { current: { id: b.id, x: 45, revision: 3 }, proposed: { x: 0 }, overlaps: [] },
     ]);
-    await ok(host, lesson, { kind: "object.update", objectId: b.id, expectedRevision: 2, patch: { y: 70 } });
+    expect(planned.affectedAttachments).toEqual([{ objectId: label.id, text: label.text, effect: "label_moved" }]);
+    await ok(host, lesson, { kind: "object.label", objectId: label.id, expectedRevision: 1, text: "Updated offset label" });
     const confirm = { kind: "canvas.undo_tutor", gestureId, previewToken: planned.previewToken };
     const rejected = await cmd(host, lesson, confirm);
     expect([rejected.status, rejected.json().error.code]).toEqual([409, "history_moved"]);
     expect((await revisions(host, lesson, a.id))).toHaveLength(3);
     expect((await revisions(host, lesson, b.id))).toHaveLength(3);
 
+    await ok(host, lesson, { kind: "object.update", objectId: b.id, expectedRevision: 3, patch: { y: 70, width: 240 } });
     const updated = await preview();
+    expect(updated.changes[1]?.overlaps).toEqual([]);
     const unrelated = await create(host, lesson, { ...ring, text: "Unrelated sketch" }, { gestureId: "g_unrelated" });
     const undo = { ...confirm, previewToken: updated.previewToken, commandId: cid() };
     const receipt = await ok(host, lesson, undo);
     expect(receipt.result.objects).toMatchObject([
       { id: a.id, revision: 4, x: 0, y: 100, text: a.text, author: "learner" },
-      { id: b.id, revision: 4, x: 0, y: 70, author: "learner" },
+      { id: b.id, revision: 5, x: 0, y: 70, width: 240, author: "learner" },
     ]);
     expect(await ok(host, lesson, undo)).toEqual(receipt);
     expect((await cmd(host, lesson, { ...undo, commandId: cid() })).status).toBe(409);
@@ -323,9 +328,42 @@ describe("tutor edits", () => {
     const undo = { kind: "canvas.undo_tutor", gestureId, previewToken: preview.json().previewToken };
     expect((await cmd(host, lesson, undo)).status).toBe(409);
     const updated = (await host.get(`/api/v1/lessons/${lesson}/history/tutor-undo?gestureId=${encodeURIComponent(gestureId)}`)).json();
-    expect(updated.affectedAttachments).toEqual([{ objectId: attached.id, text: attached.text, kind: "label" }]);
+    expect(updated.affectedAttachments).toEqual([{ objectId: attached.id, text: attached.text, effect: "label_hidden" }]);
     await ok(host, lesson, { ...undo, previewToken: updated.previewToken });
     expect((await host.snapshot(lesson)).objects).toEqual([attached]);
+  });
+
+  it("rechecks attachments that reappear or reconnect when undo restores their anchor", async () => {
+    const fake = new FakeAdapter({ auto: false });
+    const host = await startHost(tempDir(), { tutor: fake });
+    const lesson = await host.createLesson();
+    const anchor = await create(host, lesson, ring);
+    const label = await create(host, lesson, { ...ring, kind: "text", anchorId: anchor.id, text: "Learner label" });
+    const arrow = await create(host, lesson, {
+      kind: "arrow", x: 400, y: 400, width: 100, height: 100,
+      points: [{ x: 0, y: 0 }, { x: 100, y: 100 }], toId: anchor.id,
+    });
+    const turnId = (await host.send(lesson, "Remove the ring")).json().result.turnId;
+    await waitFor(() => fake.sinks.has(turnId));
+    expect(fake.sinks.get(turnId)!.canvas!({ kind: "object.delete", objectId: anchor.id, expectedRevision: 1 })).toMatchObject({ ok: true });
+    fake.release(turnId);
+    await host.waitSettled(lesson);
+
+    const gestureId = `turn:${turnId}`;
+    const route = `/api/v1/lessons/${lesson}/history/tutor-undo?gestureId=${encodeURIComponent(gestureId)}`;
+    const preview = (await host.get(route)).json() as TutorUndoPreview;
+    expect(preview.affectedAttachments).toEqual(expect.arrayContaining([
+      { objectId: label.id, text: label.text, effect: "label_shown" },
+      { objectId: arrow.id, text: arrow.text, effect: "arrow_changed" },
+    ]));
+    // Deleting a hidden label is still an edit to the proposed outcome.
+    await ok(host, lesson, { kind: "object.delete", objectId: label.id, expectedRevision: 1 });
+    const undo = { kind: "canvas.undo_tutor", gestureId, previewToken: preview.previewToken };
+    expect((await cmd(host, lesson, undo)).status).toBe(409);
+    const updated = (await host.get(route)).json() as TutorUndoPreview;
+    expect(updated.affectedAttachments).toEqual([{ objectId: arrow.id, text: arrow.text, effect: "arrow_changed" }]);
+    expect((await ok(host, lesson, { ...undo, previewToken: updated.previewToken })).result.objects)
+      .toMatchObject([{ id: anchor.id, deleted: false, revision: 3 }]);
   });
 
   it("go through the same handlers with the author taken from the turn, as one history step", async () => {

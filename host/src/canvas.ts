@@ -19,6 +19,7 @@ import { registerAsset } from "./lessonAssets.ts";
 import {
   CHESS_CAPABILITY,
   learnerGestureKey,
+  layoutObjects,
   tokenizeMath,
   objectPreview,
   selectionPreview,
@@ -770,7 +771,7 @@ export class CanvasStore {
       );
       const firstRow = rows[0]!;
       const created = Number(firstRow.revision) === Number(first);
-      const reversal = new Map<EditableField, State>();
+      const reversal = new Map<EditableField, { before: State[EditableField]; after: State[EditableField] }>();
       const overlapping = new Set<EditableField>();
       const laterEdits = new Set<EditableField>();
       let before = JSON.parse(s(firstRow.state_json)) as State;
@@ -779,7 +780,11 @@ export class CanvasStore {
         for (const field of changedFields(before, after)) {
           if (row.gesture_key === gestureId) {
             // An intervening edit is the baseline for any later tutor change to the same field.
-            if (!reversal.has(field) || overlapping.has(field)) reversal.set(field, before);
+            const previous = reversal.get(field);
+            reversal.set(field, {
+              before: !previous || overlapping.has(field) ? before[field] : previous.before,
+              after: after[field],
+            });
             overlapping.delete(field);
           } else {
             overlapping.add(field);
@@ -788,35 +793,52 @@ export class CanvasStore {
         }
         before = after;
       }
-      const entries = [...reversal].map(([field, prior]) => [field, prior[field]]);
+      const entries = [...reversal]
+        .filter(([, { before, after }]) => !sameValue(before, after))
+        .map(([field, { before }]) => [field, before] as const);
       const proposed = created ? { ...current, deleted: true } : { ...current, ...Object.fromEntries(entries) };
       if (!sameState(stateOf(current), stateOf(proposed))) {
         // Undoing a creation or restore hides later edits to the entire object.
-        const overlaps = !current.deleted && proposed.deleted ? [...laterEdits] : [...reversal.keys()].filter(
-          (field) => overlapping.has(field) && !sameValue(current[field], proposed[field]),
-        );
+        const overlaps = !current.deleted && proposed.deleted ? [...laterEdits] : entries
+          .filter(([field, before]) => overlapping.has(field) && !sameValue(current[field], before))
+          .map(([field]) => field);
         changes.push({ current, proposed, overlaps });
       }
       return [current.id, current.revision];
     });
     if (!changes.length) throw new CommandRejected("history_moved", "This tutor edit has no changes to undo.", 409);
-    const removed = new Set(changes.filter(({ current, proposed }) => !current.deleted && proposed.deleted)
-      .map(({ current }) => current.id));
-    const changed = new Set(changes.map(({ current }) => current.id));
-    const affectedAttachments: TutorUndoPreview["affectedAttachments"] = [];
-    if (removed.size) {
-      const rows = this.db.all("SELECT * FROM canvas_objects WHERE lesson_id = ? AND deleted = 0 ORDER BY id", lessonId);
-      for (const row of rows) {
-        const object = toCanvasObject(row);
-        if (changed.has(object.id)) continue;
-        const kind = object.anchorId && removed.has(object.anchorId) ? "label"
-          : object.kind === "arrow" && [object.fromId, object.toId].some((id) => id && removed.has(id)) ? "arrow" : null;
-        if (!kind) continue;
-        affectedAttachments.push({ objectId: object.id, text: object.text, kind });
-        revisions.push([object.id, object.revision]);
+    const attachments = this.tutorUndoAttachments(lessonId, changes);
+    revisions.push(...attachments.map(({ objectId, revision }) => [objectId, revision]));
+    const affectedAttachments = attachments.map(({ revision: _revision, ...attachment }) => attachment);
+    return { gestureId, changes, affectedAttachments, previewToken: payloadHash(`tutor-undo:${lessonId}`, { gestureId, revisions }) };
+  }
+
+  private tutorUndoAttachments(lessonId: string, changes: TutorUndoPreview["changes"]):
+    (TutorUndoPreview["affectedAttachments"][number] & { revision: number })[] {
+    const movesAttachments = changes.some(({ current, proposed }) =>
+      (["x", "y", "width", "height", "deleted", "anchorId"] as const).some((field) => current[field] !== proposed[field]));
+    if (!movesAttachments) return [];
+    const live = this.classroomObjects(lessonId);
+    const proposed = new Map(changes.map(({ proposed }) => [proposed.id, proposed]));
+    const before = new Map(layoutObjects(live).map((object) => [object.id, object]));
+    const after = new Map(layoutObjects([
+      ...live.filter((object) => !proposed.has(object.id)),
+      ...changes.map((change) => change.proposed).filter((object) => !object.deleted),
+    ]).map((object) => [object.id, object]));
+    const attachments: (TutorUndoPreview["affectedAttachments"][number] & { revision: number })[] = [];
+    for (const { id, text, revision, anchorId, fromId, toId } of live) {
+      if (proposed.has(id) || (!anchorId && !fromId && !toId)) continue;
+      const a = before.get(id);
+      const b = after.get(id);
+      if (anchorId) {
+        if (a && !b) attachments.push({ objectId: id, text, revision, effect: "label_hidden" });
+        else if (!a && b) attachments.push({ objectId: id, text, revision, effect: "label_shown" });
+        else if (a && b && (a.x !== b.x || a.y !== b.y)) attachments.push({ objectId: id, text, revision, effect: "label_moved" });
+      } else if (!sameValue(a?.ends, b?.ends)) {
+        attachments.push({ objectId: id, text, revision, effect: "arrow_changed" });
       }
     }
-    return { gestureId, changes, affectedAttachments, previewToken: payloadHash(`tutor-undo:${lessonId}`, { gestureId, revisions }) };
+    return attachments;
   }
 
   // ------------------------------------------------------------ history

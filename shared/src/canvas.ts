@@ -309,8 +309,12 @@ export interface TutorUndoPreview {
     /** Fields with later edits that the proposed reversal would overwrite. */
     overlaps: (keyof ObjectProps | "deleted")[];
   }[];
-  /** Objects whose attachment changes on screen when an anchor is removed. */
-  affectedAttachments: { objectId: string; text: string; kind: "label" | "arrow" }[];
+  /** Objects whose attachment changes on screen after the reversal. */
+  affectedAttachments: {
+    objectId: string;
+    text: string;
+    effect: "label_hidden" | "label_shown" | "label_moved" | "arrow_changed";
+  }[];
 }
 
 /** GET /lessons/{id}/canvas?atSequence=N — read-only canvas version. */
