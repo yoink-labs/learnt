@@ -53,6 +53,7 @@ export type Readiness = {
 };
 
 export type OpenThreadOptions = {
+  transient?: boolean;
   signal?: AbortSignal;
   classroom?: Record<string, import("@daex-dev/sdk").McpServerConfig>;
   /** Stable caller key; reopening the same key resumes the conversation. */

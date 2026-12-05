@@ -23,6 +23,7 @@ type SelectionInput = { goal: string; candidates: (CardVersion & {
 class SelectionTutor extends DemoAdapter {
   inputs: SelectionInput[] = [];
   cancellationCount = 0;
+  releaseCount = 0;
   select: (input: SelectionInput, sink: TurnSink) => void = (_, sink) =>
     sink.error({ code: "network", message: "Unavailable", recoverable: true });
 
@@ -38,6 +39,11 @@ class SelectionTutor extends DemoAdapter {
   override cancel(params: { threadId: string; turnId: string }): boolean {
     this.cancellationCount++;
     return super.cancel(params);
+  }
+
+  override releaseThread(threadId: string): void {
+    this.releaseCount++;
+    super.releaseThread(threadId);
   }
 }
 
@@ -111,6 +117,7 @@ describe("downloaded practice", () => {
     }
     reply("[]");
     expect((await api.practiceChoices(goal)).cards.every((card) => !card.suggested)).toBe(true);
+    expect(tutor.releaseCount).toBe(tutor.inputs.length);
   });
 
   it("cancels a timed-out tutor turn and returns the deterministic selection", async () => {
@@ -155,6 +162,7 @@ describe("downloaded practice", () => {
     client.abort();
     await expect(request).rejects.toMatchObject({ name: "AbortError" });
     await expect.poll(() => tutor.cancellationCount).toBe(1);
+    expect(tutor.releaseCount).toBe(1);
   });
 
   it("keeps the frozen revision and each reveal order across loss, restart and re-pairing", async () => {

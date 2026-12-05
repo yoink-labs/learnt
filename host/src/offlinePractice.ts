@@ -195,14 +195,17 @@ export class OfflinePractice {
         abort = () => reject(signal.reason);
         signal.throwIfAborted();
         signal.addEventListener("abort", abort, { once: true });
-        void this.adapter.openThread({ lessonId: turnId, model, history: [], role: "consultant", signal }).then((thread) => {
-          signal.throwIfAborted();
+        void this.adapter.openThread({ lessonId: turnId, model, history: [], role: "consultant", signal, transient: true }).then((thread) => {
+          if (signal.aborted) {
+            void this.releaseThread(thread.threadId);
+            signal.throwIfAborted();
+          }
+          threadId = thread.threadId;
           if (thread.classroom) throw new Error("The tutor did not open a private selection.");
           activeModel = thread.model;
           if (activeModel !== model && this.router.coolingDown(activeModel)) {
             throw new Error("The tutor model is cooling down.");
           }
-          threadId = thread.threadId;
           return this.adapter.send({ threadId, turnId, text }, {
             delta() {},
             completed: resolve,
@@ -227,6 +230,15 @@ export class OfflinePractice {
       return null;
     } finally {
       signal.removeEventListener("abort", abort);
+      if (threadId) void this.releaseThread(threadId);
+    }
+  }
+
+  private async releaseThread(threadId: string): Promise<void> {
+    try {
+      await this.adapter.releaseThread?.(threadId);
+    } catch (error) {
+      console.warn("[learnt] Could not release the tutor's practice thread.", error);
     }
   }
 
