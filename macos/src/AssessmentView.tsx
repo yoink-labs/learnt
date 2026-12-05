@@ -185,9 +185,9 @@ function DiagramAnswer({ item, answer, change }: { item: AssessmentItem; answer:
 function Attempt({ item, attempt, deferred }: { item: AssessmentItem; attempt: AssessmentAttempt; deferred?: boolean }) {
   return <View style={styles.item}>
     {item.diagram ? <DiagramAnswer item={item} answer={attempt.answer} />
-      : <Text selectable style={[styles.body, item.kind === 'code' && styles.code]}>
-        {item.options ? (attempt.answer as number[]).map((index) => item.options![index]).join('\n') : attempt.answer as string}
-      </Text>}
+      : item.options ? (attempt.answer as number[]).map((index) =>
+        <Prose key={index} style={styles.body} text={item.options![index]!} />)
+      : <Text selectable style={[styles.body, item.kind === 'code' && styles.code]}>{attempt.answer as string}</Text>}
     <Prose style={styles.meta} text={attempt.grade?.feedback ?? (deferred ? 'Answer recorded. Feedback is held for the debrief.' : 'Open response recorded for review.')} />
     {!!attempt.support.length && <Text style={styles.meta}>At submission · {attempt.support.map(({ kind }) => kind).join(', ')}</Text>}
   </View>;

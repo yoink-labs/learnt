@@ -32,6 +32,11 @@ describe("tutor prose", () => {
     expect(root.querySelector("pre code")?.textContent).toBe("const price = '$5';");
   });
 
+  it("keeps the Markdown quote separate from the LaTeX inside it", () => {
+    const root = render("> $$\n> x > y\n> $$");
+    expect(root.querySelector("blockquote .equation--block code")?.textContent).toBe("$$\nx > y\n$$");
+  });
+
   it("renders only safe links and never constructs HTML or remote media", () => {
     const root = render([
       "[source][ref] [unsafe](javascript:alert%281%29) [file](file:///etc/passwd)",

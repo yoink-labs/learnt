@@ -110,7 +110,7 @@ function Library() {
             <details><summary><Prose compact text={item.prompt} /></summary>
               <p className="meta">{item.skill.label} · {item.kind}{item.diagram ? ` · Canvas revision ${item.diagram.sequence}` : ""}</p>
               {item.diagram && <FrozenDiagram objects={item.diagram.objects} attempt={null} label="Frozen assessment diagram" />}
-              {item.options && <ul>{item.options.map((option) => <li key={option}>{option}</li>)}</ul>}
+              {item.options && <ul>{item.options.map((option, index) => <li key={index}><Prose compact text={option} /></li>)}</ul>}
             </details>
           </li>)}</ol>
           <button className="btn btn--primary" disabled={!preview.items.length || action.busy} onClick={() => void action.run(async (send) => {
