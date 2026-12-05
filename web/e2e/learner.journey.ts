@@ -18,6 +18,46 @@ async function startLesson(page: Page, question: string) {
   await expect(conversation(page).getByTestId("tutor-message")).toHaveCount(1);
 }
 
+test("reviews a selected tutor edit again when an affected revision changes", async ({ page, host }) => {
+  await page.goto(host.signIn);
+  await startLesson(page, "Why does a compass point north?");
+  await page.getByRole("tab", { name: "Canvas", exact: true }).click();
+  const lessonPath = `${host.origin}/api/v1${new URL(page.url()).hash.slice(1)}`;
+  const ring = (await (await page.request.get(`${lessonPath}/objects`)).json()).objects
+    .find((object: { kind: string }) => object.kind === "ellipse");
+  const edit = async (body: Record<string, unknown>) => {
+    const response = await page.request.post(`${lessonPath}/commands`, {
+      headers: { Origin: host.origin }, data: { commandId: crypto.randomUUID(), ...body },
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+  };
+  await edit({
+    kind: "object.create", object: { kind: "text", x: 310, y: 160, width: 160, height: 60, text: "My compass notes" },
+  });
+  await edit({ kind: "object.label", objectId: ring.id, expectedRevision: 1, text: "My satellite" });
+  const slider = page.getByRole("slider", { name: "History" });
+  await expect(slider).toHaveAttribute("max", "4");
+  await slider.press("Home");
+  await slider.press("ArrowRight");
+  await page.getByRole("button", { name: "Undo tutor edit" }).click();
+  const review = page.getByRole("region", { name: "Review tutor undo" });
+  await expect(review).toContainText("overlaps later edits");
+  await expect(review).toContainText("My satellite");
+  await review.getByRole("button", { name: "Show current" }).click();
+  const canvas = page.getByRole("region", { name: "Canvas", exact: true });
+  await expect(canvas.locator(".cobj--ellipse")).toContainText("My satellite");
+
+  await edit({ kind: "object.label", objectId: ring.id, expectedRevision: 2, text: "Updated satellite" });
+  await review.getByRole("button", { name: "Confirm undo" }).click();
+  await expect(canvas).toContainText("The affected objects changed. Review the undo again.");
+  await page.getByRole("button", { name: "Undo tutor edit" }).click();
+  await expect(review).toContainText("Updated satellite");
+  await review.getByRole("button", { name: "Confirm undo" }).click();
+  await expect(review).toHaveCount(0);
+  await expect(canvas.locator(".cobj--ellipse")).toHaveCount(0);
+  await expect(canvas.locator(".cobj--text")).toContainText("My compass notes");
+});
+
 async function expectProgress(page: Page, savedHistory: string[]) {
   const result = card(page).getByTestId("answer-result");
   await expect(result).toBeVisible();

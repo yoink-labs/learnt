@@ -69,6 +69,10 @@ class FakeHistoryHost implements HistoryTransport {
     return { sequence, objects: [obj("a", sequence)] };
   }
 
+  async tutorUndoPreview(_lessonId: string, gestureId: string) {
+    return { gestureId, previewToken: "token", changes: [], affectedAttachments: [] };
+  }
+
   release() {
     for (const r of this.held.splice(0)) r();
   }
@@ -76,6 +80,10 @@ class FakeHistoryHost implements HistoryTransport {
   async command(_l: string, cmd: HistoryCommand): Promise<CommandReceipt<HistoryCommandResult>> {
     this.sent.push(cmd);
     if (this.fail && this.failTimes-- > 0) throw this.fail;
+    if (cmd.kind === "canvas.undo_tutor") {
+      return { commandId: cmd.commandId, lessonId: L, sequence: ++this.latest,
+        result: { action: "undo", gestureId: cmd.gestureId, objects: [obj("a", -1)] } };
+    }
     const undo = cmd.kind === "canvas.undo";
     const target = (undo ? this.done : this.undone).pop()!;
     expect(cmd.expectedGestureId).toBe(target);
@@ -106,7 +114,7 @@ describe("HistoryStore", () => {
     const { host, store } = setup();
     await store.refresh();
     expect(store.steps.map((s) => s.gestureId)).toEqual(["g1", "g2", "g3"]);
-    expect(store.position).toBe(3);
+    expect(store.position).toBe(4);
     expect(store.canUndo).toBe(true);
     expect(store.canRedo).toBe(false);
     store.noteSequence(4);
@@ -136,11 +144,13 @@ describe("HistoryStore", () => {
     expect(host.atCalls).toEqual([2, 1, 3]);
     // The last position is the live canvas.
     await store.scrubTo(3);
+    expect(store.state.preview?.step).toBe(store.steps[2]);
+    await store.scrubTo(4);
     expect(store.state.preview).toBeNull();
     await store.scrubTo(2);
     store.returnToLive();
     expect(store.state.preview).toBeNull();
-    expect(store.position).toBe(3);
+    expect(store.position).toBe(4);
   });
 
   it("previews an empty canvas before interleaved gestures", async () => {
@@ -159,7 +169,7 @@ describe("HistoryStore", () => {
     host.fail = new HttpError(409, "history_moved", "moved");
     host.failTimes = 1;
     expect(await store.undo()).toBe(false);
-    expect(host.sent[0]?.expectedGestureId).toBe("g3");
+    expect(host.sent[0]).toMatchObject({ expectedGestureId: "g3" });
     expect(store.state.history?.undo?.gestureId).toBe("remote");
   });
 

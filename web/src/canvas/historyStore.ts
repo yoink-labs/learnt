@@ -20,19 +20,21 @@ import type {
   HistoryCommandResult,
   HistoryStep,
   Question,
+  TutorUndoPreview,
 } from "@learnt/protocol";
 import { HttpError } from "../api.ts";
 
 export interface HistoryTransport {
   attempt(lessonId: string, id: string): Promise<{ question: Question; objects: CanvasObject[] }>;
   history(lessonId: string): Promise<CanvasHistory>;
+  tutorUndoPreview(lessonId: string, gestureId: string): Promise<TutorUndoPreview>;
   canvasAt(lessonId: string, sequence: number): Promise<CanvasAtSequence>;
   command(lessonId: string, command: HistoryCommand): Promise<CommandReceipt<HistoryCommandResult>>;
   newId(): string;
 }
 
 export interface Preview {
-  /** Steps applied: 0 = before the first step; always < steps.length. */
+  /** Steps applied: 0 = before the first step. */
   position: number;
   sequence: number;
   /** The step this position ends on (null at position 0). */
@@ -48,12 +50,13 @@ export interface Preview {
 export interface HistoryView {
   history: CanvasHistory | null;
   preview: Preview | null;
+  tutorUndo: TutorUndoPreview | null;
   busy: boolean;
   error: string | null;
 }
 
 export class HistoryStore {
-  private view: HistoryView = { history: null, preview: null, busy: false, error: null };
+  private view: HistoryView = { history: null, preview: null, tutorUndo: null, busy: false, error: null };
   private listeners = new Set<(v: HistoryView) => void>();
   private loading: Promise<void> | null = null;
   private again = false;
@@ -95,9 +98,9 @@ export class HistoryStore {
     return !!this.view.history?.redo && !this.view.busy;
   }
 
-  /** The scrubber position: steps applied, steps.length when live. */
+  /** The live canvas has its own stop after the last historical step. */
   get position(): number {
-    return this.view.preview?.position ?? this.steps.length;
+    return this.view.preview?.position ?? this.steps.length + 1;
   }
 
   // ------------------------------------------------------------ loading
@@ -132,11 +135,11 @@ export class HistoryStore {
 
   // ------------------------------------------------------------ scrubbing
 
-  /** Preview the canvas after `position` steps; the last position is live. */
+  /** Preview the canvas after `position` steps. */
   async scrubTo(position: number): Promise<void> {
     const steps = this.steps;
-    const p = Math.max(0, Math.min(steps.length, Math.round(position)));
-    if (p >= steps.length) return this.returnToLive();
+    const p = Math.max(0, Math.round(position));
+    if (!steps.length || p > steps.length) return this.returnToLive();
     const step = p === 0 ? null : steps[p - 1]!;
     const sequence = step ? step.sequence : steps.reduce((earliest, s) => Math.min(earliest, s.firstSequence), Infinity) - 1;
     return this.load(p, sequence, step, null);
@@ -158,7 +161,7 @@ export class HistoryStore {
   private async load(p: number, sequence: number, step: HistoryStep | null, attempt: Attempt | null): Promise<void> {
     const cached = attempt ? null : this.cache.get(sequence) ?? null;
     // While a version loads keep showing the last one, so scrubbing doesn't flash an empty canvas.
-    this.set({ preview: { position: p, sequence, step, objects: cached ?? (attempt ? null : this.view.preview?.objects ?? null), loading: !cached, attempt }, error: null });
+    this.set({ preview: { position: p, sequence, step, objects: cached ?? (attempt ? null : this.view.preview?.objects ?? null), loading: !cached, attempt }, tutorUndo: null, error: null });
     if (cached) return;
     try {
       const at = attempt
@@ -177,7 +180,7 @@ export class HistoryStore {
   }
 
   returnToLive(): void {
-    if (this.view.preview) this.set({ preview: null });
+    if (this.view.preview) this.set({ preview: null, tutorUndo: null });
   }
 
   // ------------------------------------------------------------ undo / redo
@@ -190,25 +193,56 @@ export class HistoryStore {
     return this.send("canvas.redo");
   }
 
-  private async send(kind: HistoryCommand["kind"]): Promise<boolean> {
-    if (this.view.busy || this.view.preview?.attempt) return false;
+  async reviewTutorUndo(): Promise<void> {
+    const { preview, busy } = this.view;
+    const step = preview?.step;
+    if (busy || preview?.attempt || preview?.loading || step?.author !== "tutor" || step.action !== "edit") return;
+    this.set({ busy: true, error: null });
+    try {
+      await this.settled();
+      const tutorUndo = await this.transport.tutorUndoPreview(this.lessonId, step.gestureId);
+      if (this.view.preview === preview) this.set({ tutorUndo });
+    } catch (err) {
+      if (this.view.preview === preview) this.set({ error: (err as Error).message });
+    } finally {
+      this.set({ busy: false });
+    }
+  }
+
+  cancelTutorUndo(): void {
+    this.set({ tutorUndo: null });
+  }
+
+  async confirmTutorUndo(): Promise<void> {
+    const { tutorUndo, preview, busy } = this.view;
+    if (!tutorUndo || busy) return;
+    this.set({ busy: true, error: null });
+    try {
+      await this.settled();
+      await this.sendCommand({
+        commandId: this.transport.newId(), kind: "canvas.undo_tutor",
+        gestureId: tutorUndo.gestureId, previewToken: tutorUndo.previewToken,
+      });
+      if (this.view.preview === preview) this.returnToLive();
+    } catch (err) {
+      if (this.view.tutorUndo === tutorUndo) {
+        this.set({ tutorUndo: null, error: (err as Error).message });
+      }
+    } finally {
+      await this.refresh();
+      this.set({ busy: false });
+    }
+  }
+
+  private async send(kind: "canvas.undo" | "canvas.redo"): Promise<boolean> {
+    if (this.view.busy || this.view.preview?.attempt || this.view.tutorUndo) return false;
     const target = kind === "canvas.undo" ? this.pendingGesture() ?? this.view.history?.undo?.gestureId : this.view.history?.redo?.gestureId;
     this.set({ busy: true, error: null, preview: null });
     try {
       await this.settled();
       if (!target) return false;
       const command: HistoryCommand = { commandId: this.transport.newId(), kind, expectedGestureId: target };
-      for (let attempt = 0; ; attempt++) {
-        try {
-          const receipt = await this.transport.command(this.lessonId, command);
-          this.adopt(receipt.result.objects);
-          break;
-        } catch (err) {
-          const status = err instanceof HttpError ? err.status : 0;
-          if ((status === 0 || status >= 500) && attempt < 2) continue; // same command ID: applied once
-          throw err;
-        }
-      }
+      await this.sendCommand(command);
       await this.refresh();
       return true;
     } catch (err) {
@@ -228,6 +262,20 @@ export class HistoryStore {
       return false;
     } finally {
       this.set({ busy: false });
+    }
+  }
+
+  private async sendCommand(command: HistoryCommand): Promise<void> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const receipt = await this.transport.command(this.lessonId, command);
+        this.adopt(receipt.result.objects);
+        return;
+      } catch (err) {
+        const status = err instanceof HttpError ? err.status : 0;
+        if ((status === 0 || status >= 500) && attempt < 2) continue; // same command ID: applied once
+        throw err;
+      }
     }
   }
 

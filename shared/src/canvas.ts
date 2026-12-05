@@ -191,10 +191,18 @@ export interface RedoCommand {
   expectedGestureId?: string;
 }
 
-export type HistoryCommand = UndoCommand | RedoCommand;
+export interface UndoTutorCommand {
+  commandId: string;
+  kind: "canvas.undo_tutor";
+  gestureId: string;
+  /** Binds confirmation to the selected tutor step and the affected object revisions. */
+  previewToken: string;
+}
+
+export type HistoryCommand = UndoCommand | RedoCommand | UndoTutorCommand;
 
 export function isHistoryCommand(cmd: { kind: string }): cmd is HistoryCommand {
-  return cmd.kind === "canvas.undo" || cmd.kind === "canvas.redo";
+  return cmd.kind === "canvas.undo" || cmd.kind === "canvas.redo" || cmd.kind === "canvas.undo_tutor";
 }
 
 export interface HistoryCommandResult {
@@ -290,6 +298,23 @@ export interface CanvasHistory {
   /** The learner gesture Undo would revert, and the one Redo would reapply. */
   undo: HistoryStep | null;
   redo: HistoryStep | null;
+}
+
+export interface TutorUndoPreview {
+  gestureId: string;
+  previewToken: string;
+  changes: {
+    current: CanvasObject;
+    proposed: CanvasObject;
+    /** Fields with later edits that the proposed reversal would overwrite. */
+    overlaps: (keyof ObjectProps | "deleted")[];
+  }[];
+  /** Objects whose attachment changes on screen after the reversal. */
+  affectedAttachments: {
+    objectId: string;
+    text: string;
+    effect: "label_hidden" | "label_shown" | "label_moved" | "arrow_changed";
+  }[];
 }
 
 /** GET /lessons/{id}/canvas?atSequence=N — read-only canvas version. */

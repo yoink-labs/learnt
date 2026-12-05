@@ -103,11 +103,18 @@
 .canvas--preview .cobj { cursor: default; }
 .canvas__preview-banner {
   position: absolute; bottom: 64px; left: 14px; right: 250px; margin-inline: auto; width: max-content; z-index: 4;
-  display: flex; align-items: center; gap: 10px; padding: 7px 8px 7px 12px; max-width: calc(100% - 28px);
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 7px 8px 7px 12px; max-width: calc(100% - 28px);
   font-size: 13px; background: var(--bg-surface); border: 1px solid var(--border-default); border-radius: var(--radius-md); box-shadow: var(--shadow-sm);
 }
 .canvas__preview-kicker { font-weight: 600; }
 .canvas__preview-banner .badge { margin-right: 2px; }
+.canvas__undo-review {
+  display: grid; bottom: 76px; justify-items: start; gap: 6px; padding: 10px 12px;
+}
+.canvas__undo-changes {
+  max-height: 7em; overflow-y: auto; overflow-wrap: anywhere; margin: 0; padding-left: 20px;
+}
+.canvas__undo-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 
 /* Keep the toolbar centred in the space left of the history pill. */
 .canvas__toolbar { left: 14px; right: 250px; margin-inline: auto; width: max-content; max-width: calc(100% - 264px); transform: none; overflow-x: auto; }
