@@ -1,11 +1,11 @@
 import { Worker } from "node:worker_threads";
 import {
-  CODE_TESTS_MAX, CODE_TIMEOUT_MS, type CodeRun, type CodeRunHistory, type CodeRunStatus,
+  CODE_PREDICTION_MAX, CODE_TESTS_MAX, CODE_TIMEOUT_MS, type CodeRun, type CodeRunHistory, type CodeRunStatus,
   type CodeRunUpdate, type CoachingState, type StartCodeRun,
 } from "@learnt/protocol";
 import type { CanvasStore } from "./canvas.ts";
 import { type Row, utcnow } from "./db.ts";
-import { int, obj, objectIdCheck, parse, str } from "./protocol.ts";
+import { int, obj, objectIdCheck, optional, parse, str } from "./protocol.ts";
 import { CommandRejected, newId, payloadHash, type Store } from "./store.ts";
 
 const MAX_ACTIVE = 2;
@@ -24,6 +24,7 @@ export const parseStartCodeRun = (body: unknown) => parse<StartCodeRun>(obj({
   commandId: str({ min: 1, max: 128 }),
   revision: obj({ objectId: objectIdCheck, revision: int({ min: 1 }) }),
   tests: str({ max: CODE_TESTS_MAX }),
+  prediction: optional(str({ max: CODE_PREDICTION_MAX, nonBlank: "Enter your predicted output" })),
 }), body, "body");
 
 export function parseCodeRunCursor(before: string | null): number | null {
@@ -36,6 +37,7 @@ function fromRow(row: Row): CodeRun {
     revision: { objectId: String(row.object_id), revision: Number(row.revision) },
     source: String(row.source),
     tests: String(row.tests),
+    prediction: row.prediction === null ? null : String(row.prediction),
     status: row.status as CodeRunStatus,
     updates: JSON.parse(String(row.updates_json)) as CodeRunUpdate[],
     startedAt: String(row.started_at),
@@ -60,9 +62,9 @@ export class CodeRuns {
     return { runs: page.map(fromRow), before: rows.length > PAGE_SIZE ? Number(page.at(-1)!.sequence) : null };
   }
 
-  start(lessonId: string, { commandId, revision, tests }: StartCodeRun): CodeRun {
+  start(lessonId: string, { commandId, revision, tests, prediction }: StartCodeRun): CodeRun {
     const { db } = this.store;
-    const hash = payloadHash("code.run", { revision, tests });
+    const hash = payloadHash("code.run", { revision, tests, prediction });
     const attempt = db.write(() => {
       const existing = db.get("SELECT * FROM code_runs WHERE lesson_id = ? AND command_id = ?", lessonId, commandId);
       if (existing) {
@@ -77,6 +79,9 @@ export class CodeRuns {
         throw new CommandRejected("code_draft_not_found", "Choose the code draft for this lesson.", 404);
       }
       if (coaching.note?.kind === "pause") throw new CommandRejected("work_paused", "Reply to the tutor to resume your draft.", 409);
+      if (coaching.requiresPrediction && !prediction) {
+        throw new CommandRejected("prediction_required", "Enter your predicted output before running this exercise.", 400);
+      }
       const draft = this.canvas.atCurrentRevision(lessonId, revision.objectId, revision.revision);
       if (draft.deleted || !draft.text.trim()) throw new CommandRejected("empty_code", "Save some JavaScript in the code draft first.", 400);
       if (this.active.size >= MAX_ACTIVE || db.get("SELECT 1 FROM code_runs WHERE lesson_id = ? AND status = 'running'", lessonId)) {
@@ -84,9 +89,9 @@ export class CodeRuns {
       }
 
       const row = db.get(
-        `INSERT INTO code_runs (id, lesson_id, command_id, payload_hash, object_id, revision, source, tests, status, started_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'running', ?) RETURNING *`,
-        newId("run"), lessonId, commandId, hash, revision.objectId, revision.revision, draft.text, tests, utcnow(),
+        `INSERT INTO code_runs (id, lesson_id, command_id, payload_hash, object_id, revision, source, tests, prediction, status, started_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?) RETURNING *`,
+        newId("run"), lessonId, commandId, hash, revision.objectId, revision.revision, draft.text, tests, prediction ?? null, utcnow(),
       )!;
       return { run: fromRow(row), fresh: true };
     });

@@ -44,6 +44,7 @@ export class DaexAdapter implements TutorAdapter {
   /** The SDK session underneath; the probe uses it for diagnostics. */
   readonly session: Promise<DaexSession>;
   private readonly openThreads = new Set<string>();
+  private readonly transientThreads = new Set<string>();
   private readonly classroom = new ClassroomMcp();
   private readonly classroomThreads = new Set<string>();
   private readonly runs = new Map<string, Run>();
@@ -123,6 +124,7 @@ export class DaexAdapter implements TutorAdapter {
       try {
         const opened = await s.openThread({
           key,
+          transient: params.transient,
           signal: params.signal,
           model,
           instructions: coaching
@@ -142,6 +144,7 @@ export class DaexAdapter implements TutorAdapter {
       }
     });
     this.openThreads.add(info.key);
+    if (params.transient) this.transientThreads.add(info.key);
     return { threadId: info.key, model: info.model, classroom: this.classroomThreads.has(info.key) };
   }
 
@@ -174,8 +177,16 @@ ${params.text}`
     return true;
   }
 
+  async releaseThread(threadId: string): Promise<void> {
+    if (!this.transientThreads.delete(threadId)) return;
+    this.openThreads.delete(threadId);
+    this.classroomThreads.delete(threadId);
+    await (await this.session).releaseThread(threadId);
+  }
+
   async dispose(): Promise<void> {
     this.openThreads.clear();
+    this.transientThreads.clear();
     this.classroomThreads.clear();
     await this.classroom.close();
     let session: DaexSession;

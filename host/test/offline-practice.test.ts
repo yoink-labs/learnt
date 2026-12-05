@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { DemoAdapter, GPS_FIXTURE, fractionIds, gpsIds } from "@learnt/bridge";
-import { createHostApi, PracticeShelf, practicePending, type SavedPractice } from "@learnt/protocol";
+import { DemoAdapter, GPS_FIXTURE, fractionIds, gpsIds, type TutorPrompt, type TurnSink } from "@learnt/bridge";
+import { createHostApi, PracticeShelf, practicePending, type PracticeChoice, type SavedPractice } from "@learnt/protocol";
 import { lessonQuestions } from "../src/protocol.ts";
 import { cid, expectValid, rawRequest, startHost, tempDir, type Running } from "./harness.ts";
 
@@ -14,7 +14,157 @@ const pair = async (host: Running) => {
   return response.json() as { token: string; deviceId: string; fingerprint: string };
 };
 
+type CardVersion = Pick<PracticeChoice, "cardId" | "version">;
+type SelectionInput = { goal: string; candidates: (CardVersion & {
+  prompt: string;
+  recentAttempts: { at: string; correct: boolean }[];
+})[] };
+
+class SelectionTutor extends DemoAdapter {
+  inputs: SelectionInput[] = [];
+  cancellationCount = 0;
+  releaseCount = 0;
+  select: (input: SelectionInput, sink: TurnSink) => void = (_, sink) =>
+    sink.error({ code: "network", message: "Unavailable", recoverable: true });
+
+  override send(params: TutorPrompt, sink: TurnSink): void {
+    if (!params.turnId.startsWith("practice_selection_")) return super.send(params, sink);
+    expect(sink.tool).toBeUndefined();
+    expect(sink.question).toBeUndefined();
+    const input = JSON.parse(params.text.split("\n").at(-1)!) as SelectionInput;
+    this.inputs.push(input);
+    return this.select(input, sink);
+  }
+
+  override cancel(params: { threadId: string; turnId: string }): boolean {
+    this.cancellationCount++;
+    return super.cancel(params);
+  }
+
+  override releaseThread(threadId: string): void {
+    this.releaseCount++;
+    super.releaseThread(threadId);
+  }
+}
+
 describe("downloaded practice", () => {
+  it("lets the tutor choose from bounded saved revisions and keeps the full picker editable", async () => {
+    const tutor = new SelectionTutor(0);
+    const host = await startHost(tempDir(), { tutor });
+    const lesson = await host.createLesson("Number sense");
+    await host.send(lesson, "Help me add fractions.");
+    await host.waitSettled(lesson);
+    const questionId = fractionIds(lesson).step("lcd");
+    const original = host.host.db.get("SELECT * FROM questions WHERE id = ?", questionId)!;
+    const submit = (questionVersion: number, answer: string) => command(host, lesson, {
+      kind: "question.submit", questionId, questionVersion, answer,
+    });
+    expect((await submit(1, "5")).status).toBe(200);
+    expect((await command(host, lesson, { kind: "card.save", questionId })).status).toBe(200);
+    const frozenId = String(host.host.db.get("SELECT id FROM bank_cards WHERE question_id = ?", questionId)?.id);
+    const open = (id: string, prompt: string) => host.host.questions.apply(lesson, {
+      kind: "question.open", commandId: cid(), questionId: id, prompt,
+      criteria: { kind: "numeric", value: 7, tolerance: 0 },
+    }, { author: "tutor", turnId: String(original.turn_id) });
+    open(questionId, "Revised question");
+    expect((await submit(2, "7")).status).toBe(200);
+    for (let n = 0; n < 24; n++) {
+      const id = `saved_${n}`;
+      open(id, `Saved arithmetic question ${n}`);
+      expect((await command(host, lesson, { kind: "card.save", questionId: id })).status).toBe(200);
+    }
+    open("unsaved", "Unsaved arithmetic question");
+    const api = createHostApi({ baseUrl: host.origin, headers: () => ({ cookie: `learnt_session=${host.cookie}` }) });
+    const goal = "Find a common denominator";
+    const fallback = await api.practiceChoices(goal);
+    const input = tutor.inputs[0]!;
+    expect(input.goal).toBe(goal);
+    expect(input.candidates).toHaveLength(24);
+    expect(fallback.cards).toHaveLength(25);
+    const frozen = input.candidates.find((card) => card.cardId === frozenId)!;
+    expect(frozen).toMatchObject({ version: 1, prompt: original.prompt, recentAttempts: [{ at: expect.any(String), correct: false }] });
+    expect(input.candidates.some(({ prompt }) => prompt === "Unsaved arithmetic question" || prompt === "Revised question")).toBe(false);
+    expect(Object.keys(frozen)).not.toContain("criteria");
+    await api.practiceChoices("Geometry");
+    expect(tutor.inputs[1]?.candidates[0]).toMatchObject({ cardId: frozenId, version: 1 });
+    const alternate = input.candidates.find(({ cardId }) => cardId !== frozenId)!;
+    const outside = fallback.cards.find(({ cardId }) => !input.candidates.some((card) => card.cardId === cardId))!;
+    expect(fallback.cards.filter((card) => card.suggested).map((card) => card.cardId)).toEqual([frozenId]);
+
+    const reply = (text: string) => { tutor.select = (_, sink) => sink.completed(text, "demo-tutor"); };
+    const ref = ({ cardId, version }: CardVersion) => ({ cardId, version });
+    reply(JSON.stringify([ref(alternate)]));
+    const selection = await api.practiceChoices(goal);
+    expect(selection.cards[0]).toMatchObject({ ...ref(alternate), suggested: true });
+    expect(selection.cards.filter((card) => card.suggested)).toHaveLength(1);
+    expect(selection.cards).toHaveLength(25);
+    expect(selection.cards.find(({ cardId }) => cardId === outside.cardId)?.suggested).toBe(false);
+
+    const device = await pair(host);
+    const paired = createHostApi({ baseUrl: host.origin, headers: () => ({ authorization: `Bearer ${device.token}` }) });
+    const pack = await paired.practiceDownload(selection.goal, [ref(outside), ref(frozen)]);
+    expect(pack.questions.map(ref)).toEqual([ref(outside), ref(frozen)]);
+    for (const invalid of [
+      "not JSON",
+      JSON.stringify([ref(alternate), { cardId: "invented", version: 1 }]),
+      JSON.stringify([ref(outside)]),
+      JSON.stringify([{ ...ref(frozen), version: 2 }]),
+      JSON.stringify([ref(alternate), ref(alternate)]),
+      JSON.stringify(input.candidates.slice(0, 6).map(ref)),
+    ]) {
+      reply(invalid);
+      expect(await api.practiceChoices(goal)).toEqual(fallback);
+    }
+    reply("[]");
+    expect((await api.practiceChoices(goal)).cards.every((card) => !card.suggested)).toBe(true);
+    expect(tutor.releaseCount).toBe(tutor.inputs.length);
+  });
+
+  it("cancels a timed-out tutor turn and returns the deterministic selection", async () => {
+    const tutor = new SelectionTutor(0);
+    const host = await startHost(tempDir(), { tutor, practiceSelectionTimeoutMs: 50 });
+    const lesson = await host.createLesson("Adding fractions");
+    await host.send(lesson, "Help me add fractions.");
+    await host.waitSettled(lesson);
+    expect((await command(host, lesson, { kind: "card.save", questionId: fractionIds(lesson).step("lcd") })).status).toBe(200);
+    const api = createHostApi({ baseUrl: host.origin, headers: () => ({ cookie: `learnt_session=${host.cookie}` }) });
+    const fallback = await api.practiceChoices("Adding fractions");
+    tutor.select = async () => { throw new Error("The tutor connection closed."); };
+    expect(await api.practiceChoices("Adding fractions")).toEqual(fallback);
+    tutor.select = () => {};
+    expect(await api.practiceChoices("Adding fractions")).toEqual(fallback);
+    expect(fallback.cards.filter((card) => card.suggested)).toHaveLength(1);
+    expect(tutor.cancellationCount).toBe(1);
+
+    tutor.select = (_, sink) => sink.error({
+      code: "rate_limited", message: "Try again later", recoverable: true,
+      resetAt: new Date(Date.now() + 60_000).toISOString(),
+    });
+    expect(await api.practiceChoices("Adding fractions")).toEqual(fallback);
+    const requests = tutor.inputs.length;
+    expect(await api.practiceChoices("Adding fractions")).toEqual(fallback);
+    expect(tutor.inputs).toHaveLength(requests);
+  });
+
+  it("cancels the tutor when the client disconnects during selection", async () => {
+    const tutor = new SelectionTutor(0);
+    const host = await startHost(tempDir(), { tutor });
+    const lesson = await host.createLesson("Adding fractions");
+    await host.send(lesson, "Help me add fractions.");
+    await host.waitSettled(lesson);
+    expect((await command(host, lesson, { kind: "card.save", questionId: fractionIds(lesson).step("lcd") })).status).toBe(200);
+    tutor.select = () => {};
+    const client = new AbortController();
+    const request = fetch(`${host.origin}/api/v1/practice?goal=fractions`, {
+      headers: { cookie: `learnt_session=${host.cookie}` }, signal: client.signal,
+    });
+    await expect.poll(() => tutor.inputs.length).toBe(1);
+    client.abort();
+    await expect(request).rejects.toMatchObject({ name: "AbortError" });
+    await expect.poll(() => tutor.cancellationCount).toBe(1);
+    expect(tutor.releaseCount).toBe(1);
+  });
+
   it("keeps the frozen revision and each reveal order across loss, restart and re-pairing", async () => {
     const dir = tempDir();
     let host = await startHost(dir, { tutor: new DemoAdapter(0) });

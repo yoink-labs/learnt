@@ -58,6 +58,23 @@ async function gpsLesson(dir = tempDir()) {
 }
 
 describe("the GPS lesson fixture (demo tutor)", () => {
+  it("keeps the exact submitted geometry when undo removes the tutor's live rings", async () => {
+    const { host, lesson, ids } = await gpsLesson();
+    const candidate = await mark(host, lesson, GPS_FIXTURE.receiver);
+    const { attempt } = (await ok(host, lesson, {
+      kind: "question.submit", questionId: ids.question, questionVersion: 1, markIds: [candidate.id],
+    })).result;
+    const route = `/api/v1/lessons/${lesson}/attempts/${attempt.id}`;
+    const submitted = (await host.get(route)).json();
+    expect(submitted.objects.filter((o: CanvasObject) => o.kind === "ring")).toHaveLength(3);
+    const gestureId = (await history(host, lesson)).steps.find((step) => step.author === "tutor")!.gestureId;
+    const preview = await host.get(`/api/v1/lessons/${lesson}/history/tutor-undo?gestureId=${encodeURIComponent(gestureId)}`);
+    expect(preview.status, preview.text).toBe(200);
+    await ok(host, lesson, { kind: "canvas.undo_tutor", gestureId, previewToken: preview.json().previewToken });
+    expect(await live(host, lesson)).toEqual([candidate]);
+    expect((await host.get(route)).json()).toEqual(submitted);
+  });
+
   it("draws three labelled rings and asks one question, deterministically", async () => {
     const { host, lesson, ids } = await gpsLesson();
     const objects = await live(host, lesson);

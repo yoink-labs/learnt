@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Clipboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
-  errorText, newCommandId, readPromptShare,
+  errorText, newCommandId, readPromptShare, SET_BY_LABEL,
   type EffectiveInstructions, type SettingsEdit, type SettingsSnapshot,
 } from '@learnt/protocol';
 import type { HostConnection } from './host';
@@ -19,27 +19,34 @@ export function PromptSettings({ conn, snapshot, locked, colors, scale, save }: 
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState(snapshot.defaultPromptId);
   const [draft, setDraft] = useState<{ title: string; text: string; sequence: number } | null>(null);
+  const [preview, setPreview] = useState<{ promptId: string; version: number } | null>(null);
   const [focus, setFocus] = useState('');
   const [guidance, setGuidance] = useState<{ text: string; sequence: number } | null>(null);
-  const [effective, setEffective] = useState<EffectiveInstructions | null>(null);
+  const [effective, setEffective] = useState<{
+    focus: string; sequence: number; result: EffectiveInstructions | { error: string };
+  } | null>(null);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const prompt = snapshot.prompts.find(({ id }) => id === selected) ?? snapshot.prompts[0]!;
   const setting = snapshot.focusInstructions[focus];
   const fields = draft ?? { title: prompt.current.title, text: prompt.current.text, sequence: snapshot.sequence };
+  const history = prompt.history.filter(({ version }) => version !== prompt.current.version);
+  const historical = preview?.promptId === prompt.id ? history.find(({ version }) => version === preview.version) : undefined;
+  const instructions = effective?.focus === focus && effective.sequence === snapshot.sequence ? effective.result : null;
 
   useEffect(() => {
     if (!conn || locked) return;
     let current = true;
+    const target = { focus, sequence: snapshot.sequence };
     void conn.api.effectiveInstructions(undefined, focus || undefined).then(
-      (value) => { if (current) setEffective(value); },
-      (failure: unknown) => { if (current) setError(errorText(failure)); },
+      (result) => { if (current) setEffective({ ...target, result }); },
+      (failure: unknown) => { if (current) setEffective({ ...target, result: { error: errorText(failure) } }); },
     );
     return () => { current = false; };
   }, [conn, focus, locked, snapshot.sequence]);
 
   const button = (title: string, press: () => void, disabled = locked, active = false) =>
-    <Pressable accessibilityRole="button" accessibilityState={{ selected: active }} disabled={disabled} onPress={press}>
+    <Pressable accessibilityRole="button" accessibilityState={{ disabled, selected: active }} disabled={disabled} onPress={press}>
       <Text style={[styles.link, active && styles.active, disabled && styles.disabled]}>{title}</Text>
     </Pressable>;
 
@@ -53,6 +60,7 @@ export function PromptSettings({ conn, snapshot, locked, colors, scale, save }: 
       if (await save({ kind: 'prompt.import', prompts })) {
         setSelected(prompts[0]!.id);
         setDraft(null);
+        setPreview(null);
         setQuery('');
         setNotice('Prompt imported.');
       }
@@ -68,13 +76,13 @@ export function PromptSettings({ conn, snapshot, locked, colors, scale, save }: 
     <View style={styles.row}>{snapshot.prompts
       .filter(({ current }) => `${current.title} ${current.text}`.toLowerCase().includes(query.trim().toLowerCase()))
       .map((entry) => <React.Fragment key={entry.id}>{button(entry.current.title, () => {
-        setSelected(entry.id); setDraft(null); setNotice('');
+        setSelected(entry.id); setDraft(null); setPreview(null); setNotice('');
       }, false, entry.id === prompt.id)}</React.Fragment>)}</View>
     <View style={styles.row}>
       {button('New prompt', () => {
         const id = newCommandId();
         void save({ kind: 'prompt.save', id, title: 'Untitled prompt', text: prompt.current.text }).then((saved) => {
-          if (saved) { setSelected(id); setDraft(null); setQuery(''); }
+          if (saved) { setSelected(id); setDraft(null); setPreview(null); setQuery(''); }
         });
       })}
       {button('Copy selected prompt', () => {
@@ -98,6 +106,29 @@ export function PromptSettings({ conn, snapshot, locked, colors, scale, save }: 
       {prompt.id !== snapshot.defaultPromptId && button('Set as library default', () => void save({ kind: 'prompt.default', id: prompt.id }))}
     </View>
     <Text style={styles.meta}>Version {prompt.current.version} · Changes apply wherever this library prompt is used.</Text>
+    <Text style={styles.heading}>Version history</Text>
+    {history.length ? <View style={styles.row}>{history.map(({ version }) =>
+      <React.Fragment key={version}>{button(version === 0 ? 'Original app default' : `Version ${version}`, () => {
+        setPreview({ promptId: prompt.id, version });
+      }, false, historical?.version === version)}</React.Fragment>)}</View> :
+      <Text style={styles.meta}>No earlier versions.</Text>}
+    {historical && <View style={styles.preview}>
+      <Text style={styles.heading}>{historical.title}</Text>
+      <Text style={styles.meta}>
+        Version {historical.version} · {SET_BY_LABEL[historical.setBy]}
+        {historical.savedAt ? ` · ${new Date(historical.savedAt).toLocaleString()}` : ''}
+      </Text>
+      <Text selectable style={styles.body}>{historical.text}</Text>
+      <Text style={styles.meta}>{draft ? 'Save or discard prompt edits to revert.' : 'Reverting saves this title and text as a new version.'}</Text>
+      <View style={styles.row}>
+        {button('Revert to this version', () => {
+          void save({ kind: 'prompt.revert', id: prompt.id, version: historical.version }, snapshot.sequence).then((saved) => {
+            if (saved) setPreview((current) => current === preview ? null : current);
+          });
+        }, locked || !conn || !!draft)}
+        {button('Close version preview', () => setPreview(null), false)}
+      </View>
+    </View>}
     <Text style={styles.heading}>Effective instructions</Text>
     <View style={styles.row}>
       {button('Library default', () => { setFocus(''); setGuidance(null); }, locked, !focus)}
@@ -123,9 +154,10 @@ export function PromptSettings({ conn, snapshot, locked, colors, scale, save }: 
         {guidance && button('Discard guidance edits', () => setGuidance(null), false)}
       </View>
     </>}
-    {(locked || (effective?.focus ?? '') === focus) && effective?.parts.map((part) => <View key={part.title + part.source} style={styles.part}>
-      <Text style={styles.meta}>{part.source} · {part.title}</Text><Text style={styles.body}>{part.text}</Text>
-    </View>)}
+    {instructions && 'parts' in instructions ? instructions.parts.map((part) => <View key={part.title + part.source} style={styles.part}>
+      <Text style={styles.meta}>{part.source} · {part.title}</Text><Text selectable style={styles.body}>{part.text}</Text>
+    </View>) : instructions ? <Text accessibilityRole="alert" style={styles.error}>{instructions.error}</Text> :
+      <Text style={styles.meta}>{locked ? 'No instructions are available for this focus.' : 'Loading effective instructions…'}</Text>}
     {!!notice && <Text style={styles.meta}>{notice}</Text>}
     {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
   </View>;
@@ -141,6 +173,7 @@ function makeStyles(colors: typeof themeColors, scale: number) { return StyleShe
   active: { fontWeight: '700' },
   disabled: { opacity: 0.55 },
   input: { borderWidth: 1, borderColor: colors.border, borderRadius: 5, padding: 7, color: colors.text },
+  preview: { backgroundColor: colors.subtle, borderRadius: 5, padding: 10, gap: 6 },
   part: { borderTopWidth: 1, borderTopColor: colors.hairline, paddingTop: 6 },
   error: { color: colors.errorText, fontSize: 12 * scale },
 }); }

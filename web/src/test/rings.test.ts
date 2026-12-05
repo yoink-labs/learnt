@@ -196,6 +196,9 @@ const attemptFor = (cmd: SubmitAnswerCommand, number: number, canvasSequence: nu
 });
 
 class FakeAnswerHost implements AnswerTransport, HistoryTransport {
+  async tutorUndoPreview(): Promise<never> {
+    throw new Error("Unexpected tutor undo preview");
+  }
   questionsState: QuestionState[] = [structuredClone(QUESTION)];
   receipts = new Map<string, CommandReceipt<SubmitAnswerResult>>();
   sent: SubmitAnswerCommand[] = [];

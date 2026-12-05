@@ -43,6 +43,7 @@ export * from "./bank.ts";
 export const DEMO_MODEL = "demo-tutor";
 
 interface DemoThread {
+  transient?: boolean;
   lessonId: string;
   learnerTurns: number;
   /** The last answered learner question, from the saved history or this thread. */
@@ -77,12 +78,17 @@ export class DemoAdapter implements TutorAdapter {
     return { ready: true, adapter: this.name, provider: "demo", detail: null, model: { id: DEMO_MODEL, label: "Demo tutor" } };
   }
 
-  async openThread(params: { lessonId: string; model: string | null; history: HistoryEntry[]; role?: "classroom" | "consultant" }) {
+  async openThread(params: { lessonId: string; model: string | null; history: HistoryEntry[]; role?: "classroom" | "consultant"; transient?: boolean }) {
     const threadId = `demo-thread-${this.nextThread++}`;
     const learnerTurns = params.history.filter((h) => h.author === "tutor").length;
     const answered = params.history.filter((h, i) => h.author === "learner" && params.history[i + 1]?.author === "tutor");
-    this.threads.set(threadId, { lessonId: params.lessonId, learnerTurns, previous: answered.at(-1)?.text ?? null, honoured: new Set() });
+    this.threads.set(threadId, { lessonId: params.lessonId, learnerTurns, previous: answered.at(-1)?.text ?? null,
+      honoured: new Set(), transient: params.transient });
     return { threadId, model: DEMO_MODEL, classroom: params.role === "classroom" };
+  }
+
+  releaseThread(threadId: string): void {
+    if (this.threads.get(threadId)?.transient) this.threads.delete(threadId);
   }
 
   send(params: TutorPrompt, sink: TurnSink): void {

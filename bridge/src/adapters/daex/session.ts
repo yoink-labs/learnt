@@ -25,6 +25,7 @@ type OpenThread = {
   model: string;
   active: TurnRecorder | null;
   priorConversation?: string;
+  transient?: boolean;
 };
 
 /**
@@ -35,6 +36,7 @@ export class DaexSession implements DaexSessionApi {
   readonly name = "daex";
   private threads = new Map<string, OpenThread>();
   private readonly updating = new Set<string>();
+  private readonly transientOperations = new Set<Promise<unknown>>();
   private disposed = false;
 
   constructor(
@@ -105,9 +107,12 @@ export class DaexSession implements DaexSessionApi {
     this.beginUpdate(options.key);
     const release = () => this.updating.delete(options.key);
     options.signal?.addEventListener("abort", release, { once: true });
+    const opening = this.open(options);
+    if (options.transient) this.transientOperations.add(opening);
     try {
-      return await this.open(options);
+      return await opening;
     } finally {
+      this.transientOperations.delete(opening);
       options.signal?.removeEventListener("abort", release);
       // An aborted open released its slot and a retry may now own it.
       if (!options.signal?.aborted) release();
@@ -116,6 +121,7 @@ export class DaexSession implements DaexSessionApi {
 
   private async open(options: OpenThreadOptions): Promise<ThreadInfo> {
     const provider = await this.resolveModel(options.model, options.provider, options.skipCatalogCheck);
+    let opened = false;
     try {
       // `open` resumes an existing key with its stored settings. Instructions
       // only take effect when the key is new. Seed transcript data on the first send.
@@ -140,6 +146,7 @@ export class DaexSession implements DaexSessionApi {
         }),
         ...(options.instructions ? { instructions: { mode: "append", text: options.instructions } } : {}),
       });
+      opened = true;
       if (options.classroom && (!thread.mcpCapability?.strictRequested || thread.mcpCapability.level !== "enforced"
         || thread.permissionCapability?.level !== "enforced")) {
         throw bridgeError("model_unavailable", "Choose a model that enforces classroom tool isolation.", { provider });
@@ -150,12 +157,14 @@ export class DaexSession implements DaexSessionApi {
         model: thread.model?.modelId ?? options.model,
         active: null,
         priorConversation,
+        transient: options.transient,
       };
       this.assertLive();
       options.signal?.throwIfAborted();
       this.threads.set(options.key, entry);
       return this.info(entry);
     } catch (err) {
+      if (options.transient && opened) await this.deleteTransient(options.key).catch(() => {});
       throw fromSdkError(err, { provider, model: options.model });
     }
   }
@@ -221,6 +230,25 @@ export class DaexSession implements DaexSessionApi {
     await entry.active?.cancel();
   }
 
+  async releaseThread(key: string): Promise<void> {
+    const entry = this.threads.get(key);
+    if (!entry?.transient) return;
+    this.threads.delete(key);
+    entry.active?.abort(bridgeError("disposed", "The transient tutor thread was released.", entry));
+    // The SDK interrupts a running provider turn before deleting the thread.
+    await this.deleteTransient(key);
+  }
+
+  private async deleteTransient(key: string): Promise<void> {
+    const pending = this.client.threads.delete(key);
+    this.transientOperations.add(pending);
+    try {
+      await pending;
+    } finally {
+      this.transientOperations.delete(pending);
+    }
+  }
+
   async switchModel(key: string, model: string): Promise<ThreadInfo> {
     const entry = this.entry(key);
     this.beginUpdate(key);
@@ -240,7 +268,12 @@ export class DaexSession implements DaexSessionApi {
   async dispose(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
-    for (const entry of this.threads.values()) {
+    const pending = [...this.transientOperations];
+    for (const [key, entry] of this.threads) {
+      if (entry.transient) {
+        pending.push(this.releaseThread(key));
+        continue;
+      }
       if (entry.active) {
         const active = entry.active;
         entry.active = null;
@@ -248,6 +281,7 @@ export class DaexSession implements DaexSessionApi {
       }
     }
     this.threads.clear();
+    await Promise.allSettled(pending);
     await this.client.dispose();
   }
 
