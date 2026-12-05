@@ -70,7 +70,7 @@
 @media (max-width: 700px) {
   .classroom .topbar .segmented { display: flex; }
   .classroom .segmented__item { padding-inline: 6px; }
-  .classroom .segmented__item svg, .classroom .crumb-sep, .classroom .crumb--current { display: none; }
+  .classroom .segmented__item svg { display: none; }
   .classroom--notebook .split { flex-direction: column; }
   .classroom--notebook .split .split__pane:first-child { display: flex; flex: 0 1 40% !important; min-height: 0; border-top: 1px solid var(--border-hairline); border-left: 0; }
   .classroom--notebook .split .split__pane--fill { display: flex; min-height: 0; }

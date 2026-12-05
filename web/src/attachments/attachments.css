@@ -1,5 +1,6 @@
 .attach { position: relative; flex: 0 0 auto; }
-.attach__trigger { width: 32px; padding-inline: 0; justify-content: center; }
+.attach__trigger { display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; }
+.attach__trigger--icon { width: 32px; padding-inline: 0; }
 .attach__menu {
   position: absolute; z-index: 9; bottom: calc(100% + 8px); left: 0;
   width: min(244px, calc(100vw - 28px)); display: grid; padding: 5px;
@@ -8,7 +9,7 @@
 }
 .canvas__photo-tools .attach__menu { bottom: auto; top: calc(100% + 7px); right: 0; left: auto; }
 .attach__menu button {
-  background: transparent; border: 0; border-radius: 7px; padding: 9px 10px; color: inherit;
+  padding: 8px 10px; line-height: 1.25;
   text-align: left; display: grid; grid-template-columns: 22px 1fr; align-items: center; gap: 8px; cursor: pointer;
 }
 .attach__menu button:hover, .attach__menu button:focus-visible { background: var(--bg-hover); }
@@ -69,6 +70,9 @@
   .assets-dialog__body { grid-template-columns: 1fr; }
   .asset-inspector { border: 0; border-top: 1px solid var(--border-default); }
   .pdf-picker__controls label { margin-left: 0; }
+}
+@media (max-width: 700px), (pointer: coarse) {
+  .attach__trigger--icon { width: 44px; }
 }
 .composer-photo-target { align-items: center; }
 .composer-photo-target span { flex: none; }

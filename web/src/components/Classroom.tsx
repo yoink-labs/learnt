@@ -9,7 +9,8 @@ import { composerHint, composerMode, errorText, Intents, isSendKey, turnNotice, 
 import { useLesson } from "../useLesson.ts";
 import { anchorScrollTop, captureAnchor, type MessageTop } from "../resume.ts";
 import { CLIENT_ID, useResume } from "../useResume.ts";
-import { BankIcon, ClassroomIcon, HomeIcon, NotebookIcon, SettingsIcon, StudyIcon } from "./icons.tsx";
+import { BankIcon, ClassroomIcon, HomeIcon, MoreIcon, NotebookIcon, SettingsIcon, StudyIcon } from "./icons.tsx";
+import { useActionDisclosure } from "./useActionDisclosure.ts";
 import { SplitPane } from "./SplitPane.tsx";
 import { CanvasPane } from "../canvas/CanvasPane.tsx";
 import { hasFileDrop, pastedPhotos } from "../canvas/photoImport.ts";
@@ -80,7 +81,7 @@ function Item({ item, model, onAsk, onKeep, onConnect, citation, onPlace, kept, 
   model: (turnId: string) => string | null;
   onAsk(attachment: SelectionAttachment): void;
   onKeep(messageId: string): void;
-  onConnect(seed: ConnectionSeed): void;
+  onConnect(seed: ConnectionSeed, trigger?: HTMLElement): void;
   citation?: { start: number; end: number };
   onPlace(hash: string, page?: number): void;
   kept: boolean;
@@ -92,15 +93,17 @@ function Item({ item, model, onAsk, onKeep, onConnect, citation, onPlace, kept, 
   why?: (turnId: string) => (() => void) | null;
 }) {
   const replyText = useRef<HTMLDivElement>(null);
+  const selectionActions = useRef<HTMLDivElement>(null);
+  const actions = useActionDisclosure();
   const [passage, setPassage] = useState<SelectionAttachment | null>(null);
   const message = item.kind === "message" ? item.message : null;
   useEffect(() => {
-    if (message?.author !== "tutor") return;
+    if (!message) return;
     const readSelection = () => {
       const node = replyText.current;
       const selection = document.getSelection();
       if (!node || !selection?.rangeCount || selection.isCollapsed || !node.contains(selection.getRangeAt(0).commonAncestorContainer)) {
-        setPassage(null);
+        if (!selectionActions.current?.contains(document.activeElement)) setPassage(null);
         return;
       }
       const range = selection.getRangeAt(0);
@@ -112,27 +115,57 @@ function Item({ item, model, onAsk, onKeep, onConnect, citation, onPlace, kept, 
   }, [message]);
   if (item.kind === "message") {
     const m = item.message;
-    const explore = onExplore && (
-      <button type="button" className="link-btn" disabled={exploreDisabled} onClick={() => onExplore(m.id)}>Explore from here</button>
-    );
     const cited = citation && citation.end <= m.text.length ? (
       <blockquote className="concept-quote msg__reference" aria-label="Linked passage">{m.author === "tutor" ? <Prose text={m.text.slice(citation.start, citation.end)} /> : <MathText text={m.text.slice(citation.start, citation.end)} />}</blockquote>
     ) : null;
-    const connect = () => onConnect({
+    const connect = (selected?: SelectionAttachment | null) => onConnect({
       source: { kind: "message", lessonId: m.lessonId, messageId: m.id,
-        ...(passage?.kind === "passage" ? { range: { start: passage.start, end: passage.end } } : {}) },
-      preview: passage?.preview ?? m.text.slice(0, 250),
-    });
+        ...(selected?.kind === "passage" ? { range: { start: selected.start, end: selected.end } } : {}) },
+      preview: selected?.preview ?? m.text.slice(0, 250),
+    }, actions.triggerProps.ref.current ?? undefined);
+    const openWhy = m.author === "tutor" ? why?.(m.turnId) : null;
+    const selection = passage && (
+      <div className="msg__selection-actions" ref={selectionActions} role="group" aria-label="Selected passage"
+        onPointerDown={(event) => event.preventDefault()}
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget) && document.getSelection()?.isCollapsed) setPassage(null);
+        }}>
+        <button type="button" className="btn btn--secondary btn--small action-target" onClick={() => onAsk(passage)}>Ask about this</button>
+        <button type="button" className="btn btn--secondary btn--small action-target" onClick={() => { connect(passage); setPassage(null); }}>Connect passage</button>
+      </div>
+    );
+    const header = (
+      <div {...actions.rootProps}>
+        <div className="msg__head">
+          {m.author === "learner"
+            ? <span className="msg__who">{m.purpose === "math_answer" ? "You · Math answer" : "You"}</span>
+            : <span className="badge badge--tutor">Tutor</span>}
+          {m.author === "tutor" && model(m.turnId) && <span className="msg__model">{model(m.turnId)}</span>}
+          <div className="msg__head-end">
+            <span className="msg__time">{time(m.createdAt)}</span>
+            <button {...actions.triggerProps} type="button" className="btn btn--quiet btn--small action-target msg__actions-trigger"
+              aria-label="Message actions" title="Message actions" onClick={() => actions.setOpen(!actions.open)}><MoreIcon /></button>
+          </div>
+        </div>
+        {actions.open && <div {...actions.panelProps} className="msg__actions-list" role="group" aria-label="Message actions">
+          {onExplore && <button type="button" className="btn btn--quiet btn--small action-target" disabled={exploreDisabled}
+            onClick={() => { actions.close(); onExplore(m.id); }}>Explore here</button>}
+          <button type="button" className="btn btn--quiet btn--small action-target"
+            onClick={() => { actions.close(); connect(); }}>Connect passage</button>
+          {m.author === "tutor" && <button type="button" className="btn btn--quiet btn--small action-target" disabled={kept || attemptPreview}
+            onClick={() => { actions.close(); onKeep(m.id); }}>{kept ? "Kept on canvas" : "Keep this on the canvas"}</button>}
+          {openWhy && <button type="button" className="btn btn--quiet btn--small action-target" data-testid="why-link"
+            onClick={() => { actions.close(); openWhy(); }}>Why does the tutor think this?</button>}
+        </div>}
+      </div>
+    );
     return m.author === "learner" ? (
       <div className="msg msg--learner" data-testid="learner-message" data-message-id={m.id} tabIndex={-1}>
-        <div className="msg__head">
-          <span className="msg__who">{m.purpose === "math_answer" ? "You · Math answer" : "You"}</span>
-          <span className="msg__time">{time(m.createdAt)}</span>
-        </div>
+        {header}
         <div className="msg__bubble">
           {cited}
           {m.selection && <div className="msg__reference">{m.selection.preview}</div>}
-          {m.text && <MathText text={m.text} copy />}
+          {m.text && <div ref={replyText}><MathText text={m.text} copy selectableSource /></div>}
           {m.attachments?.map((file, index) => <figure className="chat-attachment" key={file.hash + ":" + index}>
             <a href={assetUrl(file.hash)} target="_blank" rel="noreferrer">
               <img src={assetUrl(file.hash, true)} alt={attachmentTitle(file)} loading="lazy" />
@@ -143,39 +176,15 @@ function Item({ item, model, onAsk, onKeep, onConnect, citation, onPlace, kept, 
             </figcaption>
           </figure>)}
         </div>
-        {explore}
-        <div className="msg__actions">
-          <button type="button" className="link-btn" onClick={connect}>Connect passage</button>
-        </div>
+        {selection}
       </div>
     ) : (
       <div className="msg msg--tutor" data-testid="tutor-message" data-message-id={m.id} tabIndex={-1}>
-        <div className="msg__head">
-          <span className="badge badge--tutor">Tutor</span>
-          {model(m.turnId) && <span className="msg__model">{model(m.turnId)}</span>}
-          <span className="msg__time">
-            {time(m.createdAt)}
-          </span>
-        </div>
+        {header}
         {cited}
         <div className="msg__text" ref={replyText}><Prose text={m.text} copy selectableSource /></div>
         {suggestion && <div className="meta">Suggested exploration · <Prose compact text={suggestion} /></div>}
-        <div className="msg__actions">
-          {explore}
-          <button type="button" className="link-btn" disabled={kept || attemptPreview} onClick={() => onKeep(m.id)}>
-            {kept ? "Kept on canvas" : "Keep this on the canvas"}
-          </button>
-          <button type="button" className="link-btn" onMouseDown={(e) => e.preventDefault()} onClick={connect}>Connect passage</button>
-          {passage && <button type="button" className="link-btn" onMouseDown={(e) => e.preventDefault()} onClick={() => onAsk(passage)}>Ask about this</button>}
-          {(() => {
-            const open = why?.(m.turnId);
-            return open ? (
-              <button type="button" className="link-btn" onClick={open} data-testid="why-link">
-                Why does the tutor think this?
-              </button>
-            ) : null;
-          })()}
-        </div>
+        {selection}
       </div>
     );
   }
@@ -242,8 +251,8 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
   useEffect(() => {
     if (connections) setConnectionsOpen(true);
   }, [connections]);
-  const openConnections = (seed: ConnectionSeed | null) => {
-    connectionsOrigin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const openConnections = (seed: ConnectionSeed | null, trigger?: HTMLElement) => {
+    connectionsOrigin.current = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     setConnectionSeed(seed);
     setConnectionsOpen(true);
   };
@@ -938,7 +947,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
           />
           {showPreview && <div className="math-preview"><span className="math-preview__label">Preview</span><MathText text={previewText} provisional /></div>}
           <div className="composer__bar">
-            <AttachButton ref={composerPicker} onPick={addFiles} disabled={!!outbox.first || outbox.working || !outbox.loaded}
+            <AttachButton ref={composerPicker} label="Add photo" showLabel onPick={addFiles} disabled={!!outbox.first || outbox.working || !outbox.loaded}
               openRequest={attachRequest} />
             <span className="composer__hint" role={sendError ? "alert" : undefined}>
               {sendError ? (
@@ -1095,7 +1104,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
               Library
             </a>
             <span className="crumb-sep">/</span></>}
-            <span className="crumb crumb--current">{state?.title ?? "…"}</span>
+            <span className="crumb crumb--current" aria-current="page">{state?.title ?? "…"}</span>
           </nav>
           <div className="segmented" role="tablist" aria-label="Lesson view">
             <button type="button" className={`segmented__item${notebook || workOpen ? "" : " segmented__item--active"}`}

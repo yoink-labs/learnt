@@ -55,6 +55,7 @@ vi.mock("../api.ts", async (original) => {
       tutor: async () => null,
       observations: async () => null,
       lessonCards: async () => ({ cards: [] }),
+      concepts: async () => ({ connections: [] }),
       explorations: mocks.explorations,
       explorationCommand: mocks.explorationCommand,
       notebookPosition: mocks.position,
@@ -148,7 +149,7 @@ afterEach(async () => {
 
 it("keeps a picked file with the original lesson after exploring and returning", async () => {
   const childId = "detour";
-  const message = { id: "original", turnId: "original-turn", author: "learner" as const, text: "Original question", createdAt: date, position: 1 };
+  const message = { id: "original", lessonId: id, turnId: "original-turn", author: "learner" as const, text: "Original question", createdAt: date, position: 1 };
   mocks.feed.state = { ...starter, messages: [message] };
   mocks.explorations.mockImplementation(async (lessonId: string) => ({
     origin: lessonId === childId ? { lessonId: childId, parentId: id, anchor: message } : null,
@@ -157,20 +158,62 @@ it("keeps a picked file with the original lesson after exploring and returning",
   mocks.explorationCommand.mockResolvedValueOnce({ result: { lessonId: childId } })
     .mockResolvedValueOnce({ result: { parentId: id } });
   await render();
+  const photo = get('[aria-label="Add photo"]');
+  expect(photo.textContent).toBe("Add photo");
+  await click(photo);
+  const options = get('[aria-label="Photo and file options"]');
+  expect([...options.querySelectorAll("strong")].map((item) => item.textContent)).toEqual(["Take photo", "Photo library", "Choose file"]);
+  await act(async () => {
+    options.querySelector("button")!.focus();
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  });
+  expect(photo.getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(photo);
+
   const picker = get<HTMLInputElement>('[aria-label="Choose attachment files"]');
   Object.defineProperty(picker, "files", { value: [new File(["image"], "working.png", { type: "image/png" })] });
   await act(async () => { picker.dispatchEvent(new Event("change", { bubbles: true })); });
   expect(get('[aria-label="Attachments"]').textContent).toContain("working.png");
 
-  await click(button("Explore from here"));
+  await click(get('button[aria-label="Message actions"]'));
+  await click(button("Explore here"));
+  expect(mocks.explorationCommand).toHaveBeenCalledWith(id, expect.objectContaining({ kind: "exploration.start", messageId: message.id }));
   expect(location.hash).toBe(`#/lessons/${childId}`);
   await act(async () => { window.dispatchEvent(new Event("hashchange")); });
   expect(mount.querySelector('[aria-label="Attachments"]')).toBeNull();
+  expect(get('nav[aria-label="Explorations"] [aria-current="page"]').textContent).toBe("Current exploration");
+  expect(get<HTMLAnchorElement>('nav[aria-label="Explorations"] a').hash).toBe(`#/lessons/${id}`);
 
   await click(button("Save tangent & return"));
   expect(location.hash).toBe(`#/lessons/${id}`);
   await act(async () => { window.dispatchEvent(new Event("hashchange")); });
   expect(get('[aria-label="Attachments"]').textContent).toContain("working.png");
+});
+
+it("passes only the selected message text to the connection form and returns focus", async () => {
+  const message = { id: "original", lessonId: id, turnId: "original-turn", author: "learner" as const,
+    text: "Angles share a vertex.", createdAt: date, position: 1 };
+  mocks.feed.state = { ...starter, messages: [message] };
+  await render();
+  const text = get(".msg__bubble [data-source-start]").firstChild!;
+  await act(async () => {
+    const range = document.createRange();
+    range.setStart(text, 7);
+    range.setEnd(text, 12);
+    document.getSelection()!.addRange(range);
+    document.dispatchEvent(new Event("selectionchange"));
+  });
+  const actions = get('[aria-label="Selected passage"]');
+  const connect = button("Connect passage", actions);
+  await act(async () => {
+    connect.focus();
+    document.getSelection()!.removeAllRanges();
+    document.dispatchEvent(new Event("selectionchange"));
+  });
+  await click(connect);
+  expect(get(".concept-form blockquote").textContent).toBe("share");
+  await click(button("Close", get(".concept-peek--lesson")));
+  expect(document.activeElement).toBe(get('button[aria-label="Message actions"]'));
 });
 
 describe("notebook in the classroom", () => {

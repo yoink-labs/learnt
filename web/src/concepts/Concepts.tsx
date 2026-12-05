@@ -162,7 +162,7 @@ export function LessonConnections({ lessonId, seed, onSeed, onClose }: {
         <section>
           <h3>From this lesson</h3>
           {outgoing.length ? outgoing.map((edge) => <Connection key={edge.id} edge={edge} graph={data} open={edge.id === saved} />)
-            : <p className="meta">Use Connect passage in chat or Connect on the canvas to start a link.</p>}
+            : <p className="meta">Select a passage or open Message actions in chat to connect it. On the canvas, use Connect.</p>}
         </section>
         <section>
           <h3>Backlinks</h3>

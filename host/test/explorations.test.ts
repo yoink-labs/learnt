@@ -53,6 +53,9 @@ it("forks the chosen exchange and its canvas, preserves the working lesson, and 
   const nested = (await host.post(childPath + "/explorations", {
     kind: "exploration.start", commandId: cid(), messageId: nestedAnchor.id,
   })).json().result.lessonId;
+  expect((await host.get(lesson(nested) + "/explorations")).json()).toMatchObject({
+    mainLessonId: parent, origin: { parentId: child },
+  });
   await host.send(nested, "Examine this detail.");
   await host.waitSettled(nested);
   const nestedThread = host.fake.calls.find(([name, body]) => name === "thread.open" && body.lessonId === nested);
