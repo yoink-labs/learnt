@@ -1,4 +1,5 @@
 import type { SkillStatus } from "./questions.ts";
+import type { RecoveryAction } from "./tutor.ts";
 
 export const STUDY_DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
 
@@ -91,7 +92,10 @@ export interface StudyPlan extends StudyGoalSummary, StudyTarget {
   revision: number;
   today: string;
   research: "working" | "ready" | "retry";
+  /** Present while the goal's research turn can be stopped through the lesson API. */
+  researchTurnId?: string;
   researchError: string | null;
+  researchRecovery?: RecoveryAction;
   proposal: StudyProposal | null;
   items: StudyItem[];
   diagnosticLessonId: string | null;
@@ -124,7 +128,7 @@ export const STUDY_SHARE_MAX_BYTES = 512_000;
 export type StudyCommand =
   | { kind: "study.import"; commandId: string; share: SharedStudyPlan; timing?: StudyTiming }
   | { kind: "study.create"; commandId: string; target: StudyTarget }
-  | { kind: "study.research"; commandId: string; goalId: string }
+  | { kind: "study.research"; commandId: string; goalId: string; expectedRevision?: number }
   | { kind: "study.edit"; commandId: string; goalId: string; expectedRevision: number; timing: StudyTiming }
   | { kind: "study.archive"; commandId: string; goalId: string; expectedRevision: number }
   | { kind: "study.reschedule"; commandId: string; goalId: string; expectedRevision: number; activityId: string; date: string }

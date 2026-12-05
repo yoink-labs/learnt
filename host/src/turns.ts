@@ -182,11 +182,18 @@ export class TurnService {
   }
 
   private async defaultTurn(live: Live, turnId: string, text: string): Promise<AttemptOutcome> {
-    let threadId = this.threads.get(live.lessonId);
+    const research = this.study?.turnContext(live.lessonId, this.store.learnerMessage(turnId).id)?.kind === "research";
+    // Research needs propose_study_plan, even when the library uses the default tutor.
+    const threadKey = research ? `${live.lessonId}/study-research` : live.lessonId;
+    let threadId = this.threads.get(threadKey);
     if (!threadId) {
-      const opened = await this.open(live, { model: null, history: this.store.history(live.lessonId, turnId), managedInstructions: !!this.librarySettings });
+      const opened = await this.open(live, {
+        model: null, history: this.store.history(live.lessonId, turnId), managedInstructions: !!this.librarySettings,
+        ...(research ? { role: "classroom" as const } : {}),
+      });
       live.abort.signal.throwIfAborted();
       threadId = opened.threadId;
+      this.threads.set(threadKey, threadId);
       this.threads.set(live.lessonId, threadId);
     }
     const context = this.canvasContext(live, turnId, threadId);

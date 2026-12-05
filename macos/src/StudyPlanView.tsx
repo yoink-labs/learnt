@@ -1,5 +1,5 @@
-import React, { useRef, useState } from 'react';
-import { Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { AccessibilityInfo, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
   assessmentReadiness, errorText, formatReviewIntervals, Intents, parseReviewIntervals, REVIEW_INTERVAL_HELP,
   SKILL_STATUS_TEXT, STUDY_SOURCE_LABEL, studyDuration, studyReviewLabel, type StudyCommand, type StudyPlan,
@@ -8,21 +8,37 @@ import { StudySharing } from './StudySharing';
 import type { HostConnection } from './host';
 
 type WithoutId<T> = T extends unknown ? Omit<T, 'commandId'> : never;
+type PlanAction = WithoutId<StudyCommand> | { kind: 'turn.cancel'; goalId: string; turnId: string };
 
-export function StudyPlanView({ conn, plan, onOpen, onAssessment, refresh, colors, scale }: {
+export function StudyPlanView({ conn, plan, onOpen, onAssessment, onSettings, refresh, colors, scale, visible }: {
   conn: HostConnection;
   plan: StudyPlan | null;
   onOpen: (lessonId: string) => void;
   refresh(): void;
   colors: typeof import('./theme').colors;
   scale: number;
+  visible: boolean;
   onAssessment: (target: { runId: string; index: number }) => void;
+  onSettings(): void;
 }) {
   const styles = makeStyles(colors, scale);
   const intents = useRef(new Intents());
-  const [busy, setBusy] = useState(false);
+  const running = useRef(false);
+  const [pending, setPending] = useState<PlanAction['kind'] | null>(null);
+  const [requestedRevision, setRequestedRevision] = useState(0);
+  const [stoppedTurn, setStoppedTurn] = useState<string>();
   const [edit, setEdit] = useState<{ value: string; revision: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const starting = pending === 'study.research' || (!!plan && plan.revision < requestedRevision);
+  const stopping = pending === 'turn.cancel' || (!!stoppedTurn && stoppedTurn === plan?.researchTurnId);
+  const working = plan?.research === 'working';
+  const status = !plan || plan.sharedSchedule ? null : plan.proposal ? 'Your study plan is ready.'
+    : stopping ? 'Stopping this research attempt…' : starting ? 'Starting research…'
+      : working ? 'The tutor is researching your goal and preparing a sourced plan.'
+        : plan.archivedAt ? 'This goal was archived before its plan was ready.' : 'Research needs another try.';
+  useEffect(() => {
+    if (visible && status) AccessibilityInfo.announceForAccessibility(status);
+  }, [status, visible]);
 
   const sharing = <StudySharing key={plan?.id ?? 'empty'} conn={conn} plan={plan} colors={colors} scale={scale} onImport={refresh} />;
   if (!plan) return <ScrollView contentContainerStyle={styles.page}>
@@ -31,17 +47,27 @@ export function StudyPlanView({ conn, plan, onOpen, onAssessment, refresh, color
 
   const readiness = assessmentReadiness(plan);
   const intervals = edit ? parseReviewIntervals(edit.value) : null;
-  const run = (command: WithoutId<StudyCommand>) => {
+  const busy = pending !== null;
+  const recovery = plan.researchRecovery;
+  const run = (command: PlanAction) => {
+    if (running.current) return;
     const intent = JSON.stringify(command);
-    if (intents.current.busy(intent)) return;
-    setBusy(true);
+    running.current = true;
+    setPending(command.kind);
     setError(null);
     void intents.current.once(intent, async (commandId) => {
+      if (command.kind === 'turn.cancel') {
+        await conn.api.command(command.goalId, { kind: 'turn.cancel', turnId: command.turnId, commandId });
+        setStoppedTurn(command.turnId);
+        return;
+      }
       const receipt = await conn.api.studyCommand({ ...command, commandId });
+      if (command.kind === 'study.research') setRequestedRevision(receipt.result.revision);
       if (receipt.result.sessionLessonId) onOpen(receipt.result.sessionLessonId);
       if (command.kind === 'study.review_intervals') setEdit(null);
     }).catch((err: unknown) => setError(errorText(err))).finally(() => {
-      setBusy(false);
+      running.current = false;
+      setPending(null);
       refresh();
     });
   };
@@ -56,6 +82,7 @@ export function StudyPlanView({ conn, plan, onOpen, onAssessment, refresh, color
       <Text accessibilityRole="header" style={styles.title}>{plan.title}</Text>
       <Text style={styles.meta}>Target {plan.deadline} · {plan.timezone}{plan.sharedSchedule === 'fixed' && ' · Fixed calendar'}</Text>
       {sharing}
+      {status && <Text style={styles.body}>{status}</Text>}
       {plan.proposal ? <>
         <View style={styles.card}>
           <Text accessibilityRole="header" style={styles.heading}>Research and sources</Text>
@@ -130,9 +157,28 @@ export function StudyPlanView({ conn, plan, onOpen, onAssessment, refresh, color
           style={[styles.button, busy && styles.busy]}>
           <Text style={styles.buttonText}>{plan.diagnosticLessonId ? 'Open diagnostic' : busy ? 'Starting…' : 'Start diagnostic'}</Text>
         </Pressable>
-      </> : <Text style={styles.body}>
-        {plan.research === 'working' ? 'The tutor is researching your goal…' : 'Open the study plan in the browser to retry research.'}
-      </Text>}
+      </> : <View style={styles.card}>
+        {working || starting ? <Text style={styles.meta}>You can leave this view and return to the saved goal while research continues.</Text>
+          : !plan.archivedAt && <>
+            <Text accessibilityRole="alert" style={styles.error}>
+              {plan.researchError || 'The tutor finished without saving a plan. Open the research conversation for details or try again.'}
+            </Text>
+            <Pressable accessibilityRole="button" disabled={busy}
+              onPress={() => run({ kind: 'study.research', goalId: plan.id, expectedRevision: plan.revision })}>
+              <Text style={styles.link}>Retry research</Text>
+            </Pressable>
+            {(recovery === 'sign_in' || recovery === 'choose_model' || recovery === 'install') &&
+              <Pressable accessibilityRole="button" onPress={onSettings}><Text style={styles.link}>Open tutor settings</Text></Pressable>}
+          </>}
+        {plan.researchTurnId && <>
+          <Text style={styles.meta}>If you stop this attempt, learnt discards later results. The provider may continue running.</Text>
+          <Pressable accessibilityRole="button" disabled={busy || stopping}
+            onPress={() => run({ kind: 'turn.cancel', goalId: plan.id, turnId: plan.researchTurnId! })}>
+            <Text style={styles.link}>Stop research</Text>
+          </Pressable>
+        </>}
+        <Pressable accessibilityRole="link" onPress={() => onOpen(plan.id)}><Text style={styles.link}>Open research conversation</Text></Pressable>
+      </View>}
       {error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
     </ScrollView>
   );

@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import sharp from "sharp";
 import { AssetStore } from "../src/assets.ts";
 import { Database, MIGRATIONS } from "../src/db.ts";
+import { openPersonalBackup, savePersonalBackup } from "../src/personalBackup.ts";
 import { nextReviewDate } from "../src/scheduleStudy.ts";
 import { serverFrame } from "../src/protocol.ts";
 import { nextStudyDay } from "../src/scheduleStudy.ts";
@@ -460,6 +461,75 @@ describe("study plans", () => {
     expect(sink.tool!(call)).toEqual({ ok: true, value: args });
     expect((await plan(h, goalId)).revision).toBe(proposed.revision);
     expect(sink.tool!({ ...call, actionId: "second" })).toMatchObject({ ok: false, code: "study_not_ready" });
+  });
+
+  it("returns a goal receipt while the provider is slow and stops only its current research turn", async () => {
+    const fake = new FakeAdapter({ auto: false });
+    const h = await startHost(tempDir(), { tutor: fake });
+    const command = { commandId: cid(), kind: "study.create", target: target() };
+    const receipt = (await h.post(commands, command)).json();
+    const { goalId } = receipt.result;
+    expect((await h.post(commands, command)).json()).toEqual(receipt);
+    const working = await plan(h, goalId);
+    const turnId = working.researchTurnId!;
+    expect(working).toMatchObject({ research: "working", researchTurnId: expect.any(String), proposal: null });
+    expect((await h.get(study)).json().active).toEqual(working);
+    await vi.waitFor(() => expect(fake.held.has(turnId)).toBe(true));
+    expect(fake.count("thread.send")).toBe(1);
+    expect(fake.calls).toContainEqual(["thread.open", expect.objectContaining({ lessonId: goalId, role: "classroom" })]);
+
+    const reply = await h.post(`/api/v1/lessons/${goalId}/commands`, { commandId: cid(), kind: "turn.cancel", turnId });
+    expect(reply.status, reply.text).toBe(200);
+    expect(fake.count("thread.cancel")).toBe(1);
+    expect(fake.sinks.get(turnId)!.tool!({ name: "propose_study_plan", actionId: "late-plan", args: {} }))
+      .toMatchObject({ ok: false, code: "turn_ended" });
+    fake.release(turnId);
+    const stopped = await plan(h, goalId);
+    expect(stopped).toMatchObject({ research: "retry", researchError: "This research attempt was stopped.", proposal: null });
+    expect(stopped.researchTurnId).toBeUndefined();
+  });
+
+  it("retains a goal after provider failure and starts one retry for that revision", async () => {
+    const fake = new FakeAdapter({ auto: false });
+    const h = await startHost(tempDir(), { tutor: fake });
+    const goalId = await create(h);
+    const { researchTurnId } = await plan(h, goalId);
+    await vi.waitFor(() => expect(fake.sinks.has(researchTurnId!)).toBe(true));
+    fake.sinks.get(researchTurnId!)!.error({
+      code: "provider_auth", message: "Sign in to your provider on this Mac.", recoverable: true, recovery: "sign_in",
+    });
+    await h.waitSettled(goalId);
+    const failed = await plan(h, goalId);
+    expect(failed).toMatchObject({
+      research: "retry", proposal: null, researchError: "Sign in to your provider on this Mac.", researchRecovery: "sign_in",
+    });
+    expect(failed.researchTurnId).toBeUndefined();
+
+    const retry = { commandId: cid(), kind: "study.research", goalId, expectedRevision: failed.revision };
+    const receipt = await h.post(commands, retry);
+    expect(receipt.status, receipt.text).toBe(200);
+    expect((await h.post(commands, retry)).json()).toEqual(receipt.json());
+    expect((await h.post(commands, { ...retry, commandId: cid() })).status).toBe(409);
+    expect(await plan(h, goalId)).toMatchObject({ research: "working", researchError: null });
+    expect((await h.snapshot(goalId)).turns).toHaveLength(2);
+  });
+
+  it("offers research retry in a restored library while the original turn stays live", async () => {
+    const original = await startHost(tempDir(), { tutor: new FakeAdapter({ auto: false }) });
+    const goalId = await create(original);
+    const path = join(tempDir(), "Study goals.learntbackup");
+    const backup = await savePersonalBackup(original.host.settings, path);
+    const copy = await openPersonalBackup(original.host.settings, path, backup.fingerprint);
+    const restored = await startHost(copy.dataDir!, { tutor: new DemoAdapter(0) });
+    expect(await plan(original, goalId)).toMatchObject({ research: "working" });
+    const interrupted = await plan(restored, goalId);
+    expect(interrupted).toMatchObject({ research: "retry", researchError: "Research was interrupted before the tutor saved a plan." });
+    expect(interrupted.researchTurnId).toBeUndefined();
+    const retry = await restored.post(commands, { commandId: cid(), kind: "study.research", goalId, expectedRevision: interrupted.revision });
+    expect(retry.status, retry.text).toBe(200);
+    await restored.waitSettled(goalId);
+    expect(await plan(restored, goalId)).toMatchObject({ research: "ready", proposal: expect.any(Object) });
+    expect(await plan(original, goalId)).toMatchObject({ research: "working", proposal: null });
   });
 
   it("adds study tables to a 0012 library without rewriting lessons or evidence", () => {

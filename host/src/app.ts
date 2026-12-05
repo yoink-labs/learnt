@@ -602,7 +602,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     if (assessmentRun && get) {
       return sendJson(res, 200, assessments.run(decodeURIComponent(assessmentRun[1]!)), { "cache-control": "private, no-store" });
     }
-    if (route === "/study" && get) return sendJson(res, 200, study.library());
+    if (route === "/study" && get) return sendJson(res, 200, study.library(), { "cache-control": "private, no-store" });
     if (route === "/study/commands" && method === "POST") {
       const outcome = study.apply(parseStudyCommand(await readJson(req)));
       bus.publish(outcome.events);
@@ -623,7 +623,9 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       return sendJson(res, 200, share, { "cache-control": "no-store" });
     }
     const goalRoute = /^\/study\/([^/]+)$/.exec(route);
-    if (goalRoute && get) return sendJson(res, 200, study.plan(decodeURIComponent(goalRoute[1]!)));
+    if (goalRoute && get) {
+      return sendJson(res, 200, study.plan(decodeURIComponent(goalRoute[1]!)), { "cache-control": "private, no-store" });
+    }
     if (route === "/lessons") {
       if (get) {
         return sendJson(res, 200, { lessons: store.listLessons() });

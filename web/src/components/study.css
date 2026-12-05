@@ -58,6 +58,10 @@
 .study-form input[type="date"] { width: fit-content; }
 .study-form textarea { resize: vertical; }
 .study-form fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.study-form__fields { display: grid; gap: 12px; }
+.study-form [role="status"]:empty, .study-research [role="status"]:empty { position: absolute; }
+.study-research .study-actions { margin-top: 12px; }
+.study-body .study-research-ready p { color: var(--text-secondary); margin: 0 0 10px; }
 .study-form legend { padding: 0; font-weight: 550; }
 .study-form fieldset p { margin: 2px 0 6px; }
 .study-days { display: grid; grid-template-columns: repeat(auto-fit, minmax(58px, 1fr)); gap: 8px; }

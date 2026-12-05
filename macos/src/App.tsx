@@ -66,8 +66,9 @@ export default function App({ hostUrl, lessonId, launchError, personalBackupAvai
   const [panel, setPanel] = useState<'lesson' | 'bank' | 'search' | 'plan' | 'assessment' | 'practice'>('lesson');
   const [assessmentTarget, setAssessmentTarget] = useState<{ runId: string; index: number } | null>(null);
   const [selectedGoal, setSelectedGoal] = useState<string | null>(null);
-  const [plan, setPlan] = useState<StudyPlan | null>(null);
-  const [planError, setPlanError] = useState<string | null>(null);
+  const [planView, setPlanView] = useState<{ conn: MacHostConnection; goalId: string | null; plan: StudyPlan | null; error?: string }>();
+  const [planRefresh, setPlanRefresh] = useState(0);
+  const visiblePlan = planView?.conn === conn && planView?.goalId === selectedGoal ? planView : undefined;
 
   const openLesson = (id: string) => {
     setSelected(id);
@@ -107,10 +108,9 @@ export default function App({ hostUrl, lessonId, launchError, personalBackupAvai
     setLessons([]);
     setSelected(null);
     setSelectedGoal(null);
-    setPlan(null);
+    setPlanView(undefined);
     setPacks(null);
     setListError(null);
-    setPlanError(null);
     setPacksError(null);
     setConceptError(null);
     setAssessmentTarget(null);
@@ -144,14 +144,8 @@ export default function App({ hostUrl, lessonId, launchError, personalBackupAvai
     await NativeModules.LearntLaunch.closeRestoredLibrary();
   };
 
-  const refresh = useCallback(() => {
+  const refreshLibrary = useCallback(() => {
     if (!conn) return;
-    const current = selectedGoal ? conn.api.studyPlan(selectedGoal) : conn.api.studyLibrary().then((result) => result.active);
-    current.then((result) => {
-      if (activeConnection.current !== conn) return;
-      setPlan(result);
-      setPlanError(null);
-    }, (err: Error) => { if (activeConnection.current === conn) setPlanError(err.message); });
     conn.api.lessons().then(
       (r) => {
         if (activeConnection.current !== conn) return;
@@ -168,15 +162,46 @@ export default function App({ hostUrl, lessonId, launchError, personalBackupAvai
       },
       (err: Error) => { if (activeConnection.current === conn) setPacksError(err.message); },
     );
-  }, [conn, selectedGoal]);
+  }, [conn]);
+
+  const refresh = useCallback(() => {
+    refreshLibrary();
+    setPlanRefresh((previous) => previous + 1);
+  }, [refreshLibrary]);
 
   // The library can change from another client; a cheap loopback poll keeps the list current.
   useEffect(() => {
     if (!conn) return;
-    refresh();
-    const t = setInterval(refresh, 5000);
+    refreshLibrary();
+    const t = setInterval(refreshLibrary, 5000);
     return () => clearInterval(t);
-  }, [conn, refresh]);
+  }, [conn, refreshLibrary]);
+
+  useEffect(() => {
+    if (!conn || panel !== 'plan') return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const load = async () => {
+      let delay = 5000;
+      try {
+        const plan = selectedGoal ? await conn.api.studyPlan(selectedGoal) : (await conn.api.studyLibrary()).active;
+        if (!active || activeConnection.current !== conn) return;
+        setPlanView({ conn, goalId: selectedGoal, plan });
+        if (plan?.research === 'working') delay = 1000;
+      } catch (err) {
+        if (!active || activeConnection.current !== conn) return;
+        setPlanView((previous) => ({
+          conn, goalId: selectedGoal,
+          plan: previous?.conn === conn && previous.goalId === selectedGoal ? previous.plan : null,
+          error: err instanceof Error ? err.message : 'Could not open the study plan.',
+        }));
+      } finally {
+        if (active && activeConnection.current === conn) timer = setTimeout(load, delay);
+      }
+    };
+    void load();
+    return () => { active = false; clearTimeout(timer); };
+  }, [conn, panel, selectedGoal, planRefresh]);
 
   const viewingPractice = panel === 'practice';
   useEffect(() => {
@@ -311,9 +336,17 @@ export default function App({ hostUrl, lessonId, launchError, personalBackupAvai
           }} />}
         {conn && <View key={conn.hostUrl} style={[styles.main, settingsOpen && styles.hidden]}>
           {panel === 'plan' ? (
-          planError ? <Text style={styles.errorPad} accessibilityRole="alert">{planError}</Text>
-            : <StudyPlanView key={plan?.id} conn={conn} plan={plan} refresh={refresh} colors={colors} scale={scale} onOpen={(id) => { openLesson(id); refresh(); }}
-              onAssessment={(target) => { setAssessmentTarget(target); setPanel('assessment'); }} />
+          <>
+            {visiblePlan?.error && <>
+              <Text style={styles.errorPad} accessibilityRole="alert">{visiblePlan.error}</Text>
+              <Pressable onPress={refresh} accessibilityRole="button"><Text style={styles.link}>Retry loading study plan</Text></Pressable>
+            </>}
+            {visiblePlan && (visiblePlan.plan || !visiblePlan.error)
+              ? <StudyPlanView key={visiblePlan.plan?.id} conn={conn} plan={visiblePlan.plan} refresh={refresh} colors={colors} scale={scale}
+                visible={!settingsOpen} onSettings={() => setSettingsOpen(true)} onOpen={(id) => { openLesson(id); refresh(); }}
+                onAssessment={(target) => { setAssessmentTarget(target); setPanel('assessment'); }} />
+              : !visiblePlan && <Text style={styles.muted}>Opening your study plan…</Text>}
+          </>
         ) : panel === 'assessment' ? (
           <AssessmentView key={assessmentTarget?.runId ?? 'library'} conn={conn} target={assessmentTarget} onOpenLesson={openLesson} />
         ) : panel === 'search' ? (
