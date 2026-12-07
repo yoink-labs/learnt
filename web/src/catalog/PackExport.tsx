@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { LessonPackManifest, PackExportPreview } from "@learnt/protocol";
+import { packActivityCaption, type LessonPackManifest, type PackExportPreview } from "@learnt/protocol";
 import { api } from "../api.ts";
 import { downloadJson } from "../downloadJson.ts";
 import { ActivityContent, SourceCredits } from "./PackMaterial.tsx";
@@ -72,6 +72,8 @@ export function PackExportReview({ preview, omitted, busy, error, onOmit, onRetr
         <legend>Referenced files</legend>
         {preview.assets.map(({ id, title, activityTitles, status }) => {
           const file = share.assets?.find((asset) => asset.id === id);
+          const activities = file ? share.activities.filter((activity) => activity.assetIds?.includes(id)) : [];
+          const scopedCaptions = activities.some((activity) => activity.assetCaptions?.some(({ assetId }) => assetId === id));
           return <div key={id} className="pack-file">
             {status === "included" || status === "omitted" ? <label>
               <input type="checkbox" checked={!omitted.includes(id)} aria-label={`Include ${title}`}
@@ -81,7 +83,10 @@ export function PackExportReview({ preview, omitted, busy, error, onOmit, onRetr
             </label> : <p><strong>{title}</strong> · {unavailableFile[status]} · Excluded</p>}
             <p className="catalog-meta">Used by {activityTitles.join(", ")}</p>
             {file?.data && <img alt={title} src={`data:${file.mime};base64,${file.data}`} />}
-            {file?.caption && <p className="catalog-prompt-text">{file.caption}</p>}
+            {file && (scopedCaptions ? activities.map((activity) => {
+              const caption = packActivityCaption(activity, file);
+              return caption && <p key={activity.id} className="catalog-prompt-text"><strong>{activity.title}</strong> · {caption}</p>;
+            }) : file.caption && <p className="catalog-prompt-text">{file.caption}</p>)}
           </div>;
         })}
       </fieldset>}

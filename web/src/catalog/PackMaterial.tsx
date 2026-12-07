@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { PackActivity, PackAsset, PackLessonMaterial, PackSourceCredit } from "@learnt/protocol";
+import { packActivityCaption, type PackActivity, type PackAsset, type PackLessonMaterial, type PackSourceCredit } from "@learnt/protocol";
 import { assetUrl } from "../api.ts";
 import "./catalog.css";
 
@@ -29,9 +29,10 @@ export function SourceCredits({ sources }: { sources: PackSourceCredit[] }) {
   </>;
 }
 
-export function PackFiles({ files, sources, display, imageSource }: {
+export function PackFiles({ files, sources, activity, display, imageSource }: {
   files: PackAsset[];
   sources: PackSourceCredit[];
+  activity?: PackActivity;
   display?: "inline" | "library";
   imageSource?: (hash: string) => string | undefined;
 }) {
@@ -42,12 +43,13 @@ export function PackFiles({ files, sources, display, imageSource }: {
       {files.map((file) => {
         const src = imageSource ? imageSource(file.hash) : display === "library" ? assetUrl(file.hash)
           : display === "inline" && file.data ? `data:${file.mime};base64,${file.data}` : undefined;
+        const caption = activity ? packActivityCaption(activity, file) : file.caption;
         return <li className="pack-file" key={file.id}>
           {file.title}
           <span className="catalog-meta"> · {file.sourceIds.map((id) => sources.find((source) => source.id === id)?.title).join(", ")}</span>
           {src ? <PackImage key={src} src={src} title={file.title} />
             : imageSource && <p className="catalog-meta">Image file unavailable offline</p>}
-          {file.caption && <p className="catalog-prompt-text">{file.caption}</p>}
+          {caption && <p className="catalog-prompt-text">{caption}</p>}
         </li>;
       })}
     </ul>

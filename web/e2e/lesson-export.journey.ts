@@ -1,7 +1,7 @@
 import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "@playwright/test";
-import type { LessonPackManifest, LessonQuestions, LessonSnapshot } from "@learnt/protocol";
+import type { LessonPackManifest, LessonQuestions, LessonSnapshot, SearchResponse } from "@learnt/protocol";
 import sharp from "sharp";
 import { test } from "./fixtures.ts";
 
@@ -9,6 +9,8 @@ const passage = "A fixed pulley changes the direction of the pull. Trace the rop
 const privateAnswer = "I mixed up the direction and mechanical advantage in my private notes.";
 const privatePassage = "Practice notes for my next session";
 const caption = "Follow the rope from the hanging load to the free end.";
+const secondCaption = "The axle supports the wheel as the rope moves.";
+const secondPassage = "A fixed axle keeps the pulley in place while its wheel turns.";
 const privateCaption = "Private photo caption";
 const otherPageCaption = "Caption from an unselected page with identical pixels";
 const otherLessonCaption = "Caption from a different lesson with identical pixels";
@@ -63,8 +65,10 @@ test("shares selected Notebook material from an ordinary lesson with a fresh lib
   const missingHash = await placeImage("handout", "Handout scan", await swatch("#aaeeef"));
   const privateHash = await placeImage("private-photo", "Private photo", await swatch("#e1deff"));
   await place("unselected-pulley", "Unselected pulley", includedHash, 1);
+  await place("pulley-axle", "Pulley sketch", includedHash, 3);
   await captionImage(includedHash, otherPageCaption, 1);
   await captionImage(includedHash, caption, 2);
+  await captionImage(includedHash, secondCaption, 3);
   await captionImage(privateHash, privateCaption);
   await captionImage(omittedHash, omittedCaption);
   await captionImage(missingHash, missingCaption);
@@ -83,6 +87,13 @@ test("shares selected Notebook material from an ordinary lesson with a fresh lib
     blocks: [
       { id: "principle", kind: "passage", text: passage },
       { id: "illustrations", kind: "diagram", objectIds: ["pulley", "worksheet", "handout"] },
+    ],
+  });
+  await command({
+    kind: "notebook.compose", pageId: "axle", title: "The pulley axle",
+    blocks: [
+      { id: "axle-passage", kind: "passage", text: secondPassage },
+      { id: "axle-diagram", kind: "diagram", objectIds: ["pulley-axle"] },
     ],
   });
   await command({
@@ -105,7 +116,7 @@ test("shares selected Notebook material from an ordinary lesson with a fresh lib
 
   // The API takes page selections and credits only. A caller cannot supply private fields or inject a file.
   const previewPath = host.origin + "/api/v1" + lesson + "/pack-export-preview";
-  const selection = { title: "Simple machines", credit: { title: "Pulley teaching notes", author: "Workshop Studio" }, pageIds: ["pulleys"] };
+  const selection = { title: "Simple machines", credit: { title: "Pulley teaching notes", author: "Workshop Studio" }, pageIds: ["pulleys", "axle"] };
   for (const [data, status] of [
     [{ ...selection, attempts: [attempt] }, 400],
     [{ ...selection, pageIds: ["other-lesson-page"] }, 404],
@@ -122,6 +133,7 @@ test("shares selected Notebook material from an ordinary lesson with a fresh lib
   await dialog.getByLabel("Source title").fill(selection.credit.title);
   await dialog.getByLabel("Author or creator").fill(selection.credit.author);
   await dialog.getByRole("checkbox", { name: "Fixed pulleys" }).check();
+  await dialog.getByRole("checkbox", { name: "The pulley axle" }).check();
   await expect(dialog.getByRole("checkbox", { name: "My practice notes" })).not.toBeChecked();
   await dialog.getByRole("button", { name: "Preview export" }).click();
 
@@ -131,7 +143,14 @@ test("shares selected Notebook material from an ordinary lesson with a fresh lib
   await expect(review.getByText("My practice notes")).toHaveCount(0);
   await expect(review.getByText("Private photo")).toHaveCount(0);
   await expect(review.getByText(omittedCaption)).toBeVisible();
-  await expect(review.getByText(caption)).toBeVisible();
+  const sharedImage = review.getByRole("checkbox", { name: "Include Pulley sketch" });
+  await expect(review.getByText(`Fixed pulleys · ${caption}`, { exact: true })).toBeVisible();
+  await expect(review.getByText(`The pulley axle · ${secondCaption}`, { exact: true })).toBeVisible();
+  await sharedImage.uncheck();
+  await expect(review.getByText(caption)).toHaveCount(0);
+  await expect(review.getByText(secondCaption)).toHaveCount(0);
+  await sharedImage.check();
+  await expect(review.getByText(secondCaption)).toBeVisible();
   await review.getByRole("checkbox", { name: "Include Worksheet preview" }).uncheck();
   await expect(review.getByRole("checkbox", { name: "Include Worksheet preview" })).not.toBeChecked();
   await expect(review.getByRole("img", { name: "Pulley sketch" })).toBeVisible();
@@ -157,10 +176,15 @@ test("shares selected Notebook material from an ordinary lesson with a fresh lib
     title: selection.title, author: selection.credit.author, description: "Teaching material from a lesson notebook.",
     permissions: [], requires: [],
     sources: [{ id: credit!.id, ...selection.credit }],
-    assets: [{ id: image!.id, title: "Pulley sketch", caption, hash: includedHash, mime: "image/png", sourceIds: [credit!.id], data: imageBytes.toString("base64") }],
+    assets: [{ id: image!.id, title: "Pulley sketch", hash: includedHash, mime: "image/png", sourceIds: [credit!.id], data: imageBytes.toString("base64") }],
     activities: [{
       id: "page-1", title: "Fixed pulleys", prompt: "Review Fixed pulleys.", explanation: passage,
       sourceIds: [credit!.id], assetIds: [image!.id], capabilities: [],
+      assetCaptions: [{ assetId: image!.id, caption }],
+    }, {
+      id: "page-2", title: "The pulley axle", prompt: "Review The pulley axle.", explanation: secondPassage,
+      sourceIds: [credit!.id], assetIds: [image!.id], capabilities: [],
+      assetCaptions: [{ assetId: image!.id, caption: secondCaption }],
     }],
   });
   for (const excluded of [
@@ -178,23 +202,42 @@ test("shares selected Notebook material from an ordinary lesson with a fresh lib
   const card = page.getByRole("article", { name: "Simple machines preview" });
   await card.getByRole("button", { name: "Install pack", exact: true }).click();
   await card.getByRole("link", { name: "Open installed library" }).click();
-  await page.getByRole("button", { name: /Simple machines.*1\.0\.0/ }).click();
-  await card.getByRole("button", { name: "Open lesson: Fixed pulleys" }).click();
-  const material = page.locator(".pack-lesson");
-  await material.getByText("Explanation", { exact: true }).click();
-  await expect(material.getByText(passage)).toBeVisible();
-  await expect(material.getByText(caption)).toBeVisible();
-  await expect(material.getByRole("listitem").filter({ hasText: /Pulley teaching notes · Workshop Studio/ })).toBeVisible();
-  await expect.poll(() => material.getByRole("img", { name: "Pulley sketch" })
-    .evaluate((photo: HTMLImageElement) => photo.naturalWidth)).toBe(360);
+  const installedUrl = page.url();
+  const recipientLessons = new Map<string, string>();
+  for (const activity of exported.activities) {
+    await page.goto(installedUrl);
+    await page.getByRole("button", { name: /Simple machines.*1\.0\.0/ }).click();
+    await card.getByRole("button", { name: `Open lesson: ${activity.title}` }).click();
+    const material = page.locator(".pack-lesson");
+    const activityCaption = activity.assetCaptions![0]!.caption;
+    await material.getByText("Explanation", { exact: true }).click();
+    await expect(material.getByText(activity.explanation)).toBeVisible();
+    await expect(material.getByText(activityCaption)).toBeVisible();
+    await expect(material.getByText(activityCaption === caption ? secondCaption : caption)).toHaveCount(0);
+    await expect(material.getByRole("listitem").filter({ hasText: /Pulley teaching notes · Workshop Studio/ })).toBeVisible();
+    await expect.poll(() => material.getByRole("img", { name: "Pulley sketch" })
+      .evaluate((photo: HTMLImageElement) => photo.naturalWidth)).toBe(360);
 
-  const recipientLesson = new URL(page.url()).hash.slice(1);
-  const snapshot: LessonSnapshot = await request(`${recipientLesson}/snapshot`);
-  expect(snapshot).toMatchObject({ messages: [], turns: [], objects: [], notebook: [] });
-  expect(snapshot.packMaterial?.activity).toEqual(exported.activities[0]);
-  expect((await questions(recipientLesson)).questions).toEqual([]);
+    const recipientLesson = new URL(page.url()).hash.slice(1);
+    const snapshot: LessonSnapshot = await request(`${recipientLesson}/snapshot`);
+    recipientLessons.set(activity.id, snapshot.lesson.id);
+    expect(snapshot).toMatchObject({ messages: [], turns: [], objects: [], notebook: [] });
+    expect(snapshot.packMaterial?.activity).toEqual(activity);
+    expect((await questions(recipientLesson)).questions).toEqual([]);
+    const { assets } = await request(`${recipientLesson}/assets`);
+    expect(assets).toMatchObject([{ hash: includedHash, caption: activityCaption }]);
+    if (proof) await page.waitForTimeout(1100);
+  }
+
+  const search = async (query: string): Promise<SearchResponse["results"]> =>
+    (await request(`/search?q=${encodeURIComponent(query)}`)).results;
+  const first = recipientLessons.get("page-1");
+  const second = recipientLessons.get("page-2");
+  expect(first).not.toBe(second);
+  expect(await search("hanging load")).toMatchObject([{ kind: "asset", lessonId: first }]);
+  expect(await search("axle supports")).toMatchObject([{ kind: "asset", lessonId: second }]);
+  for (const text of [otherPageCaption, otherLessonCaption, omittedCaption, missingCaption, privateCaption]) {
+    expect(await search(text)).toEqual([]);
+  }
   expect(await request("/bank")).toEqual({ cards: [] });
-  const { assets } = await request(`${recipientLesson}/assets`);
-  expect(assets).toMatchObject([{ hash: includedHash, caption }]);
-  if (proof) await page.waitForTimeout(1800);
 });

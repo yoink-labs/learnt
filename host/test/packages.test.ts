@@ -463,9 +463,25 @@ describe("S30 package API", () => {
     expect((await library(recipient)).packages.map(({ manifest }) => manifest)).toEqual([exported.json()]);
   });
 
+  it("bounds activity captions and accepts them only for images used by that activity", async () => {
+    const { pack, shared, extra } = await referencedPack();
+    const [first, ...rest] = pack.activities;
+    const withCaptions = (assetCaptions: { assetId: string; caption: string }[]) => ({
+      ...pack, activities: [{ ...first, assetCaptions }, ...rest],
+    });
+    const caption = { assetId: shared.id, caption: "The load hangs here." };
+    const valid = withCaptions([caption]);
+    expect(parsePackageManifest(valid)).toEqual(valid);
+    expect(() => parsePackageManifest(withCaptions([{ ...caption, assetId: extra.id }])))
+      .toThrow(/caption references an image outside the activity/);
+    expect(() => parsePackageManifest(withCaptions([caption, caption]))).toThrow(/duplicate entries/);
+    expect(() => parsePackageManifest(withCaptions([{ ...caption, caption: "x".repeat(501) }]))).toThrow(/caption/);
+  });
+
   it("round trips only reviewed files and credits, with shared references and separate learning history", async () => {
-    const { pack: fixture, shared, practice, missing, extra } = await referencedPack();
-    const pack = { ...fixture, compatibleHost: { minimum: hostPackage.version, before: "100.0.0" }, contentHash: "" };
+    const { pack: fixture, shared: fixtureImage, practice, missing, extra } = await referencedPack();
+    const shared = { ...fixtureImage, caption: "Legacy file caption shared by both activities" };
+    const pack = { ...fixture, assets: fixture.assets?.map((asset) => asset.id === shared.id ? shared : asset), compatibleHost: { minimum: hostPackage.version, before: "100.0.0" }, contentHash: "" };
     pack.contentHash = releaseContentHash(pack);
     const directory = tempDir();
     const sender = await startHost(directory);
@@ -556,7 +572,7 @@ describe("S30 package API", () => {
       const snapshot = await recipient.snapshot(opened.json().lessonId);
       expect(snapshot.messages).toEqual([]);
       expect(snapshot.packMaterial).toMatchObject({ activity, packAuthor: pack.author, sources: share.sources,
-        assets: [{ id: shared.id, hash: shared.hash }] });
+        assets: [{ id: shared.id, hash: shared.hash, caption: shared.caption }] });
       expect(snapshot.packMaterial?.assets?.[0]).not.toHaveProperty("data");
     }
     const { latestSequence } = await library(recipient);

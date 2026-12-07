@@ -1,6 +1,7 @@
 import {
   MAX_PACK_FILE_BYTES,
   PACKAGE_SCHEMA_VERSION,
+  packActivityCaption,
   type CapabilityManifest,
   type CapabilityRequirement,
   type DependencyPreview,
@@ -141,14 +142,17 @@ export class PackageStore {
       const files = new Map<string, PackAssetReference>();
       const activities = pages.map((page, index) => {
         const passages: string[] = [];
-        const assetIds = new Set<string>();
+        const references = new Map<string, PackAssetReference>();
         for (const block of page.blocks) {
           if (block.kind === "passage") passages.push(block.text);
           else for (const objectId of block.objectIds) {
             const image = images.get(objectId);
-            if (!image) continue;
-            assetIds.add(image.id);
-            if (!files.has(image.id)) files.set(image.id, image);
+            if (!image || references.has(image.id)) continue;
+            references.set(image.id, image);
+            if (!files.has(image.id)) {
+              const { caption: _, ...file } = image;
+              files.set(file.id, file);
+            }
           }
         }
         const explanation = passages.join("\n\n");
@@ -158,10 +162,12 @@ export class PackageStore {
         if (page.title.length > 120 || explanation.length > 8000) {
           throw new CommandRejected("invalid_export_material", `“${page.title}” exceeds the pack limit of 120 characters for a page title or 8,000 for its passages.`, 400);
         }
+        const assetCaptions = [...references.values()].flatMap(({ id, caption }) => caption ? [{ assetId: id, caption }] : []);
         return {
           id: `page-${index + 1}`, title: page.title,
           prompt: `Review ${page.title}.`, explanation,
-          capabilities: [], sourceIds: [source.id], ...(assetIds.size && { assetIds: [...assetIds] }),
+          capabilities: [], sourceIds: [source.id], ...(references.size && { assetIds: [...references.keys()] }),
+          ...(assetCaptions.length && { assetCaptions }),
         };
       });
       const pack: LessonPackManifest = {
@@ -200,9 +206,14 @@ export class PackageStore {
         description: pack.description,
         ...(pack.compatibleHost && { compatibleHost: pack.compatibleHost }),
         permissions: [],
-        activities: activities.map(({ assetIds, ...activity }) => {
+        activities: activities.map(({ assetIds, assetCaptions, ...activity }) => {
           const references = assetIds?.filter((assetId) => included.has(assetId));
-          return { ...activity, ...(references?.length && { assetIds: references }) };
+          const captions = assetCaptions?.filter(({ assetId }) => included.has(assetId));
+          return {
+            ...activity,
+            ...(references?.length && { assetIds: references }),
+            ...(captions?.length && { assetCaptions: captions }),
+          };
         }),
         requires: pack.requires.filter((requirement) => capabilities.has(requirement.id)),
         sources: pack.sources.filter((source) => credits.has(source.id)),
@@ -259,12 +270,16 @@ export class PackageStore {
         }
       }
 
-      const files = (pack.assets ?? []).filter((asset) => activity.assetIds?.includes(asset.id));
+      const files = (pack.assets ?? []).filter((asset) => activity.assetIds?.includes(asset.id))
+        .map(({ data: _, ...asset }) => {
+          const caption = packActivityCaption(activity, asset);
+          return { ...asset, ...(caption && { caption }) };
+        });
       const credits = new Set([activity, ...files].flatMap((item) => item.sourceIds));
       const material: PackLessonMaterial = {
         packTitle: pack.title, packAuthor: pack.author, activity,
         sources: pack.sources.filter((source) => credits.has(source.id)),
-        ...(files.length && { assets: files.map(({ data: _, ...asset }) => asset) }),
+        ...(files.length && { assets: files }),
       };
       const { receipt, events } = store.createLessonIn(newId("cmd"), activity.title);
       const lessonId = receipt.lessonId;

@@ -90,6 +90,7 @@ const lessonPack = obj({
     capabilities: idList,
     sourceIds: arr(materialId, { min: 1, max: 32 }),
     assetIds: optional(arr(materialId, { min: 1, max: 32 })),
+    assetCaptions: optional(arr(obj({ assetId: materialId, caption: name(MAX_ASSET_CAPTION) }), { min: 1, max: 32 })),
   }), { min: 1, max: 64 }),
   assets: optional(arr(obj({
     id: materialId,
@@ -164,9 +165,13 @@ function checkPack(manifest: LessonPackManifest): void {
     for (const id of unique(activity.sourceIds, `${activity.title} credits`)) {
       if (!credits.has(id)) throw new InvalidPayload(`${activity.title}: unknown source credit "${id}"`);
     }
-    for (const id of unique(activity.assetIds ?? [], `${activity.title} assets`)) {
+    const activityAssets = unique(activity.assetIds ?? [], `${activity.title} assets`);
+    for (const id of activityAssets) {
       if (!assets.has(id)) throw new InvalidPayload(`${activity.title}: unknown asset "${id}"`);
       referenced.add(id);
+    }
+    for (const id of unique((activity.assetCaptions ?? []).map(({ assetId }) => assetId), `${activity.title} image captions`)) {
+      if (!activityAssets.has(id)) throw new InvalidPayload(`${activity.title}: caption references an image outside the activity "${id}"`);
     }
   }
   for (const asset of manifest.assets ?? []) {

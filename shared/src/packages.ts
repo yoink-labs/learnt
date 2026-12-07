@@ -58,6 +58,8 @@ export interface PackActivity {
   capabilities: string[];
   sourceIds: string[];
   assetIds?: string[];
+  /** Captions scoped to this activity's references. Older packs may caption the file itself. */
+  assetCaptions?: { assetId: string; caption: string }[];
 }
 
 export interface PackAssetReference {
@@ -72,6 +74,10 @@ export interface PackAssetReference {
 export interface PackAsset extends PackAssetReference {
   /** Inline, canonical base64. An incomplete input may declare a file without providing its bytes. */
   data?: string;
+}
+
+export function packActivityCaption(activity: PackActivity, asset: PackAssetReference): string | undefined {
+  return activity.assetCaptions?.find(({ assetId }) => assetId === asset.id)?.caption ?? asset.caption;
 }
 
 export interface PackSourceCredit {
