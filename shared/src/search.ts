@@ -24,13 +24,14 @@ export const SEARCH_QUERY_MAX = 500;
 export const SEARCH_LIMIT = 30;
 
 /** What a result is. Lessons, messages and questions are under the "lessons" filter. */
-export type SearchHitKind = "lesson" | "message" | "question" | "diagram" | "card" | "notebook";
+export type SearchHitKind = "lesson" | "message" | "question" | "diagram" | "card" | "notebook" | "asset";
 
 export const FILTER_OF: Record<SearchHitKind, Exclude<SearchFilter, "all">> = {
   lesson: "lessons",
   message: "lessons",
   question: "lessons",
   diagram: "diagrams",
+  asset: "diagrams",
   card: "cards",
   notebook: "lessons",
 };
@@ -38,9 +39,9 @@ export const FILTER_OF: Record<SearchHitKind, Exclude<SearchFilter, "all">> = {
 /** A stable place in the library: IDs never change, and a revision pins what was found. */
 export type SearchLocation =
   | { kind: "lesson"; lessonId: string }
-  | { kind: "message"; lessonId: string; messageId: string }
+  | { kind: "message"; lessonId: string; messageId: string; attachment?: { hash: string; page: number } }
   | { kind: "question"; lessonId: string; questionId: string; version: number; messageId: string | null }
-  | { kind: "object"; lessonId: string; objectId: string; revision: number }
+  | { kind: "object"; lessonId: string; objectId: string; revision?: number }
   | { kind: "notebook"; lessonId: string; pageId: string; blockId?: string }
   | { kind: "card"; lessonId: string; cardId: string; questionVersion: number };
 
@@ -99,12 +100,14 @@ export function searchLink(location: SearchLocation): string {
   switch (location.kind) {
     case "lesson":
       return lesson;
-    case "message":
-      return `${lesson}?message=${encodeURIComponent(location.messageId)}`;
+    case "message": {
+      const message = `${lesson}?message=${encodeURIComponent(location.messageId)}`;
+      return location.attachment ? `${message}&asset=${encodeURIComponent(location.attachment.hash)}&page=${location.attachment.page}` : message;
+    }
     case "question":
       return `${lesson}?question=${encodeURIComponent(location.questionId)}&version=${location.version}${location.messageId ? `&message=${encodeURIComponent(location.messageId)}` : ""}`;
     case "object":
-      return `${lesson}?object=${encodeURIComponent(location.objectId)}&rev=${location.revision}`;
+      return `${lesson}?object=${encodeURIComponent(location.objectId)}${location.revision === undefined ? "" : `&rev=${location.revision}`}`;
     case "notebook":
       return `${lesson}?notebook=${encodeURIComponent(location.pageId)}${location.blockId ? `&block=${encodeURIComponent(location.blockId)}` : ""}`;
     case "card":
@@ -122,6 +125,7 @@ export const HIT_LABEL: Record<SearchHitKind, string> = {
   message: "Chat",
   question: "Question",
   diagram: "Diagram",
+  asset: "Photo",
   card: "Card",
   notebook: "Notebook",
 };
