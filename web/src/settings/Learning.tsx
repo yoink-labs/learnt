@@ -1,10 +1,11 @@
 import { Prose } from "../markdown/Prose.tsx";
 import { useId, useState } from "react";
 import {
-  COACHING_SWITCHES, groupStudyTime, intervalText, PACE_LABEL, parseIntervalText, settingLabel, STUDY_NUMBERS,
-  studyDuration, studyMinutesInput, studyTargetLabel, TEACHING_CHOICES, TOPIC_PACES, type LearningSettings, type ObservationView,
+  COACHING_SWITCHES, DELETE_FOCUS_MESSAGE, groupStudyTime, lessonDeletionImpact, intervalText, PACE_LABEL, parseIntervalText, settingLabel, STUDY_NUMBERS,
+  studyDuration, studyMinutesInput, studyTargetLabel, TEACHING_CHOICES, TOPIC_PACES, type LearningItem, type LearningSettings, type LessonDeletionPreview, type ObservationView,
   type SettingsEdit, type StudyTimeEntry, type TopicLearning, type TopicPace,
 } from "@learnt/protocol";
+import { api } from "../api.ts";
 import { Attribution, Card, EditField, Row } from "./fields.tsx";
 import type { SaveSetting } from "./useSettings.ts";
 
@@ -74,7 +75,63 @@ function Topic({ item, run, save, sequence }: { item: TopicLearning; run: Run; s
   </div>;
 }
 
-export function Learning({ data, save, sequence }: Props) {
+function LifecycleRow({ item, kind, save, deleteLesson }: {
+  item: LearningItem; kind: "lesson" | "focus"; save: SaveSetting;
+  deleteLesson(id: string, confirmation: string): Promise<unknown>;
+}) {
+  const [preview, setPreview] = useState<LessonDeletionPreview | null>(null);
+  const [confirmFocus, setConfirmFocus] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const lesson = kind === "lesson";
+  const title = lesson ? item.title : heading(item.title);
+  const run = async (action: () => Promise<unknown>) => {
+    setError("");
+    try { await action(); }
+    catch (failure) { setError(failure instanceof Error ? failure.message : "Could not update Learning settings."); }
+  };
+  const startDelete = async () => {
+    setLoading(true);
+    await run(async () => setPreview(await api.lessonDeletionPreview(item.id)));
+    setLoading(false);
+  };
+  return <div className="learning-topic" role="group" aria-label={title}>
+    <div className="setting-row">
+      <div><strong>{title}</strong><div className="setting-description">{item.archived ? "Archived" : "Active"} {kind}</div></div>
+      <div className="learning-actions">
+        {lesson && <a className={button} href={lessonHref(item.id)} aria-label={`Open ${title}`}>Open</a>}
+        <button type="button" className={button} disabled={loading || !!preview || confirmFocus} onClick={() => void run(() => save(
+          lesson ? { kind: "learning.lesson_archive", id: item.id, archived: !item.archived }
+            : { kind: "learning.focus_archive", topic: item.id, archived: !item.archived },
+        ))}>{item.archived ? "Restore" : "Archive"}</button>
+        {!preview && !confirmFocus && <button type="button" className={button} disabled={loading} onClick={() => {
+          if (lesson) void startDelete();
+          else { setError(""); setConfirmFocus(true); }
+        }}>{loading ? "Checking lesson…" : "Delete"}</button>}
+      </div>
+    </div>
+    {(preview || confirmFocus) && <div className="setting-row">
+      <p className="setting-description">{preview ? preview.blocked ?? lessonDeletionImpact(preview) : DELETE_FOCUS_MESSAGE}</p>
+      <div className="learning-actions">
+        {!preview?.blocked && <button type="button" className={button} onClick={() => void run(async () => {
+          if (preview) {
+            try { await deleteLesson(item.id, preview.confirmation); }
+            finally { setPreview(null); }
+          } else {
+            await save({ kind: "learning.focus_delete", topic: item.id });
+            setConfirmFocus(false);
+          }
+        })}>{lesson ? "Delete lesson permanently" : "Delete focus"}</button>}
+        <button type="button" className={button} onClick={() => { setPreview(null); setConfirmFocus(false); }}>Cancel</button>
+      </div>
+    </div>}
+    {error && <p className="setting-error" role="alert">{error}</p>}
+  </div>;
+}
+
+export function Learning({ data, save, sequence, deleteLesson }: Props & {
+  deleteLesson(id: string, confirmation: string): Promise<unknown>;
+}) {
   const [error, setError] = useState("");
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const run: Run = (edit) => { setError(""); void save(edit).catch((failure: Error) => setError(failure.message)); };
@@ -99,7 +156,7 @@ export function Learning({ data, save, sequence }: Props) {
         <TeachingChoice name="strategy" data={data} run={run} />
       </Card>
     </div>
-    <Card title="Goals, focuses & lessons">
+    <Card title="Study goals">
       {!data.goals.length && <p className="settings-empty">No study goals yet. <a href="#/study/new">Create a goal</a></p>}
       {data.goals.map((goal) => <div className="setting-row" key={goal.id}>
         <div><strong>{goal.title}</strong><div className="setting-description">{goal.archived ? "Archived goal" : "Active goal"}</div></div>
@@ -113,7 +170,15 @@ export function Learning({ data, save, sequence }: Props) {
           </> : <button type="button" className={button} onClick={() => setDeleteId(goal.id)}>Delete</button>}
         </div>
       </div>)}
-      {data.time.filter((entry) => !entry.goalId).map((entry) => <div className="setting-row" key={entry.lessonId}>
+    </Card>
+    {data.focuses && <Card title="Topic focuses">
+      {!data.focuses.length && <p className="settings-empty">No topic focuses yet.</p>}
+      {data.focuses.map((item) => <LifecycleRow key={item.id} item={item} kind="focus" save={save} deleteLesson={deleteLesson} />)}
+    </Card>}
+    <Card title="Lessons">
+      {data.lessons?.length === 0 && <p className="settings-empty">No lessons yet.</p>}
+      {data.lessons?.map((item) => <LifecycleRow key={item.id} item={item} kind="lesson" save={save} deleteLesson={deleteLesson} />)}
+      {!data.lessons && data.time.filter((entry) => !entry.goalId).map((entry) => <div className="setting-row" key={entry.lessonId}>
         <div><strong>{entry.title}</strong><div className="setting-description">{entry.topics.length ? entry.topics.map(heading).join(", ") : "Lesson"}</div></div>
         <a className={button} href={lessonHref(entry.lessonId)}>Open</a>
       </div>)}

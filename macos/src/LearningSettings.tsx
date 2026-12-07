@@ -2,9 +2,9 @@ import { Prose } from "./markdown/Prose";
 import React, { useState } from 'react';
 import { Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import {
-  COACHING_SWITCHES, groupStudyTime, intervalText, PACE_LABEL, parseIntervalText, SET_BY_LABEL, settingLabel,
+  COACHING_SWITCHES, DELETE_FOCUS_MESSAGE, groupStudyTime, lessonDeletionImpact, intervalText, PACE_LABEL, parseIntervalText, SET_BY_LABEL, settingLabel,
   STUDY_NUMBERS, studyDuration, studyMinutesInput, studyTargetLabel, TEACHING_CHOICES, TOPIC_PACES, type LearningSettings,
-  type ObservationView, type SettingsEdit, type SettingsSnapshot, type TopicLearning,
+  type LearningItem, type LessonDeletionPreview, type ObservationView, type SettingsEdit, type SettingsSnapshot, type TopicLearning,
 } from '@learnt/protocol';
 import type { colors } from './theme';
 
@@ -101,10 +101,66 @@ function Topic({ data, save, sequence, locked, open, styles }: {
   </View>;
 }
 
-export function LearningSettingsView({ snapshot, section, save, correct, locked, open, palette, scale }: {
+export interface LessonDeletion {
+  preview(id: string): Promise<LessonDeletionPreview>;
+  remove(id: string, confirmation: string): Promise<boolean>;
+}
+
+function LifecycleRow({ item, kind, save, locked, open, styles, deletion }: {
+  item: LearningItem; kind: 'lesson' | 'focus'; save: Save; locked: boolean; open: Open; styles: Styles; deletion: LessonDeletion;
+}) {
+  const [preview, setPreview] = useState<LessonDeletionPreview | null>(null);
+  const [confirmFocus, setConfirmFocus] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const lesson = kind === 'lesson';
+  const confirming = !!preview || confirmFocus;
+  const startDelete = async () => {
+    setError('');
+    if (!lesson) {
+      setConfirmFocus(true);
+      return;
+    }
+    setLoading(true);
+    try { setPreview(await deletion.preview(item.id)); }
+    catch (failure) { setError(failure instanceof Error ? failure.message : 'Could not check this lesson.'); }
+    finally { setLoading(false); }
+  };
+  const remove = async () => {
+    if (preview) {
+      await deletion.remove(item.id, preview.confirmation);
+      setPreview(null);
+    } else if (await save({ kind: 'learning.focus_delete', topic: item.id })) {
+      setConfirmFocus(false);
+    }
+  };
+  return <View style={styles.card}>
+    <Text style={styles.title}>{lesson ? item.title : topicName(item.title)}</Text>
+    <Text style={styles.meta}>{item.archived ? 'Archived' : 'Active'} {kind}</Text>
+    <View style={styles.row}>
+      {lesson && <Action label="Open" styles={styles} locked={locked} act={() => open(item.id)} />}
+      <Action label={item.archived ? 'Restore' : 'Archive'} styles={styles} locked={locked || loading || confirming} act={() =>
+        void save(lesson ? { kind: 'learning.lesson_archive', id: item.id, archived: !item.archived }
+          : { kind: 'learning.focus_archive', topic: item.id, archived: !item.archived })} />
+      {!confirming && <Action label={loading ? 'Checking lesson…' : 'Delete'} styles={styles} locked={locked || loading}
+        act={() => void startDelete()} />}
+    </View>
+    {confirming && <View style={styles.block}>
+      <Text style={styles.text}>{preview ? preview.blocked ?? lessonDeletionImpact(preview) : DELETE_FOCUS_MESSAGE}</Text>
+      <View style={styles.row}>
+        {!preview?.blocked && <Action label={lesson ? 'Delete lesson permanently' : 'Delete focus'} styles={styles} locked={locked}
+          act={() => void remove()} />}
+        <Action label="Cancel" styles={styles} locked={locked} act={() => { setPreview(null); setConfirmFocus(false); }} />
+      </View>
+    </View>}
+    {error !== '' && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
+  </View>;
+}
+
+export function LearningSettingsView({ snapshot, section, save, correct, locked, open, palette, scale, deletion }: {
   snapshot: SettingsSnapshot; section: 'learning' | 'study-time'; save: Save; locked: boolean; open: Open;
   correct: (id: string, revision: number, minutes: number) => Promise<boolean>;
-  palette: typeof colors; scale: number;
+  palette: typeof colors; scale: number; deletion?: LessonDeletion;
 }) {
   const styles = design(palette, scale);
   const [group, setGroup] = useState<'goal' | 'topic' | 'day'>('goal');
@@ -137,7 +193,7 @@ export function LearningSettingsView({ snapshot, section, save, correct, locked,
             act={() => void save({ kind: 'learning.preference', key, value } as SettingsEdit)} />)}</View>
       </View>)}
     </View>
-    <Text style={styles.title}>Goals, focuses & lessons</Text>
+    <Text style={styles.title}>Study goals</Text>
     {data.goals.map((goal) => <View style={styles.card} key={goal.id}>
       <Text style={styles.title}>{goal.title} · {goal.archived ? 'Archived' : 'Active'}</Text>
       <View style={styles.row}>
@@ -155,7 +211,18 @@ export function LearningSettingsView({ snapshot, section, save, correct, locked,
         </View>
       </View>}
     </View>)}
-    {data.time.filter((item) => !item.goalId).map((item) => <Action key={item.lessonId} styles={styles} locked={locked}
+    {deletion && data.focuses && <>
+      <Text style={styles.title}>Topic focuses</Text>
+      {!data.focuses.length && <Text style={styles.meta}>No topic focuses yet.</Text>}
+      {data.focuses.map((item) => <LifecycleRow key={item.id} kind="focus" item={item}
+        save={save} open={open} locked={locked} styles={styles} deletion={deletion} />)}
+    </>}
+    <Text style={styles.title}>Lessons</Text>
+    {deletion && data.lessons ? <>
+      {!data.lessons.length && <Text style={styles.meta}>No lessons yet.</Text>}
+      {data.lessons.map((item) => <LifecycleRow key={item.id} kind="lesson" item={item}
+        save={save} open={open} locked={locked} styles={styles} deletion={deletion} />)}
+    </> : data.time.filter((item) => !item.goalId).map((item) => <Action key={item.lessonId} styles={styles} locked={locked}
       label={`Open ${item.title}`} act={() => open(item.lessonId)} />)}
   </>;
 

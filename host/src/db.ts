@@ -29,6 +29,7 @@ import codeRuns0034 from "./migrations/0034_code_runs.sql";
 import classroomAnswerFormats0048 from "./migrations/0048_classroom_answer_formats.sql";
 import studyObjectives0036 from "./migrations/0036_study_objectives.sql";
 import chessAnalysis0043 from "./migrations/0043_chess_analysis.sql";
+import learningLifecycle0045 from "./migrations/0045_learning_lifecycle.sql";
 import draftSelection0046 from "./migrations/0046_draft_selection.sql";
 import lessonGlossary0047 from "./migrations/0047_lesson_glossary.sql";
 import codeRunPrediction0035 from "./migrations/0035_code_run_prediction.sql";
@@ -91,6 +92,7 @@ export const MIGRATIONS: ReadonlyArray<Migration> = [
   ["0035_code_run_prediction.sql", codeRunPrediction0035],
   ["0036_study_objectives.sql", studyObjectives0036],
   ["0043_chess_analysis.sql", chessAnalysis0043],
+  ["0045_learning_lifecycle.sql", learningLifecycle0045],
   ["0046_draft_selection.sql", draftSelection0046],
   ["0047_lesson_glossary.sql", lessonGlossary0047],
   ["0048_classroom_answer_formats.sql", classroomAnswerFormats0048],

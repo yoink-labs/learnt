@@ -1,4 +1,5 @@
 import type { SavedChessAnalysis } from "./chess.ts";
+import type { LessonDeletionPreview } from "./learningSettings.ts";
 /**
  * Client-side host access shared by web and the native Mac client: the versioned HTTP API, the
  * snapshot + event-stream loop for one lesson, and retry-safe command IDs. Framework-free: no React,
@@ -145,6 +146,10 @@ export function createHostApi(opts: HostApiOptions = {}) {
     studyCommand: (command: StudyCommand) => call<CommandReceipt<StudyCommandResult>>("/study/commands", {
       method: "POST",
       body: JSON.stringify(command),
+    }),
+    lessonDeletionPreview: (id: string) => call<LessonDeletionPreview>(`/library/data/lessons/${encodeURIComponent(id)}`),
+    deleteLibraryLesson: (id: string, confirmation: string) => call<{ deleted: true }>(`/library/data/lessons/${encodeURIComponent(id)}`, {
+      method: "DELETE", headers: { "if-match": `"${confirmation}"` },
     }),
     settings: () => call<SettingsSnapshot>("/settings"),
     settingsEvents: (after: number) => call<{ events: SettingsEvent[]; latestSequence: number }>(`/settings/events?after=${after}`),
