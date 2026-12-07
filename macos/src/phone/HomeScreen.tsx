@@ -14,11 +14,12 @@ interface Props {
   session: Session;
   onOpen: (lessonId: string) => void;
   onSettings: () => void;
+  onStudy: () => void;
   onRevoked: () => void;
   onUnpair: (message: string | null) => void;
 }
 
-export function HomeScreen({ session, onOpen, onSettings, onRevoked, onUnpair }: Props) {
+export function HomeScreen({ session, onOpen, onSettings, onStudy, onRevoked, onUnpair }: Props) {
   const { conn, clientId, demo, tutor } = session;
   const [lessons, setLessons] = useState<Lesson[] | null>(null);
   const [resume, setResume] = useState<ContinueCard | null>(null);
@@ -93,6 +94,9 @@ export function HomeScreen({ session, onOpen, onSettings, onRevoked, onUnpair }:
       }>
       <View style={styles.top}>
         <Text style={styles.brand} accessibilityRole="header">learnt</Text>
+        <Pressable accessibilityRole="button" onPress={onStudy}>
+          <Text style={styles.pairedLabel}>Study plans</Text>
+        </Pressable>
         <Pressable accessibilityRole="button" onPress={onSettings}>
           <Text style={styles.pairedLabel}>Settings</Text>
         </Pressable>

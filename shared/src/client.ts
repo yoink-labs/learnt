@@ -35,7 +35,7 @@ import type {
 } from "./packages.ts";
 import type { ContinuePreview, ReadingState, ReadingUpdate } from "./reading.ts";
 import type { LessonViewState } from "./reconcile.ts";
-import type { SharedStudyPlan, StudySchedule, StudyCommand, StudyCommandResult, StudyLibrary, StudyPlan } from "./study.ts";
+import type { FocusBundleOptions, FocusBundleSelection, SharedFocusBundle, SharedStudyPlan, StudyShare, StudySchedule, StudyCommand, StudyCommandResult, StudyLibrary, StudyPlan } from "./study.ts";
 import type { EffectiveInstructions, SettingsCommand, SettingsEvent, SettingsReceipt, SettingsSnapshot } from "./settings.ts";
 import type { StudyTime, StudyTimeUpdate } from "./studyTime.ts";
 import type { PersonalBackupPreview, RestoredLibrary, SavedPersonalBackup } from "./personalBackup.ts";
@@ -132,7 +132,13 @@ export function createHostApi(opts: HostApiOptions = {}) {
       call<SharedStudyPlan>(`/study/${encodeURIComponent(goalId)}/export?${new URLSearchParams({
         schedule, prompt: String(prompt), guidance: String(guidance),
       })}`),
-    previewStudy: (share: unknown) => call<SharedStudyPlan>("/study/preview", {
+    focusBundleOptions: (goalId: string) =>
+      call<FocusBundleOptions>(`/study/${encodeURIComponent(goalId)}/export/options`),
+    exportFocusBundle: (goalId: string, selection: FocusBundleSelection) =>
+      call<SharedFocusBundle>(`/study/${encodeURIComponent(goalId)}/export`, {
+        method: "POST", body: JSON.stringify(selection),
+      }),
+    previewStudy: (share: unknown) => call<StudyShare>("/study/preview", {
       method: "POST", body: JSON.stringify(share),
     }),
     studyCommand: (command: StudyCommand) => call<CommandReceipt<StudyCommandResult>>("/study/commands", {

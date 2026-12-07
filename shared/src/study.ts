@@ -1,4 +1,5 @@
 import type { SkillStatus } from "./questions.ts";
+import type { SettingsSnapshot } from "./settings.ts";
 import type { RecoveryAction } from "./tutor.ts";
 
 export const STUDY_DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
@@ -103,6 +104,8 @@ export interface StudyPlan extends StudyGoalSummary, StudyTarget {
   diagnosticLessonId: string | null;
   availableMinutes: number;
   sharedSchedule?: StudySchedule;
+  /** Activity IDs marked as checkpoints in an imported focus bundle. */
+  milestoneIds?: string[];
   activeStudyMs: number;
   reviewIntervals: ReviewInterval[];
   reviews: StudyReview[];
@@ -125,10 +128,35 @@ export interface SharedStudyPlan {
   guidance?: string;
 }
 
+export type SharedFocusBundle = Omit<SharedStudyPlan, "version" | "prompt"> & {
+  version: 2;
+  prompts: NonNullable<SharedStudyPlan["prompt"]>[];
+  /** Index into prompts for the author’s active prompt, when selected. */
+  activePrompt?: number;
+  milestoneIds: string[];
+};
+
+export type StudyShare = SharedStudyPlan | SharedFocusBundle;
+
+export interface FocusBundleSelection {
+  schedule: StudySchedule;
+  activityIds: string[];
+  milestoneIds: string[];
+  promptIds: string[];
+  guidance: boolean;
+}
+
+export interface FocusBundleOptions {
+  prompts: { id: string; title: string }[];
+  activePromptId: string;
+  hasGuidance: boolean;
+}
+
+export const FOCUS_BUNDLE_PROMPT_LIMIT = 100;
 export const STUDY_SHARE_MAX_BYTES = 512_000;
 
 export type StudyCommand =
-  | { kind: "study.import"; commandId: string; share: SharedStudyPlan; timing?: StudyTiming }
+  | { kind: "study.import"; commandId: string; share: StudyShare; timing?: StudyTiming }
   | { kind: "study.create"; commandId: string; target: StudyTarget }
   | { kind: "study.research"; commandId: string; goalId: string; expectedRevision?: number }
   | { kind: "study.edit"; commandId: string; goalId: string; expectedRevision: number; timing: StudyTiming }
@@ -160,12 +188,31 @@ export function studyDate(timezone: string, instant = new Date()): string {
   return `${part("year").padStart(4, "0")}-${part("month")}-${part("day")}`;
 }
 
-export function initialSharedStudyTiming(share: SharedStudyPlan, timezone: string): StudyTiming {
+export function sharedStudyPrompts(share: StudyShare): SharedFocusBundle["prompts"] {
+  return share.version === 2 ? share.prompts : share.prompt ? [share.prompt] : [];
+}
+
+export function initialSharedStudyTiming(share: StudyShare, deviceTimezone: string,
+  settings?: Pick<SettingsSnapshot, "profile" | "profileSetBy">): StudyTiming {
+  const timezone = settings?.profileSetBy.timezone === "learner" ? settings.profile.timezone : deviceTimezone;
   return {
     deadline: share.target.deadline >= studyDate(timezone) ? share.target.deadline : "",
     timezone,
-    availability: [0, 30, 30, 30, 30, 30, 0],
+    availability: settings?.profileSetBy.availability === "learner" ? settings.profile.availability : [0, 30, 30, 30, 30, 30, 0],
   };
+}
+
+export function initialFocusBundleSelection(plan: StudyPlan): FocusBundleSelection {
+  return {
+    schedule: "flexible", activityIds: plan.items.map(({ id }) => id),
+    milestoneIds: plan.milestoneIds ?? [], promptIds: [], guidance: false,
+  };
+}
+
+export function toggleFocusBundleLesson(selection: FocusBundleSelection, id: string): FocusBundleSelection {
+  if (!selection.activityIds.includes(id)) return { ...selection, activityIds: [...selection.activityIds, id] };
+  return { ...selection, activityIds: selection.activityIds.filter((item) => item !== id),
+    milestoneIds: selection.milestoneIds.filter((item) => item !== id) };
 }
 
 export function formatReviewIntervals(intervals: readonly ReviewInterval[]): string {

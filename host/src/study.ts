@@ -1,12 +1,12 @@
 import {
-  DEFAULT_REVIEW_INTERVALS, questionStatus, strongest, studyDate, type BridgeErrorBody, type OpenQuestionCommand, type ReviewInterval, type SharedStudyPlan, type StudySchedule, type LessonEvent, type StudyChangedEvent, type StudyCommand, type StudyCommandResult,
+  DEFAULT_REVIEW_INTERVALS, questionStatus, strongest, studyDate, type BridgeErrorBody, type FocusBundleOptions, type FocusBundleSelection, type OpenQuestionCommand, type ReviewInterval, type SharedFocusBundle, type SharedStudyPlan, type StudySchedule, type LessonEvent, type StudyChangedEvent, type StudyCommand, type StudyCommandResult,
   type RevisedSlot, type StudyActivity, type StudyGoalSummary, type StudyItem, type StudyLibrary, type StudyPlan, type StudyProposal, type StudyTarget,
   type StudyTiming, type StudyTurn,
 } from "@learnt/protocol";
 import { LEARNER } from "./canvas.ts";
 import { assessmentGoalEvidence } from "./assessment.ts";
 import { utcnow, type Row } from "./db.ts";
-import { parseStudyProposal } from "./protocol.ts";
+import { parseSharedStudy, parseStudyProposal } from "./protocol.ts";
 import type { QuestionStore } from "./questions.ts";
 import { CommandRejected, newId, payloadHash, type Outcome, type Store } from "./store.ts";
 import type { LibrarySettings } from "./settings.ts";
@@ -23,6 +23,7 @@ interface Goal extends StudyGoalSummary {
   messageId: string | null;
   sharedSchedule?: StudySchedule;
   proposal: StudyProposal | null;
+  milestoneIds?: string[];
   dates: Record<string, string | null>;
   intervals: ReviewInterval[];
 }
@@ -38,12 +39,14 @@ function sharedBooking(activity: StudyActivity, activities: readonly StudyActivi
 
 function goalFromRow(row: Row): Goal {
   const target = JSON.parse(String(row.target_json)) as StudyTarget;
+  const stored = row.proposal_json ? JSON.parse(String(row.proposal_json)) as StudyProposal & { milestoneIds?: string[] } : null;
+  const { milestoneIds, ...proposal } = stored ?? {};
   return {
     id: String(row.lesson_id), title: target.title, deadline: target.deadline, target,
     revision: Number(row.revision), archivedAt: row.archived_at ? String(row.archived_at) : null,
     messageId: row.research_message_id === null ? null : String(row.research_message_id),
     sharedSchedule: (row.shared_schedule ?? undefined) as StudySchedule | undefined,
-    proposal: row.proposal_json ? JSON.parse(String(row.proposal_json)) as StudyProposal : null,
+    proposal: stored ? proposal as StudyProposal : null, milestoneIds,
     dates: row.dates_json ? JSON.parse(String(row.dates_json)) as Goal["dates"] : {},
     intervals: row.review_intervals_json ? JSON.parse(String(row.review_intervals_json)) as ReviewInterval[] : [...DEFAULT_REVIEW_INTERVALS],
   };
@@ -174,6 +177,7 @@ export class StudyStore {
       ...(researchTurnId ? { researchTurnId } : {}),
       ...(failure?.recovery ? { researchRecovery: failure.recovery } : {}),
       researchError, proposal: goal.proposal, items, diagnosticLessonId, sharedSchedule: goal.sharedSchedule,
+      ...(goal.milestoneIds ? { milestoneIds: goal.milestoneIds } : {}),
       activeStudyMs, reviewIntervals: goal.intervals, reviews,
       availableMinutes: studyCapacity(today, goal.deadline, goal.target.availability, bookings),
     };
@@ -213,16 +217,63 @@ export class StudyStore {
       const goal = this.goal(goalId);
       if (!goal.proposal) throw new CommandRejected("study_not_ready", "Finish building the plan before sharing it.", 409);
       const { title, description, deadline, timezone } = goal.target;
-      const { prompt, guidance } = this.settings.shareableGuidance(goalId);
+      const { activePromptId, prompts, guidance } = this.settings.focusSharing(goalId);
+      const active = prompts.find(({ id }) => id === activePromptId);
       return {
         format: "learnt.study-plan", version: 1, target: { title, description, deadline, timezone },
         proposal: goal.proposal,
         timeline: schedule === "fixed"
           ? { kind: "fixed", dates: Object.fromEntries(goal.proposal.activities.map(({ id }) => [id, goal.dates[id] ?? null])) }
           : { kind: "flexible" },
-        ...(includePrompt && prompt ? { prompt } : {}),
+        ...(includePrompt && active ? { prompt: { title: active.title, text: active.text } } : {}),
         ...(includeGuidance && guidance ? { guidance } : {}),
       };
+    });
+  }
+
+  focusBundleOptions(goalId: string): FocusBundleOptions {
+    return this.db.read(() => {
+      this.goal(goalId);
+      const { activePromptId, prompts, guidance } = this.settings.focusSharing(goalId);
+      return { activePromptId, prompts: prompts.map(({ id, title }) => ({ id, title })), hasGuidance: !!guidance };
+    });
+  }
+
+  exportFocusBundle(goalId: string, selection: FocusBundleSelection): SharedFocusBundle {
+    return this.db.read(() => {
+      const goal = this.goal(goalId);
+      if (!goal.proposal) throw new CommandRejected("study_not_ready", "Finish building the plan before sharing it.", 409);
+      const { title, description, deadline, timezone } = goal.target;
+      const selected = goal.proposal.activities.filter(({ id }) => selection.activityIds.includes(id));
+      const library = this.settings.focusSharing(goalId);
+      const selectedPrompts = library.prompts.filter(({ id }) => selection.promptIds.includes(id));
+      if (selected.length !== selection.activityIds.length || selectedPrompts.length !== selection.promptIds.length) {
+        throw new CommandRejected("bad_request", "A selected lesson or prompt is unavailable. Reopen the export to refresh it.", 400);
+      }
+      const usedSources = new Set(selected.flatMap(({ sourceIndexes }) => sourceIndexes));
+      const sourceIndexes = [...usedSources].sort((a, b) => a - b);
+      const sources = sourceIndexes.map((index) => {
+        const { title, url, kind } = goal.proposal!.sources[index]!;
+        return { title, url, kind };
+      });
+      const activities = selected.map(({ id, title, description, minutes, skillId, sourceIndexes: indexes }) =>
+        ({ id, title, description, minutes, skillId, sourceIndexes: indexes.map((index) => sourceIndexes.indexOf(index)) }));
+      const activePrompt = selectedPrompts.findIndex(({ id }) => id === library.activePromptId);
+      let timeline: SharedFocusBundle["timeline"] = { kind: "flexible" };
+      if (selection.schedule === "fixed") {
+        const dates = new Map(this.planIn(goal).items.map(({ id, date, sharedWith }) => [id, date ?? sharedWith?.date ?? null]));
+        timeline = { kind: "fixed", dates: Object.fromEntries(activities.map(({ id }) => [id, dates.get(id) ?? null])) };
+      }
+      const bundle: SharedFocusBundle = {
+        format: "learnt.study-plan", version: 2, target: { title, description, deadline, timezone },
+        proposal: { summary: goal.proposal.summary, sources, activities }, timeline,
+        prompts: selectedPrompts.map(({ title, text }) => ({ title, text })),
+        ...(activePrompt === -1 ? {} : { activePrompt }),
+        ...(selection.guidance && library.guidance ? { guidance: library.guidance } : {}),
+        milestoneIds: activities.filter(({ id }) => selection.milestoneIds.includes(id)).map(({ id }) => id),
+      };
+      parseSharedStudy(bundle);
+      return bundle;
     });
   }
 
@@ -318,10 +369,13 @@ export class StudyStore {
         const target = { ...share.target, ...(timing ?? { availability: [0, 0, 0, 0, 0, 0, 0] }) };
         if (timing) checkDeadline(timing);
         const lessonId = this.createLesson(`Plan · ${target.title}`, events);
-        const dates = share.timeline.kind === "fixed" ? share.timeline.dates : this.fit(lessonId, target, share.proposal.activities, true);
+        const bundle = share.version === 2;
+        // A focus bundle starts fresh even if it is imported into its author’s library.
+        const dates = share.timeline.kind === "fixed" ? share.timeline.dates : this.fit(lessonId, target, share.proposal.activities, true, [], !bundle);
+        const proposal = bundle ? { ...share.proposal, milestoneIds: share.milestoneIds } : share.proposal;
         this.db.run(
           "INSERT INTO study_goals (lesson_id, target_json, proposal_json, dates_json, shared_schedule) VALUES (?, ?, ?, ?, ?)",
-          lessonId, JSON.stringify(target), JSON.stringify(share.proposal), JSON.stringify(dates), share.timeline.kind,
+          lessonId, JSON.stringify(target), JSON.stringify(proposal), JSON.stringify(dates), share.timeline.kind,
         );
         this.settings.importGuidanceIn(lessonId, share);
         goal = this.goal(lessonId);
@@ -353,7 +407,7 @@ export class StudyStore {
           const plan = this.planIn(goal);
           const dates = {
             ...goal.dates,
-            ...this.fit(goal.id, target, goal.proposal?.activities ?? [], goal.sharedSchedule === "flexible", plan.items),
+            ...this.fit(goal.id, target, goal.proposal?.activities ?? [], goal.sharedSchedule === "flexible", plan.items, !goal.milestoneIds),
           };
           this.db.run("UPDATE study_goals SET target_json = ?, dates_json = ?, revision = revision + 1 WHERE lesson_id = ?",
             JSON.stringify(target), JSON.stringify(dates), goal.id);
@@ -452,7 +506,8 @@ export class StudyStore {
     if (goal.archivedAt) throw new CommandRejected("study_archived", "This goal has been archived.", 409);
   }
 
-  private fit(goalId: string, timing: StudyTiming, activities: readonly StudyActivity[], flexible: boolean, existing: readonly StudyItem[] = []) {
+  private fit(goalId: string, timing: StudyTiming, activities: readonly StudyActivity[], flexible: boolean,
+    existing: readonly StudyItem[] = [], reuseObjectives = true) {
     const today = studyDate(timing.timezone);
     const bookings = this.otherBookings(goalId);
     const previous = new Map(existing.map((item) => [item.id, item]));
@@ -461,6 +516,7 @@ export class StudyStore {
     const pending = activities.filter((activity) => {
       const item = previous.get(activity.id);
       if (item?.completed) return false;
+      if (!reuseObjectives) return true;
       if (item?.lessonId) {
         if (!item.sharedWith || item.sharedWith.date > timing.deadline) return true;
       } else {

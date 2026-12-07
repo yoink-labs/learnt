@@ -34,7 +34,7 @@ import {
   parseExplorationCommand,
   parseLessonCommand,
   parseStudyCommand,
-  parseSharedStudy,
+  parseSharedStudy, parseFocusBundleSelection,
   parseSettingsCommand,
   parseStudyTimeUpdate,
   parseAssessmentCommand,
@@ -626,7 +626,15 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     if (route === "/study/preview" && method === "POST") {
       return sendJson(res, 200, parseSharedStudy(await readJson(req)), { "cache-control": "no-store" });
     }
+    const exportOptions = /^\/study\/([^/]+)\/export\/options$/.exec(route);
+    if (exportOptions && get) {
+      return sendJson(res, 200, study.focusBundleOptions(decodeURIComponent(exportOptions[1]!)), { "cache-control": "no-store" });
+    }
     const exportRoute = /^\/study\/([^/]+)\/export$/.exec(route);
+    if (exportRoute && method === "POST") {
+      const selection = parseFocusBundleSelection(await readJson(req));
+      return sendJson(res, 200, study.exportFocusBundle(decodeURIComponent(exportRoute[1]!), selection), { "cache-control": "no-store" });
+    }
     if (exportRoute && get) {
       const schedule = query.get("schedule") ?? "flexible";
       if (schedule !== "fixed" && schedule !== "flexible") throw new InvalidPayload("Choose a flexible or fixed schedule.");
