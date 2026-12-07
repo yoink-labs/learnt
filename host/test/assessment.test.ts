@@ -14,7 +14,7 @@ const draft: AssessmentDraft = {
     { kind: "single", prompt: "Choose the safe retry.", skill: { id: "retries", label: "Retries" },
       options: ["Reuse the same key", "Create a fresh key"], key: [0], hint: "PRIVATE HINT", solution: "PRIVATE SOLUTION" },
     { kind: "code", prompt: "Sketch a retry loop.", skill: { id: "implementation", label: "Implementation" },
-      rubric: "PRIVATE EVALUATION CRITERIA" },
+      publicCriteria: "Explain how the loop terminates.", rubric: "PRIVATE EVALUATION CRITERIA" },
   ],
 };
 
@@ -335,8 +335,10 @@ describe("assessment rounds", () => {
     const saved = tool!(call);
     expect(saved, JSON.stringify(saved)).toMatchObject({ ok: true });
     expect(tool!(call)).toEqual(saved);
-    expect((await host.get(root)).json().questionnaires).toHaveLength(1);
-    expect(JSON.stringify((await host.get(root)).json())).not.toContain("PRIVATE");
+    const library = (await host.get(root)).json();
+    expect(library.questionnaires).toHaveLength(1);
+    expect(library.questionnaires[0].items[1].publicCriteria).toBe("Explain how the loop terminates.");
+    expect(JSON.stringify(library)).not.toContain("PRIVATE");
   });
 
   it("applies reserved 0025 first and still applies lower migrations once they are present", () => {

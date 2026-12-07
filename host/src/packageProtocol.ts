@@ -1,4 +1,5 @@
 import {
+  MAX_ASSET_CAPTION,
   MAX_PACK_FILE_BYTES,
   MAX_PROMPT_SHARE_BYTES,
   PACKAGE_SCHEMA_VERSION,
@@ -6,13 +7,14 @@ import {
   type CatalogManifest,
   type InstallPackageCommand,
   type LessonPackManifest,
+  type LessonPackExportSelection,
   type PackageManifest,
   type PackageSource,
   type PackActivitySelection,
   type PackExportSelection,
   type UninstallCapabilityCommand,
 } from "@learnt/protocol";
-import { arr, InvalidPayload, lit, obj, optional, parse, pattern, promptContent, str, union, type Check } from "./protocol.ts";
+import { arr, InvalidPayload, lit, obj, objectIdCheck, optional, parse, pattern, promptContent, str, union, type Check } from "./protocol.ts";
 import { compareVersions } from "./packageRelease.ts";
 import { int } from "./protocol.ts";
 
@@ -66,6 +68,13 @@ const capability = obj({
   })),
 });
 
+const creditFields = {
+  title: name(200),
+  author: name(120),
+  url: optional(httpsUrl),
+  license: optional(name(200)),
+};
+
 const lessonPack = obj({
   ...summary,
   kind: lit("lesson-pack"),
@@ -81,10 +90,12 @@ const lessonPack = obj({
     capabilities: idList,
     sourceIds: arr(materialId, { min: 1, max: 32 }),
     assetIds: optional(arr(materialId, { min: 1, max: 32 })),
+    assetCaptions: optional(arr(obj({ assetId: materialId, caption: name(MAX_ASSET_CAPTION) }), { min: 1, max: 32 })),
   }), { min: 1, max: 64 }),
   assets: optional(arr(obj({
     id: materialId,
     title: name(200),
+    caption: optional(name(MAX_ASSET_CAPTION)),
     sourceIds: arr(materialId, { min: 1, max: 32 }),
     hash: sha256,
     mime: lit("image/png", "image/jpeg", "image/webp"),
@@ -92,10 +103,7 @@ const lessonPack = obj({
   }), { min: 1, max: 64 })),
   sources: arr(obj({
     id: materialId,
-    title: name(200),
-    author: name(120),
-    url: optional(httpsUrl),
-    license: optional(name(200)),
+    ...creditFields,
   }), { min: 1, max: 64 }),
 });
 
@@ -157,9 +165,13 @@ function checkPack(manifest: LessonPackManifest): void {
     for (const id of unique(activity.sourceIds, `${activity.title} credits`)) {
       if (!credits.has(id)) throw new InvalidPayload(`${activity.title}: unknown source credit "${id}"`);
     }
-    for (const id of unique(activity.assetIds ?? [], `${activity.title} assets`)) {
+    const activityAssets = unique(activity.assetIds ?? [], `${activity.title} assets`);
+    for (const id of activityAssets) {
       if (!assets.has(id)) throw new InvalidPayload(`${activity.title}: unknown asset "${id}"`);
       referenced.add(id);
+    }
+    for (const id of unique((activity.assetCaptions ?? []).map(({ assetId }) => assetId), `${activity.title} image captions`)) {
+      if (!activityAssets.has(id)) throw new InvalidPayload(`${activity.title}: caption references an image outside the activity "${id}"`);
     }
   }
   for (const asset of manifest.assets ?? []) {
@@ -211,6 +223,19 @@ export function parsePackExport(value: unknown): PackExportSelection {
     omitAssetIds: optional(arr(materialId, { max: 64 })),
   }), value, "body");
   unique(selection.activityIds, "body.activityIds");
+  unique(selection.omitAssetIds ?? [], "body.omitAssetIds");
+  return selection;
+}
+
+export function parseLessonPackExport(value: unknown): LessonPackExportSelection {
+  const selection = parse<LessonPackExportSelection>(obj({
+    pageIds: arr(objectIdCheck, { min: 1, max: 64 }),
+    title: summary.title,
+    credit: obj(creditFields),
+    // The pack limit applies to included files. Selected pages can reference more.
+    omitAssetIds: optional(arr(materialId)),
+  }), value, "body");
+  unique(selection.pageIds, "body.pageIds");
   unique(selection.omitAssetIds ?? [], "body.omitAssetIds");
   return selection;
 }

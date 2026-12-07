@@ -1344,7 +1344,7 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
         {!notebook && notebookError && <div className="notebook-canvas-notice turn-status turn-status--failed" role="alert">{notebookError}</div>}
       </div>
       <div className="classroom__surface" hidden={!notebook}>
-        <NotebookPane active={notebook} lessonId={lessonId} pages={pages} objects={objects} target={notebookTarget}
+        <NotebookPane active={notebook} lessonId={lessonId} lessonTitle={state?.title ?? ""} pages={pages} objects={objects} target={notebookTarget}
           busy={notebookBusy} mathKeyboard={appearance.mathKeyboard} error={notebookError} run={notebookCommand} openCanvas={openCanvasObject} connect={openConnections}
           label={(objectId, expectedRevision, text) => notebookCommand({ kind: "object.label", objectId, expectedRevision, text })} />
       </div>
@@ -1438,7 +1438,7 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
         <SplitPane initial={appearance.split / 100} left={chat} right={workspace}
           compactChat={notebook} value={view.view.split} onChange={view.setSplit}
           widerCanvasRequest={state?.widerCanvasRequest}
-          canvasActive={!notebook && !workOpen && !work.historyView.preview && !work.historyView.tutorUndo}
+          canvasActive={!notebook && !workOpen && !work.historyView.preview && !work.historyView.undoReview}
           isCanvasInteracting={isCanvasInteracting} />
       </main>
       {modelRoutingOpen && tutor && <ModelRouting tutor={tutor} onClose={() => setModelRoutingOpen(false)}

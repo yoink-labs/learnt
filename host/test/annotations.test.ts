@@ -243,6 +243,66 @@ describe("gestures and undo", () => {
     expect((await revisions(tutorHost, l2, obj.id)).length).toBe(2);
     fake.release(turnId);
   });
+
+  it("reviews the entire conflicting learner gesture and reverses only its changes at the reviewed revisions", async () => {
+    const tutor = new FakeAdapter({ auto: false });
+    const host = await startHost(tempDir(), { tutor });
+    const lesson = await host.createLesson();
+    const a = await create(host, lesson, ring);
+    const b = await create(host, lesson, ring);
+    const gestureId = "label-and-move";
+    await ok(host, lesson, { kind: "object.label", objectId: a.id, expectedRevision: 1, text: "Learner estimate", gestureId });
+    await ok(host, lesson, { kind: "object.update", objectId: b.id, expectedRevision: 1, patch: { y: 40 }, gestureId });
+
+    const tutorEdit = async (expectedRevision: number, text: string) => {
+      const turnId = (await host.send(lesson, "Revise the label")).json().result.turnId;
+      await waitFor(() => tutor.sinks.has(turnId));
+      expect(tutor.sinks.get(turnId)!.canvas!({
+        kind: "object.update", objectId: a.id, expectedRevision, patch: { text, x: 90 },
+      })).toMatchObject({ ok: true });
+      tutor.release(turnId);
+      await host.waitSettled(lesson);
+    };
+    const review = async () => {
+      const before = await host.snapshot(lesson);
+      const response = await cmd(host, lesson, { kind: "canvas.undo", expectedGestureId: gestureId });
+      expect(response.status).toBe(409);
+      expect(response.json().error.code).toBe("history_conflict");
+      expect(await host.snapshot(lesson)).toEqual(before);
+      return response.json().error.undoPreview;
+    };
+
+    await tutorEdit(2, "Tutor estimate");
+    const first = await review();
+    expect(first).toMatchObject({ gestureId, changes: expect.arrayContaining([
+      { current: expect.objectContaining({ id: a.id, text: "Tutor estimate", x: 90 }),
+        proposed: expect.objectContaining({ id: a.id, text: ring.text, x: 90 }), overlaps: ["text"] },
+      { current: expect.objectContaining({ id: b.id, y: 40 }),
+        proposed: expect.objectContaining({ id: b.id, y: 0 }), overlaps: [] },
+    ]) });
+
+    await tutorEdit(3, "Revised tutor estimate");
+    const live = await host.snapshot(lesson);
+    const confirm = { kind: "canvas.confirm_undo", gestureId };
+    const stale = await cmd(host, lesson, { ...confirm, previewToken: first.previewToken });
+    expect(stale.json().error.code).toBe("history_moved");
+    expect(await host.snapshot(lesson)).toEqual(live);
+
+    const fresh = await review();
+    const command = { ...confirm, previewToken: fresh.previewToken, commandId: cid() };
+    const receipt = await ok(host, lesson, command);
+    expect(await ok(host, lesson, command)).toEqual(receipt);
+    expect(receipt.result.objects).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: a.id, text: ring.text, x: 90, revision: 5 }),
+      expect.objectContaining({ id: b.id, y: 0, revision: 3 }),
+    ]));
+    expect((await history(host, lesson)).redo?.gestureId).toBe(gestureId);
+    const redo = await ok(host, lesson, { kind: "canvas.redo", expectedGestureId: gestureId });
+    expect(redo.result.objects).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: a.id, text: "Revised tutor estimate", x: 90, revision: 6 }),
+      expect.objectContaining({ id: b.id, y: 40, revision: 4 }),
+    ]));
+  });
 });
 
 describe("tutor edits", () => {
