@@ -15,6 +15,7 @@ interface Endpoints {
 }
 
 interface JourneyHost extends Endpoints {
+  stop(): Promise<void>;
   restart(): Promise<Endpoints>;
   finishResearch(attempt: number, outcome: ResearchResolution["outcome"]): Promise<void>;
 }
@@ -75,6 +76,7 @@ export const test = base.extend<{ host: JourneyHost; catalogUrl: string }>({
       const endpoints = await start("0");
       await use({
         ...endpoints,
+        stop,
         async restart() {
           await stop();
           return start(new URL(endpoints.origin).port);
