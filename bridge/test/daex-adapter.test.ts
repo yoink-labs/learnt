@@ -160,6 +160,40 @@ describe("daex adapter in-process", () => {
     }
   });
 
+  it("sends interview rules and the current requirements through a transient thread without classroom tools", async () => {
+    const h = harness();
+    try {
+      const { threadId, classroom } = await h.adapter.openThread({
+        lessonId: "interview-1", model: MODEL, history: [], role: "consultant", purpose: "interview", transient: true,
+      });
+      expect(classroom).toBe(false);
+      expect(h.client.openCalls[0]?.opts).toMatchObject({
+        instructions: { text: expect.stringContaining("the interviewer") },
+        mcpServers: {}, loadUserMcpServers: false,
+      });
+      const text = "Do network timeouts count?";
+      const requirements = ["Consider only network timeouts."];
+      const thread = h.client.threadsByKey.get(threadId)!;
+      const send = vi.spyOn(thread, "send");
+      await new Promise<void>((resolve, reject) => {
+        h.adapter.send({
+          threadId, turnId: "interview-1", text, interview: { kind: "clarification", requirements, history: [] },
+          context: { selection: null, selectedObject: null, changes: [], visualRegionPng: new Uint8Array([1]),
+            visualRegion: { id: "classroom-crop", bounds: { x: 0, y: 0, width: 20, height: 20 }, objects: [] } },
+        }, { delta() {}, completed: () => resolve(), error: reject, cancelled: () => reject(new Error("Cancelled")) });
+      });
+      const prompt = thread.sent[0];
+      expect(prompt).toContain('Return "defer" for requests for guidance');
+      expect(prompt).toContain(JSON.stringify({ kind: "clarification", requirements, history: [], request: text }));
+      expect(prompt).not.toContain("Lesson canvas context");
+      expect(send.mock.calls[0]?.[1]?.attachments).toBeUndefined();
+      await h.adapter.releaseThread(threadId);
+      expect(h.client.threadsByKey.has(threadId)).toBe(false);
+    } finally {
+      await h.adapter.dispose();
+    }
+  });
+
   it("sends the current teaching prompt and focus override on every managed turn", async () => {
     const h = harness();
     try {

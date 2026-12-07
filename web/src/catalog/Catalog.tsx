@@ -287,9 +287,9 @@ export function Catalog({ installed }: { installed: boolean }) {
                     disabled={busy || pending} onClick={() => {
                       if (saved) {
                         setOpened(saved);
-                        void openPreview(() => saved.kind === "lesson-pack"
-                          ? { type: "file", manifest: saved }
-                          : { type: "catalog", kind: saved.kind, id: saved.id, version: saved.version });
+                        setSelection(null);
+                        setPreviewError(null);
+                        if (saved.kind === "lesson-pack") void openPreview(() => ({ type: "file", manifest: saved }));
                       }
                       else void openPreview(() => ({ type: "catalog", kind: item.kind, id: item.id, version: item.version }));
                     }}>
