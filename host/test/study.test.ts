@@ -75,6 +75,15 @@ describe("study plans", () => {
         goalId: goal.id, activityId: first.id, expectedRevision: missed.revision, date });
       expect(stale.status, stale.text).toBe(409);
       expect(await plan(h, goal.id)).toEqual(blocked);
+
+      vi.setSystemTime(new Date(`${nextStudyDay(date!)}T12:00:00Z`));
+      await h.signIn();
+      const fixed = await plan(h, imported.json().result.goalId);
+      expect(fixed.items[0]).toMatchObject({ date, suggestedDate: null, completed: false });
+      const fixedMove = await h.post(commands, { kind: "study.reschedule", commandId: cid(),
+        goalId: fixed.id, activityId: "hold", expectedRevision: fixed.revision, date: fixed.deadline });
+      expect(fixedMove.status, fixedMove.text).toBe(409);
+      expect(await plan(h, fixed.id)).toEqual(fixed);
     } finally {
       vi.useRealTimers();
     }
