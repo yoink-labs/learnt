@@ -46,7 +46,10 @@ function Action({ label, onPress, disabled, styles, link }: { label: string; onP
   </Pressable>;
 }
 
-function Item({ item, conn, turn, explore, suggestion, styles }: { item: TimelineItem; conn: HostConnection; turn?: Turn; explore?: (id: string) => void; suggestion?: string; styles: LessonStyles }) {
+function Item({ item, conn, turn, explore, suggestion, openLesson, styles }: {
+  item: TimelineItem; conn: HostConnection; turn?: Turn; explore?: (id: string) => void;
+  suggestion?: string; openLesson: (lessonId: string, messageId?: string) => void; styles: LessonStyles;
+}) {
   if (item.kind === 'message') {
     const m = item.message;
     const action = explore && <Action styles={styles} label="Explore here" onPress={() => explore(m.id)} />;
@@ -70,6 +73,7 @@ function Item({ item, conn, turn, explore, suggestion, styles }: { item: Timelin
         </View>
       );
     }
+    const related = m.relatedLesson;
     return (
       <View style={styles.tutor} testID="tutor-message">
         <View style={styles.tutorHead}>
@@ -77,6 +81,10 @@ function Item({ item, conn, turn, explore, suggestion, styles }: { item: Timelin
           <Text style={styles.meta}>{time(m.createdAt)}</Text>
         </View>
         <Prose style={styles.tutorText} text={m.text} />
+        {related && <View>
+          <Action styles={styles} link label={`Earlier material · ${related.lessonTitle}`} onPress={() => openLesson(related.lessonId, related.messageId)} />
+          <Action styles={styles} label="Resume lesson" onPress={() => openLesson(related.lessonId)} />
+        </View>}
         {suggestion && <Text style={styles.meta}>Suggested exploration · {suggestion}</Text>}
         {action}
       </View>
@@ -160,7 +168,7 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
   lessonId: string;
   windowId: string;
   positions: Map<string, TranscriptAnchor | null>;
-  onOpen: (id: string) => void;
+  onOpen: (id: string, messageId?: string) => void;
   onStudy: () => void;
   target?: SearchLocation;
   diagramPreview?: DiagramPreview;
@@ -221,9 +229,9 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
   const contentLaidOut = useRef(false);
   const place = useRef<TranscriptAnchor>({ messageId: null, offset: 0, atEnd: true });
   const positioned = useRef(false);
-  const openFromHere = async (id: string) => {
+  const openFromHere = async (id: string, messageId?: string) => {
     transcript.flush();
-    onOpen(id);
+    onOpen(id, messageId);
   };
 
   const items = state ? timeline(state) : [];
@@ -518,7 +526,7 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
           const turn = item.kind === 'message' && item.message.author === 'learner' ? turnsByMessage.get(item.message.id)
             : state?.turns[item.kind === 'message' ? item.message.turnId : item.turnId];
           const message = item.kind === 'message' ? item.message : null;
-          const row = <Item styles={styles} key={item.kind === 'message' ? item.message.id : `provisional-${item.turnId}`} item={item} conn={conn} turn={turn}
+          const row = <Item styles={styles} key={item.kind === 'message' ? item.message.id : `provisional-${item.turnId}`} item={item} conn={conn} turn={turn} openLesson={openFromHere}
             explore={explorations && !exploreBusy ? startExploration : undefined}
             suggestion={message?.author === 'tutor'
               ? explorations?.suggestions[state?.turns[message.turnId]?.learnerMessageId ?? ''] : undefined} />;

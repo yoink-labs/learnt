@@ -44,6 +44,90 @@ test("a tutor detour stays optional and returning restores the learner's draft",
   await expect(chat.getByRole("link", { name: `${topic} Saved` })).toBeVisible();
 });
 
+test("a related opening answers from prior work and offers an explicit resume", async ({ page, context, host }, testInfo) => {
+  await page.goto(host.signIn);
+  await startLesson(page, lesson);
+  const sourceUrl = page.url();
+  const chat = conversation(page);
+  const composer = chat.getByRole("textbox", { name: "Message", exact: true });
+  await card(page).getByRole("textbox", { name: "Your answer", exact: true }).fill("12");
+  await card(page).getByRole("button", { name: "Check my answer" }).click();
+  await expect(card(page).getByText("Question 2 of 2 · typed answer")).toBeVisible();
+  await composer.fill("I got twelve on my own.");
+  await composer.press("Enter");
+  await expect(chat.getByTestId("tutor-message")).toHaveCount(2);
+  const sourceMessage = await chat.getByTestId("learner-message").last().getAttribute("data-message-id");
+  const sourceDraft = "My next step is to add the numerators.";
+  await composer.fill(sourceDraft);
+
+  const sourceApi = `${host.origin}/api/v1${new URL(sourceUrl).hash.slice(1)}`;
+  for (const [index, text] of ["Equal pieces", "Common denominator"].entries()) {
+    const result = await page.request.post(`${sourceApi}/commands`, {
+      headers: { Origin: host.origin },
+      data: {
+        commandId: crypto.randomUUID(), kind: "object.create",
+        object: { kind: "rect", x: 64, y: 64 + index * 96, width: 155, height: 62, text },
+      },
+    });
+    expect(result.ok(), await result.text()).toBe(true);
+  }
+  const selected = (client: Page) => client.locator(".cobj--selected");
+  const select = async (client: Page, label: string) => {
+    await client.getByRole("button", { name: `Box, “${label}”`, exact: true }).focus();
+    await expect(selected(client)).toHaveText(label);
+  };
+  await select(page, "Equal pieces");
+
+  await home(page).click();
+  await startLesson(page, "How do I add fractions with different denominators?");
+  const openingUrl = page.url();
+  const reply = chat.getByTestId("tutor-message");
+  await expect(reply).toContainText(openingReply);
+  await expect(reply).toContainText("you showed “Finding a common denominator” on your own");
+  const material = reply.getByRole("link", { name: `Earlier material · ${lesson}` });
+  const resume = reply.getByRole("link", { name: "Resume lesson", exact: true });
+  await expect(material).toHaveAttribute("href", `${new URL(sourceUrl).hash}?message=${sourceMessage}`);
+  await expect(resume).toHaveAttribute("href", new URL(sourceUrl).hash);
+  await expect(page).toHaveURL(openingUrl);
+  if (process.env.LEARNT_E2E_PROOF === "1") {
+    await page.screenshot({ path: testInfo.outputPath("related-lesson-offer.png") });
+  }
+
+  const draft = "Can we try another example here?";
+  await composer.fill(draft);
+  await page.reload();
+  await expect(composer).toHaveValue(draft);
+  await expect(resume).toBeVisible();
+  await expect(page).toHaveURL(openingUrl);
+
+  const popup = page.waitForEvent("popup");
+  await material.click();
+  const reference = await popup;
+  await expect(reference).toHaveURL(`${sourceUrl}?message=${sourceMessage}`);
+  await expect(conversation(reference).getByTestId("learner-message").last()).toContainText("I got twelve on my own.");
+  await reference.close();
+  await expect(page).toHaveURL(openingUrl);
+
+  const sibling = await context.newPage();
+  await sibling.goto(sourceUrl);
+  await select(sibling, "Common denominator");
+  await resume.click();
+  await expect(page).toHaveURL(sourceUrl);
+  await expect(chat.getByTestId("tutor-message")).toHaveCount(2);
+  await expect(composer).toHaveValue(sourceDraft);
+  await expect(selected(page)).toHaveText("Equal pieces");
+  await expect(selected(sibling)).toHaveText("Common denominator");
+  await sibling.close();
+  await page.goBack();
+  await expect(page).toHaveURL(openingUrl);
+  await expect(composer).toHaveValue(draft);
+
+  await home(page).click();
+  await startLesson(page, "How does a pulley system work?");
+  await expect(chat.getByTestId("tutor-message")).toContainText("A pulley changes the direction of a pull");
+  await expect(chat.getByRole("link", { name: "Resume lesson", exact: true })).toHaveCount(0);
+});
+
 test("reviews a selected tutor edit again when an affected revision changes", async ({ page, host }) => {
   await page.goto(host.signIn);
   await startLesson(page, "Why does a compass point north?");

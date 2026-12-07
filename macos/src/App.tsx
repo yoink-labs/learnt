@@ -77,11 +77,18 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
   const windowPositions = conn ? transcriptPositions.current.get(conn) ?? new Map<string, TranscriptAnchor | null>() : null;
   if (conn && windowPositions) transcriptPositions.current.set(conn, windowPositions);
 
-  const openLesson = (id: string) => {
+  const openLesson = (id: string, messageId?: string) => {
+    setSettings(null);
+    if (messageId) {
+      openResult({
+        key: messageId, kind: 'message', title: '', snippet: '', lessonId: id, lessonTitle: '',
+        location: { kind: 'message', lessonId: id, messageId },
+      });
+      return;
+    }
     setSelected(id);
     setPanel('lesson');
     setSearchResult(undefined);
-    setSettings(null);
   };
 
   /** Where a search result landed: a message or diagram in the selected lesson, or a saved card. */
@@ -335,11 +342,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
             if (goal) {
               setSelectedGoal(id);
               setPanel('plan');
-            } else if (message) openResult({
-              key: message, kind: 'message', title: '', snippet: '', lessonId: id, lessonTitle: '',
-              location: { kind: 'message', lessonId: id, messageId: message },
-            });
-            else openLesson(id);
+            } else openLesson(id, message);
           }} />}
         {conn && <View key={conn.hostUrl} style={[styles.main, settingsOpen && styles.hidden]}>
           {panel === 'plan' ? (
