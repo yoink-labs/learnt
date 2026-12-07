@@ -116,15 +116,22 @@ it("restores the original card diagram, saved notebook and historical image in a
   expect(readFileSync(join(dataDir, "assets", hash))).toEqual(readFileSync(join(source, "assets", hash)));
 });
 
-it("restores glossary entries and draft selection when 0047 was applied before 0046", async () => {
+it.each([
+  { prior: "fresh library", migrations: MIGRATIONS },
+  { prior: "library with 0047 ahead of 0046 and 0053", migrations: MIGRATIONS.filter(([name]) => name < "0046" || name === "0047_lesson_glossary.sql") },
+  { prior: "library with 0046 and 0053 ahead of 0047", migrations: MIGRATIONS.filter(([name]) => name !== "0047_lesson_glossary.sql") },
+])("restores glossary, draft selection, and tool history from a $prior", async ({ migrations }) => {
   const dataDir = tempDir();
   const db = new Database(dbPath({ dataDir }));
-  db.migrate(MIGRATIONS.filter(([name]) => name < "0046" || name === "0047_lesson_glossary.sql"));
+  db.migrate(migrations);
   const store = new Store(db);
   const { lessonId } = store.createLesson(cid(), "Reliable retries").receipt;
   const { result } = store.sendMessage(lessonId, {
     commandId: cid(), kind: "message.send", text: "What is a retry?",
   }).receipt;
+  db.run("INSERT INTO package_events (command_id, kind, package_id, version, installed_at) VALUES (?, 'capability', ?, ?, ?)",
+    "install", "retry-tool", "1.0.0", "2026-01-01T00:00:00Z");
+  if (!migrations.some(([name]) => name === "0047_lesson_glossary.sql")) db.migrate();
   const entry = { term: "Retry", definition: "A retry repeats an operation.", example: "Send the request again." };
   store.completeTurn(String(result.turnId), `${entry.definition} ${entry.example}`, "demo", { glossary: [entry] });
   db.close();
@@ -134,12 +141,18 @@ it("restores glossary entries and draft selection when 0047 was applied before 0
   const draft = "Try again";
   const draftSelection = { start: 4, end: 9 };
   await api.saveReading(lessonId, { clientId: "macos", draft, draftSelection, draftAt: Date.now() });
+  expect(live.host.db.get("SELECT uninstalled_at FROM package_events WHERE command_id = 'install'")).toEqual({ uninstalled_at: null });
+  const uninstalledAt = "2026-01-02T00:00:00Z";
+  live.host.db.run("UPDATE package_events SET uninstalled_at = ? WHERE command_id = 'install'", uninstalledAt);
   const path = join(tempDir(), "Retries.learntbackup");
   const saved = await api.savePersonalBackup(path);
   const restored = await api.restorePersonalBackup(path, saved.fingerprint);
-  const restoredApi = native(await startHost(restored.dataDir, { signedIn: false }));
+  const restoredHost = await startHost(restored.dataDir, { signedIn: false });
+  const restoredApi = native(restoredHost);
   expect((await restoredApi.snapshot(lessonId)).messages.at(-1)?.glossary).toEqual([entry]);
   expect(await restoredApi.reading(lessonId, "macos")).toMatchObject({ draft, draftSelection });
+  expect(restoredHost.host.db.get("SELECT package_id, installed_at, uninstalled_at FROM package_events WHERE command_id = 'install'"))
+    .toEqual({ package_id: "retry-tool", installed_at: "2026-01-01T00:00:00Z", uninstalled_at: uninstalledAt });
 });
 
 it("rejects blank backup names before creating an archive and opens a valid name", async () => {

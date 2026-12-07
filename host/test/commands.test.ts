@@ -214,11 +214,12 @@ describe("commands", () => {
 
   const chessMigration = "0043_chess_analysis.sql";
   const draftMigration = "0046_draft_selection.sql";
-  const throughDraft = MIGRATIONS.filter(([name]) => name <= draftMigration);
+  const laterMigrations = MIGRATIONS.filter(([name]) => name > draftMigration).map(([name]) => name);
   it.each([
     { prior: "0036", alreadyApplied: [], expected: [chessMigration, draftMigration] },
     { prior: "0043", alreadyApplied: [chessMigration], expected: [draftMigration] },
     { prior: "0046 without 0043", alreadyApplied: [draftMigration], expected: [chessMigration] },
+    { prior: "0046", alreadyApplied: [chessMigration, draftMigration], expected: [] },
   ])("upgrades a library from $prior while preserving a board revision and draft", ({ alreadyApplied, expected }) => {
     const db = new Database(join(tempDir(), "upgrade.sqlite3"));
     try {
@@ -234,9 +235,8 @@ describe("commands", () => {
       const saveAnalysis = () => db.run("INSERT INTO chess_analyses VALUES ('board', 1, '{}')");
       if (alreadyApplied.includes(chessMigration)) saveAnalysis();
 
-      expect(db.migrate(throughDraft)).toEqual(expected);
-      expect(db.schemaVersion()).toBe(46);
-      expect(db.migrate()).toEqual(MIGRATIONS.filter(([name]) => name > draftMigration).map(([name]) => name));
+      expect(db.migrate()).toEqual([...expected, ...laterMigrations]);
+      expect(db.schemaVersion()).toBe(Number(MIGRATIONS.at(-1)![0].slice(0, 4)));
       expect(db.migrate()).toEqual([]);
       if (!alreadyApplied.includes(chessMigration)) saveAnalysis();
       expect(db.get("SELECT draft, draft_at, draft_selection_json FROM reading_state"))

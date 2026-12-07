@@ -10,9 +10,11 @@ import {
   type PackageSource,
   type PackActivitySelection,
   type PackExportSelection,
+  type UninstallCapabilityCommand,
 } from "@learnt/protocol";
 import { arr, InvalidPayload, lit, obj, optional, parse, pattern, promptContent, str, union, type Check } from "./protocol.ts";
 import { compareVersions } from "./packageRelease.ts";
+import { int } from "./protocol.ts";
 
 const name = (max: number) => str({ min: 1, max, nonBlank: "must not be blank" });
 const id = pattern(/^[a-z][a-z0-9]*(?:[-.][a-z0-9]+)*$(?![\s\S])/, "a lowercase package or material ID");
@@ -195,6 +197,12 @@ export function parseInstallPackage(value: unknown): InstallPackageCommand {
 
 export function parsePackActivity(value: unknown): PackActivitySelection {
   return parse<PackActivitySelection>(obj({ id: materialId, version, activityId: materialId }), value, "body");
+}
+
+export function parseUninstallCapability(value: unknown): UninstallCapabilityCommand {
+  return parse<UninstallCapabilityCommand>(obj({
+    kind: lit("capability.uninstall"), commandId: name(128), id: materialId, version, after: int({ min: 1 }),
+  }), value, "body");
 }
 
 export function parsePackExport(value: unknown): PackExportSelection {

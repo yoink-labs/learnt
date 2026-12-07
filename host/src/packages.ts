@@ -18,6 +18,8 @@ import {
   type PackExportPreview,
   type PackExportSelection,
   type PackLessonMaterial,
+  type PackageUninstalledEvent,
+  type UninstallCapabilityCommand,
 } from "@learnt/protocol";
 import { hashImage, type AssetStore, type PreparedImage } from "./assets.ts";
 import { type Database, utcnow } from "./db.ts";
@@ -199,18 +201,21 @@ export class PackageStore {
     return this.db.read(() => ({
       latestSequence: this.sequence(),
       events: this.db.all("SELECT * FROM package_events WHERE sequence > ? ORDER BY sequence LIMIT 100", after)
-        .map((row): PackageInstalledEvent => ({
-          schemaVersion: PACKAGE_SCHEMA_VERSION,
-          type: "package.installed",
-          sequence: Number(row.sequence),
-          commandId: String(row.command_id),
-          result: {
-            kind: row.kind as PackageManifest["kind"],
-            id: String(row.package_id),
-            version: String(row.version),
-            installedAt: String(row.installed_at),
-          },
-        })),
+        .map((row): PackageInstalledEvent | PackageUninstalledEvent => {
+          const event = {
+            schemaVersion: PACKAGE_SCHEMA_VERSION,
+            sequence: Number(row.sequence),
+            commandId: String(row.command_id),
+          };
+          const release = { id: String(row.package_id), version: String(row.version) };
+          return row.uninstalled_at ? {
+            ...event, type: "package.uninstalled",
+            result: { ...release, kind: "capability", uninstalledAt: String(row.uninstalled_at) },
+          } : {
+            ...event, type: "package.installed",
+            result: { ...release, kind: row.kind as PackageManifest["kind"], installedAt: String(row.installed_at) },
+          };
+        }),
     }));
   }
 
@@ -221,7 +226,24 @@ export class PackageStore {
     if (!manifest || !meetsVersion(manifest.version, minimumVersion)) {
       throw new CommandRejected("package_dependency_unavailable", `Install ${id} ${minimumVersion} or a compatible release first.`, 409);
     }
-    return this.resolve(manifest);
+    try {
+      const issue = releaseIssues(manifest)[0];
+      if (issue) throw new Error(issue);
+      return this.resolve(manifest);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "The host could not resolve this tool.";
+      throw new CommandRejected("package_dependency_unavailable", message, 409);
+    }
+  }
+
+  capabilityAvailable(requirement: CapabilityRequirement): boolean {
+    try {
+      this.resolveCapability(requirement);
+      return true;
+    } catch (error) {
+      if (error instanceof CommandRejected && error.code === "package_dependency_unavailable") return false;
+      throw error;
+    }
   }
 
   private runtimeIssue(manifest: CapabilityManifest): string | undefined {
@@ -390,6 +412,40 @@ export class PackageStore {
         return { manifest, installedAt: now };
       });
       const receipt: PackageReceipt = { commandId, sequence: this.sequence(), result: { installed } };
+      this.db.run("INSERT INTO package_receipts VALUES (?, ?, ?)", commandId, hash, JSON.stringify(receipt));
+      return receipt;
+    });
+  }
+
+  uninstall(command: UninstallCapabilityCommand): PackageUninstalledEvent {
+    const { commandId, id, version, after } = command;
+    const hash = payloadHash(command.kind, { id, version, after });
+    return this.db.write(() => {
+      const existing = this.db.get("SELECT payload_hash, receipt_json FROM package_receipts WHERE command_id = ?", commandId);
+      if (existing) {
+        if (existing.payload_hash !== hash) {
+          throw new CommandRejected("command_id_reused", "This command ID was already used with different content.", 409);
+        }
+        return JSON.parse(String(existing.receipt_json)) as PackageUninstalledEvent;
+      }
+
+      const row = this.db.get("SELECT manifest_json, installed_at FROM installed_packages WHERE kind = 'capability' AND id = ?", id);
+      const changed = this.db.get("SELECT 1 FROM package_events WHERE sequence > ? AND kind = 'capability' AND package_id = ? LIMIT 1", after, id);
+      if (!row || (JSON.parse(String(row.manifest_json)) as CapabilityManifest).version !== version || changed || after > this.sequence()) {
+        throw new CommandRejected("package_installation_changed", "This installation changed. Refresh installed packages before trying again.", 409);
+      }
+
+      // Lesson material, attempts and shared assets live outside the installation record.
+      this.db.run("DELETE FROM installed_packages WHERE kind = 'capability' AND id = ?", id);
+      const uninstalledAt = utcnow();
+      this.db.run(
+        "INSERT INTO package_events (command_id, kind, package_id, version, installed_at, uninstalled_at) VALUES (?, 'capability', ?, ?, ?, ?)",
+        commandId, id, version, String(row.installed_at), uninstalledAt,
+      );
+      const receipt: PackageUninstalledEvent = {
+        schemaVersion: PACKAGE_SCHEMA_VERSION, type: "package.uninstalled", commandId, sequence: this.sequence(),
+        result: { kind: "capability", id, version, uninstalledAt },
+      };
       this.db.run("INSERT INTO package_receipts VALUES (?, ?, ?)", commandId, hash, JSON.stringify(receipt));
       return receipt;
     });

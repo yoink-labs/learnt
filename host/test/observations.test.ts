@@ -41,11 +41,13 @@ import { cid, expectValid, rawRequest, startHost, tempDir, type Running } from "
 /** The demo tutor, recording the learner context the host hands each turn. */
 class SpyDemo extends DemoAdapter {
   contexts: Array<TutorLearnerContext | null> = [];
+  lastCanvasContext?: Parameters<DemoAdapter["send"]>[0]["context"];
   constructor() {
     super(0);
   }
   override send(params: Parameters<DemoAdapter["send"]>[0], sink: TurnSink): void {
     this.contexts.push(params.learner ?? null);
+    this.lastCanvasContext = params.context;
     super.send(params, sink);
   }
 }
@@ -321,7 +323,12 @@ describe("pilot acceptance in demo: solve part, hint on the next step, fresh exe
     expect((await observations(host, source)).observations).toEqual([]);
 
     const next = await host.createLesson("New question");
-    const reply = await say(host, next, "How can I add fractions with different denominators?");
+    const { objectId } = (await ok(host, next, {
+      kind: "object.create", object: { kind: "rect", x: 8, y: 10, width: 160, height: 80, text: "One third" },
+    })).result;
+    const reply = await say(host, next, "How can I add fractions with different denominators in this diagram?");
+    expect(tutor.lastCanvasContext?.visualRegion?.objects).toEqual([{ objectId, revision: 1 }]);
+    expect(tutor.lastCanvasContext?.visualRegionPng?.byteLength).toBeGreaterThan(0);
     expect(tutor.contexts.at(-1)).toMatchObject({
       lessonId: next, observations: [], priorAttempt: {
         topic: "fractions", summary: expect.stringContaining("correct, on your own"),
