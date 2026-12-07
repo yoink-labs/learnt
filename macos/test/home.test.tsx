@@ -11,7 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { createHostApi, newCommandId, studyDate, type CanvasObject, type KeepReplyCommand } from '@learnt/protocol';
+import { createHostApi, newCommandId, studyDate, type CanvasObject, type KeepReplyCommand, type ObjectCommandResult } from '@learnt/protocol';
 import type { HomeAttempt } from '../src/homeQuestionStorage';
 
 const hostBundle = resolve('../host/dist/learnt.mjs');
@@ -460,7 +460,7 @@ test('a committed Home start reuses its IDs after a sibling starts another quest
     }
   });
 
-test('Mac transcript retries a lost pin receipt and focuses one note linked to the original reply',
+test('Mac transcript replays a lost pin receipt and clears a rejection after another client pins',
   { timeout: 30_000 }, async () => {
     const fixture = await mkdtemp(resolve('build', 'keep-reply-'));
     const realFetch = globalThis.fetch;
@@ -521,7 +521,8 @@ test('Mac transcript retries a lost pin receipt and focuses one note linked to t
       const saved = (await api.snapshot(lesson.id)).objects?.filter((object) => object.sourceMessageId === reply.id) ?? [];
       assert.equal(saved.length, 1);
       const [note] = saved;
-      assert.equal(note?.text, reply.text);
+      assert.ok(note);
+      assert.equal(note.text, reply.text);
       await until(() => tree?.root.findAll((node) => Array.isArray(node.props.objects) &&
         node.props.objects.some((object: CanvasObject) => object.id === note?.id)).length, 'saved note in the Mac feed');
 
@@ -539,10 +540,13 @@ test('Mac transcript retries a lost pin receipt and focuses one note linked to t
       assert.deepEqual(after.objects?.filter((object) => object.sourceMessageId === reply.id), saved);
       assert.deepEqual(after.messages, before.messages);
 
-      const back = tree.root.findAllByType('NativePressable').find((node) =>
-        node.findAllByType('NativeText').some((text) => text.props.children === 'Back to chat'));
-      assert.ok(back);
-      await act(async () => { back.props.onPress(); });
+      const backToChat = async () => {
+        const back = tree?.root.findAllByType('NativePressable').find((node) =>
+          node.findAllByType('NativeText').some((text) => text.props.children === 'Back to chat'));
+        assert.ok(back);
+        await act(async () => { back.props.onPress(); });
+      };
+      await backToChat();
       const show = action('Show on canvas');
       assert.ok(show);
       await act(async () => { void show.props.onPress(); });
@@ -550,6 +554,40 @@ test('Mac transcript retries a lost pin receipt and focuses one note linked to t
       assert.equal(embedded()?.parent?.props.accessibilityElementsHidden, false);
       assert.equal(commands.length, 2, 'reopening a saved note sends no new pin command');
       console.log('Host committed the pin before the response was lost. Retry replayed the same command and focused the one saved note. The note links to the original reply.');
+
+      await backToChat();
+      const deleteNote = (objectId: string, expectedRevision: number) => api.command(lesson.id, {
+        kind: 'object.delete', commandId: newCommandId(), objectId, expectedRevision,
+      });
+      await act(async () => { await deleteNote(note.id, note.revision); });
+      const pinAgain = await until(() => action('Keep this on the canvas'), 'keep action after deleting the first note');
+      let rejected = 0;
+      globalThis.fetch = async (...args: Parameters<typeof fetch>) => {
+        const command = JSON.parse(String(args[1]?.body ?? '{}'));
+        if (command.kind === 'canvas.keep_reply' && !rejected) {
+          rejected++;
+          return Response.json({ error: { code: 'not_found', message: 'Pin rejected for this test' } }, { status: 404 });
+        }
+        return realFetch(...args);
+      };
+      await act(async () => { await pinAgain.props.onPress(); });
+      assert.ok(action('Retry keeping on canvas'));
+      const alerts = () => tutor.findAllByType('NativeText').filter((node) => node.props.accessibilityRole === 'alert');
+      assert.ok(alerts().some((node) => node.props.children === 'Pin rejected for this test'));
+
+      const remote = createHostApi({ baseUrl: hostUrl, headers: () => ({ authorization: `Bearer ${launch.session}` }), fetch: realFetch });
+      const { result: remoteNote } = await remote.command<ObjectCommandResult>(lesson.id, {
+        kind: 'canvas.keep_reply', commandId: newCommandId(), messageId: reply.id, x: 40, y: 50,
+      });
+      const showRemote = await until(() => action('Show on canvas'), 'show action for the note from another client');
+      assert.equal(alerts().length, 0);
+      await act(async () => { await showRemote.props.onPress(); });
+      assert.equal(embedded()?.props.request.objectId, remoteNote.objectId);
+      await backToChat();
+      await act(async () => { await deleteNote(remoteNote.objectId, remoteNote.revision); });
+      await until(() => action('Keep this on the canvas'), 'fresh keep action after removing the remote note');
+      assert.equal(alerts().length, 0);
+      console.log('A definitive rejection cleared when a separate client saved the reply. The Mac reopened the remote note and the old error stayed cleared when that note was removed.');
     } finally {
       globalThis.fetch = realFetch;
       if (tree) await act(async () => tree?.unmount());

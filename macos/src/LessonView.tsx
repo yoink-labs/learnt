@@ -67,12 +67,16 @@ function KeepReply({ conn, lessonId, messageId, objects, savedId, sequence, open
   const [status, setStatus] = useState<RetryState>({ busy: false, error: null });
   const [receipt, setReceipt] = useState<CommandReceipt<ObjectCommandResult> | null>(null);
   const noteId = savedId ?? (receipt && sequence < receipt.sequence ? receipt.result.objectId : undefined);
+  // A lost response leaves a payload to replay even if the note has reached the feed.
+  // A rejected command has no pending payload, so a note saved elsewhere clears its error.
+  const openNoteId = position.current ? undefined : noteId;
+  useEffect(() => {
+    if (openNoteId && status.error) setStatus({ busy: false, error: null });
+  }, [openNoteId, status.error]);
   const keep = async () => {
     if (intent.current.busy(messageId)) return;
-    // A saved note may arrive in the feed before its command response. Replay the
-    // original payload until the host acknowledges it.
-    if (noteId && !position.current) {
-      openCanvas(noteId);
+    if (openNoteId) {
+      openCanvas(openNoteId);
       return;
     }
     setStatus({ busy: true, error: null });
@@ -98,11 +102,12 @@ function KeepReply({ conn, lessonId, messageId, objects, savedId, sequence, open
       setStatus({ busy: false, error: errorText(error) });
     }
   };
-  const label = status.busy ? 'Keeping on canvas…' : status.error ? 'Retry keeping on canvas'
-    : noteId ? 'Show on canvas' : 'Keep this on the canvas';
+  const pinError = openNoteId ? null : status.error;
+  const label = status.busy ? 'Keeping on canvas…' : openNoteId ? 'Show on canvas'
+    : pinError ? 'Retry keeping on canvas' : 'Keep this on the canvas';
   return <>
     <Action label={label} onPress={keep} disabled={status.busy} styles={styles} />
-    {status.error && <Text accessibilityRole="alert" style={styles.sendErrorText}>{status.error}</Text>}
+    {pinError && <Text accessibilityRole="alert" style={styles.sendErrorText}>{pinError}</Text>}
   </>;
 }
 
