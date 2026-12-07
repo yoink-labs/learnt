@@ -137,6 +137,8 @@ export interface KeepReplyCommand {
   messageId: string;
   x: number;
   y: number;
+  /** The transcript's Keep action can open a live note already linked to this reply. */
+  reuseExisting?: true;
 }
 
 export interface PlaceAssetCommand {

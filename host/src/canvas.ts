@@ -326,7 +326,7 @@ export class CanvasStore {
     return this.db.write(() => {
       const existing = this.store.existingReceipt(cmd.commandId, digest);
       if (existing) return { receipt: existing, events: [], fresh: false };
-      this.store.lessonRow(lessonId);
+      const lesson = this.store.lessonRow(lessonId);
       if (turnId !== null) {
         const turn = this.db.get("SELECT status FROM turns WHERE id = ? AND lesson_id = ?", turnId, lessonId);
         if (!turn) throw new CommandRejected("not_found", "Turn not found in this lesson", 404);
@@ -341,11 +341,11 @@ export class CanvasStore {
       const receipt: Receipt = {
         commandId: cmd.commandId,
         lessonId,
-        sequence: event.sequence,
+        sequence: event?.sequence ?? Number(lesson.last_sequence),
         result: result as unknown as Record<string, unknown>,
       };
       this.store.saveReceipt(cmd.commandId, lessonId, cmd.kind, digest, receipt);
-      return { receipt, events: [event], fresh: true };
+      return { receipt, events: event ? [event] : [], fresh: true };
     });
   }
 
@@ -371,6 +371,16 @@ export class CanvasStore {
 
   private keepReply(lessonId: string, cmd: KeepReplyCommand) {
     const reply = this.store.tutorReply(lessonId, cmd.messageId);
+    if (cmd.reuseExisting) {
+      const kept = this.db.get(
+        `SELECT * FROM canvas_objects
+          WHERE lesson_id = ? AND deleted = 0 AND kind = 'text' AND created_by = 'learner'
+            AND json_extract(state_json, '$.sourceMessageId') = ?
+          ORDER BY created_at DESC, id DESC LIMIT 1`,
+        lessonId, reply.id,
+      );
+      if (kept) return { object: toCanvasObject(kept), event: null };
+    }
     return this.create(lessonId, {
       kind: "object.create", commandId: cmd.commandId,
       object: { kind: "text", x: cmd.x, y: cmd.y, width: 320, height: 200, text: reply.text },
