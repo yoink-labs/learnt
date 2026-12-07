@@ -338,6 +338,7 @@ export interface ViewState {
   lessonId: string;
   viewport: Viewport;
   selectedObjectId: string | null;
+  selectedQuestionId?: string | null;
   /** Chat pane share of the classroom width (0–1). */
   split: number | null;
   updatedAt: string;
@@ -346,6 +347,7 @@ export interface ViewState {
 export interface SaveViewStateRequest {
   viewport: Viewport;
   selectedObjectId: string | null;
+  selectedQuestionId?: string | null;
   split: number | null;
 }
 

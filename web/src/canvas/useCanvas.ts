@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { AnswerStore, type AnswerTransport, type AnswerView, type CanvasState } from "@learnt/protocol";
 import { api, HttpError, eventsUrl, libraryApi, newCommandId } from "../api.ts";
 import { canvasApi } from "./canvasApi.ts";
@@ -47,7 +47,11 @@ const answerTransport: AnswerTransport = {
 };
 
 /** The lesson canvas: committed objects, this client's pending edits and kept drafts, plus its history. */
-export function useCanvas(lessonId: string, library?: string) {
+export function useCanvas(lessonId: string, library?: string, selection?: {
+  questionId: string | null;
+  save: (questionId: string | null) => void;
+}) {
+  const saveSelection = selection?.save;
   const sync = useMemo(() => new CanvasSync(lessonId, browserTransport), [lessonId]);
   const history = useMemo(
     () => new HistoryStore(lessonId, historyTransport, () => sync.idle(), (objects) => sync.adopt(objects), () => sync.pendingGesture),
@@ -77,9 +81,10 @@ export function useCanvas(lessonId: string, library?: string) {
 
         },
         history,
+        saveSelection,
       );
     },
-    [lessonId, library, sync, history, beforeSubmit],
+    [lessonId, library, sync, history, beforeSubmit, saveSelection],
   );
   const [state, setState] = useState<CanvasState>(sync.state);
   const [answerView, setAnswerView] = useState<AnswerView>(answers.state);
@@ -101,10 +106,15 @@ export function useCanvas(lessonId: string, library?: string) {
     };
   }, [sync, history, answers]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setAnswerView(answers.state);
     return answers.subscribe(setAnswerView);
   }, [answers]);
+
+  const selectedQuestionId = selection?.questionId ?? null;
+  useLayoutEffect(() => {
+    answers.restoreSelection(selectedQuestionId);
+  }, [answers, selectedQuestionId]);
 
   useEffect(() => {
     setHistoryView(history.state);

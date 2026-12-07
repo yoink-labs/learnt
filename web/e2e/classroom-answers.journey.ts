@@ -1,5 +1,86 @@
-import { expect } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { test } from "./fixtures.ts";
+
+test("restores separate question selections and seeds a fresh classroom", async ({ page: first, context, browser, host }, info) => {
+  await first.goto(host.signIn);
+  await first.getByRole("textbox", { name: "Your question", exact: true }).fill("Give me a short Python quiz");
+  await first.getByRole("button", { name: "Start lesson", exact: true }).click();
+
+  const card = (page: Page) => page.getByTestId("question-card");
+  const step = (page: Page, index: number) => card(page).getByTestId("question-step").nth(index);
+  await expect(step(first, 0)).toHaveAttribute("aria-current", "step");
+  const url = first.url();
+  const lessonPath = `${host.origin}/api/v1${new URL(url).hash.slice(1)}`;
+  const select = async (page: Page, index: number) => {
+    const saved = page.waitForResponse((response) => response.ok() && response.url().startsWith(`${lessonPath}/views/`) &&
+      response.request().method() === "PUT" && typeof response.request().postDataJSON()?.selectedQuestionId === "string");
+    await step(page, index).click();
+    await expect(step(page, index)).toHaveAttribute("aria-current", "step");
+    return saved;
+  };
+
+  const second = await context.newPage();
+  await second.goto(url);
+  const firstSave = await select(first, 1);
+  const secondSave = await select(second, 3);
+  expect(firstSave.url()).not.toBe(secondSave.url());
+
+  await Promise.all([first.reload(), second.reload()]);
+  await expect(step(first, 1)).toHaveAttribute("aria-current", "step");
+  await expect(step(second, 3)).toHaveAttribute("aria-current", "step");
+
+  if (process.env.LEARNT_E2E_PROOF === "1") {
+    await card(first).screenshot({ path: info.outputPath("first-tab-question.png"), animations: "disabled" });
+    await card(second).screenshot({ path: info.outputPath("second-tab-question.png"), animations: "disabled" });
+  }
+
+  const fresh = await browser.newContext({ storageState: { cookies: await context.cookies(), origins: [] } });
+  try {
+    const client = await fresh.newPage();
+    await client.goto(url);
+    await expect(step(client, 3)).toHaveAttribute("aria-current", "step");
+
+    const windowId = "macview_6aaa2664-a77e-4563-aab6-f67f6a420d21";
+    const embedded = await fresh.newPage();
+    await embedded.addInitScript((id) => Object.assign(window, { learntMacViewId: id }), windowId);
+    await embedded.goto(`${host.origin}/?mac=1${new URL(url).hash}`);
+    await expect(step(embedded, 3)).toHaveAttribute("aria-current", "step");
+    const macSave = await select(embedded, 4);
+    const macViewUrl = `${lessonPath}/views/${windowId}`;
+    expect(macSave.url()).toBe(macViewUrl);
+    const { view } = await macSave.json();
+
+    const reloadFromHost = async () => {
+      await embedded.evaluate(() => {
+        for (const key of Object.keys(localStorage)) if (key.startsWith("learnt:view:")) localStorage.removeItem(key);
+      });
+      const restored = embedded.waitForResponse((response) => response.ok() &&
+        response.request().method() === "GET" && response.url().startsWith(`${macViewUrl}?`));
+      await embedded.reload();
+      return (await (await restored).json()).view.selectedQuestionId;
+    };
+    // A later selection from another window does not replace this Mac window's host record.
+    await select(second, 2);
+    expect(await reloadFromHost()).toBe(view.selectedQuestionId);
+    await expect(step(embedded, 4)).toHaveAttribute("aria-current", "step");
+
+    // A saved ID may refer to a card that is no longer available.
+    const stale = await embedded.request.put(macViewUrl, {
+      headers: { Origin: host.origin },
+      data: { viewport: view.viewport, selectedObjectId: view.selectedObjectId, selectedQuestionId: "unavailable", split: view.split },
+    });
+    expect(stale.ok(), await stale.text()).toBe(true);
+    expect(await reloadFromHost()).toBe("unavailable");
+    await expect(step(embedded, 0)).toHaveAttribute("aria-current", "step");
+  } finally {
+    await fresh.close();
+  }
+
+  const response = await first.request.get(`${lessonPath}/questions`);
+  expect(response.ok()).toBe(true);
+  const { questions } = await response.json();
+  expect(questions.map(({ attempts }: { attempts: unknown[] }) => attempts)).toEqual([[], [], [], [], []]);
+});
 
 test("answers five classroom formats and reopens the submitted code", async ({ page, browser, host }, testInfo) => {
   await page.goto(host.signIn);
