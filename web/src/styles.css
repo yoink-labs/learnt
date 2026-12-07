@@ -196,6 +196,7 @@ h1, h2, h3 { margin: 0; }
 
 /* ---------- classroom ---------- */
 .classroom { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.classroom-diagnostic { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 8px 14px; border-bottom: 1px solid var(--border-hairline); font-size: 13px; }
 .split { flex: 1; display: flex; min-height: 0; }
 .split--dragging { cursor: col-resize; user-select: none; }
 .split__pane { flex: none; min-width: 0; display: flex; }

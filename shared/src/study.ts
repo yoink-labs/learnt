@@ -133,6 +133,7 @@ export interface StudyPlan extends StudyGoalSummary, StudyTarget {
   proposal: StudyProposal | null;
   items: StudyItem[];
   diagnosticLessonId: string | null;
+  diagnosticFinishedAt?: string;
   availableMinutes: number;
   /** Minutes in this goal's capacity reserved for reviews across active goals. */
   reviewReservedMinutes?: number;
@@ -142,6 +143,11 @@ export interface StudyPlan extends StudyGoalSummary, StudyTarget {
   activeStudyMs: number;
   reviewIntervals: ReviewInterval[];
   reviews: StudyReview[];
+}
+
+export interface StudyDiagnostic {
+  goalId: string;
+  finishedAt: string | null;
 }
 
 export interface StudyLibrary {
@@ -196,6 +202,7 @@ export type StudyCommand =
   | { kind: "study.archive"; commandId: string; goalId: string; expectedRevision: number }
   | { kind: "study.reschedule"; commandId: string; goalId: string; expectedRevision: number; activityId: string; date: string }
   | { kind: "study.start"; commandId: string; goalId: string; activityId?: string }
+  | { kind: "study.finish_diagnostic"; commandId: string; goalId: string; lessonId: string }
   | { kind: "study.review"; commandId: string; goalId: string; activityId: string; step: number; fresh?: boolean }
   | { kind: "study.review_intervals"; commandId: string; goalId: string; expectedRevision: number; intervals: ReviewInterval[] };
 
@@ -204,6 +211,7 @@ export interface StudyCommandResult {
   revision: number;
   /** The classroom to open when starting diagnostic or practice. */
   sessionLessonId?: string;
+  diagnosticFinishedAt?: string;
 }
 
 export function dueStudyItems(plan: StudyPlan): StudyItem[] {

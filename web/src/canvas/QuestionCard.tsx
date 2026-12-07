@@ -48,6 +48,7 @@ export interface QuestionCardProps {
   draftScope?: string;
   hidden?: boolean;
   readOnly?: boolean;
+  finished?: boolean;
   /** Open “Why does the tutor think this?” on an observation (S12). */
   onWhy?(observationId: string): void;
   /** Saved cards by question ID (S13): a saved question shows Open in bank instead of Save. */
@@ -58,7 +59,7 @@ export interface QuestionCardProps {
   saving?: string | null;
 }
 
-export function QuestionCard({ view, answers, markCount, marking, viewing, submittedQuestion, onMarkTool, onCheck, onWhy, savedCards, onSave, saving, onPause, draftScope, hidden, readOnly }: QuestionCardProps) {
+export function QuestionCard({ view, answers, markCount, marking, viewing, submittedQuestion, onMarkTool, onCheck, onWhy, savedCards, onSave, saving, onPause, draftScope, hidden, readOnly, finished }: QuestionCardProps) {
   const [confirmReveal, setConfirmReveal] = useState<string | null>(null);
   /** Typed answers being written, per question (S12). */
   const [typed, setTyped] = useState<Record<string, string>>(() => {
@@ -202,7 +203,7 @@ export function QuestionCard({ view, answers, markCount, marking, viewing, submi
           </button>
         </div>
       )}
-      {options ? (
+      {(!finished || viewing) && (options ? (
         <div className="question-answer__choices">
           <fieldset disabled={busy}>
             <legend>{multiple ? "Select all that apply" : "Select one answer"}</legend>
@@ -267,8 +268,8 @@ export function QuestionCard({ view, answers, markCount, marking, viewing, submi
             {view.submitting ? "Checking…" : "Check my answer"}
           </button>
         </div>
-      )}
-      {!viewing && (
+      ))}
+      {!viewing && !finished && (
         <div className="question-actions" role="group" aria-label="Help with this question">
           <button
             type="button"
@@ -309,7 +310,7 @@ export function QuestionCard({ view, answers, markCount, marking, viewing, submi
           }}>Practice freeform</button>}
         </div>
       )}
-      {!viewing && (
+      {!viewing && !finished && (
         <div className="question-say">
           <label className="sr-only" htmlFor={`say-${question.id}`}>
             Ask about this question or share your thinking

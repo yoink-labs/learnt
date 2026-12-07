@@ -16,6 +16,7 @@ import type { Attempt, PhotoAnswerTarget, QuestionCommand, QuestionEvent, Questi
 import type { ObservationCommand, ObservationRecordedEvent } from "./observations.ts";
 import type { BankCommand, CardSavedEvent } from "./bank.ts";
 import type { PackLessonMaterial } from "./packages.ts";
+import type { StudyDiagnostic } from "./study.ts";
 
 import type { ObjectReference, SelectionAttachment, SelectionReference } from "./discussion.ts";
 
@@ -91,6 +92,7 @@ export interface LessonSnapshot {
   notebook?: NotebookPage[];
   coaching?: CoachingState;
   packMaterial?: PackLessonMaterial;
+  diagnostic?: StudyDiagnostic;
 }
 
 // ---------------------------------------------------------------- commands
@@ -252,7 +254,8 @@ export type TurnFailedEvent = EventBase<
 
 export type TutorViewEvent = EventBase<"canvas.focus" | "canvas.highlight", ObjectReference & { turnId: string }>;
 
-export type StudyChangedEvent = EventBase<"study.changed", { revision: number; change: "created" | "research" | "proposed" | "edited" | "archived" | "started" | "rescheduled" }>;
+export type StudyChangedEvent = EventBase<"study.changed", { revision: number; change: "created" | "research" | "proposed" | "edited" | "archived" | "started" | "rescheduled" | "diagnostic_finished" }>;
+export type StudyDiagnosticFinishedEvent = EventBase<"study.diagnostic_finished", { goalId: string; finishedAt: string }>;
 export type NotebookPageEvent = EventBase<"notebook.page_changed", NotebookPageResult>;
 export type NotebookOrderEvent = EventBase<"notebook.reordered", NotebookOrderResult>;
 
@@ -269,6 +272,7 @@ export type LessonEvent =
   | QuestionEvent
   | ObservationRecordedEvent
   | StudyChangedEvent
+  | StudyDiagnosticFinishedEvent
   | CardSavedEvent
   | NotebookPageEvent
   | NotebookOrderEvent

@@ -181,6 +181,7 @@ export interface CanvasPaneProps {
   /** Where the question card renders (above the composer in the chat column); inside the canvas when absent. */
   questionSlot?: HTMLElement | null;
   questionPaused?: boolean;
+  diagnosticFinished?: boolean;
   draftScope?: string;
   pausedCriteria?: Question["criteria"];
   onPauseQuestion?(question: QuestionState): void;
@@ -201,7 +202,7 @@ export interface CanvasPaneProps {
 export function CanvasPane({
   lessonId, connection, work, notebookLinks, viewport: workViewport, selectedObjectId, searchTarget, onViewport: saveViewport, onPan, onSelect, onTranscribe, canTranscribe,
   onAsk, onConnect, askShortcut, onOpenReply, onKeptReplies, onAttemptPreview, tutorFocus, tutorHighlight, restored, questionSlot, attemptTarget, onWhy, savedCards, onSaveQuestion, savingQuestion, workDraftId,
-  questionPaused, draftScope, pausedCriteria, onPauseQuestion, earlierQuestion,
+  questionPaused, diagnosticFinished, draftScope, pausedCriteria, onPauseQuestion, earlierQuestion,
 }: CanvasPaneProps) {
   const [follow, setFollow] = useState<TutorFollow>({ mode: "idle" });
   const handledFocus = useRef(0);
@@ -644,7 +645,7 @@ export function CanvasPane({
   /** Check my answer: commit any pending edit, then submit the marks on the canvas. */
   const checkAnswer = () => {
     const q = answers.current;
-    if (!q || questionPaused || earlierQuestion) return;
+    if (!q || questionPaused || diagnosticFinished || earlierQuestion) return;
     if (editingRef.current) commitEditing();
     flushNudge();
     void answers.submit(q.question.id, q.question.version, () =>
@@ -1380,6 +1381,7 @@ export function CanvasPane({
             draftScope={`learnt:numeric-drafts:${draftScope ?? lessonId}`}
             hidden={questionPaused && !attemptPreview}
             readOnly={!!earlierQuestion && !attemptPreview}
+            finished={diagnosticFinished}
           />
         );
         return questionSlot ? createPortal(card, questionSlot) : <div className="canvas__question">{card}</div>;

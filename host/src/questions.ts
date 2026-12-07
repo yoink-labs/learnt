@@ -428,6 +428,12 @@ export class QuestionStore {
     return cmd.kind === "question.open" ? this.db.write(() => this.openIn(lessonId, cmd, actor)) : this.submit(lessonId, cmd, actor);
   }
 
+  private requireDiagnosticOpen(lessonId: string): void {
+    if (this.store.diagnosticIn(lessonId)?.finishedAt) {
+      throw new CommandRejected("diagnostic_finished", "This diagnostic is finished.", 409);
+    }
+  }
+
   openIn(lessonId: string, asked: OpenQuestionCommand, actor: Actor): Outcome {
     const turnId = actor.author === "tutor" ? actor.turnId : null;
     const digest = payloadHash(`lesson:${lessonId}`, { ...asked, author: actor.author, turnId });
@@ -435,6 +441,7 @@ export class QuestionStore {
     if (existing) return { receipt: existing, events: [], fresh: false };
     const lesson = this.store.lessonRow(lessonId);
     if (actor.author !== "tutor") throw new CommandRejected("forbidden", "Only the tutor asks questions.", 403);
+    this.requireDiagnosticOpen(lessonId);
     if (!this.db.get("SELECT 1 FROM turns WHERE id = ? AND lesson_id = ?", turnId, lessonId)) {
       throw new CommandRejected("not_found", "Turn not found in this lesson", 404);
     }
@@ -725,6 +732,7 @@ export class QuestionStore {
   }
 
   private insertAttemptIn(attempt: Attempt, commandId: string): LessonEvent {
+    this.requireDiagnosticOpen(attempt.lessonId);
     if (!(attempt.offline && "kind" in attempt.result && attempt.result.kind === "open_text")) {
       this.db.run("DELETE FROM question_answer_drafts WHERE question_id = ? AND question_version = ?", attempt.questionId, attempt.questionVersion);
     }
@@ -835,6 +843,7 @@ export class QuestionStore {
 
   private appendEvidenceIn(qrow: Row, input: EvidenceInput, actor: Actor, commandId: string, turnId: string | null, messageId: string | null, fields: Row) {
     const lessonId = s(qrow.lesson_id);
+    this.requireDiagnosticOpen(lessonId);
     const questionId = s(qrow.id);
     const now = utcnow();
     const row: Row = {
