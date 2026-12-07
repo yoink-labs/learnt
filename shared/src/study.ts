@@ -214,6 +214,11 @@ export function dueStudyItems(plan: StudyPlan): StudyItem[] {
     .sort((a, b) => a.date!.localeCompare(b.date!));
 }
 
+export function dueStudyReviews(plan: StudyPlan): StudyReview[] {
+  if (plan.archivedAt) return [];
+  return plan.reviews.filter(({ status }) => status === "due" || status === "overdue");
+}
+
 /** Local calendar date for a supplied instant, without relying on the machine's timezone. */
 export function studyDate(timezone: string, instant = new Date()): string {
   const parts = new Intl.DateTimeFormat("en-US", {
