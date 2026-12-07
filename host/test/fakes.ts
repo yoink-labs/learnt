@@ -1,5 +1,5 @@
 /** An in-process stand-in for a tutor adapter with the same TutorAdapter contract. */
-import { AdapterError, type TurnSink, type TutorAdapter } from "@learnt/bridge";
+import { AdapterError, type TutorPrompt, type TurnSink, type TutorAdapter } from "@learnt/bridge";
 
 export const REPLY = "Angular momentum is conserved, so the chair turns the other way.";
 
@@ -8,13 +8,11 @@ export function chunks(text: string): string[] {
   return words.map((w, i) => w + (i < words.length - 1 ? " " : ""));
 }
 
-type SendParams = { threadId: string; turnId: string; text: string };
-
 export class FakeAdapter implements TutorAdapter {
   readonly name = "demo";
   calls: Array<[string, Record<string, unknown>]> = [];
   /** Turns waiting for release() when auto is false. */
-  held = new Map<string, SendParams>();
+  held = new Map<string, TutorPrompt>();
   /** Every turn's sink, kept after cancel so tests can simulate late provider output. */
   sinks = new Map<string, TurnSink>();
   private ids = 1;
@@ -50,8 +48,8 @@ export class FakeAdapter implements TutorAdapter {
     return { threadId: `fake-thread-${this.ids++}`, model: "fake" };
   }
 
-  send(params: SendParams, sink: TurnSink): void {
-    this.calls.push(["thread.send", params]);
+  send(params: TutorPrompt, sink: TurnSink): void {
+    this.calls.push(["thread.send", { ...params }]);
     if (this.opts.failSend) throw this.opts.failSend;
     this.sinks.set(params.turnId, sink);
     if (this.auto) setImmediate(() => this.stream(params.turnId));

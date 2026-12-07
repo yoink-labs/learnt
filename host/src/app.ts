@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import { hostname } from "node:os";
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Duplex } from "node:stream";
-import { SEARCH_FILTERS, isBankCommand, isCoachingCommand, isHistoryCommand, isObjectCommand, isObservationCommand, isQuestionCommand, type PairingOffer, type ServerFrame, type TutorInfo } from "@learnt/protocol";
+import { CHESS_CAPABILITY, SEARCH_FILTERS, isBankCommand, isCoachingCommand, isHistoryCommand, isObjectCommand, isObservationCommand, isQuestionCommand, type PairingOffer, type ServerFrame, type TutorInfo } from "@learnt/protocol";
 import type { TutorAdapter } from "@learnt/bridge";
 import { WebSocketServer, type WebSocket } from "ws";
 import {
@@ -38,7 +38,7 @@ import {
   parseExplorationCommand,
   parseLessonCommand,
   parseStudyCommand,
-  parseSharedStudy,
+  parseSharedStudy, parseFocusBundleSelection,
   parseSettingsCommand,
   parseStudyTimeUpdate,
   parseAssessmentCommand,
@@ -51,7 +51,7 @@ import { NotebookStore, notebookRoute } from "./notebook.ts";
 import { QuestionStore, questionRoute } from "./questions.ts";
 import { ObservationStore, observationRoute } from "./observations.ts";
 import { BankStore, bankRoute } from "./bank.ts";
-import { parseInstallPackage, parsePackActivity, parsePackExport, parsePackageSource } from "./packageProtocol.ts";
+import { parseInstallPackage, parsePackActivity, parsePackExport, parsePackageSource, parseUninstallCapability } from "./packageProtocol.ts";
 import { PackageStore } from "./packages.ts";
 import { CuratedCatalog } from "./packageCatalog.ts";
 import { ChessAnalyzer } from "./stockfish.ts";
@@ -201,12 +201,12 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   }
   const store = new Store(db, settings.adapter);
   const catalog = new CuratedCatalog(settings.catalogUrl);
-  const packages = new PackageStore(db, () => catalog.packages());
+  const assets = new AssetStore(db, settings.dataDir);
+  const packages = new PackageStore(db, () => catalog.packages(), undefined, assets);
   const canvas = new CanvasStore(store, packages);
   const chess = new ChessAnalyzer(packages);
   const chessAnalysis = new ChessAnalysisStore(db, canvas, chess);
   const codeRuns = new CodeRuns(store, canvas, opts.codeTimeoutMs);
-  const assets = new AssetStore(db, settings.dataDir);
   const questions = new QuestionStore(store, canvas);
   const observations = new ObservationStore(store, questions);
   const bank = new BankStore(store, canvas);
@@ -222,7 +222,10 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   auth.devices = devices;
   const pairing = new PairingManager(devices, settings.pairingTtl);
   const bus = new EventBus();
-  const adapter = opts.adapter ?? loadAdapter(settings.adapter, settings.dataDir);
+  const adapterEnv = settings.daexRuntime
+    ? { ...process.env, LEARNT_DAEX_RUNTIME: settings.daexRuntime }
+    : process.env;
+  const adapter = opts.adapter ?? loadAdapter(settings.adapter, settings.dataDir, adapterEnv);
   const coaching = new CoachingService(canvas, questions, observations, bus, adapter, opts.workClock);
   const turns = new TurnService(store, bus, adapter, opts.openTimeoutMs, opts.idleTimeoutMs);
   const concepts = new ConceptStore(store, turns);
@@ -535,7 +538,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     }
     if (route === "/catalog" && get) {
       await catalog.refresh();
-      return sendJson(res, 200, packages.catalog(), { "cache-control": "no-store" });
+      return sendJson(res, 200, catalog.summaries(), { "cache-control": "no-store" });
     }
     const packDownload = /^\/catalog\/packs\/([^/]+)\/([^/]+)\/download$/.exec(route);
     if (packDownload && get) {
@@ -549,15 +552,21 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     }
     if (route === "/catalog/preview" && method === "POST") {
       const source = parsePackageSource(await readJson(req));
+      if (source.type === "catalog" && source.kind === "prompt-collection") {
+        return sendJson(res, 200, await catalog.previewCollection(source.id, source.version));
+      }
       await catalog.refresh();
-      return sendJson(res, 200, packages.preview(source));
+      return sendJson(res, 200, packages.preview(source, await packages.inspectAssets(source)));
     }
     if (route === "/catalog/install" && method === "POST") {
       const command = parseInstallPackage(await readJson(req));
       await catalog.refresh();
-      return sendJson(res, 200, packages.install(command));
+      return sendJson(res, 200, packages.install(command, await packages.inspectAssets(command.source)));
     }
     if (route === "/library/packages" && get) return sendJson(res, 200, packages.library());
+    if (route === "/library/packages/export-preview" && method === "POST") {
+      return sendJson(res, 200, packages.previewExport(parsePackExport(await readJson(req))), { "cache-control": "no-store" });
+    }
     if (route === "/library/packages/export" && method === "POST") {
       return sendJson(res, 200, packages.exportPack(parsePackExport(await readJson(req))), { "cache-control": "no-store" });
     }
@@ -571,6 +580,9 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       const after = Number(raw);
       if (!/^\d+$/.test(raw) || !Number.isSafeInteger(after)) throw new InvalidPayload("after: expected a non-negative sequence");
       return sendJson(res, 200, packages.events(after));
+    }
+    if (route === "/library/packages/uninstall" && method === "POST") {
+      return sendJson(res, 200, packages.uninstall(parseUninstallCapability(await readJson(req))), { "cache-control": "no-store" });
     }
     if (route === "/tutor/routing" && method === "PUT") {
       const edit = parseTutorRouting(await readJson(req));
@@ -647,7 +659,15 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     if (route === "/study/preview" && method === "POST") {
       return sendJson(res, 200, parseSharedStudy(await readJson(req)), { "cache-control": "no-store" });
     }
+    const exportOptions = /^\/study\/([^/]+)\/export\/options$/.exec(route);
+    if (exportOptions && get) {
+      return sendJson(res, 200, study.focusBundleOptions(decodeURIComponent(exportOptions[1]!)), { "cache-control": "no-store" });
+    }
     const exportRoute = /^\/study\/([^/]+)\/export$/.exec(route);
+    if (exportRoute && method === "POST") {
+      const selection = parseFocusBundleSelection(await readJson(req));
+      return sendJson(res, 200, study.exportFocusBundle(decodeURIComponent(exportRoute[1]!), selection), { "cache-control": "no-store" });
+    }
     if (exportRoute && get) {
       const schedule = query.get("schedule") ?? "flexible";
       if (schedule !== "fixed" && schedule !== "flexible") throw new InvalidPayload("Choose a flexible or fixed schedule.");
@@ -722,7 +742,9 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
         const headers = { "cache-control": "private, no-store" };
         if (get) {
           const objectId = parse<string>(objectIdCheck, query.get("objectId"), "objectId");
-          return sendJson(res, 200, { analyses: chessAnalysis.list(lessonId, objectId) }, headers);
+          return sendJson(res, 200, {
+            analyses: chessAnalysis.list(lessonId, objectId), capabilityAvailable: packages.capabilityAvailable(CHESS_CAPABILITY),
+          }, headers);
         }
         if (method === "POST") {
           const { objectId, revision } = parseChessAnalysisRequest(await readJson(req));

@@ -83,6 +83,13 @@ For example, serve the repository's `catalog/` folder with
 built host with `LEARNT_CATALOG_URL=http://127.0.0.1:8010/index.json npm start`.
 Reopen or reload Catalog to discover changes on the running host.
 
+Publish teaching prompt collections in the optional `promptCollections` array
+so older hosts can continue reading the lesson packs and tools in `packages`.
+Collections declare empty permissions, include 1–100 prompts with a title and
+instructions, and can list suggested activities and lesson pack dependencies.
+The Catalog checks host compatibility and any declared hash before offering a
+JSON download. Import that file from Settings → Prompts.
+
 The document has `schemaVersion: 1` and a `packages` array of complete manifests.
 It is limited to 4 MiB. Publish changed manifests under new package versions
 and keep any earlier releases you want learners to discover in the array.
@@ -101,11 +108,21 @@ If the feed is unavailable or invalid, the host keeps its last valid catalog
 for that run. The bundled releases, installed library, and private pack
 imports with locally available dependencies work offline after restart.
 
+An activity can list `assetIds` that reference the pack’s `assets` entries.
+Each entry has an `id`, `title`, `sourceIds`, `mime`, SHA-256 `hash` of the
+file bytes, and base64 `data`. Assets use the host’s PNG, JPEG, or WebP image
+format, which also covers rendered pages from PDF attachments. The existing
+512 KiB lesson-pack limit includes the encoded files. In Installed packages,
+choose the activities to share, then preview the export to review missing files
+and omit individual files.
+
 ## Native Mac client (macOS)
 
 ### Standalone installation
 
-Extract `learnt-macos-arm64.zip` on Apple Silicon or `learnt-macos-x64.zip` on Intel, move `learnt.app` to Applications, and open it. The app starts its embedded Node runtime and local host with the demo tutor and serves the bundled classroom assets on loopback. It requires no Node install, Terminal session, Xcode, or Metro at runtime. A second copy of the same release joins the existing host for that library. The host closes its SQLite connection and listener after the last app quits.
+Extract `learnt-macos-arm64.zip` on Apple Silicon or `learnt-macos-x64.zip` on Intel, move `learnt.app` to Applications, and open it. The app starts its embedded Node runtime and local host and serves the bundled classroom assets on loopback. It requires no Node install, Terminal session, Xcode, or Metro at runtime. A second copy of the same release joins the existing host for that library. The host closes its SQLite connection and listener after the last app quits.
+
+The standalone app opens in **Demo** by default. To use your existing provider sign-in, install DAEX in Applications and save a plain-text file named `tutor.json` in your learnt library folder with the contents `{"adapter":"daex"}`. Quit all learnt windows for that library, then reopen the app. **Settings → Models** shows readiness and the available models. If DAEX or a signed-in provider is unavailable, learnt shows its readiness status. To switch back to **Demo**, set the file to `{"adapter":"demo"}` or remove it, then quit and reopen learnt. The file holds the adapter choice. Provider sign-in stays on the Mac, and the choice applies only to the library containing the file.
 
 The app uses `~/Library/Application Support/learnt`. Quit other learnt versions and developer hosts before replacing the installed app. On the first launch against an existing library and when the package release changes, learnt saves a private snapshot to `upgrade-backups/` inside the library before running migrations. It will stop startup if the snapshot fails. Each completed snapshot is a separate library with `library.sqlite3` and its referenced assets. To inspect one independently, pass `--data-dir /absolute/path/to/snapshot` to the installed app executable. That opens the copy for normal use and can write to it.
 

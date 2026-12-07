@@ -25,6 +25,7 @@ const FREEFORM_QUESTION = {
   criteria: { kind: "numeric" as const, value: 11 / 12, tolerance: 0.0001 },
   skill: { id: "fractions.addition", label: "Add fractions with a common denominator" },
 };
+const VISUAL_PROMPT = "What does the arrow point to in this diagram?";
 class JourneyTutor extends DemoAdapter {
   private nextAttempt = 1;
   private research = new Map<string, { params: TutorPrompt; sink: TurnSink }>();
@@ -67,13 +68,42 @@ class JourneyTutor extends DemoAdapter {
         },
       });
       if (!observation.ok) throw new Error(observation.message);
-      sink.completed("A common denominator is a shared unit. Twelfths let us count both fractions in equal-sized pieces.", DEMO_MODEL);
+      const definition = "A common denominator is a shared unit.";
+      const example = "Twelfths let us count both fractions in equal-sized pieces.";
+      const glossary = sink.tool!({
+        name: "save_glossary_term", actionId: "freeform-glossary",
+        args: { term: "Common denominator", definition, example },
+      });
+      if (!glossary.ok) throw new Error(glossary.message);
+      sink.completed(`${definition} ${example}`, DEMO_MODEL);
+      return;
+    }
+    if (params.text === "How can two distance rings locate a receiver?") {
+      sink.completed("Each ring shows the possible receiver positions at a measured distance from a satellite.", DEMO_MODEL);
+      return;
+    }
+    if (params.text === VISUAL_PROMPT) {
+      const { visualRegionPng, visualRegion } = params.context ?? {};
+      const pngSignature = Buffer.from(visualRegionPng ?? []).subarray(0, 8).toString("hex");
+      const objects = visualRegion?.objects.map(({ objectId }) => objectId) ?? [];
+      if (pngSignature !== "89504e470d0a1a0a" || !["north-ring", "east-ring", "candidate-arrow", "candidate-label", "candidate-mark", "learner-stroke"].every((id) => objects.includes(id))) {
+        sink.error(new AdapterError("missing_crop", "The diagram and its annotations did not reach the tutor.", false).toBody());
+        return;
+      }
+      sink.completed("The arrow points to the candidate mark where the two distance rings cross.", DEMO_MODEL);
       return;
     }
     if (params.study?.kind === "research") {
       this.research.set(params.turnId, { params, sink });
       send({ kind: "research-ready", attempt: this.nextAttempt++, turnId: params.turnId });
       return;
+    }
+    if (params.text === "What is idempotency?") {
+      sink.question?.({
+        questionId: "retry-charge-count", prompt: "Two requests use the same idempotency key. How many charges should result?",
+        criteria: { kind: "numeric", value: 1, tolerance: 0 }, skill: { id: "safe-retry", label: "Safe retries" },
+        solution: "One charge. Reusing the key tells the service these requests are the same operation.",
+      });
     }
     if (params.text === "How does a pulley system work?") {
       sink.completed("A pulley changes the direction of a pull. A moving pulley can reduce the force needed to lift a load.", DEMO_MODEL);
@@ -96,6 +126,16 @@ class JourneyTutor extends DemoAdapter {
       const reply = "**Check the units** before you submit.\n\n- Compare both sides.\n- Try `check()`.";
       sink.delta(0, reply);
       sink.completed(reply, DEMO_MODEL);
+      return;
+    }
+    if (params.text === "Quiz me on the starting position.") {
+      const question = sink.question!({
+        questionId: `endgame-${params.lessonId}`,
+        prompt: "How many moves does White need to deliver mate from the starting position?",
+        criteria: { kind: "numeric", value: 1, tolerance: 0 },
+      });
+      if (!question.ok) throw new Error(question.message);
+      sink.completed("Look for a queen move that leaves the black king with no legal reply.", DEMO_MODEL);
       return;
     }
     super.send(params, sink);

@@ -18,6 +18,7 @@ import { registerAsset } from "./lessonAssets.ts";
  */
 import {
   CHESS_CAPABILITY,
+  codeRunPreview,
   learnerGestureKey,
   layoutObjects,
   tokenizeMath,
@@ -30,6 +31,7 @@ import {
   isObjectCommand,
   type CanvasHistory,
   type CanvasObject,
+  type CodeRun,
   type EditAuthor,
   type HistoryCommand,
   type HistoryCommandResult,
@@ -46,6 +48,7 @@ import {
   type TutorUndoPreview,
   type ViewState,
 } from "@learnt/protocol";
+import { getCodeRun } from "./codeRuns.ts";
 import { utcnow, type Row } from "./db.ts";
 import { InvalidPayload, objectIdCheck, parseLessonCommand, parseSaveViewState, clientIdCheck } from "./protocol.ts";
 import { canonicalJson, CommandRejected, newId, payloadHash, type Outcome, type Receipt, type Store } from "./store.ts";
@@ -81,7 +84,15 @@ export function resolveSelection(store: Store, lessonId: string, ref: SelectionR
   attachment: SelectionAttachment;
   selectedObject: CanvasObject | null;
   passage?: string;
+  codeRun?: CodeRun;
 } {
+  if (ref.kind === "code_run") {
+    const codeRun = getCodeRun(store, lessonId, ref.runId);
+    if (codeRun.status === "running") {
+      throw new CommandRejected("run_in_progress", "Wait for this run to finish before discussing it.", 409);
+    }
+    return { attachment: { ...ref, preview: codeRunPreview(codeRun) }, selectedObject: null, codeRun };
+  }
   if (ref.kind === "passage") {
     const { text } = store.tutorReply(lessonId, ref.messageId);
     const passage = text.slice(ref.start, ref.end);
@@ -220,6 +231,15 @@ export class CanvasStore {
   /** The canvas as it was at a lesson sequence: each object's latest revision committed by then. */
   objectsAt(lessonId: string, sequence: number): CanvasObject[] {
     return this.db.read(() => this.objectsAtIn(lessonId, sequence));
+  }
+
+  /** Rebuild the committed scene at the selected revision without changing lesson ownership. */
+  classroomObjectsAtRevision(lessonId: string, object: CanvasObject): CanvasObject[] {
+    const revision = this.db.get("SELECT sequence FROM object_revisions WHERE lesson_id = ? AND object_id = ? AND revision = ?",
+      lessonId, object.id, object.revision);
+    if (!revision) return [];
+    const session = this.db.get("SELECT object_id FROM coaching_sessions WHERE lesson_id = ?", lessonId);
+    return this.objectsAt(lessonId, Number(revision.sequence)).filter((item) => item.id !== session?.object_id);
   }
 
   objectsAtIn(lessonId: string, sequence: number): CanvasObject[] {

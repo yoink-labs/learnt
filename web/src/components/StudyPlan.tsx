@@ -29,6 +29,13 @@ function itemDate(item: StudyItem, today: string): string {
   return item.date < today ? `Overdue · ${dateLabel(item.date)}` : dateLabel(item.date);
 }
 
+function StudyPrerequisites({ item, titles }: { item: StudyItem; titles: ReadonlyMap<string, string> }) {
+  if (!item.completed && item.prerequisiteIds?.length) {
+    return <div className="meta">Schedule after {item.prerequisiteIds.map((id) => titles.get(id)).join(", ")}</div>;
+  }
+  return null;
+}
+
 function useStudy(goalId?: string) {
   const [library, setLibrary] = useState<StudyLibrary | null>(null);
   const [selected, setSelected] = useState<StudyPlan | null>(null);
@@ -242,6 +249,7 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
       && plan.research === "retry" && plan.revision === failedCommand.expectedRevision))
     && (failedCommand.kind !== "turn.cancel" || plan?.researchTurnId === failedCommand.turnId);
   const overflow = plan?.items.filter((item) => !item.date && !item.completed && !item.sharedWith) ?? [];
+  const activityTitles = new Map(plan?.items.map(({ id, title }) => [id, title]));
   const readiness = plan ? assessmentReadiness(plan) : null;
   const remaining = readiness?.remainingMinutes ?? 0;
   const sharedItems = plan?.items.filter((item) => item.sharedWith) ?? [];
@@ -301,7 +309,7 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
         <header className="topbar">
           <span className="crumb crumb--current">Study plan</span>
           <div className="study-actions">
-            <button className="btn btn--secondary btn--small" onClick={() => setSharing(sharing === "import" ? null : "import")}>Import plan</button>
+            <button className="btn btn--secondary btn--small" onClick={() => setSharing(sharing === "import" ? null : "import")}>Import bundle</button>
             <a className="btn btn--secondary btn--small" href="#/study/new" onClick={() => setSharing(null)}>New goal</a>
           </div>
         </header>
@@ -333,7 +341,7 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                 <p className="meta">Target {dateLabel(plan.deadline)} · {plan.timezone}{plan.sharedSchedule === "fixed" && " · Fixed calendar"}{!active && " · Archived"}</p>
               </div>
               <div className="study-actions">
-                {ready && <button className="btn btn--secondary btn--small" onClick={() => setSharing(sharing === "export" ? null : "export")}>Export plan</button>}
+                {ready && <button className="btn btn--secondary btn--small" onClick={() => setSharing(sharing === "export" ? null : "export")}>Export bundle</button>}
                 {active && plan.sharedSchedule !== "fixed" && !editing && <button className="btn btn--secondary btn--small" onClick={() => setEditing(plan)}>Edit availability</button>}
                 {active && <button className="btn btn--secondary btn--small" disabled={action.busy} onClick={() => {
                   void action.run({ kind: "study.archive", goalId: plan.id, expectedRevision: plan.revision }).then((result) => {
@@ -346,7 +354,7 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                 }}>Archive goal</button>}
               </div>
             </div>
-            {ready && sharing === "export" && <ExportStudy key={plan.id} goalId={plan.id} defaultSchedule={plan.sharedSchedule} close={() => setSharing(null)} />}
+            {ready && sharing === "export" && <ExportStudy key={plan.id} plan={plan} close={() => setSharing(null)} />}
             {editing && active && (editing.id !== plan.id || editing.revision !== plan.revision) && <p role="alert">
               The plan changed while you were editing. <button className="link-btn" onClick={() => setEditing(plan)}>Load current plan</button>
             </p>}
@@ -426,7 +434,11 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                   {active && <button className="btn btn--secondary btn--small" onClick={() => setEditing(plan)}>Change deadline or study time</button>}
                 </div>
                 {overflow.map((item) => <div className="study-row" key={item.id}>
-                  <div><strong><Prose compact text={item.title} /></strong><div className="meta">{item.minutes} min</div></div>
+                  <div>
+                    <strong><Prose compact text={item.title} /></strong>
+                    <div className="meta">{item.minutes} min{plan.milestoneIds?.includes(item.id) && " · Milestone"}</div>
+                    <StudyPrerequisites item={item} titles={activityTitles} />
+                  </div>
                   <StartPractice item={item} busy={action.busy} archived={!active} start={() => start(plan, item.id)} />
                 </div>)}
               </section>}
@@ -453,8 +465,9 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                   {!sessions.length && !sharedItems.length && <p className="study-pad meta">Add study time or move the deadline to make room.</p>}
                   {sessions.map((item) => <div className="study-row" key={item.id}>
                     <div>
-                      <div className="meta">{itemDate(item, plan.today)} · {item.minutes} min</div>
+                      <div className="meta">{itemDate(item, plan.today)} · {item.minutes} min{plan.milestoneIds?.includes(item.id) && " · Milestone"}</div>
                       <strong><Prose compact text={item.title} /></strong>
+                      <StudyPrerequisites item={item} titles={activityTitles} />
                       <div className="study-item-description"><Prose text={item.description} /></div>
                       <div className="study-item-sources">
                         {item.sourceIndexes.map((index) => <a key={index} className="study-link"
@@ -466,7 +479,7 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                   {sharedItems.map((item) => <div className="study-row" key={item.id}>
                     <div>
                       <div className="meta">Shared with {item.sharedWith!.goalTitle} · {item.sharedWith!.date
-                        ? dateLabel(item.sharedWith!.date) : "Beyond capacity"}</div>
+                        ? dateLabel(item.sharedWith!.date) : "Beyond capacity"}{plan.milestoneIds?.includes(item.id) && " · Milestone"}</div>
                       <strong><Prose compact text={item.title} /></strong>
                     </div>
                     <StartPractice item={item} busy={action.busy} archived={!active} start={() => start(plan, item.id)} />

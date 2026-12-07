@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { DemoAdapter } from "@learnt/bridge";
-import { assessmentReadiness, createHostApi, dueStudyItems, studyDate, type StudyPlan, type StudyTarget } from "@learnt/protocol";
+import { assessmentReadiness, createHostApi, dueStudyItems, studyDate, type SharedStudyPlan, type StudyPlan, type StudyShare, type StudyTarget } from "@learnt/protocol";
 import { describe, expect, it, vi } from "vitest";
 import sharp from "sharp";
 import { AssetStore } from "../src/assets.ts";
@@ -47,6 +47,160 @@ async function start(h: Running, goalId: string, activityId?: string, commandId 
 }
 
 describe("study plans", () => {
+  it("exports and imports exactly the selected lessons with their retained prerequisite edges", async () => {
+    const author = await startHost(tempDir(), { tutor: new DemoAdapter(0) });
+    const today = studyDate("UTC");
+    const tomorrow = nextStudyDay(today);
+    const { title, description, ...timing } = target({ deadline: tomorrow });
+    const proposal: SharedStudyPlan["proposal"] = {
+      summary: "Build on safe retries.",
+      sources: [{ kind: "official", title: "Stripe API", url: "https://docs.stripe.com/api/idempotent_requests" }],
+      activities: [
+        { id: "retries", title: "Safe retries", description: "Handle a lost response.", minutes: 30,
+          skillId: "backend.idempotency", sourceIndexes: [0] },
+        { id: "integration", title: "Integration drill", description: "Apply safe retries.", minutes: 20,
+          skillId: "backend.integration", sourceIndexes: [0], prerequisiteIds: ["retries"] },
+      ],
+    };
+    const imported = await author.post(commands, {
+      commandId: cid(), kind: "study.import", timing,
+      share: { format: "learnt.study-plan", version: 1, target: {
+        title, description, deadline: tomorrow, timezone: "UTC",
+      }, timeline: { kind: "flexible" }, proposal },
+    });
+    expect(imported.status, imported.text).toBe(200);
+    const goalId = imported.json().result.goalId;
+    const lesson = await start(author, goalId, "retries");
+    await author.waitSettled(lesson);
+    const legacy = (await author.get(`${study}/${goalId}/export`)).json();
+    expect(legacy.version).toBe(1);
+    expect(legacy.proposal.activities[1]).toEqual({
+      id: "integration", title: "Integration drill", description: "Apply safe retries.", minutes: 20,
+      skillId: "backend.integration", sourceIndexes: [0],
+    });
+    for (const schedule of ["flexible", "fixed"] as const) {
+      for (const retained of [true, false]) {
+        const ids = retained ? ["retries", "integration"] : ["integration"];
+        const response = await author.post(`${study}/${goalId}/export`, {
+          schedule, activityIds: ids, milestoneIds: ["integration"], promptIds: [], guidance: false,
+        });
+        expect(response.status, response.text).toBe(200);
+        const bundle = response.json();
+        expect(bundle.version).toBe(2);
+        expect(bundle.proposal.activities.map(({ id }: { id: string }) => id)).toEqual(ids);
+        expect(bundle.proposal.activities.at(-1).prerequisiteIds).toEqual(retained ? ["retries"] : undefined);
+        const fresh = await startHost(tempDir());
+        const preview = await fresh.post(`${study}/preview`, bundle);
+        expect(preview.status, preview.text).toBe(200);
+        expect(preview.json()).toEqual(bundle);
+        const recipientTiming = { deadline: retained ? tomorrow : today, timezone: "UTC", availability: Array(7).fill(60) };
+        const installed = await fresh.post(commands, {
+          commandId: cid(), kind: "study.import", share: bundle,
+          ...(schedule === "flexible" ? { timing: recipientTiming } : {}),
+        });
+        expect(installed.status, installed.text).toBe(200);
+        const installedPlan = await plan(fresh, installed.json().result.goalId);
+        expect(installedPlan.milestoneIds).toEqual(["integration"]);
+        expect(installedPlan.items.map(({ id, date, completed, lessonId }) => [id, date, completed, lessonId])).toEqual(
+          retained ? [["retries", today, false, null], ["integration", tomorrow, false, null]]
+            : [["integration", schedule === "fixed" ? tomorrow : today, false, null]],
+        );
+        await fresh.stop();
+      }
+    }
+  });
+
+  it("rejects invalid prerequisite graphs and round-trips a fitted plan with all activities", async () => {
+    const dir = tempDir();
+    const h = await startHost(dir, { tutor: new DemoAdapter(0) });
+    const today = studyDate("UTC");
+    const tomorrow = nextStudyDay(today);
+    const share: SharedStudyPlan = {
+      format: "learnt.study-plan", version: 1,
+      target: { title: "Backend API study", description: "Practice safe requests", deadline: tomorrow, timezone: "UTC" },
+      timeline: { kind: "flexible" },
+      proposal: {
+        summary: "Build on safe retries.",
+        sources: [{ kind: "official", title: "Stripe API", url: "https://docs.stripe.com/api/idempotent_requests" }],
+        activities: [
+          { id: "integration", title: "Integration drill", description: "Apply safe retries.", minutes: 10,
+            skillId: "backend.integration", sourceIndexes: [0], prerequisiteIds: ["retries"] },
+          { id: "retries", title: "Safe retries", description: "Handle a lost response.", minutes: 30,
+            skillId: "backend.idempotency", sourceIndexes: [0] },
+        ],
+      },
+    };
+    const [dependent, prerequisite] = share.proposal.activities;
+    const timing = { deadline: tomorrow, timezone: "UTC", availability: Array(7).fill(20) };
+    const importPlan = (value: StudyShare) => h.post(commands, {
+      commandId: cid(), kind: "study.import", share: value, ...(value.timeline.kind === "flexible" ? { timing } : {}),
+    });
+    for (const activities of [
+      [{ ...dependent!, prerequisiteIds: ["unknown"] }, prerequisite!],
+      [{ ...dependent!, prerequisiteIds: ["retries", "retries"] }, prerequisite!],
+      [{ ...dependent!, prerequisiteIds: ["integration"] }, prerequisite!],
+      [dependent!, { ...prerequisite!, prerequisiteIds: ["integration"] }],
+    ]) {
+      const invalid = { ...share, proposal: { ...share.proposal, activities } };
+      expect((await h.post(study + "/preview", invalid)).status).toBe(400);
+      expect((await importPlan(invalid)).status).toBe(400);
+    }
+    for (const date of [null, tomorrow]) {
+      const invalid: SharedStudyPlan = { ...share, timeline: { kind: "fixed", dates: { integration: tomorrow, retries: date } } };
+      expect((await h.post(study + "/preview", invalid)).status).toBe(400);
+      expect((await importPlan(invalid)).status).toBe(400);
+    }
+    const imported = await importPlan(share);
+    expect(imported.status, imported.text).toBe(200);
+    const goalId = imported.json().result.goalId;
+    const original = await plan(h, goalId);
+    expect(original.items.map(({ date }) => date)).toEqual([null, null]);
+    const changed = await h.post(commands, {
+      commandId: cid(), kind: "study.edit", goalId, expectedRevision: original.revision,
+      timing: { ...timing, availability: Array(7).fill(30) },
+    });
+    expect(changed.status, changed.text).toBe(200);
+    const refitted = await plan(h, goalId);
+    expect(refitted.proposal).toEqual(share.proposal);
+    expect(refitted.items.map(({ date }) => date)).toEqual([tomorrow, today]);
+    const fixedSelection = {
+      schedule: "fixed", activityIds: ["integration", "retries"], milestoneIds: [], promptIds: [], guidance: false,
+    };
+    const fixed = (await h.post(`${study}/${goalId}/export`, fixedSelection)).json();
+    expect(fixed).toMatchObject({ proposal: share.proposal, timeline: { kind: "fixed", dates: { integration: tomorrow, retries: today } } });
+    const copied = await importPlan(fixed);
+    expect(copied.status, copied.text).toBe(200);
+    const copy = await plan(h, copied.json().result.goalId);
+    expect((await h.post(commands, {
+      commandId: cid(), kind: "study.archive", goalId: copy.id, expectedRevision: copy.revision,
+    })).status).toBe(200);
+
+    await h.stop();
+    const restarted = await startHost(dir, { tutor: new DemoAdapter(0) });
+    expect((await plan(restarted, goalId)).items).toEqual(refitted.items);
+    const lesson = await start(restarted, goalId, "retries");
+    await restarted.waitSettled(lesson);
+    const { question } = (await restarted.get(`/api/v1/lessons/${lesson}/questions`)).json().questions[0];
+    const answer = await restarted.post(`/api/v1/lessons/${lesson}/commands`, {
+      kind: "question.submit", commandId: cid(), questionId: question.id, questionVersion: question.version, answer: "2",
+    });
+    expect(answer.json().result.attempt.result.correct).toBe(true);
+    const completed = await plan(restarted, goalId);
+    const shortened = await restarted.post(commands, {
+      commandId: cid(), kind: "study.edit", goalId, expectedRevision: completed.revision,
+      timing: { ...timing, deadline: today, availability: Array(7).fill(40) },
+    });
+    expect(shortened.status, shortened.text).toBe(200);
+    expect((await plan(restarted, goalId)).items).toMatchObject([
+      { id: "integration", date: today, completed: false },
+      { id: "retries", date: today, completed: true, lessonId: lesson },
+    ]);
+    expect((await restarted.post(`${study}/${goalId}/export`, fixedSelection)).json().timeline)
+      .toEqual({ kind: "fixed", dates: { integration: null, retries: today } });
+    expect((await restarted.post(`${study}/${goalId}/export`, { ...fixedSelection, activityIds: ["integration"] })).json().timeline)
+      .toEqual({ kind: "fixed", dates: { integration: today } });
+  });
+
   it("researches and stores a deterministic sourced plan through a receipt and sequenced event", async () => {
     const dir = tempDir();
     const h = await startHost(dir, { tutor: new DemoAdapter(0) });
@@ -131,6 +285,12 @@ describe("study plans", () => {
     ]);
     expect(second.items[2]?.sharedWith).toBeUndefined();
     expect(second.items[0]?.sharedWith).toMatchObject({ goalId: first.id, activityId: shared.id, date: first.today });
+    const exported = await h.post(`${study}/${second.id}/export`, {
+      schedule: "fixed", activityIds: ["retry-design"], milestoneIds: ["retry-design"], promptIds: [], guidance: false,
+    });
+    expect(exported.status, exported.text).toBe(200);
+    expect(exported.json().timeline).toEqual({ kind: "fixed", dates: { "retry-design": first.today } });
+    expect(exported.text).not.toContain(first.id);
     expect(dueStudyItems(second).map(({ id }) => id)).toEqual([shared.id]);
     const firstAfterImport = await plan(h, first.id);
     expect(firstAfterImport.revision).toBe(first.revision);
@@ -212,6 +372,20 @@ describe("study plans", () => {
         goalId: owner.id, goalTitle: owner.title, activityId: paging.id, date: deadline,
       });
       expect(borrower).toMatchObject({ availableMinutes: 25, reviewReservedMinutes: 10 });
+      const exportMilestone = async (date: string | null) => {
+        const legacy = await h.get(`${study}/${borrowerId}/export?schedule=fixed`);
+        expect(legacy.status, legacy.text).toBe(200);
+        expect(legacy.json()).toMatchObject({ version: 1, timeline: { kind: "fixed", dates: { "shared-paging": date } } });
+        const exported = await h.post(`${study}/${borrowerId}/export`, {
+          schedule: "fixed", activityIds: ["shared-paging"], milestoneIds: ["shared-paging"], promptIds: [], guidance: false,
+        });
+        expect(exported.status, exported.text).toBe(200);
+        expect(exported.json()).toMatchObject({
+          milestoneIds: ["shared-paging"], timeline: { kind: "fixed", dates: { "shared-paging": date } },
+        });
+        expect(exported.text).not.toMatch(/reviewReservedMinutes|reservation|attemptId|lessonId/);
+      };
+      await exportMilestone(deadline);
       const refit = await h.post(commands, {
         kind: "study.edit", commandId: cid(), goalId: owner.id, expectedRevision: projected.revision,
         timing: { deadline, timezone: "UTC", availability },
@@ -226,6 +400,7 @@ describe("study plans", () => {
       const shortPlan = await plan(h, borrowerId);
       expect(shortPlan.items[0]?.sharedWith).toMatchObject({ goalId: owner.id, activityId: paging.id, date: null });
       expect(assessmentReadiness(shortPlan)).toMatchObject({ judgment: "Beyond capacity", remainingMinutes: 0 });
+      await exportMilestone(null);
       expect(await start(h, borrowerId, "shared-paging")).toBe(await start(h, owner.id, paging.id));
 
       vi.setSystemTime(new Date(`${tomorrow}T12:00:00Z`));
@@ -242,6 +417,7 @@ describe("study plans", () => {
       expect(released.reviewReservedMinutes).toBeUndefined();
       expect(released.items[1]?.date).toBe(tomorrow);
       expect((await plan(h, borrowerId)).items[0]?.sharedWith?.date).toBe(tomorrow);
+      await exportMilestone(tomorrow);
     } finally {
       vi.useRealTimers();
     }
@@ -598,9 +774,16 @@ describe("study plans", () => {
     expect((await plan(h, goalId)).proposal).toBeNull();
 
     args.sources[0]!.url = "https://example.com/guide";
+    const dependent = { ...activity, id: "practice", prerequisiteIds: [activity.id] };
+    const circular = { ...args, activities: [dependent, { ...activity, prerequisiteIds: [dependent.id] }] };
+    expect(sink.tool!({ actionId: "cycle", name: "propose_study_plan", args: circular }))
+      .toMatchObject({ ok: false, code: "bad_request", message: expect.stringContaining("cycle") });
+    expect((await plan(h, goalId)).proposal).toBeNull();
+    args.activities = [dependent, activity];
     const call = { actionId: "good", name: "propose_study_plan", args };
     expect(sink.tool!(call)).toEqual({ ok: true, value: args });
     const proposed = await plan(h, goalId);
+    expect(proposed.items.map(({ id, date }) => [id, date])).toEqual([["practice", null], ["api", proposed.today]]);
     expect(sink.tool!(call)).toEqual({ ok: true, value: args });
     expect((await plan(h, goalId)).revision).toBe(proposed.revision);
     expect(sink.tool!({ ...call, actionId: "second" })).toMatchObject({ ok: false, code: "study_not_ready" });
@@ -796,6 +979,102 @@ describe("shared focuses", () => {
     const firstPractice = await start(restarted, fixedId, "retries");
     await restarted.waitSettled(firstPractice);
     expect((await restarted.get(`/api/v1/lessons/${firstPractice}/questions`)).json().questions[0].attempts).toEqual([]);
+  });
+
+  it("round trips selected focus bundle lessons, milestones and current prompts without sharing local evidence", async () => {
+    const dir = tempDir();
+    const author = await startHost(dir, { tutor: new DemoAdapter(0) });
+    const original = await ready(author, target({ availability: Array(7).fill(150) }));
+    const practice = await start(author, original.id, "retries");
+    await author.waitSettled(practice);
+    const { question } = (await author.get(`/api/v1/lessons/${practice}/questions`)).json().questions[0];
+    const attempt = await author.post(`/api/v1/lessons/${practice}/commands`, {
+      kind: "question.submit", commandId: cid(), questionId: question.id, questionVersion: question.version, answer: "2",
+    });
+    expect(attempt.json().result.attempt.result.correct).toBe(true);
+    await author.send(practice, "/exercise Private exercise instruction");
+    await author.waitSettled(practice);
+    for (const [expectedSequence, id, title, text] of [
+      [0, "coach", "Coach", "Previous instructions"],
+      [1, "coach", "Coach", "Wait for my answer."],
+      [2, "review", "Reviewer", "Ask me to compare designs."],
+      [3, "private", "Private", "Unselected library prompt."],
+    ] as const) {
+      expect((await author.post(settings + "/commands", {
+        kind: "prompt.save", commandId: cid(), expectedSequence, id, title, text,
+      })).status).toBe(200);
+    }
+    expect((await author.post(settings + "/commands", {
+      kind: "focus.set", commandId: cid(), expectedSequence: 4, id: `study:${original.id}`,
+      promptId: "coach", override: "Keep the examples short.",
+    })).status).toBe(200);
+    const path = `${study}/${original.id}/export`;
+    const options = await author.get(path + "/options");
+    expect(options.json()).toMatchObject({ activePromptId: "coach", hasGuidance: true,
+      prompts: expect.arrayContaining([{ id: "coach", title: "Coach" }, { id: "review", title: "Reviewer" }]) });
+    expect(options.text).not.toMatch(/Wait for my answer|Previous instructions/);
+
+    const selected = { schedule: "fixed", activityIds: ["limits", "retries"], milestoneIds: ["limits"],
+      promptIds: ["review", "coach"], guidance: true };
+    expect((await author.post(path, { ...selected, milestoneIds: ["paging"] })).status).toBe(400);
+    expect((await author.post(path, { ...selected, promptIds: ["missing"] })).status).toBe(400);
+    const exported = await author.post(path, selected);
+    expect(exported.status, exported.text).toBe(200);
+    const bundle = exported.json();
+    expect(bundle).toMatchObject({
+      version: 2, milestoneIds: ["limits"], activePrompt: 0, guidance: "Keep the examples short.",
+      prompts: [{ title: "Coach", text: "Wait for my answer." }, { title: "Reviewer", text: "Ask me to compare designs." }],
+      timeline: { kind: "fixed", dates: {
+        retries: original.items.find(({ id }) => id === "retries")!.date,
+        limits: original.items.find(({ id }) => id === "limits")!.date,
+      } },
+      proposal: { activities: [{ id: "retries", sourceIndexes: [0] }, { id: "limits", sourceIndexes: [1] }],
+        sources: [original.proposal!.sources[0], original.proposal!.sources[2]] },
+    });
+    expect(exported.text).not.toMatch(/Previous instructions|Private exercise instruction|Unselected library prompt|lessonId|attemptId|evidence|availability/);
+    for (const invalid of [
+      { ...bundle, activePrompt: 2 },
+      { ...bundle, milestoneIds: ["limits", "limits"] },
+      { ...bundle, prompts: [{ ...bundle.prompts[0], history: [] }] },
+      { ...bundle, prompts: Array.from({ length: 60 }, () => ({ title: "Large", text: "a".repeat(10_000) })) },
+    ]) {
+      expect((await author.post(study + "/preview", invalid)).status).toBe(400);
+      expect((await author.post(commands, { kind: "study.import", commandId: cid(), share: invalid })).status).toBe(400);
+    }
+    expect((await author.post(study + "/preview", bundle)).json()).toEqual(bundle);
+    expect((await author.get(study)).json().goals).toHaveLength(1);
+
+    const fixed = await author.post(commands, { kind: "study.import", commandId: cid(), share: bundle });
+    expect(fixed.status, fixed.text).toBe(200);
+    const fixedPlan = await plan(author, fixed.json().result.goalId);
+    expect(fixedPlan.items.map(({ id, date }) => [id, date])).toEqual(Object.entries(bundle.timeline.dates));
+    const snapshot = (await author.get(settings)).json();
+    const focusPromptId = snapshot.focusInstructions[`study:${fixedPlan.id}`].promptId;
+    expect(focusPromptId).not.toBe("coach");
+    expect(snapshot.prompts.find(({ id }: { id: string }) => id === focusPromptId).current.text).toBe("Wait for my answer.");
+    expect(snapshot.prompts.filter(({ current }: { current: { title: string } }) => current.title === "Reviewer")).toHaveLength(2);
+
+    const flexible = (await author.post(path, { ...selected, schedule: "flexible" })).json();
+    const aWeekAfter = (date: string) => Array.from({ length: 7 }).reduce<string>((day) => nextStudyDay(day), date);
+    const nextWeek = aWeekAfter(original.today);
+    const deadline = aWeekAfter(nextWeek);
+    const weekday = new Date(deadline + "T00:00:00Z").getUTCDay();
+    const timing = { deadline, timezone: "UTC", availability: Array.from({ length: 7 }, (_, index) => index === weekday ? 50 : 0) };
+    const command = { kind: "study.import", commandId: cid(), share: flexible, timing };
+    const imported = await author.post(commands, command);
+    expect(imported.status, imported.text).toBe(200);
+    expect((await author.post(commands, command)).json()).toEqual(imported.json());
+    const goalId = imported.json().result.goalId;
+    const result = await plan(author, goalId);
+    expect(result).toMatchObject({ milestoneIds: ["limits"], ...timing, sharedSchedule: "flexible" });
+    expect(result.items.map(({ date }) => date)).toEqual([nextWeek, deadline]);
+    for (const item of result.items) {
+      expect(item.sharedWith).toBeUndefined();
+      expect(item).toMatchObject({ completed: false, lessonId: null, evidence: { attemptId: null, status: "unknown" } });
+    }
+    await author.stop();
+    const restarted = await startHost(dir, { tutor: new DemoAdapter(0) });
+    expect(await plan(restarted, goalId)).toEqual(result);
   });
 
   it("delivers focus chat guidance across study lessons and expires an exercise override when it closes", async () => {

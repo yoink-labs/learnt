@@ -6,8 +6,9 @@ import type { AssetStore } from "./assets.ts";
  * Deltas are transient: they go to subscribers only. The committed tutor message
  * (turn.completed) replaces the streaming preview on clients.
  */
-import { consultantChoices, type HandoffReason, type TutorRoute, type BridgeErrorBody, type CanvasObject, type LessonEvent, type TutorCanvasContext, type TutorLearnerContext, type ObjectCommand, type ObjectCommandResult, type OpenQuestionCommand, type OpenQuestionResult, type ServerFrame } from "@learnt/protocol";
+import { consultantChoices, type HandoffReason, type TutorRoute, type BridgeErrorBody, type CanvasObject, type LessonEvent, type TutorLearnerContext, type ObjectCommand, type ObjectCommandResult, type OpenQuestionCommand, type OpenQuestionResult, type ServerFrame } from "@learnt/protocol";
 import { CONCEPT_RELATIONS, type ConceptComparison } from "@learnt/protocol";
+import { GLOSSARY_TERMS_PER_REPLY, type GlossaryTerm } from "@learnt/protocol";
 import {
   AdapterError,
   type TurnSink,
@@ -31,12 +32,13 @@ import type { QuestionStore } from "./questions.ts";
 import type { CoachingService } from "./coaching.ts";
 import type { ObservationStore } from "./observations.ts";
 import type { BankStore } from "./bank.ts";
-import { InvalidPayload } from "./protocol.ts";
+import { InvalidPayload, parseGlossaryTerm } from "./protocol.ts";
 import { CommandRejected, newId, payloadHash } from "./store.ts";
 import type { EventBus } from "./bus.ts";
 import type { Store } from "./store.ts";
 import type { LibrarySettings } from "./settings.ts";
 import { fallbackReason, routedModel, TutorRouter, type RoutingConfig } from "./routing.ts";
+import { needsVisualRegion, VisualRegionCache } from "./visualRegion.ts";
 
 interface Live {
   lessonId: string;
@@ -49,12 +51,14 @@ interface Live {
   text: string;
   chunks: Map<number, string>;
   baseline?: Map<string, number>;
+  visualRegionId?: string;
   teaching: Pick<TutorPrompt, "instructions" | "learner" | "freeformQuestion">;
+  openingQuestion?: string;
 
 }
 
 type AttemptOutcome =
-  | { status: "completed"; text: string; model: string }
+  | { status: "completed"; text: string; model: string; glossary: GlossaryTerm[] }
   | { status: "cancelled" }
   | { status: "failed"; error: BridgeErrorBody };
 
@@ -62,6 +66,8 @@ const errorBody = (err: unknown): BridgeErrorBody =>
   err instanceof AdapterError
     ? err.toBody()
     : { code: "internal", message: err instanceof Error ? err.message : String(err), recoverable: true };
+
+const excerpt = (text: string) => text.normalize("NFC").trim().replace(/\s+/gu, " ");
 
 /** Bound on opening a thread, as the old bridge bounded its requests. */
 export const OPEN_TIMEOUT_MS = 30_000;
@@ -93,6 +99,8 @@ export class TurnService {
   private threads = new Map<string, string>();
   readonly router: TutorRouter;
   private baselines = new Map<string, Map<string, number>>();
+  private visualRegions = new VisualRegionCache();
+  private deliveredRegions = new Map<string, Set<string>>();
   /** turn ID → streaming state. */
   private live = new Map<string, Live>();
   private tasks = new Set<Promise<void>>();
@@ -162,7 +170,9 @@ export class TurnService {
   private async run(live: Live, turnId: string, text: string): Promise<void> {
     try {
       const message = this.store.learnerMessage(turnId);
-      const learner = this.learnerContext(live.lessonId, turnId);
+      const openingQuestion = this.store.openingQuestion(live.lessonId, message);
+      if (openingQuestion && !this.study?.turnContext(live.lessonId, message.id)) live.openingQuestion = openingQuestion;
+      const learner = this.learnerContext(live.lessonId, turnId, live.openingQuestion);
       const effective = this.librarySettings?.effective(live.lessonId, undefined, learner, message.id);
       live.teaching = { learner, instructions: effective?.parts.filter((part) => part.source !== "tutor note"), freeformQuestion: message.freeformQuestion };
       const config = this.router.config();
@@ -170,8 +180,19 @@ export class TurnService {
       if (live.abort.signal.aborted) return;
       this.guard(() => {
         if (result.status === "completed") {
-          const events = this.store.completeTurn(turnId, result.text, result.model);
-          if (events.length && live.attempt && live.baseline) this.baselines.set(live.attempt.threadId, live.baseline);
+          const events = this.store.completeTurn(turnId, result.text, result.model, {
+            glossary: result.glossary, relatedLesson: learner?.relatedLesson,
+          });
+          if (events.length && live.attempt && live.baseline) {
+            const key = this.baselineKey(live.lessonId, live.attempt.threadId);
+            this.baselines.set(key, live.baseline);
+            if (live.visualRegionId) {
+              const delivered = this.deliveredRegions.get(key) ?? new Set<string>();
+              delivered.add(live.visualRegionId);
+              if (delivered.size > 32) delivered.delete(delivered.values().next().value!);
+              this.deliveredRegions.set(key, delivered);
+            }
+          }
           this.settle(turnId, events);
         } else if (result.status === "failed") {
           logFailure("tutor_turn");
@@ -202,7 +223,7 @@ export class TurnService {
       this.threads.set(threadKey, threadId);
       this.threads.set(live.lessonId, threadId);
     }
-    const context = this.canvasContext(live, turnId, threadId);
+    const { context } = await this.canvasContext(live, turnId, threadId);
     return this.execute(live, turnId, {
       threadId, turnId, text, ...(context ? { context } : {}), ...live.teaching,
     });
@@ -260,7 +281,7 @@ export class TurnService {
         live.deltaOffset += live.index + 1;
         live.index = -1;
         this.bus.publish(this.store.routeTurn(turnId, route, switched, { version: routingVersion, contextId }));
-        const context = this.canvasContext(live, turnId, threadId);
+        const { context, crop } = await this.canvasContext(live, turnId, threadId);
         const difficulty = context?.exercise?.status;
         if (!consulted && routing.auto && difficulty?.status === "difficulty" && difficulty.attemptId
           && !this.store.consultedAttempt(live.lessonId, difficulty.attemptId)) {
@@ -272,8 +293,14 @@ export class TurnService {
             ...(criteria?.kind === "ring_intersection" ? criteria.ringIds : []),
             ...(exercise?.recentAttempts.flatMap((attempt) => attempt.selected.map((object) => object.objectId)) ?? []),
           ]);
+          // A consultant opens its own thread and has no history of this crop.
+          const visualRegionPng = context?.visualRegion && crop
+            ? context.visualRegionPng ?? await this.renderVisualRegion(crop)
+            : undefined;
           const consultContext = context && {
             ...context,
+            visualRegion: visualRegionPng ? context.visualRegion : undefined,
+            visualRegionPng,
             changes: this.canvas?.classroomObjects(live.lessonId).filter((object) => related.has(object.id)) ?? [],
           };
           for (const consultant of consultantChoices(routing)) {
@@ -377,6 +404,8 @@ export class TurnService {
       const cancelled = () => finish({ status: "cancelled" });
       const fail = (error: BridgeErrorBody) => finish({ status: "failed", error });
       const sink = this.sinkFor(turnId, valid, prompt.turnId);
+      // Stage glossary entries per attempt. A failed or superseded reply has no source to link.
+      const glossary = new Map<string, GlossaryTerm>();
       live.abort.signal.addEventListener("abort", cancelled, { once: true });
       live.idleTimer = setTimeout(() => {
         fail(new AdapterError("tutor_timeout", "The tutor stopped responding.", true, "retry").toBody());
@@ -391,7 +420,29 @@ export class TurnService {
           coachingReply: this.coaching?.replyContext(live.lessonId, learnerMessageId),
         }, {
           ...(consultant ? { delta: () => {} } : sink),
-          completed: (text, model) => finish({ status: "completed", text, model }),
+          ...(!consultant && {
+            tool: (call: TutorToolCall) => {
+              if (!valid() || call.name !== "save_glossary_term") return sink.tool!(call);
+              try {
+                const entry = parseGlossaryTerm(call.args);
+                const term = excerpt(entry.term);
+                const key = term.toLowerCase();
+                if (!glossary.has(key) && glossary.size >= GLOSSARY_TERMS_PER_REPLY) {
+                  return { ok: false, code: "glossary_full", message: "This reply has reached its glossary limit." };
+                }
+                glossary.set(key, { term, definition: entry.definition.trim(), example: entry.example.trim() });
+                return { ok: true, value: { term, pending: true } };
+              } catch (error) {
+                if (!(error instanceof InvalidPayload)) throw error;
+                return { ok: false, code: "bad_request", message: error.message };
+              }
+            },
+          }),
+          completed: (text, model) => {
+            const source = excerpt(text);
+            finish({ status: "completed", text, model, glossary: [...glossary.values()].filter(({ term, definition, example }) =>
+              source.toLowerCase().includes(term.toLowerCase()) && source.includes(excerpt(definition)) && source.includes(excerpt(example))) });
+          },
           error: fail,
           cancelled,
         })).catch((error: unknown) => fail(errorBody(error)));
@@ -442,12 +493,12 @@ export class TurnService {
   }
 
   /** The learner context for a turn (S12); null (and logged) if it can't be read, so a turn never fails on it. */
-  learnerContext(lessonId: string, turnId: string | null = null): TutorLearnerContext | null {
+  learnerContext(lessonId: string, turnId: string | null = null, openingQuestion?: string): TutorLearnerContext | null {
     if (!this.observations) return null;
     try {
-      const context = this.observations.context(lessonId);
       // A Practice turn (S13) carries the saved card the learner wants a fresh question for.
       const practice = turnId && this.bank ? this.bank.practiceFor(turnId) : null;
+      const context = this.observations.context(lessonId, practice ? undefined : openingQuestion);
       return practice ? { ...context, practice } : context;
     } catch {
       logFailure("learner_context");
@@ -455,29 +506,80 @@ export class TurnService {
     }
   }
 
-  private canvasContext(live: Live, turnId: string, threadId: string): TutorCanvasContext | undefined {
-    if (!this.canvas) return;
+  private baselineKey(lessonId: string, threadId: string): string {
+    return `${lessonId}/${threadId}`;
+  }
+
+  private async canvasContext(live: Live, turnId: string, threadId: string): Promise<{
+    context?: TutorPrompt["context"];
+    crop?: ReturnType<VisualRegionCache["plan"]>;
+  }> {
+    if (!this.canvas) return {};
     const message = this.store.learnerMessage(turnId);
     const { selection } = message;
     const attachments = message.attachments?.map(({ name, page }) => ({ name, page }));
     const resolved = selection ? resolveSelection(this.store, live.lessonId, selection) : null;
-    const baseline = this.baselines.get(threadId);
+    const key = this.baselineKey(live.lessonId, threadId);
+    const baseline = this.baselines.get(key);
     const current = this.canvas.classroomObjects(live.lessonId, true);
     const changes = current.filter((o: CanvasObject) =>
       (baseline?.has(o.id) || !o.deleted) && baseline?.get(o.id) !== o.revision
       && !(o.id === resolved?.selectedObject?.id && o.revision === resolved.selectedObject.revision),
     );
     live.baseline = new Map(current.filter((o) => !o.deleted || baseline?.has(o.id)).map((o) => [o.id, o.revision]));
+    live.visualRegionId = undefined;
     const exercise = message.freeformQuestion ? undefined : this.questions?.tutorExercise(live.lessonId, undefined, attachments?.length ? message.id : undefined);
-    if (!resolved && !changes.length && !exercise && !attachments?.length) return;
+    const crop = this.visualRegionPlan(live.lessonId, message, resolved, current);
+    let visual: Pick<NonNullable<TutorPrompt["context"]>, "visualRegion" | "visualRegionPng"> | undefined;
+    if (crop) {
+      if (this.deliveredRegions.get(key)?.has(crop.region.id)) {
+        visual = { visualRegion: crop.region };
+      } else {
+        const png = await this.renderVisualRegion(crop);
+        if (png) {
+          live.visualRegionId = crop.region.id;
+          visual = { visualRegion: crop.region, visualRegionPng: png };
+        }
+      }
+    }
+    if (!resolved && !changes.length && !exercise && !attachments?.length && !visual) return {};
     return {
-      ...(exercise ? { exercise } : {}),
-      ...(attachments?.length ? { attachments } : {}),
-      selection: resolved?.attachment ?? null,
-      selectedObject: resolved?.selectedObject ?? null,
-      ...(resolved?.passage ? { passage: resolved.passage } : {}),
-      changes,
+      crop,
+      context: {
+        ...(exercise ? { exercise } : {}),
+        ...(attachments?.length ? { attachments } : {}),
+        selection: resolved?.attachment ?? null,
+        selectedObject: resolved?.selectedObject ?? null,
+        ...(resolved?.passage ? { passage: resolved.passage } : {}),
+        ...(resolved?.codeRun ? { codeRun: resolved.codeRun } : {}),
+        ...visual,
+        changes,
+      },
     };
+  }
+
+  private visualRegionPlan(
+    lessonId: string, message: ReturnType<Store["learnerMessage"]>,
+    resolved: ReturnType<typeof resolveSelection> | null, current: CanvasObject[],
+  ) {
+    const selected = resolved?.selectedObject ?? null;
+    if (message.selection?.kind === "object" && message.selection.intent === "transcribe") return;
+    if (!needsVisualRegion(message.text, selected)) return;
+    const latest = selected && current.find((object) => object.id === selected.id);
+    if (selected && !latest) return;
+    // Keep the exact diagram when the selection refers to an older revision.
+    const scene = selected && latest?.revision !== selected.revision
+      ? this.canvas!.classroomObjectsAtRevision(lessonId, selected)
+      : current;
+    return this.visualRegions.plan(lessonId, scene, selected?.id);
+  }
+
+  private async renderVisualRegion(plan: NonNullable<ReturnType<VisualRegionCache["plan"]>>) {
+    try {
+      return await this.visualRegions.image(plan, this.assets);
+    } catch {
+      console.warn("[learnt] Could not render the tutor's canvas region.");
+    }
   }
 
   private classroomTool(turnId: string, call: TutorToolCall, attemptId: string): TutorToolOutcome {
@@ -487,7 +589,7 @@ export class TurnService {
       return { ok: false, code: "question_paused", message: "The learner is practicing in conversation. Keep the structured question paused." };
     }
     try {
-      const { result, events } = runClassroomTool(this.canvas, live.lessonId, turnId, call, this.questions, this.observations, attemptId, this.study, this.bank, this.notebook, this.librarySettings, this.assessments, this.explorations);
+      const { result, events } = runClassroomTool(this.canvas, live.lessonId, turnId, call, this.questions, this.observations, attemptId, this.study, this.bank, this.notebook, this.librarySettings, this.assessments, this.explorations, live.openingQuestion);
       if (result.ok && call.name === "set_teaching_guidance" && this.librarySettings) {
         const message = this.store.learnerMessage(turnId);
         const effective = this.librarySettings.effective(live.lessonId, undefined, live.teaching.learner, message.id);

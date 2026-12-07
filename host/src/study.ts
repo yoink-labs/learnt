@@ -1,16 +1,16 @@
 import {
-  DEFAULT_REVIEW_INTERVALS, questionStatus, strongest, studyDate, type BridgeErrorBody, type OpenQuestionCommand, type ReviewInterval, type SharedStudyPlan, type StudySchedule, type LessonEvent, type StudyChangedEvent, type StudyCommand, type StudyCommandResult,
+  DEFAULT_REVIEW_INTERVALS, questionStatus, strongest, studyDate, type BridgeErrorBody, type FocusBundleOptions, type FocusBundleSelection, type OpenQuestionCommand, type ReviewInterval, type SharedFocusBundle, type SharedStudyPlan, type StudySchedule, type LessonEvent, type StudyChangedEvent, type StudyCommand, type StudyCommandResult,
   type QuestionState, type RevisedSlot, type StudyActivity, type StudyGoalSummary, type StudyItem, type StudyLibrary, type StudyPlan, type StudyProposal, type StudyTarget,
   type StudyTiming, type StudyTurn,
 } from "@learnt/protocol";
 import { LEARNER } from "./canvas.ts";
 import { assessmentGoalEvidence } from "./assessment.ts";
 import { utcnow, type Row } from "./db.ts";
-import { parseStudyProposal } from "./protocol.ts";
+import { parseSharedStudy, parseStudyProposal } from "./protocol.ts";
 import type { QuestionStore } from "./questions.ts";
 import { CommandRejected, newId, payloadHash, type Outcome, type Store } from "./store.ts";
 import type { LibrarySettings } from "./settings.ts";
-import { fitSharedStudy, fitStudy, nextStudyDay, reserveStudyReviews, studyCapacity } from "./scheduleStudy.ts";
+import { fitSharedStudy, fitStudy, fixedStudyDates, nextStudyDay, prerequisiteStart, reserveStudyReviews, studyActivityOrder, studyCapacity } from "./scheduleStudy.ts";
 import { reviewPrompts, reviewTimeline } from "./studyReviews.ts";
 
 type PendingTurn = { lessonId: string; turnId: string; text: string };
@@ -23,11 +23,16 @@ interface Goal extends StudyGoalSummary {
   messageId: string | null;
   sharedSchedule?: StudySchedule;
   proposal: StudyProposal | null;
+  milestoneIds?: string[];
   dates: Record<string, string | null>;
   intervals: ReviewInterval[];
 }
 
 type GoalBooking = NonNullable<StudyItem["sharedWith"]> & { date: string; skillId: string; minutes: number; shareable: boolean };
+
+function prerequisiteActivities(activities: readonly StudyActivity[]): Set<string> {
+  return new Set(activities.flatMap(({ id, prerequisiteIds }) => prerequisiteIds?.length ? [id, ...prerequisiteIds] : []));
+}
 
 function practiceCompleted(skillId: string, questions: readonly QuestionState[]): boolean {
   return questions.some(({ question, attempts }) => question.skill.id === skillId &&
@@ -43,12 +48,14 @@ function sharedBooking(activity: StudyActivity, activities: readonly StudyActivi
 
 function goalFromRow(row: Row): Goal {
   const target = JSON.parse(String(row.target_json)) as StudyTarget;
+  const stored = row.proposal_json ? JSON.parse(String(row.proposal_json)) as StudyProposal & { milestoneIds?: string[] } : null;
+  const { milestoneIds, ...proposal } = stored ?? {};
   return {
     id: String(row.lesson_id), title: target.title, deadline: target.deadline, target,
     revision: Number(row.revision), archivedAt: row.archived_at ? String(row.archived_at) : null,
     messageId: row.research_message_id === null ? null : String(row.research_message_id),
     sharedSchedule: (row.shared_schedule ?? undefined) as StudySchedule | undefined,
-    proposal: row.proposal_json ? JSON.parse(String(row.proposal_json)) as StudyProposal : null,
+    proposal: stored ? proposal as StudyProposal : null, milestoneIds,
     dates: row.dates_json ? JSON.parse(String(row.dates_json)) as Goal["dates"] : {},
     intervals: row.review_intervals_json ? JSON.parse(String(row.review_intervals_json)) as ReviewInterval[] : [...DEFAULT_REVIEW_INTERVALS],
   };
@@ -85,11 +92,11 @@ export class StudyStore {
       }, assessment.anchors);
       const sessions = new Map(this.db.all("SELECT activity_id, lesson_id FROM study_sessions WHERE goal_id = ?", goal.id)
         .map((row) => [String(row.activity_id), String(row.lesson_id)]));
-      const practices = activities.flatMap(({ id, skillId, minutes }) => {
+      const practices = activities.map(({ id, skillId, minutes, prerequisiteIds }) => {
         const date = goal.dates[id];
-        if (!date) return [];
         const lesson = sessions.get(id);
-        return [{ id, date, minutes, completed: !!lesson && practiceCompleted(skillId, this.questions.listIn(lesson).questions) }];
+        return { id, date: date ?? null, minutes, prerequisiteIds,
+          completed: !!lesson && practiceCompleted(skillId, this.questions.listIn(lesson).questions) };
       });
       return { ...goal.target, id: goal.id, today, fixed: goal.sharedSchedule === "fixed",
         ordered: goal.sharedSchedule === "flexible", practices, reviews, assessment };
@@ -102,11 +109,12 @@ export class StudyStore {
       AND deleted_at IS NULL AND dates_json IS NOT NULL ORDER BY rowid`, goalId).flatMap((row) => {
       const goal = goalFromRow(row);
       const activities = goal.proposal?.activities ?? [];
+      const constrained = prerequisiteActivities(activities);
       return activities.flatMap(({ id, skillId, minutes }) => {
         const projected = dates?.get(goal.id);
         const date = projected?.has(id) ? projected.get(id) : goal.dates[id];
         return date ? [{ goalId: goal.id, goalTitle: goal.title, activityId: id, date, minutes, skillId,
-          shareable: activities.filter((activity) => activity.skillId === skillId).length === 1 }] : [];
+          shareable: !constrained.has(id) && activities.filter((activity) => activity.skillId === skillId).length === 1 }] : [];
       });
     });
   }
@@ -209,6 +217,7 @@ export class StudyStore {
       ...(researchTurnId ? { researchTurnId } : {}),
       ...(failure?.recovery ? { researchRecovery: failure.recovery } : {}),
       researchError, proposal: goal.proposal, items, diagnosticLessonId, sharedSchedule: goal.sharedSchedule,
+      ...(goal.milestoneIds ? { milestoneIds: goal.milestoneIds } : {}),
       activeStudyMs, reviewIntervals: goal.intervals, reviews,
       availableMinutes, ...(reviewReservedMinutes ? { reviewReservedMinutes } : {}),
     };
@@ -227,21 +236,33 @@ export class StudyStore {
   private revisedSlot(goal: Goal, activityId: string): RevisedSlot | null {
     const calendar = this.calendar(goal.id);
     const plan = this.planIn(goal, calendar);
-    const index = plan.items.findIndex((entry) => entry.id === activityId);
-    const item = plan.items[index];
+    const item = plan.items.find((entry) => entry.id === activityId);
     if (plan.archivedAt || !item || item.completed || !item.date || item.date > plan.today) return null;
     const otherItems = [...plan.items.filter((entry) => entry.id !== item.id), ...this.otherBookings(plan.id, calendar.dates), ...calendar.reservations];
-    const successorDate = plan.sharedSchedule === "flexible"
-      ? plan.items.slice(index + 1).find((entry) => entry.date)?.date
-      : null;
+    let successorDate: string | null | undefined;
+    if (plan.sharedSchedule === "flexible") {
+      const ordered = studyActivityOrder(plan.items);
+      successorDate = ordered.slice(ordered.indexOf(item) + 1).find((entry) => entry.date)?.date;
+    }
     const deadline = successorDate && successorDate < plan.deadline ? successorDate : plan.deadline;
-    const suggestedDate = plan.sharedSchedule !== "fixed" && plan.today < deadline
-      ? fitStudy([item], nextStudyDay(plan.today), deadline, plan.availability, otherItems)[item.id] ?? null
+    const completed = new Set(plan.items.filter((entry) => entry.completed).map(({ id }) => id));
+    const next = plan.today < deadline ? nextStudyDay(plan.today) : null;
+    const start = next && prerequisiteStart(item, next, new Map(plan.items.map(({ id, date }) => [id, date])), completed);
+    const date = plan.sharedSchedule !== "fixed" && start
+      ? fitStudy([{ id: item.id, minutes: item.minutes }], start, deadline, plan.availability, otherItems)[item.id] ?? null
       : null;
+    const suggestedDate = date && !plan.items.some((entry) => !entry.completed && entry.prerequisiteIds?.includes(item.id)
+      && ((entry.date && entry.date <= date) || (goal.dates[entry.id] && goal.dates[entry.id]! <= date))) ? date : null;
     return {
       goalId: plan.id, activityId, revision: plan.revision, title: item.title,
       date: item.date, minutes: item.minutes, suggestedDate,
     };
+  }
+
+  private exportTimeline(goal: Goal, schedule: StudySchedule, activities: StudyActivity[]): SharedStudyPlan["timeline"] {
+    if (schedule === "flexible") return { kind: "flexible" };
+    const dates = Object.fromEntries(this.planIn(goal).items.map(({ id, date, sharedWith }) => [id, date ?? sharedWith?.date ?? null]));
+    return { kind: "fixed", dates: fixedStudyDates(activities, dates) };
   }
 
   export(goalId: string, schedule: StudySchedule, includePrompt: boolean, includeGuidance: boolean): SharedStudyPlan {
@@ -249,16 +270,63 @@ export class StudyStore {
       const goal = this.goal(goalId);
       if (!goal.proposal) throw new CommandRejected("study_not_ready", "Finish building the plan before sharing it.", 409);
       const { title, description, deadline, timezone } = goal.target;
-      const { prompt, guidance } = this.settings.shareableGuidance(goalId);
+      const { activePromptId, prompts, guidance } = this.settings.focusSharing(goalId);
+      const active = prompts.find(({ id }) => id === activePromptId);
+      // Older recipients reject fields that were added to the bundle format.
+      const activities = goal.proposal.activities.map(({ prerequisiteIds: _prerequisiteIds, ...activity }) => activity);
       return {
         format: "learnt.study-plan", version: 1, target: { title, description, deadline, timezone },
-        proposal: goal.proposal,
-        timeline: schedule === "fixed"
-          ? { kind: "fixed", dates: Object.fromEntries(goal.proposal.activities.map(({ id }) => [id, goal.dates[id] ?? null])) }
-          : { kind: "flexible" },
-        ...(includePrompt && prompt ? { prompt } : {}),
+        proposal: { ...goal.proposal, activities },
+        timeline: this.exportTimeline(goal, schedule, activities),
+        ...(includePrompt && active ? { prompt: { title: active.title, text: active.text } } : {}),
         ...(includeGuidance && guidance ? { guidance } : {}),
       };
+    });
+  }
+
+  focusBundleOptions(goalId: string): FocusBundleOptions {
+    return this.db.read(() => {
+      this.goal(goalId);
+      const { activePromptId, prompts, guidance } = this.settings.focusSharing(goalId);
+      return { activePromptId, prompts: prompts.map(({ id, title }) => ({ id, title })), hasGuidance: !!guidance };
+    });
+  }
+
+  exportFocusBundle(goalId: string, selection: FocusBundleSelection): SharedFocusBundle {
+    return this.db.read(() => {
+      const goal = this.goal(goalId);
+      if (!goal.proposal) throw new CommandRejected("study_not_ready", "Finish building the plan before sharing it.", 409);
+      const { title, description, deadline, timezone } = goal.target;
+      const selectedIds = new Set(selection.activityIds);
+      const selected = goal.proposal.activities.filter(({ id }) => selectedIds.has(id));
+      const library = this.settings.focusSharing(goalId);
+      const selectedPrompts = library.prompts.filter(({ id }) => selection.promptIds.includes(id));
+      if (selected.length !== selection.activityIds.length || selectedPrompts.length !== selection.promptIds.length) {
+        throw new CommandRejected("bad_request", "A selected lesson or prompt is unavailable. Reopen the export to refresh it.", 400);
+      }
+      const usedSources = new Set(selected.flatMap(({ sourceIndexes }) => sourceIndexes));
+      const sourceIndexes = [...usedSources].sort((a, b) => a - b);
+      const sources = sourceIndexes.map((index) => {
+        const { title, url, kind } = goal.proposal!.sources[index]!;
+        return { title, url, kind };
+      });
+      const activities = selected.map(({ id, title, description, minutes, skillId, sourceIndexes: indexes, prerequisiteIds }) => {
+        const retained = prerequisiteIds?.filter((id) => selectedIds.has(id)) ?? [];
+        return { id, title, description, minutes, skillId, sourceIndexes: indexes.map((index) => sourceIndexes.indexOf(index)),
+          ...(retained.length ? { prerequisiteIds: retained } : {}) };
+      });
+      const activePrompt = selectedPrompts.findIndex(({ id }) => id === library.activePromptId);
+      const bundle: SharedFocusBundle = {
+        format: "learnt.study-plan", version: 2, target: { title, description, deadline, timezone },
+        proposal: { summary: goal.proposal.summary, sources, activities },
+        timeline: this.exportTimeline(goal, selection.schedule, activities),
+        prompts: selectedPrompts.map(({ title, text }) => ({ title, text })),
+        ...(activePrompt === -1 ? {} : { activePrompt }),
+        ...(selection.guidance && library.guidance ? { guidance: library.guidance } : {}),
+        milestoneIds: activities.filter(({ id }) => selection.milestoneIds.includes(id)).map(({ id }) => id),
+      };
+      parseSharedStudy(bundle);
+      return bundle;
     });
   }
 
@@ -354,10 +422,13 @@ export class StudyStore {
         const target = { ...share.target, ...(timing ?? { availability: [0, 0, 0, 0, 0, 0, 0] }) };
         if (timing) checkDeadline(timing);
         const lessonId = this.createLesson(`Plan · ${target.title}`, events);
-        const dates = share.timeline.kind === "fixed" ? share.timeline.dates : this.fit(lessonId, target, share.proposal.activities, true);
+        const bundle = share.version === 2;
+        // A focus bundle starts fresh even if it is imported into its author’s library.
+        const dates = share.timeline.kind === "fixed" ? share.timeline.dates : this.fit(lessonId, target, share.proposal.activities, true, [], !bundle);
+        const proposal = bundle ? { ...share.proposal, milestoneIds: share.milestoneIds } : share.proposal;
         this.db.run(
           "INSERT INTO study_goals (lesson_id, target_json, proposal_json, dates_json, shared_schedule) VALUES (?, ?, ?, ?, ?)",
-          lessonId, JSON.stringify(target), JSON.stringify(share.proposal), JSON.stringify(dates), share.timeline.kind,
+          lessonId, JSON.stringify(target), JSON.stringify(proposal), JSON.stringify(dates), share.timeline.kind,
         );
         this.settings.importGuidanceIn(lessonId, share);
         goal = this.goal(lessonId);
@@ -389,7 +460,7 @@ export class StudyStore {
           const plan = this.planIn(goal);
           const dates = {
             ...goal.dates,
-            ...this.fit(goal.id, target, goal.proposal?.activities ?? [], goal.sharedSchedule === "flexible", plan.items),
+            ...this.fit(goal.id, target, goal.proposal?.activities ?? [], goal.sharedSchedule === "flexible", plan.items, !goal.milestoneIds),
           };
           this.db.run("UPDATE study_goals SET target_json = ?, dates_json = ?, revision = revision + 1 WHERE lesson_id = ?",
             JSON.stringify(target), JSON.stringify(dates), goal.id);
@@ -488,16 +559,21 @@ export class StudyStore {
     if (goal.archivedAt) throw new CommandRejected("study_archived", "This goal has been archived.", 409);
   }
 
-  private fit(goalId: string, timing: StudyTiming, activities: readonly StudyActivity[], flexible: boolean, existing: readonly StudyItem[] = []) {
+  private fit(goalId: string, timing: StudyTiming, activities: readonly StudyActivity[], flexible: boolean,
+    existing: readonly StudyItem[] = [], reuseObjectives = true) {
     const today = studyDate(timing.timezone);
     // Persist the underlying practice calendar so completing a review releases its slot.
     const bookings = this.otherBookings(goalId);
     const previous = new Map(existing.map((item) => [item.id, item]));
     const completed = existing.filter((item) => item.completed);
+    const completedIds = new Set(completed.map(({ id }) => id));
+    // Keep linked sequences local so another goal's refit cannot break their order.
+    const constrained = prerequisiteActivities(activities);
     const dates: Goal["dates"] = {};
     const pending = activities.filter((activity) => {
       const item = previous.get(activity.id);
       if (item?.completed) return false;
+      if (!reuseObjectives || constrained.has(activity.id)) return true;
       if (item?.lessonId) {
         const shared = item.sharedWith;
         const owner = shared && bookings.find(({ goalId, activityId }) =>
@@ -518,7 +594,7 @@ export class StudyStore {
       return false;
     });
     const fit = flexible ? fitSharedStudy : fitStudy;
-    return { ...dates, ...fit(pending, today, timing.deadline, timing.availability, [...bookings, ...completed]) };
+    return { ...dates, ...fit(pending, today, timing.deadline, timing.availability, [...bookings, ...completed], completedIds) };
   }
 
   private changed(lessonId: string, commandId: string, revision: number, change: StudyChangedEvent["result"]["change"]) {

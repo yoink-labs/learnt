@@ -24,6 +24,7 @@ import {
   composerMode,
   equationAt,
   errorText,
+  glossaryExchanges,
   HttpError,
   Intents,
   insertAt,
@@ -48,6 +49,7 @@ import {
 } from '@learnt/protocol';
 import type { Session } from '../App.ios';
 import { StudyTimer, useStudyTimer } from '../StudyTimer';
+import { LessonGlossary } from '../Glossary';
 import { useLessonFeed } from '../useLessonFeed';
 import { getJson, setJson } from './store';
 import { colors } from '../theme';
@@ -65,10 +67,11 @@ interface Props {
   lessonId: string;
   messageId?: string;
   onBack: () => void;
+  onOpenLesson: (lessonId: string, messageId?: string) => void;
   onRevoked: () => void;
 }
 
-export function LessonScreen({ session, lessonId, messageId, onBack, onRevoked }: Props) {
+export function LessonScreen({ session, lessonId, messageId, onBack, onOpenLesson, onRevoked }: Props) {
   const { conn, clientId, demo, tutor } = session;
   const { state, error, connection } = useLessonFeed(conn, lessonId, SIGNED_OUT);
   const [draft, setDraftState] = useState('');
@@ -154,11 +157,12 @@ export function LessonScreen({ session, lessonId, messageId, onBack, onRevoked }
       .catch((err: unknown) => reportCommandError(err, setRetryError));
   };
 
-  const back = () => {
+  const savePlace = () => {
     void drafts.flush();
     reading.flushNow();
-    onBack();
   };
+  const back = () => { savePlace(); onBack(); };
+  const openRelated = (id: string, message?: string) => { savePlace(); onOpenLesson(id, message); };
 
   const showPane = (next: 'chat' | 'canvas') => {
     Keyboard.dismiss();
@@ -227,6 +231,8 @@ export function LessonScreen({ session, lessonId, messageId, onBack, onRevoked }
       <View style={styles.panes}>
         <View style={[styles.pane, pane !== 'chat' && styles.hiddenPane]} pointerEvents={pane === 'chat' ? 'auto' : 'none'}
           accessibilityElementsHidden={pane !== 'chat'}>
+          <LessonGlossary exchanges={glossaryExchanges(state?.messages ?? [])}
+            onSource={(_, id) => reading.showMessage(id)} />
           <ScrollView
             ref={reading.scroller}
             style={styles.scroll}
@@ -245,7 +251,7 @@ export function LessonScreen({ session, lessonId, messageId, onBack, onRevoked }
                 {item.kind === 'status' ? (
                   <Notice turn={item.turn} retryable={retryable?.id === item.turn.id} error={retryError} onRetry={() => retry(item.turn)} />
                 ) : (
-                  <Item item={item} kept={item.kind === 'message' && kept.has(item.message.id)} onKeep={keepReply} />
+                  <Item item={item} kept={item.kind === 'message' && kept.has(item.message.id)} onKeep={keepReply} onOpenLesson={openRelated} />
                 )}
               </View>
             ))}
@@ -331,7 +337,9 @@ export function LessonScreen({ session, lessonId, messageId, onBack, onRevoked }
 const keyOf = (item: TimelineItem) =>
   item.kind === 'message' ? `m:${item.message.id}` : item.kind === 'provisional' ? `p:${item.turnId}` : `s:${item.turn.id}`;
 
-function Item({ item, kept, onKeep }: { item: TimelineItem; kept: boolean; onKeep: (messageId: string) => void }) {
+function Item({ item, kept, onKeep, onOpenLesson }: {
+  item: TimelineItem; kept: boolean; onKeep: (messageId: string) => void; onOpenLesson: Props['onOpenLesson'];
+}) {
   if (item.kind === 'message') {
     const m = item.message;
     if (m.author === 'learner') {
@@ -342,10 +350,19 @@ function Item({ item, kept, onKeep }: { item: TimelineItem; kept: boolean; onKee
         </View>
       );
     }
+    const related = m.relatedLesson;
     return (
       <View style={styles.tutor} testID="tutor-message">
         <Text style={styles.badge}>Tutor</Text>
         <Prose text={m.text} style={styles.tutorText} copy />
+        {related && <>
+          <Pressable accessibilityRole="link" onPress={() => onOpenLesson(related.lessonId, related.messageId)}>
+            <Text style={styles.keepReply}>Earlier material · {related.lessonTitle}</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" onPress={() => onOpenLesson(related.lessonId)}>
+            <Text style={styles.keepReply}>Resume lesson</Text>
+          </Pressable>
+        </>}
         <Pressable accessibilityRole="button" accessibilityState={{ disabled: kept }} disabled={kept} onPress={() => onKeep(m.id)}>
           <Text style={styles.keepReply}>{kept ? 'Kept on canvas' : 'Keep on canvas'}</Text>
         </Pressable>

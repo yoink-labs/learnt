@@ -1,0 +1,9 @@
+.glossary-toolbar { padding: 8px 16px 0; }
+.attachment-dialog.glossary-dialog { width: min(540px, calc(100vw - 24px)); }
+.glossary-entries { list-style: none; padding: 0; margin: 0; overflow-wrap: anywhere; }
+.glossary-dialog .glossary-entries { padding-inline: 20px; }
+.glossary-entries li { display: grid; gap: 6px; padding: 14px 0; }
+.glossary-entries li + li { border-top: 1px solid var(--border-default); }
+.glossary-entries p { margin: 0; }
+.glossary-entries .link-btn { justify-self: start; }
+.glossary-example { border-left: 2px solid var(--border-default); padding-left: 10px; }

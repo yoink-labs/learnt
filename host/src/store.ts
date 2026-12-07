@@ -12,6 +12,7 @@ import type {
   Attempt,
   BridgeErrorBody,
   EquationMatch,
+  GlossaryTerm,
   LibraryEquationMatch,
   CancelTurnCommand,
   HistoryEntry,
@@ -20,6 +21,7 @@ import type {
   LessonSnapshot,
   PackLessonMaterial,
   Message,
+  RelatedLesson,
   RetryTurnCommand,
   SendMessageCommand,
   SelectionAttachment,
@@ -131,6 +133,7 @@ export function toMessage(row: Row): Message {
     ...(row.attachments_json ? { attachments: JSON.parse(s(row.attachments_json)) as Message["attachments"] } : {}),
     ...(row.freeform_question_json ? { freeformQuestion: JSON.parse(s(row.freeform_question_json)) as Message["freeformQuestion"] } : {}),
     text: s(row.text),
+    ...(row.glossary_json ? { glossary: JSON.parse(s(row.glossary_json)) as GlossaryTerm[] } : {}),
     ...(row.purpose === "math_answer" ? { purpose: row.purpose } : {}),
     createdAt: s(row.created_at),
   };
@@ -176,13 +179,26 @@ export class Store {
       const coaching = this.db.get("SELECT state_json FROM coaching_sessions WHERE lesson_id = ?", lessonId);
       const packLesson = this.db.get("SELECT material_json FROM pack_lessons WHERE lesson_id = ?", lessonId);
       const messages = this.db.all("SELECT * FROM messages WHERE lesson_id = ? ORDER BY position", lessonId);
+      // The optional offer is committed with its reply in turn.completed, including for replay and restore.
+      const relatedLessons = new Map(this.db.all(
+        `SELECT json_extract(result_json, '$.message.id') AS message_id,
+                json_extract(result_json, '$.message.relatedLesson') AS related_lesson
+           FROM events
+          WHERE lesson_id = ? AND type = 'turn.completed'
+            AND json_type(result_json, '$.message.relatedLesson') = 'object'`,
+        lessonId,
+      ).map((row) => [s(row.message_id), JSON.parse(s(row.related_lesson)) as RelatedLesson]));
       return {
         schemaVersion: SCHEMA_VERSION,
         lesson: toLesson(lesson),
         latestSequence: Number(lesson.last_sequence),
         notebook: notebookPages(this.db, lessonId),
         turns: turns.map(toTurn),
-        messages: messages.map(toMessage),
+        messages: messages.map((row) => {
+          const message = toMessage(row);
+          const relatedLesson = relatedLessons.get(message.id);
+          return this.hasRelatedSource(lessonId, relatedLesson) ? { ...message, relatedLesson } : message;
+        }),
         ...(coaching && { coaching: JSON.parse(s(coaching.state_json)) }),
         ...(packLesson && { packMaterial: JSON.parse(s(packLesson.material_json)) as PackLessonMaterial }),
         objects: this.db
@@ -243,11 +259,16 @@ export class Store {
   }
 
   eventsAfter(lessonId: string, after: number): LessonEvent[] {
-    return this.db
-      .read(() =>
-        this.db.all("SELECT * FROM events WHERE lesson_id = ? AND sequence > ? ORDER BY sequence", lessonId, after),
-      )
-      .map(toEvent);
+    return this.db.read(() => this.db.all(
+      "SELECT * FROM events WHERE lesson_id = ? AND sequence > ? ORDER BY sequence", lessonId, after,
+    ).map((row) => {
+      const event = toEvent(row);
+      if (event.type === "turn.completed") {
+        const message = event.result.message;
+        if (message.relatedLesson && !this.hasRelatedSource(lessonId, message.relatedLesson)) delete message.relatedLesson;
+      }
+      return event;
+    }));
   }
 
   /** The origin is the second event committed when creating a linked lesson. */
@@ -294,6 +315,19 @@ export class Store {
 
   learnerMessage(turnId: string): Message {
     return this.messageRow(this.turnRow(turnId).learnerMessageId);
+  }
+
+  private hasRelatedSource(lessonId: string, source?: RelatedLesson): source is RelatedLesson {
+    return !!source && source.lessonId !== lessonId && !!this.db.get(
+      "SELECT 1 FROM messages WHERE id = ? AND lesson_id = ?", source.messageId, source.lessonId,
+    );
+  }
+
+  /** A retry shares the original learner message and is still the opening question. */
+  openingQuestion(lessonId: string, message: Message): string | undefined {
+    if (!message.text.trim() || message.purpose) return;
+    const first = this.db.get("SELECT id FROM messages WHERE lesson_id = ? ORDER BY position LIMIT 1", lessonId);
+    if (first?.id === message.id && !this.explorationOrigin(lessonId)) return message.text;
   }
 
   turn(turnId: string): Turn | null {
@@ -470,7 +504,7 @@ export class Store {
         this.db.run(
           `INSERT INTO reading_state (client_id, lesson_id, draft_at, updated_at) VALUES (?, ?, ?, ?)
            ON CONFLICT(client_id, lesson_id) DO UPDATE SET
-             draft = '', draft_at = MAX(draft_at, excluded.draft_at), updated_at = excluded.updated_at
+             draft = '', draft_at = MAX(draft_at, excluded.draft_at), draft_selection_json = NULL, updated_at = excluded.updated_at
            WHERE ? IS NULL OR draft_at <= excluded.draft_at`,
           cmd.clientId, lessonId, cmd.draftAt ?? Date.now(), now, cmd.draftAt ?? null,
         );
@@ -626,7 +660,9 @@ export class Store {
   }
 
   /** Commit the tutor reply. No-op (returns []) when the turn already settled. */
-  completeTurn(turnId: string, text: string, model: string | null): LessonEvent[] {
+  completeTurn(turnId: string, text: string, model: string | null, {
+    glossary = [], relatedLesson,
+  }: { glossary?: GlossaryTerm[]; relatedLesson?: RelatedLesson } = {}): LessonEvent[] {
     return this.db.write(() => {
       const row = this.streamingTurn(turnId);
       if (!row) return [];
@@ -643,9 +679,10 @@ export class Store {
         now,
         position,
       );
+      if (glossary.length) this.db.run("UPDATE messages SET glossary_json = ? WHERE id = ?", JSON.stringify(glossary), messageId);
       this.db.run("UPDATE turns SET status = 'completed', model = ?, completed_at = ? WHERE id = ?", model, now, turnId);
       const turn = this.turnRow(turnId);
-      const message = this.messageRow(messageId);
+      const message = { ...this.messageRow(messageId), ...(this.hasRelatedSource(lessonId, relatedLesson) && { relatedLesson }) };
       return [this.appendEvent(lessonId, "turn.completed", this.originCommand(lessonId, turnId), { turn, message })];
     });
   }

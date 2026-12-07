@@ -15,7 +15,10 @@ interface Endpoints {
 }
 
 interface JourneyHost extends Endpoints {
+  dataDir: string;
+  stop(): Promise<void>;
   restart(): Promise<Endpoints>;
+  startFreshLibrary(): Promise<Endpoints>;
   finishResearch(attempt: number, outcome: ResearchResolution["outcome"]): Promise<void>;
 }
 
@@ -23,8 +26,15 @@ export const test = base.extend<{ host: JourneyHost; catalogUrl: string }>({
   catalogUrl: "",
   host: async ({ catalogUrl }, use, testInfo) => {
     await mkdir(testInfo.outputDir, { recursive: true });
-    const dataDir = await mkdtemp(join(testInfo.outputDir, "library-"));
+    const libraries: string[] = [];
+    async function freshDirectory() {
+      const directory = await mkdtemp(join(testInfo.outputDir, "library-"));
+      libraries.push(directory);
+      return directory;
+    }
+    let dataDir = await freshDirectory();
     const entry = testInfo.outputPath("journey-host.mjs");
+    const codeWorker = testInfo.outputPath("codeWorker.mjs");
     let child: ChildProcess | undefined;
     const researchTurns = new Map<number, string>();
     async function stop() {
@@ -57,8 +67,12 @@ export const test = base.extend<{ host: JourneyHost; catalogUrl: string }>({
     }
     try {
       await build({
-        entryPoints: [join(webRoot, "e2e", "host.ts")],
-        outfile: entry,
+        entryPoints: {
+          "journey-host": join(webRoot, "e2e", "host.ts"),
+          codeWorker: join(webRoot, "..", "host", "src", "codeWorker.ts"),
+        },
+        outdir: testInfo.outputDir,
+        outExtension: { ".js": ".mjs" },
         bundle: true,
         platform: "node",
         format: "esm",
@@ -70,8 +84,15 @@ export const test = base.extend<{ host: JourneyHost; catalogUrl: string }>({
       const endpoints = await start("0");
       await use({
         ...endpoints,
+        get dataDir() { return dataDir; },
+        stop,
         async restart() {
           await stop();
+          return start(new URL(endpoints.origin).port);
+        },
+        async startFreshLibrary() {
+          await stop();
+          dataDir = await freshDirectory();
           return start(new URL(endpoints.origin).port);
         },
         async finishResearch(attempt, outcome) {
@@ -97,8 +118,9 @@ export const test = base.extend<{ host: JourneyHost; catalogUrl: string }>({
       });
     } finally {
       await stop();
-      await rm(dataDir, { recursive: true, force: true });
+      await Promise.all(libraries.map((directory) => rm(directory, { recursive: true, force: true })));
       await rm(entry, { force: true });
+      await rm(codeWorker, { force: true });
     }
   },
 });

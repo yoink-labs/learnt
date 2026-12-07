@@ -7,6 +7,7 @@
  */
 
 import type { Exploration } from "./exploration.ts";
+import type { GlossaryTerm } from "./glossary.ts";
 import type { CoachingChangedEvent, CoachingCommand, CoachingState } from "./coaching.ts";
 import type { Attachment } from "./assets.ts";
 import type { BridgeErrorBody, TutorRoute } from "./tutor.ts";
@@ -54,16 +55,25 @@ export interface Turn {
   route?: TutorRoute;
 }
 
+/** An earlier exchange and the lesson the learner can resume from its saved position. */
+export interface RelatedLesson {
+  lessonId: string;
+  lessonTitle: string;
+  messageId: string;
+}
+
 export interface Message {
   id: string;
   lessonId: string;
   turnId: string;
   author: MessageAuthor;
   text: string;
+  glossary?: GlossaryTerm[];
   purpose?: "math_answer";
   freeformQuestion?: QuestionVersionRef;
   selection?: SelectionAttachment;
   attachments?: Attachment[];
+  relatedLesson?: RelatedLesson;
   createdAt: string;
 }
 

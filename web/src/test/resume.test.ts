@@ -101,6 +101,27 @@ describe("drafts", () => {
     expect(keeper(storage).k.restore(null)).toBe("");
   });
 
+  it("syncs a selection-only edit from offline and keeps it with the winning draft", async () => {
+    const storage = new MemoryStore();
+    const offline = keeper(storage, { failing: true });
+    const initial = { draft: "check the units", draftAt: 1000, draftSelection: { start: 15, end: 15 } };
+    offline.k.restore(initial);
+    offline.k.select("a replaced draft", { start: 2, end: 7 });
+    expect(offline.k.revision).toBe(initial.draftAt);
+    const sibling = keeper(storage);
+    sibling.k.restore(initial);
+    offline.k.select(initial.draft, { start: 10, end: 15 });
+    expect(sibling.k.sharedDraft()).toBe(initial.draft);
+    expect(sibling.k.selection).toEqual({ start: 10, end: 15 });
+    await offline.fire();
+
+    const reopened = keeper(storage);
+    expect(reopened.k.restore(initial)).toBe(initial.draft);
+    expect(reopened.saves).toEqual([{ clientId: "web-a", draft: initial.draft, draftAt: 1001, draftSelection: { start: 10, end: 15 } }]);
+    reopened.k.restore({ draft: "other text", draftAt: 1002 });
+    expect(reopened.k.selection).toBeNull();
+  });
+
   it("preserves a sibling tab's edit made before the send receipt arrives, even on the same clock tick", () => {
     const sender = keeper();
     const sibling = keeper(sender.storage);
@@ -108,6 +129,8 @@ describe("drafts", () => {
     const submitted = sender.k.revision;
     sibling.k.change("same words");
     expect(sibling.k.revision).toBeGreaterThan(submitted);
+    sender.k.select("same words", { start: 1, end: 4 });
+    expect(sender.k.revision).toBe(submitted);
     expect(sender.k.sent(submitted)).toBe("same words");
     expect(sender.k.revision).toBe(sibling.k.revision);
   });

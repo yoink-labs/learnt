@@ -42,6 +42,12 @@ test("pauses versioned classroom work, retries freeform practice, and restores b
   const exchange = messages.filter(({ text }) => text === practice);
   expect(exchange).toHaveLength(1);
   expect(exchange[0]?.freeformQuestion).toEqual({ questionId: "fraction-addition", questionVersion: 2 });
+  const reply = messages.find(({ author, text }) => author === "tutor" && text.startsWith("A common denominator"));
+  expect(reply?.glossary).toEqual([{
+    term: "Common denominator",
+    definition: "A common denominator is a shared unit.",
+    example: "Twelfths let us count both fractions in equal-sized pieces.",
+  }]);
   const { observations } = await load<LessonObservations>("observations");
   expect(observations.map(({ current }) => current)).toContainEqual(expect.objectContaining({
     evidence: [{ kind: "message", id: exchange[0]?.id }],

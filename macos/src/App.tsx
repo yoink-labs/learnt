@@ -71,15 +71,16 @@ export default function App({ hostUrl, lessonId, launchError, personalBackupAvai
   const [planRefresh, setPlanRefresh] = useState(0);
   const visiblePlan = planView?.conn === conn && planView?.goalId === selectedGoal ? planView : undefined;
 
-  const openLesson = (id: string) => {
+  const openLesson = (id: string, messageId?: string) => {
     setSelected(id);
     setPanel('lesson');
-    setSearchResult(undefined);
+    setSearchResult(messageId ? { location: { kind: 'message', lessonId: id, messageId } } : undefined);
+    if (messageId) setJump((n) => n + 1);
     setSettings(null);
   };
 
   /** Where a search result landed: a message or diagram in the selected lesson, or a saved card. */
-  const [searchResult, setSearchResult] = useState<SearchResult>();
+  const [searchResult, setSearchResult] = useState<Pick<SearchResult, 'location' | 'preview'>>();
   const target = searchResult?.location;
   /** Bumped per jump, so opening the same lesson again re-lands on the new target. */
   const [jump, setJump] = useState(0);
@@ -329,11 +330,7 @@ export default function App({ hostUrl, lessonId, launchError, personalBackupAvai
             if (goal) {
               setSelectedGoal(id);
               setPanel('plan');
-            } else if (message) openResult({
-              key: message, kind: 'message', title: '', snippet: '', lessonId: id, lessonTitle: '',
-              location: { kind: 'message', lessonId: id, messageId: message },
-            });
-            else openLesson(id);
+            } else openLesson(id, message);
           }} />}
         {conn && <View key={conn.hostUrl} style={[styles.main, settingsOpen && styles.hidden]}>
           {panel === 'plan' ? (
@@ -345,6 +342,7 @@ export default function App({ hostUrl, lessonId, launchError, personalBackupAvai
             {visiblePlan && (visiblePlan.plan || !visiblePlan.error)
               ? <StudyPlanView key={visiblePlan.plan?.id} conn={conn} plan={visiblePlan.plan} refresh={refresh} colors={colors} scale={scale}
                 visible={!settingsOpen} onSettings={() => setSettings('models')} onOpen={(id) => { openLesson(id); refresh(); }}
+                onImport={(id) => { setSelectedGoal(id); refresh(); }}
                 onAssessment={(target) => { setAssessmentTarget(target); setPanel('assessment'); }} />
               : !visiblePlan && <Text style={styles.muted}>Opening your study plan…</Text>}
           </>

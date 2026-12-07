@@ -212,6 +212,43 @@ describe("commands", () => {
     }
   });
 
+  const chessMigration = "0043_chess_analysis.sql";
+  const draftMigration = "0046_draft_selection.sql";
+  const laterMigrations = MIGRATIONS.filter(([name]) => name > draftMigration).map(([name]) => name);
+  it.each([
+    { prior: "0036", alreadyApplied: [], expected: [chessMigration, draftMigration] },
+    { prior: "0043", alreadyApplied: [chessMigration], expected: [draftMigration] },
+    { prior: "0046 without 0043", alreadyApplied: [draftMigration], expected: [chessMigration] },
+    { prior: "0046", alreadyApplied: [chessMigration, draftMigration], expected: [] },
+  ])("upgrades a library from $prior while preserving a board revision and draft", ({ alreadyApplied, expected }) => {
+    const db = new Database(join(tempDir(), "upgrade.sqlite3"));
+    try {
+      db.migrate(MIGRATIONS.filter(([name]) => name < chessMigration || alreadyApplied.includes(name)));
+      db.run("INSERT INTO lessons (id, title, created_at, updated_at) VALUES ('lesson', 'Lesson', 'then', 'then')");
+      db.run("INSERT INTO reading_state (client_id, lesson_id, draft, draft_at, updated_at) VALUES ('web', 'lesson', 'follow-up', 42, 'now')");
+      const selection = alreadyApplied.includes(draftMigration) ? '{"start":0,"end":6}' : null;
+      if (selection) db.run("UPDATE reading_state SET draft_selection_json = ?", selection);
+      db.run(`INSERT INTO canvas_objects (id, lesson_id, kind, state_json, revision, author, created_by, created_at, updated_at)
+              VALUES ('board', 'lesson', 'chess', '{}', 1, 'learner', 'learner', 'then', 'then')`);
+      db.run(`INSERT INTO object_revisions (object_id, revision, lesson_id, op, author, gesture_key, sequence, payload_json, state_json, created_at)
+              VALUES ('board', 1, 'lesson', 'create', 'learner', 'board-create', 2, '{}', '{}', 'then')`);
+      const saveAnalysis = () => db.run("INSERT INTO chess_analyses VALUES ('board', 1, '{}')");
+      if (alreadyApplied.includes(chessMigration)) saveAnalysis();
+
+      expect(db.migrate()).toEqual([...expected, ...laterMigrations]);
+      expect(db.schemaVersion()).toBe(Number(MIGRATIONS.at(-1)![0].slice(0, 4)));
+      expect(db.migrate()).toEqual([]);
+      if (!alreadyApplied.includes(chessMigration)) saveAnalysis();
+      expect(db.get("SELECT draft, draft_at, draft_selection_json FROM reading_state"))
+        .toMatchObject({ draft: "follow-up", draft_at: 42, draft_selection_json: selection });
+      expect(db.get("SELECT lesson_id, search_json FROM chess_analyses JOIN object_revisions USING (object_id, revision)"))
+        .toMatchObject({ lesson_id: "lesson", search_json: "{}" });
+      expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+
   it("enforces foreign keys and applies migrations once", () => {
     const db = new Database(join(tempDir(), "x.sqlite3"));
     try {

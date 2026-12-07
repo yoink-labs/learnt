@@ -194,7 +194,7 @@ export class DaexSession implements DaexSessionApi {
   }
 
   /** Expose the stream immediately so the host can interrupt before SDK acknowledgement. */
-  startTurn(key: string, text: string, effort?: string | null) {
+  startTurn(key: string, text: string, options?: Parameters<SdkThreadLike["send"]>[1]) {
     const entry = this.entry(key);
     if (entry.active || this.updating.has(key)) {
       throw bridgeError("turn_in_flight", "A thread operation is already in progress.", entry);
@@ -213,7 +213,7 @@ export class DaexSession implements DaexSessionApi {
     const accepted = (async () => {
       try {
         const prompt = entry.priorConversation ? `${entry.priorConversation}\n\n${text}` : text;
-        await entry.thread.send(prompt, effort == null ? undefined : { reasoningEffort: effort });
+        await entry.thread.send(prompt, options);
         entry.priorConversation = undefined;
       } catch (err) {
         const error = fromSdkError(err, entry);

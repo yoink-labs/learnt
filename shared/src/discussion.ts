@@ -1,4 +1,5 @@
-import type { CanvasObject } from "./canvas.ts";
+import type { CanvasObject, ObjectGeometry } from "./canvas.ts";
+import type { CodeRun } from "./codeRuns.ts";
 
 import type { Attempt, Evidence, Question, QuestionSkill, SkillStatus, StatusBasis } from "./questions.ts";
 
@@ -10,7 +11,8 @@ export interface ObjectReference {
 /** Passage offsets use the same UTF-16 indices as the browser selection and JS slice. */
 export type SelectionReference =
   | ({ kind: "object"; intent?: "transcribe" } & ObjectReference)
-  | { kind: "passage"; messageId: string; start: number; end: number };
+  | { kind: "passage"; messageId: string; start: number; end: number }
+  | { kind: "code_run"; runId: string };
 
 export type SelectionAttachment = SelectionReference & { preview: string };
 
@@ -36,6 +38,12 @@ export function objectPreview(object: CanvasObject): string {
   return selectionPreview(`${name} · rev ${object.revision}${object.text.trim() ? ` · ${object.text}` : ""}`);
 }
 
+export interface TutorVisualRegion {
+  id: string;
+  bounds: ObjectGeometry;
+  objects: ObjectReference[];
+}
+
 export interface TutorCanvasContext {
   /**
    * The question the learner is on, with its recent submissions. S11 adds the
@@ -51,8 +59,11 @@ export interface TutorCanvasContext {
     skills?: { skill: QuestionSkill; status: SkillStatus; questionIds: string[] }[];
   };
   attachments?: { name: string; page?: number }[];
+  visualRegion?: TutorVisualRegion;
   selection: SelectionAttachment | null;
   selectedObject: CanvasObject | null;
   passage?: string;
+  /** Exact saved attempt, including learner-authored source, tests and output. */
+  codeRun?: CodeRun;
   changes: CanvasObject[];
 }
