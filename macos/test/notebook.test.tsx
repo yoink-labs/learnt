@@ -23,11 +23,13 @@ const third = page('third', 'Third');
 const layout = (height: number) => ({ nativeEvent: { layout: { height, width: 400 } } });
 const scroll = (y: number) => ({ nativeEvent: { contentOffset: { y } } });
 
-async function mount(t: TestContext, pages: NotebookPage[], read: () => Promise<NotebookPosition | null> = async () => null) {
+async function mount(t: TestContext, pages: NotebookPage[], read: () => Promise<NotebookPosition | null> = async () => null,
+  write: (command: LessonCommand) => Promise<unknown> = async () => ({})) {
   const positions: NotebookPosition[] = [];
   const commands: LessonCommand[] = [];
   const offsets: number[] = [];
   const focused: string[] = [];
+  let equationTrigger = 0;
   const conn = {
     api: {
       notebookPosition: async () => ({ position: await read() }),
@@ -37,7 +39,7 @@ async function mount(t: TestContext, pages: NotebookPage[], read: () => Promise<
       },
       command: async (_lesson: string, command: LessonCommand) => {
         commands.push(command);
-        return {};
+        return write(command);
       },
     },
   } as ComponentProps<typeof NotebookView>['conn'];
@@ -45,10 +47,15 @@ async function mount(t: TestContext, pages: NotebookPage[], read: () => Promise<
   let tree!: ReactTestRenderer;
   await act(async () => {
     tree = create(<NotebookView {...props} pages={pages} />, {
-      createNodeMock: (element) => ({
-        focus: () => focused.push(element.props.children[0].props.children),
-        scrollTo: ({ y }: { y: number }) => offsets.push(y),
-      }),
+      createNodeMock: (element) => {
+        const label = element.props.accessibilityLabel;
+        const name = label?.startsWith('Edit equation: ') ? `Equation ${++equationTrigger}`
+          : label ?? element.props.children?.[0]?.props.children;
+        return {
+          focus: () => focused.push(name),
+          scrollTo: ({ y }: { y: number }) => offsets.push(y),
+        };
+      },
     });
   });
   t.after(async () => { await act(async () => tree.unmount()); });
@@ -66,6 +73,9 @@ async function mount(t: TestContext, pages: NotebookPage[], read: () => Promise<
   const input = () => tree.root.findByProps({ accessibilityLabel: 'Diagram label' });
   return {
     positions, commands, offsets, focused, scroller, button, input,
+    equationButtons: () => tree.root.findAllByType('NativePressable')
+      .filter((node) => node.props.accessibilityLabel?.startsWith('Edit equation: ')),
+    latexField: () => tree.root.findAllByType('NativeTextInput').find((node) => node.props.accessibilityLabel === 'LaTeX'),
     show: async (next: NotebookPage[], active = true) => {
       await act(async () => tree.update(<NotebookView {...props} active={active} pages={next} />));
     },
@@ -240,4 +250,91 @@ test('a saved passage copies its inline and multiline equations', async (t) => {
   await view.press('Copy LaTeX');
   await view.press('Copy LaTeX');
   assert.deepEqual(clipboard, [inline, block]);
+});
+
+const duplicateText = '**First** $x^2$, then $x^2$. Keep the `literal $x^2$`.';
+const mathPage: NotebookPage = {
+  ...first,
+  blocks: [
+    { id: 'math', kind: 'passage', author: 'learner', createdBy: 'learner', source: null, text: duplicateText },
+    ...first.blocks,
+  ],
+};
+
+test('activating the second identical rendered equation focuses the editor and cancel restores its trigger', async (t) => {
+  const view = await mount(t, [mathPage]);
+  const buttons = view.equationButtons();
+  assert.deepEqual(buttons.map(({ props }) => [props.accessibilityRole, props.accessibilityLabel, props.disabled]), [
+    ['button', 'Edit equation: x^2', false], ['button', 'Edit equation: x^2', false],
+  ]);
+  await act(async () => buttons[1]!.props.onPress());
+  assert.equal(view.latexField()?.props.value, 'x^2');
+  assert.equal(view.latexField()?.props.autoFocus, true);
+  await act(async () => view.latexField()!.props.onChangeText('x^9'));
+  await view.press('Cancel equation');
+  assert.equal(view.latexField(), undefined);
+  assert.deepEqual(view.focused, ['Equation 2']);
+  assert.deepEqual(view.commands, []);
+  assert.deepEqual(view.equationButtons().map(({ props }) => props.accessibilityLabel), ['Edit equation: x^2', 'Edit equation: x^2']);
+});
+
+test('saving replaces only the activated equation and restores focus after the saved page updates', async (t) => {
+  let acknowledge!: (receipt: object) => void;
+  const view = await mount(t, [mathPage], undefined, () => new Promise((resolve) => { acknowledge = resolve; }));
+  const updatedText = '**First** $x^2$, then $x^3$. Keep the `literal $x^2$`.';
+  await act(async () => view.equationButtons()[1]!.props.onPress());
+  await act(async () => view.latexField()!.props.onChangeText('x^3'));
+  await view.press('Save equation');
+  assert.deepEqual(view.commands.map(({ commandId: _id, ...command }) => command), [{
+    kind: 'notebook.compose', pageId: mathPage.id, expectedRevision: 1,
+    blocks: [
+      { id: 'math', kind: 'passage', text: updatedText },
+      { id: 'diagram', kind: 'diagram', objectIds: ['ring'] },
+    ],
+  }]);
+  assert.equal(view.button('Cancel equation').props.disabled, true);
+  assert.deepEqual(view.focused, []);
+  await view.show([{ ...mathPage, revision: 2, blocks: [
+    { ...mathPage.blocks[0]!, kind: 'passage', text: updatedText }, ...first.blocks,
+  ] }]);
+  await act(async () => acknowledge({}));
+  assert.equal(view.latexField(), undefined);
+  assert.deepEqual(view.focused, ['Equation 2']);
+  assert.deepEqual(view.equationButtons().map(({ props }) => props.accessibilityLabel), ['Edit equation: x^2', 'Edit equation: x^3']);
+  await act(async () => view.equationButtons()[1]!.props.onPress());
+  assert.equal(view.latexField()?.props.value, 'x^3');
+});
+
+test('editing a quoted block equation preserves its Markdown continuation markers', async (t) => {
+  const view = await mount(t, [{ ...mathPage, blocks: [{
+    id: 'math', kind: 'passage', author: 'learner', createdBy: 'learner', source: null,
+    text: '> Proof $$a\n> = b$$',
+  }] }]);
+  await act(async () => view.equationButtons()[0]!.props.onPress());
+  assert.equal(view.latexField()?.props.value, 'a\n= b');
+  assert.equal(view.button('Block equation').props.accessibilityState.selected, true);
+  await act(async () => view.latexField()!.props.onChangeText('c\n= b'));
+  await view.press('Save equation');
+  const command = view.commands[0];
+  assert.ok(command?.kind === 'notebook.compose');
+  assert.deepEqual(command.blocks, [{ id: 'math', kind: 'passage', text: '> Proof $$c\n> = b$$' }]);
+});
+
+test('a failed equation save keeps the draft and a newer passage blocks a stale replacement', async (t) => {
+  const view = await mount(t, [mathPage], undefined, async () => { throw new Error('The save failed'); });
+  await act(async () => view.equationButtons()[1]!.props.onPress());
+  await act(async () => view.latexField()!.props.onChangeText('x^3'));
+  await view.press('Save equation');
+  assert.equal(view.latexField()?.props.value, 'x^3');
+  assert.equal(view.button('Save equation').props.disabled, false);
+  assert.deepEqual(view.focused, []);
+
+  await view.show([{ ...mathPage, revision: 2, blocks: [
+    { ...mathPage.blocks[0]!, kind: 'passage', text: `Updated. ${duplicateText}` }, ...first.blocks,
+  ] }]);
+  assert.equal(view.button('Save equation').props.disabled, true);
+  await view.press('Save equation');
+  assert.equal(view.commands.length, 1);
+  await view.press('Cancel equation');
+  assert.equal(view.latexField(), undefined);
 });
