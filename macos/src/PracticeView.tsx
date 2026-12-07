@@ -1,6 +1,6 @@
 import { Prose } from "./markdown/Prose";
 import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
   HttpError, MAX_PRACTICE_ANSWER, MAX_PRACTICE_CARDS, MAX_PRACTICE_MARKS, WORLD_LIMIT, newCommandId, practicePending, practicePoint,
   practiceRemaining, REVEAL_ORDER_LABEL, type HostApi, type Point, type PracticeChoice, type PracticeQuestion, type SavedPractice, type StudyGoalSummary,
@@ -91,7 +91,7 @@ export function PracticeView({ api, fingerprint, colors = defaultColors, onClose
         : <View style={styles.card}>
           <Text style={styles.copy}>Practice complete. {practicePending(pack) ? 'Answers are waiting to sync.' : 'All answers synced.'}</Text>
           {pack.download.questions.map((q) => <View key={q.cardId}>
-            <Prose style={styles.copy} text={q.prompt} />
+            <Prose style={styles.copy} text={q.prompt} copy={Platform.OS === 'macos'} />
             <Text style={styles.muted}>{REVEAL_ORDER_LABEL[pack.progress[q.cardId]!.upload!.revealOrder]}</Text>
           </View>)}
         </View>}
@@ -172,7 +172,7 @@ function Question({ pack, question, busy, perform, onFinished, styles }: {
   const picture = question.diagram;
   return <View style={styles.card}>
     <Text style={styles.muted}>{pack.download.questions.length - practiceRemaining(pack).length + 1} of {pack.download.questions.length} · {question.skill}</Text>
-    <Prose style={styles.copy} text={question.prompt} copy />
+    <Prose style={styles.copy} text={question.prompt} copy={Platform.OS === 'macos'} />
     {picture && question.kind === 'numeric' && <Button styles={styles} label={showDiagram ? 'Hide saved diagram' : 'View the saved diagram'} action={() => setShowDiagram((shown) => !shown)} />}
     {picture && (question.kind === 'diagram_selection' || showDiagram) && <Pressable style={styles.diagram} accessibilityLabel="Frozen diagram for this question" accessibilityRole="image"
       onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
@@ -213,7 +213,7 @@ function Question({ pack, question, busy, perform, onFinished, styles }: {
       </View>}
     </>}
     {progress?.revealed && <View style={styles.explanation}>
-      <Text style={styles.subheading}>Explanation</Text><Prose style={styles.copy} text={question.explanation} copy />
+      <Text style={styles.subheading}>Explanation</Text><Prose style={styles.copy} text={question.explanation} copy={Platform.OS === 'macos'} />
     </View>}
     {progress?.upload && <Text accessibilityLiveRegion="polite" style={styles.muted}>Answer saved on this device. {REVEAL_ORDER_LABEL[progress.upload.revealOrder]}.</Text>}
     <View style={styles.actions}>

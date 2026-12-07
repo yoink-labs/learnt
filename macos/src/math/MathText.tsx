@@ -1,4 +1,4 @@
-import React, { memo, useMemo, useState } from 'react';
+import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Clipboard, Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type TextStyle } from 'react-native';
 import { delimit, tokenizeMath } from '@learnt/protocol';
 import { colors } from '../theme';
@@ -75,11 +75,17 @@ export const Expression = memo(function Expression({ latex, display, size, ink, 
 
 function CopyLatex({ latex, display, size, ink }: { latex: string; display: boolean; size: number; ink: string }) {
   const [copied, setCopied] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => {
+    if (timer.current !== undefined) clearTimeout(timer.current);
+  }, []);
   return (
     <Pressable accessibilityRole="button" accessibilityLabel="Copy LaTeX" accessibilityValue={copied ? { text: 'Copied' } : undefined}
       style={[styles.copyButton, display && styles.blockCopyButton]} onPress={() => {
         Clipboard.setString(latex);
         setCopied(true);
+        if (timer.current !== undefined) clearTimeout(timer.current);
+        timer.current = setTimeout(() => setCopied(false), 2000);
       }}>
       <Text style={[styles.copyLabel, { fontSize: Math.max(11, size * .75), color: ink }]}>{copied ? 'Copied' : 'Copy LaTeX'}</Text>
     </Pressable>
