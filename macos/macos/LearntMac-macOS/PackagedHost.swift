@@ -25,6 +25,9 @@ final class PackagedHost {
     if let directory = ProcessInfo.processInfo.environment["LEARNT_DATA_DIR"] {
       environment["LEARNT_DATA_DIR"] = directory
     }
+    if let catalogURL = ProcessInfo.processInfo.environment["LEARNT_CATALOG_URL"] {
+      environment["LEARNT_CATALOG_URL"] = catalogURL
+    }
     let args = ProcessInfo.processInfo.arguments
     if let index = args.firstIndex(of: "--data-dir"), args.indices.contains(index + 1) {
       environment["LEARNT_DATA_DIR"] = args[index + 1]
