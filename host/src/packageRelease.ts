@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { PackageManifest } from "@learnt/protocol";
+import type { CatalogManifest } from "@learnt/protocol";
 import hostPackage from "../package.json" with { type: "json" };
 import { canonicalJson } from "./store.ts";
 
@@ -9,11 +9,11 @@ export function compareVersions(left: string, right: string): number {
   return (a[0]! - b[0]!) || (a[1]! - b[1]!) || (a[2]! - b[2]!);
 }
 
-export function releaseContentHash({ contentHash: _declared, ...content }: PackageManifest): string {
+export function releaseContentHash({ contentHash: _declared, ...content }: CatalogManifest): string {
   return createHash("sha256").update(canonicalJson(content)).digest("hex");
 }
 
-export function releaseIssues(manifest: PackageManifest): string[] {
+export function releaseIssues(manifest: CatalogManifest): string[] {
   const issues: string[] = [];
   const hostVersion = hostPackage.version;
   const range = manifest.compatibleHost;

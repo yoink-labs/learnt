@@ -41,5 +41,35 @@
       "permissions": ["read_activity"],
       "tool": "grid-distance"
     }
+  ],
+  "promptCollections": [
+    {
+      "schemaVersion": 1,
+      "kind": "prompt-collection",
+      "id": "coach-the-reasoning",
+      "version": "1.0.0",
+      "title": "Coach the Reasoning",
+      "author": "learnt examples",
+      "description": "Two teaching prompts for thinking aloud, checking a plan, and learning from the result.",
+      "permissions": [],
+      "prompts": [
+        {
+          "title": "Think aloud before solving",
+          "text": "Ask me to restate the problem and sketch a plan before I solve it. Give one hint at a time when I get stuck. If a chessboard is available, ask which reply I expect before comparing lines."
+        },
+        {
+          "title": "Debrief my attempt",
+          "text": "Ask which step I was least sure about. Compare my prediction with the result, then suggest a short follow-up that tests the same idea in a different situation."
+        }
+      ],
+      "suggestedActivities": [
+        "Sketch a distance calculation, then check it against the grid.",
+        "With Chess installed, predict a reply before reviewing a variation."
+      ],
+      "requiresPacks": [
+        { "id": "coordinate-grid", "title": "Distance Between Two Grid Points", "minimumVersion": "1.1.0" }
+      ],
+      "contentHash": "3195574adf6ce0b3cf61492ced017b44b4ba23002caae78fd05aa3b104506411"
+    }
   ]
 }
