@@ -83,10 +83,7 @@ function capturePdfCitations(
     if (call.name !== "read_photo" || !result.ok) return result;
     const number = index ?? 1;
     if (typeof number !== "number" || attachments[number - 1]?.page === undefined) return result;
-    if (!result.image) {
-      read.add(number);
-      return result;
-    }
+    if (!result.image) return result;
     return { ...result, image: result.image.then((image) => {
       if (valid()) read.add(number);
       return image;
@@ -540,10 +537,14 @@ export class TurnService {
       if (events.length && result.ok) live.checkpoint.push({ tool: call.name, result: result.value });
       this.bus.publish(events);
       live.idleTimer?.refresh();
-      if (call.name === "read_photo" && result.ok && this.assets && this.adapter.name !== "demo") {
+      if (call.name === "read_photo" && result.ok && this.assets) {
+        if (this.adapter.name === "demo") {
+          const index = Number(call.args.attachment ?? 1) - 1;
+          if (this.store.learnerMessage(turnId).attachments?.[index]?.page === undefined) return result;
+        }
         const asset = this.assets.get((result.value as { assetHash: string }).assetHash);
         const image = this.assets.preview(asset);
-        return { ok: true, value: "Selected photo", image };
+        return { ok: true, value: this.adapter.name === "demo" ? result.value : "Selected photo", image };
       }
       return result;
     } catch (error) {

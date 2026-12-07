@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { createHostApi, HttpError, type Attachment, type LessonAsset, type SendMessageResult } from "@learnt/protocol";
 import sharp from "sharp";
 import { expect, it, vi } from "vitest";
+import { RoutingFake } from "./routing-fake.ts";
+import { AssetStore } from "../src/assets.ts";
 import { backupLibrary } from "../src/backup.ts";
 import { Database, MIGRATIONS } from "../src/db.ts";
 import { lessonEvent, lessonQuestions, lessonSnapshot } from "../src/protocol.ts";
@@ -289,7 +291,9 @@ it("lets the tutor inspect only the current chat attachments, place them, or tra
   expect(host.fake.calls.find(([kind]) => kind === "thread.send")?.[1]).toMatchObject({
     text: "Transcribe page 2", context: { attachments: [{ name: "Worksheet.pdf", page: 1 }, { name: "Worksheet.pdf", page: 2 }] },
   });
-  expect(call("read_photo", { attachment: 2 })).toMatchObject({ ok: true, value: { assetHash: b.hash } });
+  const photo = call("read_photo", { attachment: 2 });
+  expect(photo).toMatchObject({ ok: true, value: { assetHash: b.hash } });
+  expect(photo.ok && await photo.image).toMatchObject({ mimeType: "image/jpeg" });
   expect(call("read_photo", { attachment: 3 })).toMatchObject({ ok: false });
   expect(call("place_photo", { hash: a.hash })).toMatchObject({ ok: false });
   expect(call("write_transcription", { attachment: 2, lines: [] })).toMatchObject({ ok: false });
@@ -340,7 +344,17 @@ it("saves only explicitly cited and read PDF pages with the completed reply and 
   expect(call("cite_pdf_page", { attachment: 7 })).toMatchObject({ ok: false });
   expect(call("read_photo", { attachment: 4 })).toMatchObject({ ok: true });
   expect(call("cite_pdf_page", { attachment: 4 })).toMatchObject({ ok: false });
-  for (const index of [1, 2, 3]) expect(call("read_photo", { attachment: index })).toMatchObject({ ok: true });
+  vi.spyOn(AssetStore.prototype, "preview").mockRejectedValueOnce(new Error("Preview unavailable"));
+  const unavailable = call("read_photo", { attachment: 1 });
+  expect(unavailable.ok).toBe(true);
+  if (unavailable.ok) await expect(unavailable.image).rejects.toThrow("Preview unavailable");
+  expect(call("cite_pdf_page", { attachment: 1 })).toMatchObject({ ok: false, code: "source_unread" });
+  vi.restoreAllMocks();
+  for (const index of [1, 2, 3]) {
+    const read = call("read_photo", { attachment: index });
+    expect(call("cite_pdf_page", { attachment: index })).toMatchObject({ ok: false, code: "source_unread" });
+    expect(read.ok && await read.image).toMatchObject({ mimeType: "image/jpeg" });
+  }
   for (const index of [1, 3, 1]) expect(call("cite_pdf_page", { attachment: index })).toMatchObject({ ok: true });
   expect((await host.snapshot(lesson)).messages.every((message) => !message.pdfCitations)).toBe(true);
   host.fake.release(turnId);
@@ -369,7 +383,7 @@ it("saves only explicitly cited and read PDF pages with the completed reply and 
   await client.close();
 });
 
-it("discards staged citations when a tutor attempt fails and the learner retries", async () => {
+it.each(["failure", "cancellation"])("discards staged citations after %s and on retry", async (reason) => {
   const host = await startHost(tempDir());
   host.fake.auto = false;
   const lesson = await host.createLesson();
@@ -380,9 +394,12 @@ it("discards staged citations when a tutor attempt fails and the learner retries
   const turnId = sent.json().result.turnId;
   await vi.waitFor(() => expect(host.fake.sinks.has(turnId)).toBe(true));
   const sink = host.fake.sinks.get(turnId)!;
-  expect(sink.tool!({ name: "read_photo", actionId: cid(), args: {} })).toMatchObject({ ok: true });
+  const read = sink.tool!({ name: "read_photo", actionId: cid(), args: {} });
+  expect(read.ok && await read.image).toMatchObject({ mimeType: "image/jpeg" });
   expect(sink.tool!({ name: "cite_pdf_page", actionId: cid(), args: { attachment: 1 } })).toMatchObject({ ok: true });
-  sink.error({ code: "provider_failure", message: "Try again", recoverable: true, recovery: "retry" });
+  if (reason === "failure") sink.error({ code: "provider_failure", message: "Try again", recoverable: true, recovery: "retry" });
+  else await send(host, lesson, { kind: "turn.cancel", turnId });
+  expect(sink.tool!({ name: "cite_pdf_page", actionId: cid(), args: { attachment: 1 } })).toMatchObject({ ok: false });
   await host.waitSettled(lesson);
   const retried = await send(host, lesson, { kind: "turn.retry", turnId });
   expect(retried.status, retried.text).toBe(200);
@@ -391,6 +408,32 @@ it("discards staged citations when a tutor attempt fails and the learner retries
   expect(host.fake.sinks.get(retryId)!.tool!({ name: "cite_pdf_page", actionId: cid(), args: { attachment: 1 } }))
     .toMatchObject({ ok: false, code: "source_unread" });
   host.fake.release(retryId);
+  expect((await host.waitSettled(lesson)).messages.at(-1)).not.toHaveProperty("pdfCitations");
+});
+
+it("requires a fresh page read after an automatic tutor handoff", async () => {
+  const tutor = new RoutingFake(() => {});
+  const host = await startHost(tempDir(), { adapter: "daex", tutor });
+  const routing = { tutors: [{ modelId: "haiku", effort: null }, { modelId: "sonnet", effort: null }],
+    consultant: null, auto: true, fallbackOnProviderFailure: false };
+  expect((await host.request("PUT", "/api/v1/tutor/routing", { headers: { origin: host.origin }, body: routing })).status).toBe(200);
+  const lesson = await host.createLesson();
+  const { hash } = await upload(host);
+  await send(host, lesson, { kind: "message.send", text: "Explain this page", attachments: [
+    { hash, page: 3, name: "Worksheet.pdf", source: "web" },
+  ] });
+  await vi.waitFor(() => expect(tutor.sends).toHaveLength(1));
+  const first = tutor.sends[0]!.sink;
+  const cite = { name: "cite_pdf_page", actionId: cid(), args: { attachment: 1 } };
+  const image = first.tool!({ name: "read_photo", actionId: cid(), args: {} });
+  expect(image.ok && await image.image).toMatchObject({ mimeType: "image/jpeg" });
+  expect(first.tool!(cite)).toMatchObject({ ok: true });
+  first.error({ code: "rate_limited", message: "Limit", recoverable: true });
+  await vi.waitFor(() => expect(tutor.sends).toHaveLength(2));
+  const successor = tutor.sends[1]!;
+  expect(first.tool!(cite)).toMatchObject({ ok: false, code: "turn_ended" });
+  expect(successor.sink.tool!(cite)).toMatchObject({ ok: false, code: "source_unread" });
+  successor.sink.completed("Successor reply", successor.model);
   expect((await host.waitSettled(lesson)).messages.at(-1)).not.toHaveProperty("pdfCitations");
 });
 

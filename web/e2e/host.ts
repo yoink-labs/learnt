@@ -23,7 +23,7 @@ class JourneyTutor extends DemoAdapter {
   private nextAttempt = 1;
   private research = new Map<string, { params: TutorPrompt; sink: TurnSink }>();
 
-  override send(params: TutorPrompt, sink: TurnSink): void {
+  override async send(params: TutorPrompt, sink: TurnSink): Promise<void> {
     if (params.study?.kind === "research") {
       this.research.set(params.turnId, { params, sink });
       send({ kind: "research-ready", attempt: this.nextAttempt++, turnId: params.turnId });
@@ -38,6 +38,7 @@ class JourneyTutor extends DemoAdapter {
       if (pages?.join(",") !== "1,3") throw new Error("Expected pages 1 and 3 of the worksheet.");
       const read = sink.tool!({ name: "read_photo", actionId: "read-moving-pulley", args: { attachment: 2 } });
       if (!read.ok) throw new Error(read.message);
+      if (!(await read.image)?.data) throw new Error("Expected the selected PDF page image.");
       const citation = sink.tool!({ name: "cite_pdf_page", actionId: "cite-moving-pulley", args: { attachment: 2 } });
       if (!citation.ok) throw new Error(citation.message);
       sink.completed("Two rope segments support the moving pulley. In this example, each carries half the load.", DEMO_MODEL);

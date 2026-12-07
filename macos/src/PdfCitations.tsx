@@ -8,16 +8,17 @@ export function PdfCitations({ citations, imageSource, textStyle }: {
   imageSource: HostConnection['imageSource'];
   textStyle: StyleProp<TextStyle>;
 }) {
-  const [open, setOpen] = useState<PdfCitation | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   return <View accessibilityLabel="PDF sources">
     {citations.map((citation) => {
       const title = `${citation.name} · page ${citation.page}`;
-      const selected = open === citation;
-      return <View key={JSON.stringify(citation)}>
+      const key = JSON.stringify([citation.hash, citation.page, citation.name]);
+      const selected = open === key;
+      return <View key={key}>
         <Pressable accessibilityRole="button" accessibilityState={{ expanded: selected }} onPress={() => {
           setUnavailable(false);
-          setOpen(selected ? null : citation);
+          setOpen(selected ? null : key);
         }}>
           <Text style={textStyle}>{title}</Text>
         </Pressable>
