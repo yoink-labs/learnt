@@ -3,7 +3,7 @@ import { test, type TestContext } from 'node:test';
 import React, { type ReactElement } from 'react';
 import { Clipboard, Platform } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { createHostApi, type LessonSnapshot, type ReadingState, type ReadingUpdate, type SavedPractice } from '@learnt/protocol';
+import { createHostApi, DEFAULT_APPEARANCE, type LessonSnapshot, type ReadingState, type ReadingUpdate, type SavedPractice } from '@learnt/protocol';
 import { LessonView } from '../src/LessonView';
 import { PracticeView } from '../src/PracticeView';
 import { practiceShelf } from '../src/practiceStorage';
@@ -115,7 +115,7 @@ test('a Mac opening reply offers equation copy alongside both earlier-lesson act
   };
   const { tree, clipboard } = await mount(t, <LessonView conn={conn} lessonId={lessonId}
     onOpen={(id, messageId) => opened.push([id, messageId])} onStudy={() => {}}
-    colors={colors} scale={1} reducedMotion settingsOpen />);
+    colors={colors} scale={1} appearance={DEFAULT_APPEARANCE} settingsOpen />);
   const reply = tree.root.findByProps({ testID: 'tutor-message' });
   const actions = reply.findAllByType('NativePressable');
   const copyButtons = actions.filter((node) => node.props.accessibilityLabel === 'Copy LaTeX');
