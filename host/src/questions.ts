@@ -44,6 +44,7 @@ import {
   markPoint,
   ringCircle,
   type AnswerCriteria,
+  type AnswerInput,
   type AssistanceSeen,
   type Attempt,
   type Message,
@@ -66,7 +67,7 @@ import {
 import type { Actor, CanvasStore } from "./canvas.ts";
 import { toCanvasObject } from "./canvas.ts";
 import { utcnow, type Row } from "./db.ts";
-import { InvalidPayload, objectIdCheck, parseLessonCommand, parseSaveDraft } from "./protocol.ts";
+import { answerDraftRequest, InvalidPayload, objectIdCheck, parseLessonCommand, parseSaveDraft } from "./protocol.ts";
 import { canonicalJson, CommandRejected, newId, payloadHash, type Outcome, type Receipt, type Store } from "./store.ts";
 
 const s = (v: unknown) => v as string;
@@ -229,7 +230,11 @@ export class QuestionStore {
           const evidence = this.db.all("SELECT * FROM question_evidence WHERE question_id = ? ORDER BY sequence", s(r.id)).map(toEvidence);
           const d = this.db.get("SELECT * FROM question_drafts WHERE question_id = ?", s(r.id));
           const draft: QuestionDraft | null = d ? { questionId: s(r.id), text: s(d.text), updatedAt: s(d.updated_at) } : null;
-          return { question: toQuestion(r), attempts, evidence, status: questionStatus(attempts, evidence, Number(r.version)), draft };
+          const answerDraft = this.db.get(
+            "SELECT answer_json FROM question_answer_drafts WHERE question_id = ? AND question_version = ?", s(r.id), Number(r.version),
+          );
+          return { question: toQuestion(r), attempts, evidence, status: questionStatus(attempts, evidence, Number(r.version)), draft,
+            ...(answerDraft && { answerDraft: JSON.parse(s(answerDraft.answer_json)) as AnswerInput }) };
         }),
       };
     }
@@ -350,6 +355,33 @@ export class QuestionStore {
         now,
       );
       return { questionId, text, updatedAt: now };
+    });
+  }
+
+  saveAnswerDraft(lessonId: string, questionId: string, version: number, lastAttempt: number, input: AnswerInput): void {
+    this.db.write(() => {
+      const question = toQuestion(this.questionForSubmission(lessonId, { questionId, questionVersion: version }));
+      const latest = this.db.get(
+        "SELECT MAX(number) AS number FROM attempts WHERE question_id = ? AND question_version = ?", questionId, version,
+      );
+      if (Number(latest?.number ?? 0) !== lastAttempt) {
+        throw new CommandRejected("answer_draft_stale", "An answer was submitted. Review its attempt before editing again.", 409);
+      }
+      const options = questionOptions(question.criteria);
+      if ("choices" in input) {
+        if (!options || input.choices.some((index) => index >= options.length)
+          || new Set(input.choices).size !== input.choices.length
+          || (question.kind !== "multiple_choice" && input.choices.length > 1)) {
+          throw new InvalidPayload("Select valid choices for this question.");
+        }
+      } else if (question.kind !== "open_text" && question.kind !== "code") {
+        throw new InvalidPayload("This question does not take a written draft.");
+      }
+      this.db.run(
+        `INSERT INTO question_answer_drafts VALUES (?, ?, ?, ?)
+         ON CONFLICT(question_id, question_version) DO UPDATE SET answer_json = excluded.answer_json`,
+        lessonId, questionId, version, JSON.stringify(input),
+      );
     });
   }
 
@@ -676,6 +708,7 @@ export class QuestionStore {
   }
 
   private insertAttemptIn(attempt: Attempt, commandId: string): LessonEvent {
+    this.db.run("DELETE FROM question_answer_drafts WHERE question_id = ? AND question_version = ?", attempt.questionId, attempt.questionVersion);
     const event = this.store.appendEvent(attempt.lessonId, "attempt.submitted", commandId, { attempt });
     if (event.sequence !== attempt.sequence) throw new Error("attempt sequence out of order");
     this.db.run(
@@ -964,6 +997,16 @@ export async function questionRoute(
   route: string,
   body: () => Promise<unknown>,
 ): Promise<{ status: number; body: unknown } | null> {
+  const answerDraft = /^\/lessons\/([^/]+)\/questions\/([^/]+)\/answer-draft$/.exec(route);
+  if (answerDraft && method === "PUT") {
+    const request = await body();
+    const questionId = decodeURIComponent(answerDraft[2]!);
+    const error = objectIdCheck(questionId, "questionId") ?? answerDraftRequest(request, "body");
+    if (error) throw new InvalidPayload(error);
+    const { version, lastAttempt, input } = request as { version: number; lastAttempt: number; input: AnswerInput };
+    questions.saveAnswerDraft(decodeURIComponent(answerDraft[1]!), questionId, version, lastAttempt, input);
+    return { status: 200, body: {} };
+  }
   const d = /^\/lessons\/([^/]+)\/questions\/([^/]+)\/draft$/.exec(route);
   if (d) {
     if (method !== "PUT") return { status: 405, body: { error: { code: "bad_request", message: "Method not allowed" } } };

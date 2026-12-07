@@ -3,7 +3,7 @@ import { clearLine, createInterface, cursorTo } from "node:readline";
 import type { Readable, Writable } from "node:stream";
 import WebSocket from "ws";
 import {
-  activeQuestion, HttpError, markBox, MARK_SIZE, newCommandId, openLessonFeed, WORLD_LIMIT,
+  activeQuestion, HttpError, markBox, MARK_SIZE, newCommandId, openLessonFeed, questionOptions, WORLD_LIMIT,
   type Lesson, type LessonCommand, type LessonFeedState, type LessonSnapshot, type QuestionState, type ReadingState,
   type SubmitAnswerResult, type Turn,
 } from "@learnt/protocol";
@@ -21,7 +21,8 @@ const HELP = `Terminal classroom
   <text>            Save text as your message draft
   :draft <text>     Set the draft explicitly; :draft clears it
   :send             Send your message draft to the tutor
-  :check <answer>   Submit a number, fraction, or LaTeX answer
+  :check <answer>   Submit a typed answer or choice numbers (e.g. :check 1 3)
+  :code             Enter multiline code, then :check to submit or :cancel
   :mark <x> <y>     Add a candidate mark for a diagram question
   :unmark <id>      Remove a candidate mark shown in the diagram
   :check            Submit the candidate marks you last reviewed
@@ -64,6 +65,7 @@ export async function runTerminal(
   let lessons: Lesson[] = [];
   let current: OpenLesson | undefined;
   let pending: LessonCommand | undefined;
+  let codeLines: string[] | undefined;
   let stopFeed: (() => void) | undefined;
   let busy = true;
   let feed: LessonFeedState | undefined;
@@ -177,6 +179,14 @@ export async function runTerminal(
   async function command(line: string): Promise<boolean> {
     const [verb, ...rest] = line.trim().split(/\s+/);
     const arg = rest.join(" ");
+    if (codeLines && line === ":cancel") {
+      codeLines = undefined;
+      return true;
+    }
+    if (codeLines && line !== ":check") {
+      codeLines.push(line);
+      return true;
+    }
     if (await practice?.command(verb, arg)) return true;
     switch (verb) {
       case ":quit": return false;
@@ -214,22 +224,36 @@ export async function runTerminal(
     if (pending) throw new Error("Use :retry to resolve the pending command first.");
     const question = view.question?.question;
     switch (verb) {
+      case ":code":
+        if (question?.kind !== "code") throw new Error("Open a code question with :show first.");
+        codeLines = [];
+        write("Enter your code. Use :check on its own line to submit or :cancel to discard.");
+        break;
       case ":send":
         if (!view.draft.draft.trim()) throw new Error("Type a message before sending.");
         await dispatch(view, { commandId: newCommandId(), kind: "message.send", text: view.draft.draft.trim(), clientId: CLIENT_ID, draftAt: view.draft.draftAt });
         break;
       case ":check": {
         if (!question) throw new Error("No question is open. Use :show to refresh.");
-        if (question.kind === "numeric" && !arg) throw new Error("Use :check followed by your answer.");
+        const options = questionOptions(question.criteria);
+        const choices = options && rest.map((value) => /^\d+$/.test(value) ? Number(value) - 1 : -1);
+        if (choices && (!choices.length || choices.some((index) => index < 0 || index >= options!.length))) {
+          throw new Error("Use :check followed by the choice numbers.");
+        }
+        const answer = codeLines ? codeLines.join("\n") : line.replace(/^\s*:check\s?/, "");
+        if (!options && question.kind !== "diagram_selection" && !answer.trim()) {
+          throw new Error(question.kind === "code" ? "Use :code to enter your code first." : "Use :check followed by your answer.");
+        }
         if (question.kind === "diagram_selection" && arg) throw new Error("Use :mark to position candidates, then :check.");
         const objects = view.snapshot.objects;
         await dispatch(view, {
           commandId: newCommandId(), kind: "question.submit", questionId: question.id, questionVersion: question.version,
-          ...(question.kind === "numeric" ? { answer: arg } : {
+          ...(choices ? { choices } : question.kind !== "diagram_selection" ? { answer } : {
             markIds: objects.filter((object) => object.kind === "mark").map((object) => object.id),
             expectedRevisions: Object.fromEntries(objects.map((object) => [object.id, object.revision])),
           }),
         });
+        codeLines = undefined;
         break;
       }
       case ":mark": {
@@ -274,7 +298,7 @@ export async function runTerminal(
     flushUpdates();
     prompt();
     for await (const line of { [Symbol.asyncIterator]: () => lines }) {
-      if (!line.trim()) {
+      if (!codeLines && !line.trim()) {
         prompt();
         continue;
       }

@@ -3,7 +3,7 @@ import { terminalProse } from "./terminalProse.ts";
 import { stripVTControlCharacters } from "node:util";
 import type { Chess } from "chess.js";
 import { checkedBoard } from "./chessRules.ts";
-import { layoutObjects, markPoint, ringCircle, type CanvasObject, type Message, type PlacedObject, type QuestionState } from "@learnt/protocol";
+import { layoutObjects, markPoint, QUESTION_KIND_LABEL, questionOptions, ringCircle, type CanvasObject, type Message, type PlacedObject, type QuestionState } from "@learnt/protocol";
 
 // Learner and tutor text can contain terminal escape codes. Preserve line breaks and LaTeX source.
 export function terminalText(text: string): string {
@@ -28,12 +28,13 @@ export function questionDescription(state: QuestionState | null): string {
   const { question, attempts, evidence, draft } = state;
   const kind = question.criteria.kind === "numeric"
     ? `typed answer${question.criteria.unit ? ` in ${terminalText(question.criteria.unit)}` : ""}`
-    : "diagram answer";
+    : question.kind === "diagram_selection" ? "diagram answer" : QUESTION_KIND_LABEL[question.kind];
   const last = attempts.filter((attempt) => attempt.questionVersion === question.version).at(-1);
   const help = evidence.filter((entry) => entry.questionVersion === question.version);
   const hint = help.filter((entry) => entry.kind === "hint").at(-1);
   const reveal = help.filter((entry) => entry.kind === "reveal").at(-1);
   const sections = [proseBlock(`Question (${kind}, version ${question.version})`, question.prompt)];
+  questionOptions(question.criteria)?.forEach((option, index) => sections.push(textBlock(`  ${index + 1}.`, option)));
   if (hint) sections.push(proseBlock("Latest hint", hint.text));
   if (reveal) sections.push(proseBlock("Revealed answer", reveal.text));
   if (last) sections.push(proseBlock("Last check", last.result.feedback));

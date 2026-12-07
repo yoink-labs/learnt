@@ -318,6 +318,13 @@ h1, h2, h3 { margin: 0; }
 .pill--fresh { margin-left: 0; margin-right: 4px; background: var(--tutor-badge-bg); color: var(--tutor-badge-text); }
 .question-card__typed { display: flex; gap: 8px; align-items: center; }
 .question-answer__input { flex: 1; min-width: 0; font: inherit; padding: 5px 8px; border: 1px solid var(--border-default); border-radius: var(--radius-sm); background: var(--bg-surface); color: var(--text-primary); }
+.question-answer__choices, .question-answer__written { display: grid; gap: 8px; justify-items: start; }
+.question-answer__choices fieldset { display: grid; gap: 6px; border: 0; padding: 0; min-width: 0; }
+.question-answer__choices legend { margin-bottom: 6px; }
+.question-answer__choices label { display: flex; align-items: baseline; gap: 8px; }
+.question-answer__written textarea { width: 100%; resize: vertical; }
+.question-answer__code, .question-answer__submitted { font-family: ui-monospace, monospace; tab-size: 4; }
+.question-answer__submitted { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .model-chip {
   flex: 0 0 auto;

@@ -43,3 +43,12 @@ WHERE type = 'question.opened' AND json_extract(result_json, '$.question.criteri
 UPDATE command_receipts
 SET receipt_json = json_remove(receipt_json, '$.result.question.criteria.value')
 WHERE kind = 'question.open' AND json_extract(receipt_json, '$.result.question.criteria.kind') = 'numeric';
+
+CREATE TABLE question_answer_drafts (
+  lesson_id TEXT NOT NULL REFERENCES lessons(id) ON DELETE CASCADE,
+  question_id TEXT NOT NULL,
+  question_version INTEGER NOT NULL,
+  answer_json TEXT NOT NULL,
+  PRIMARY KEY (question_id, question_version),
+  FOREIGN KEY (question_id, question_version) REFERENCES questions(id, version)
+) WITHOUT ROWID;

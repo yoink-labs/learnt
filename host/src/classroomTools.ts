@@ -205,7 +205,7 @@ export function runClassroomTool(
         if (Object.keys(args).length) throw new InvalidPayload("This tool takes no arguments.");
         if (call.name === "read_questions") {
           const lesson = questions.listIn(lessonId);
-          value = { ...lesson, questions: lesson.questions.map(({ draft, ...state }) => ({
+          value = { ...lesson, questions: lesson.questions.map(({ draft, answerDraft, ...state }) => ({
             ...state, gradingCriteria: questions.gradingCriteriaIn(state.question),
           })) };
         } else {

@@ -276,6 +276,8 @@ export interface QuestionDraft {
   updatedAt: string;
 }
 
+export type AnswerInput = { answer: string } | { choices: number[] };
+
 /** Why a status is what it is: the attempt it rests on and the correction applied to it, if any. */
 export interface StatusBasis {
   status: SkillStatus;
@@ -311,6 +313,7 @@ export interface QuestionState {
   /** This question's own status (before combining by skill). */
   status: StatusBasis;
   draft: QuestionDraft | null;
+  answerDraft?: AnswerInput;
 }
 
 export interface LessonQuestions {

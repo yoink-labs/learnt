@@ -342,8 +342,9 @@ export class OfflinePractice {
       const row = this.db.get("SELECT * FROM questions WHERE id = ? AND version = ? AND lesson_id = ?",
         item.questionId, item.version, item.lessonId);
       if (!row) throw new CommandRejected("question_not_found", "The downloaded question is missing from this library.", 404);
-      const { q, objects } = this.material(row);
-      const error = practiceAnswerError({ kind: q.kind }, upload.answer);
+      if (row.kind !== "numeric" && row.kind !== "diagram_selection") throw invalid();
+      const { objects } = this.material(row);
+      const error = practiceAnswerError({ kind: row.kind }, upload.answer);
       if (error) throw new InvalidPayload(error);
       const events = this.questions.recordOfflineIn(row, objects, item.explanation, upload);
       this.store.saveReceipt(upload.attemptId, item.lessonId, "practice.attempt", digest, {

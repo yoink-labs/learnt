@@ -433,6 +433,14 @@ const questionOptions = (v: unknown, p: string) => {
   return error ?? (new Set((v as string[]).map((option) => option.trim())).size === (v as string[]).length ? null : `${p}: choices must be distinct`);
 };
 const choiceIndices = arr(int({ min: 0, max: 11 }), { min: 1, max: 12 });
+const answerDraftInput: Check = (v, p) => isObject(v) && "choices" in v
+  ? obj({ choices: arr(int({ min: 0, max: 11 }), { max: 12 }) })(v, p)
+  : obj({ answer: str({ max: 16_000 }) })(v, p);
+export const answerDraftRequest = obj({
+  version: int({ min: 1 }),
+  lastAttempt: int({ min: 0 }),
+  input: answerDraftInput,
+});
 const rubric = str({ min: 1, max: QUESTION_PROMPT_MAX, nonBlank: "An evaluation rubric must not be blank" });
 const ringCriteria = obj({
     kind: lit("ring_intersection"),
@@ -653,6 +661,7 @@ export const lessonQuestions = obj({
       evidence: arr(evidence),
       status: statusBasis,
       draft: nullable(obj({ questionId: str(), text: str(), updatedAt: str() })),
+      answerDraft: optional(answerDraftInput),
     }),
   ),
 });
