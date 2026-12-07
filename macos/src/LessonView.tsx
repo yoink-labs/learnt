@@ -9,16 +9,23 @@ import {
   errorText,
   glossaryExchanges,
   Intents,
+  layoutObjects,
   mathAnswer,
+  placedBounds,
   retryableTurn,
   searchLink,
   timeline,
   turnNotice,
+  WORLD_LIMIT,
+  type CanvasObject,
+  type CommandReceipt,
   type DeviceAppearance,
   type LessonExplorations,
   type DiagramPreview,
   type SearchLocation,
   type EffectiveInstructions,
+  type HttpError,
+  type ObjectCommandResult,
   type TimelineItem,
   type TranscriptAnchor,
   type CoachingNote,
@@ -50,9 +57,57 @@ function Action({ label, onPress, disabled, styles, link }: { label: string; onP
   </Pressable>;
 }
 
-function Item({ item, conn, turn, explore, suggestion, openLesson, styles }: {
+function KeepReply({ conn, lessonId, messageId, objects, savedId, sequence, openCanvas, styles }: {
+  conn: HostConnection; lessonId: string; messageId: string; objects: CanvasObject[]; savedId?: string;
+  sequence: number; openCanvas: (id: string) => void; styles: LessonStyles;
+}) {
+  const intent = useRef(new Intents());
+  const position = useRef<{ x: number; y: number } | null>(null);
+  const [status, setStatus] = useState<RetryState>({ busy: false, error: null });
+  const [receipt, setReceipt] = useState<CommandReceipt<ObjectCommandResult> | null>(null);
+  const noteId = savedId ?? (receipt && sequence < receipt.sequence ? receipt.result.objectId : undefined);
+  const keep = async () => {
+    if (intent.current.busy(messageId)) return;
+    // A saved note may arrive in the feed before its command response. Replay the
+    // original payload until the host acknowledges it.
+    if (noteId && !position.current) {
+      openCanvas(noteId);
+      return;
+    }
+    setStatus({ busy: true, error: null });
+    try {
+      await intent.current.once(messageId, async (commandId) => {
+        if (!position.current) {
+          const bounds = layoutObjects(objects).map(placedBounds);
+          position.current = {
+            x: Math.max(-WORLD_LIMIT, Math.min(0, ...bounds.map((box) => box.x))),
+            y: Math.min(WORLD_LIMIT, Math.max(-24, ...bounds.map((box) => box.y + box.height)) + 24),
+          };
+        }
+        const result = await conn.api.command<ObjectCommandResult>(lessonId, {
+          kind: 'canvas.keep_reply', commandId, messageId, ...position.current,
+        });
+        position.current = null;
+        setReceipt(result);
+        openCanvas(result.result.objectId);
+      });
+      setStatus({ busy: false, error: null });
+    } catch (error) {
+      if ((error as HttpError).status !== 0) position.current = null;
+      setStatus({ busy: false, error: errorText(error) });
+    }
+  };
+  const label = status.busy ? 'Keeping on canvas…' : status.error ? 'Retry keeping on canvas'
+    : noteId ? 'Show on canvas' : 'Keep this on the canvas';
+  return <>
+    <Action label={label} onPress={keep} disabled={status.busy} styles={styles} />
+    {status.error && <Text accessibilityRole="alert" style={styles.sendErrorText}>{status.error}</Text>}
+  </>;
+}
+
+function Item({ item, conn, turn, explore, keep, suggestion, openLesson, styles }: {
   item: TimelineItem; conn: HostConnection; turn?: Turn; explore?: (id: string) => void;
-  suggestion?: string; openLesson: (lessonId: string, messageId?: string) => void; styles: LessonStyles;
+  keep?: React.ReactNode; suggestion?: string; openLesson: (lessonId: string, messageId?: string) => void; styles: LessonStyles;
 }) {
   if (item.kind === 'message') {
     const m = item.message;
@@ -92,6 +147,7 @@ function Item({ item, conn, turn, explore, suggestion, openLesson, styles }: {
         </View>}
         {suggestion && <Text style={styles.meta}>Suggested exploration · {suggestion}</Text>}
         {action}
+        {keep}
       </View>
     );
   }
@@ -209,6 +265,13 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
   }, [conn, lessonId, state?.sequence, refresh]);
   const notebookObjects = useMemo(() => Object.values(state?.canvasObjects ?? {})
     .filter((object) => !object.deleted && object.id !== state?.coaching?.objectId), [state?.canvasObjects, state?.coaching?.objectId]);
+  const keptReplies = useMemo(() => {
+    const kept = new Map<string, string>();
+    for (const object of notebookObjects) {
+      if (object.kind === 'text' && object.createdBy === 'learner' && object.sourceMessageId) kept.set(object.sourceMessageId, object.id);
+    }
+    return kept;
+  }, [notebookObjects]);
   const [notebook, setNotebook] = useState(target?.kind === 'notebook');
   const [embedded, setEmbedded] = useState(false);
   const showStudyTimer = !!state && !embedded && !settingsOpen;
@@ -558,6 +621,9 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
           const message = item.kind === 'message' ? item.message : null;
           const row = <Item styles={styles} key={item.kind === 'message' ? item.message.id : `provisional-${item.turnId}`} item={item} conn={conn} turn={turn} openLesson={openFromHere}
             explore={explorations && !exploreBusy ? startExploration : undefined}
+            keep={state && message?.author === 'tutor' ? <KeepReply conn={conn} lessonId={lessonId} messageId={message.id}
+              objects={notebookObjects} sequence={state.sequence} savedId={keptReplies.get(message.id)}
+              openCanvas={(id) => openClassroom('canvas', id)} styles={styles} /> : undefined}
             suggestion={message?.author === 'tutor'
               ? explorations?.suggestions[state?.turns[message.turnId]?.learnerMessageId ?? ''] : undefined} />;
           if (!message) return row;
