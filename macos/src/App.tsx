@@ -15,6 +15,7 @@ import { Settings } from './Settings';
 import { OfflineLessons } from './OfflineLessons';
 import { PACKAGED_LIBRARY, recentLessons } from './recentLessonStorage';
 import { MAC_CLIENT, saveLocalLessonDrafts } from './useLessonDraft';
+import { openHomeWindow } from './homeQuestionStorage';
 import type { TranscriptAnchor } from '@learnt/protocol';
 import { useMacAppearance } from './useMacAppearance';
 import type { MacShortcut } from './appearance';
@@ -81,6 +82,8 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
     });
     return () => NativeModules.LearntLaunch.setShortcuts(windowId, {});
   }, [windowId, shortcuts, canSearch, canUseClassroomShortcuts]);
+
+  useEffect(() => openHomeWindow(windowId), [windowId]);
 
   const scheme = useColorScheme();
   const dark = appearance.theme === 'dark' || (appearance.theme === 'system' && scheme === 'dark');

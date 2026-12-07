@@ -19,6 +19,17 @@ const native = NativeModules.LearntLaunch;
 const sessionWindows = new WeakMap<object, Map<string, { question?: HomeQuestion }>>();
 const clearListeners = new Map<string | object, Set<(text: string) => void>>();
 let writes: Promise<unknown> = Promise.resolve();
+const openWindows = new Map<string, number>();
+
+/** Every Mac window registers while it is open, so another window never takes its question. */
+export function openHomeWindow(windowId: string) {
+  openWindows.set(windowId, (openWindows.get(windowId) ?? 0) + 1);
+  return () => {
+    const remaining = (openWindows.get(windowId) ?? 1) - 1;
+    if (remaining) openWindows.set(windowId, remaining);
+    else openWindows.delete(windowId);
+  };
+}
 
 /** A damaged file starts fresh. Refusing it would leave Home unable to start any lesson. */
 function parse(raw: string | null): Questions {
@@ -47,12 +58,17 @@ function sessionWindow(connection: object, windowId: string) {
 
 export function homeQuestionStorage(fingerprint: string | undefined, windowId: string, connection: object) {
   const legacyKey = `library:${fingerprint}`;
-  // The native window keeps this scene ID through restoration. Sibling windows own separate drafts and retries.
-  const key = `${legacyKey}:window:${windowId}`;
+  // Sibling windows own separate drafts and retries.
+  const windows = `${legacyKey}:window:`;
+  const key = `${windows}${windowId}`;
+  // macOS keeps a window's ID only when it restores that window. After an ordinary quit the next
+  // window has a new ID, so it takes the newest question left by a window that is no longer open.
+  const abandoned = (questions: Questions) => Object.keys(questions).reverse().find((other) =>
+    other.startsWith(windows) && !openWindows.has(other.slice(windows.length)) && saved(questions, other));
   const fallback = fingerprint ? undefined : sessionWindow(connection, windowId);
   const scope = fallback ?? key;
 
-  function update<T extends HomeQuestion | undefined>(change: (previous: HomeQuestion | undefined) => T) {
+  function update<T extends HomeQuestion | undefined>(change: (previous: HomeQuestion | undefined) => T, adopt = false) {
     const next = writes.then(async () => {
       if (fallback) {
         const question = change(fallback.question);
@@ -65,11 +81,12 @@ export function homeQuestionStorage(fingerprint: string | undefined, windowId: s
         const questions = parse(raw);
         const windowQuestion = saved(questions, key);
         // Claim an older library-wide draft once. The atomic write makes it private to this window.
-        const legacy = windowQuestion ? undefined : saved(questions, legacyKey);
-        const previous = windowQuestion ?? legacy;
+        const claimed = windowQuestion ? undefined
+          : saved(questions, legacyKey) ? legacyKey : adopt ? abandoned(questions) : undefined;
+        const previous = windowQuestion ?? (claimed ? saved(questions, claimed) : undefined);
         const question = change(previous);
-        if (question === previous && !legacy) return question;
-        if (legacy) delete questions[legacyKey];
+        if (question === previous && !claimed) return question;
+        if (claimed) delete questions[claimed];
         if (question) questions[key] = question;
         else delete questions[key];
         if (await native.writeHomeQuestions(JSON.stringify(questions), raw)) return question;
@@ -82,7 +99,7 @@ export function homeQuestionStorage(fingerprint: string | undefined, windowId: s
 
   return {
     read() {
-      return update((previous) => previous);
+      return update((previous) => previous, true);
     },
     edit(text: string) {
       return update((previous) => text ? { text, attempt: previous?.attempt } : undefined);

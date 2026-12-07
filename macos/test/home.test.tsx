@@ -61,6 +61,8 @@ async function until<T>(read: () => T | Promise<T>, label: string): Promise<T> {
 
 const windowId = '0cc844c4-3527-4d41-bb07-3807a783aed1';
 const siblingId = '5dc0252b-1916-4d4d-ba67-b9af7dfbd2ad';
+const newWindowId = '6a1f3f0e-52a7-4c0b-9a3e-0d2f6f1f8b11';
+const unrestoredId = 'c3b0a6de-7d0c-4c40-8c7e-5f2a9f0d4e21';
 const windowKey = (fingerprint: string | undefined, id = windowId) => `library:${fingerprint}:window:${id}`;
 
 function questionFile(path: string) {
@@ -410,6 +412,8 @@ test('a committed Home start reuses its IDs after a sibling starts another quest
       await session.open(windowId);
       assert.equal(find(siblingId, 'home-question')?.props.value, nextDraft);
       assert.equal(find(windowId, 'home-question')?.props.value, firstQuestion);
+      await session.open(newWindowId);
+      assert.equal(find(newWindowId, 'home-question')?.props.value, '');
       const replayed: string[] = [];
       globalThis.fetch = async (...args: Parameters<typeof fetch>) => {
         const body = JSON.parse(String(args[1]?.body ?? '{}'));
@@ -437,6 +441,15 @@ test('a committed Home start reuses its IDs after a sibling starts another quest
       assert.deepEqual(firstSnapshot.messages.filter((message) => message.author === 'learner'), firstLearner);
       assert.deepEqual(secondSnapshot.messages.filter((message) => message.author === 'learner').map((message) => message.text), [secondQuestion]);
       console.log('Two Mac windows → A reply lost after commit → B saves and starts → restart → A reuses both IDs with exactly one lesson and learner message each');
+
+      // macOS did not restore the windows: the only window has an ID no saved question knows.
+      await unmount();
+      await session.stop();
+      session = await boot(3);
+      await session.open(unrestoredId);
+      assert.equal(find(unrestoredId, 'home-question')?.props.value, nextDraft);
+      assert.deepEqual(Object.keys(await storage.saved()), [windowKey(fingerprint, unrestoredId)]);
+      console.log('Quit without window restoration → the new window takes the question its closed window left');
     } finally {
       await unmount();
       try { await host?.stop(); }
@@ -465,9 +478,11 @@ test('Home questions survive two windows, slow writes and a damaged file', async
   } });
   // Each bundle instance has its own write queue, as two app processes do.
   const open = async (instance: string) =>
-    (await import(new URL(`./home-question-storage.mjs?window=${instance}`, import.meta.url).href)).homeQuestionStorage as
-      typeof import('../src/homeQuestionStorage').homeQuestionStorage;
-  const [first, second] = [await open('first'), await open('second')];
+    await import(new URL(`./home-question-storage.mjs?window=${instance}`, import.meta.url).href) as typeof import('../src/homeQuestionStorage');
+  const modules = [await open('first'), await open('second')];
+  const [first, second] = modules.map((module) => module.homeQuestionStorage);
+  // Both windows are open wherever a question is read.
+  const closeSibling = modules.map((module) => (module.openHomeWindow(windowId), module.openHomeWindow(siblingId)));
   const saved = () => JSON.parse(file ?? '{}') as Record<string, { text: string; attempt?: HomeAttempt }>;
   try {
     const one = first('one', windowId, {});
@@ -508,6 +523,20 @@ test('Home questions survive two windows, slow writes and a damaged file', async
     assert.equal(await one.read(), undefined);
     assert.deepEqual(await sibling.read(), { text: retry.text, attempt: retry });
     assert.equal(saved()['library:one'], undefined);
+
+    // Only a window that is no longer open gives up its question, and to one new window.
+    const left = { text: retry.text, attempt: retry };
+    file = JSON.stringify({ [windowKey('one', siblingId)]: left });
+    const fresh = first('one', newWindowId, {});
+    assert.equal(await fresh.read(), undefined);
+    await fresh.edit('Typed in the new window');
+    assert.deepEqual(saved()[windowKey('one', siblingId)], left);
+    await fresh.edit('');
+    closeSibling.forEach((close) => close());
+    assert.deepEqual(await fresh.read(), left);
+    assert.deepEqual(saved(), { [windowKey('one', newWindowId)]: left });
+    modules[0]!.openHomeWindow(newWindowId);
+    assert.equal(await first('one', unrestoredId, {}).read(), undefined);
 
     const [here, there] = [{}, {}];
     file = null;
