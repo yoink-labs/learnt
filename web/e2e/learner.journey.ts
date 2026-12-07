@@ -329,6 +329,9 @@ test("previews a conflicting undo of the learner's label edit", async ({ page, h
   const undo = canvas.getByRole("button", { name: "Undo", exact: true });
   const review = canvas.getByRole("region", { name: "Review your undo" });
   const confirm = review.getByRole("button", { name: "Confirm undo", exact: true });
+  await label.focus();
+  await label.press("F2");
+  await editor.fill("Unsent label draft");
   await undo.click();
   await expect(review).toContainText(`“${tutorText}” → “${original}”`);
   await expect(review.getByText("Canvas after undo")).toBeFocused();
@@ -341,7 +344,7 @@ test("previews a conflicting undo of the learner's label edit", async ({ page, h
   await expect(label).toContainText(tutorText);
   await review.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(review).toHaveCount(0);
-  await expect(label).toContainText(tutorText);
+  await expect(editor).toHaveValue("Unsent label draft");
   expect(await liveLabel()).toMatchObject({ text: tutorText, author: "tutor", revision: 3 });
 
   await undo.click();
@@ -357,16 +360,18 @@ test("previews a conflicting undo of the learner's label edit", async ({ page, h
   await confirm.click();
   await expect(review).toHaveCount(0);
   await expect(canvas.getByRole("alert")).toContainText("The canvas changed. Press Undo to review the latest step.");
-  await expect(label).toContainText(updatedText);
   expect(await liveLabel()).toMatchObject({ text: updatedText, author: "tutor", revision: 4 });
+  await expect(editor).toHaveValue("Unsent label draft");
   if (proof) await page.waitForTimeout(1100);
 
   await undo.click();
   await expect(review).toContainText(`“${updatedText}” → “${original}”`);
   await confirm.click();
   await expect(review).toHaveCount(0);
-  await expect(label).toContainText(original);
   expect(await liveLabel()).toMatchObject({ text: original, author: "learner", revision: 5 });
+  await expect(editor).toHaveValue("Unsent label draft");
+  await editor.press("Escape");
+  await expect(label).toContainText(original);
   if (proof) await page.waitForTimeout(900);
 });
 

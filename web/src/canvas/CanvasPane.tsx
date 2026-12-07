@@ -935,7 +935,7 @@ export function CanvasPane({
             {tutor && <line x1={o.x + 1.5} y1={o.y + 4} x2={o.x + 1.5} y2={o.y + o.height - 4} className="cobj__margin" />}
           </>
         )}
-        {o.transcription && editing?.id !== o.id && (
+        {o.transcription && (readOnly || editing?.id !== o.id) && (
           <foreignObject x={o.x} y={o.y} width={o.width} height={o.height} pointerEvents="none">
             <div className="cobj__transcription">
               <span className="cobj__line-number">{o.transcription.line}</span>
@@ -964,7 +964,7 @@ export function CanvasPane({
             />
           </>
         )}
-        {!o.transcription && (o.kind === "text" || o.kind === "rect" || o.kind === "ellipse") && editing?.id !== o.id && (
+        {!o.transcription && (o.kind === "text" || o.kind === "rect" || o.kind === "ellipse") && (readOnly || editing?.id !== o.id) && (
           <foreignObject x={o.x} y={o.y} width={o.width} height={o.sourceMessageId ? Math.max(1, o.height - 34) : o.height} pointerEvents={o.sourceMessageId || tutor ? "auto" : "none"}>
             <div data-kept-content={o.sourceMessageId ? "" : undefined} className={`cobj__label cobj__label--${o.kind}${o.anchorId ? " cobj__label--attached" : ""}`}>
               {tutor && <span className="badge badge--tutor cobj__badge">Tutor</span>}
@@ -1108,6 +1108,8 @@ export function CanvasPane({
             width: Math.max(120, editorWorld.width * z),
           }}
           onBlur={(e) => {
+            // History controls operate on committed revisions. Keep the open draft through review.
+            if (e.relatedTarget instanceof Element && e.relatedTarget.closest("[data-canvas-history-action]")) return;
             if (!equation && !e.currentTarget.contains(e.relatedTarget)) commitEditing();
           }}
         >
@@ -1315,7 +1317,7 @@ export function CanvasPane({
               Deleted {nameOf(deleted).toLowerCase()}
               {deleted.text ? ` “${deleted.text}”` : ""}.
             </span>
-            <button type="button" className="link-btn" disabled={undoLocked} onClick={() => void history.undo()}>
+            <button type="button" className="link-btn" data-canvas-history-action onMouseDown={(e) => e.currentTarget.focus()} disabled={undoLocked} onClick={() => void history.undo()}>
               Undo
             </button>
           </div>
@@ -1425,6 +1427,8 @@ function UndoButtons({ history, view, flushNudge, undoLocked, redoLocked }: {
       <button
         type="button"
         className="tool"
+        data-canvas-history-action
+        onMouseDown={(e) => e.currentTarget.focus()}
         disabled={undoLocked || !undo || view.busy || !!view.preview?.attempt || !!view.undoReview}
         aria-keyshortcuts="Meta+Z Control+Z"
         title={undo ? `Undo: ${undo.summary} (⌘Z)` : "Nothing to undo"}
@@ -1439,6 +1443,8 @@ function UndoButtons({ history, view, flushNudge, undoLocked, redoLocked }: {
       <button
         type="button"
         className="tool"
+        data-canvas-history-action
+        onMouseDown={(e) => e.currentTarget.focus()}
         disabled={redoLocked || !redo || view.busy || !!view.preview?.attempt || !!view.undoReview}
         aria-keyshortcuts="Meta+Shift+Z Control+Y"
         title={redo ? `Redo: ${redo.summary} (⇧⌘Z)` : "Nothing to redo"}
