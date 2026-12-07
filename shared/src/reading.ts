@@ -30,6 +30,8 @@ export interface ReadingState {
   /** The unsent composer text ("" when none). */
   draft: string;
   draftAt: number;
+  /** The selection in this revision of the draft, in UTF-16 offsets. */
+  draftSelection?: DraftSelection | null;
   anchor: TranscriptAnchor | null;
   anchorAt: number;
   /** When this client last opened the lesson (ISO), or null. */
@@ -43,6 +45,7 @@ export interface ReadingUpdate {
   clientId: string;
   draft?: string;
   draftAt?: number;
+  draftSelection?: DraftSelection | null;
   anchor?: TranscriptAnchor | null;
   anchorAt?: number;
   /** Mark the lesson opened by this client now (drives Continue). */
@@ -63,7 +66,18 @@ export interface ContinuePreview {
   draft: string;
 }
 
-export type LessonDraft = { text: string; at: number };
+export type DraftSelection = { start: number; end: number };
+export type LessonDraft = { text: string; at: number; selection?: DraftSelection | null };
+
+export function normalizeDraftSelection(text: string, selection?: DraftSelection | null): DraftSelection | null {
+  if (!text.length || !selection || !Number.isSafeInteger(selection.start) || !Number.isSafeInteger(selection.end)
+    || selection.start < 0 || selection.end < selection.start) return null;
+  return { start: Math.min(selection.start, text.length), end: Math.min(selection.end, text.length) };
+}
+
+export function sameDraftSelection(a?: DraftSelection | null, b?: DraftSelection | null): boolean {
+  return (!a && !b) || (!!a && !!b && a.start === b.start && a.end === b.end);
+}
 
 export function clearSentLessonDraft(current: LessonDraft, sentAt: number): LessonDraft | null {
   if (current.at !== sentAt) return null;

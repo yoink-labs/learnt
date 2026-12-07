@@ -19,7 +19,9 @@ async function startLesson(page: Page, question: string) {
   await expect(conversation(page).getByTestId("tutor-message")).toHaveCount(1);
 }
 
-test("a tutor detour stays optional and returning restores the learner's draft", async ({ page, host }) => {
+const selectionOf = (input: HTMLTextAreaElement) => [input.selectionStart, input.selectionEnd];
+
+test("a tutor detour stays optional and returning restores the learner's draft selection", async ({ page, host }) => {
   await page.goto(host.signIn);
   await startLesson(page, lesson);
   const parentUrl = page.url();
@@ -34,13 +36,17 @@ test("a tutor detour stays optional and returning restores the learner's draft",
   await expect(page).toHaveURL(parentUrl);
   const draft = "Back to fractions: what if the denominators match?";
   await composer.fill(draft);
+  await composer.press("Shift+ArrowLeft");
+  const range = [draft.length - 1, draft.length];
   await detour.click();
   await expect(chat.getByText("Current exploration")).toBeVisible();
   await expect(page).not.toHaveURL(parentUrl);
   await expect(composer).toHaveValue("");
+  expect(await composer.evaluate(selectionOf)).toEqual([0, 0]);
   await chat.getByRole("button", { name: "Save tangent & return", exact: true }).click();
   await expect(page).toHaveURL(parentUrl);
   await expect(composer).toHaveValue(draft);
+  await expect.poll(() => composer.evaluate(selectionOf)).toEqual(range);
   await expect(chat.getByRole("link", { name: `${topic} Saved` })).toBeVisible();
 });
 
@@ -299,8 +305,10 @@ test("phone-width chat preserves its reading position and draft through pane swi
     matches(response.request().postDataJSON() as ReadingUpdate));
 
   const draft = "Would the same balance rule work on the Moon?";
-  const savedDraft = savedReading((update) => update.draft === draft);
+  const caret = draft.length - 1;
+  const savedDraft = savedReading((update) => update.draft === draft && update.draftSelection?.start === caret && update.draftSelection.end === caret);
   await composer.fill(draft);
+  await composer.press("ArrowLeft");
   await savedDraft;
 
   const markerId = await marker.getAttribute("data-message-id");
@@ -344,7 +352,9 @@ test("phone-width chat preserves its reading position and draft through pane swi
   await expect(reopened.getByTestId("continue-draft")).toContainText(draft);
   await reopened.getByTestId("continue-button").click();
   await expect.poll(() => markerPosition(reopened)).toBeCloseTo(-12, 0);
-  await expect(conversation(reopened).getByRole("textbox", { name: "Message", exact: true })).toHaveValue(draft);
+  const restoredComposer = conversation(reopened).getByRole("textbox", { name: "Message", exact: true });
+  await expect(restoredComposer).toHaveValue(draft);
+  await expect.poll(() => restoredComposer.evaluate(selectionOf)).toEqual([caret, caret]);
 
   // Following a kept reply from a hidden transcript takes precedence over its saved anchor.
   const reply = conversation(reopened).getByTestId("tutor-message").nth(1);

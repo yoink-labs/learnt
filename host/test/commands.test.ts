@@ -212,6 +212,20 @@ describe("commands", () => {
     }
   });
 
+  it("adds draft selection without changing existing reading state", () => {
+    const db = new Database(join(tempDir(), "upgrade.sqlite3"));
+    try {
+      db.migrate(MIGRATIONS.filter(([name]) => name < "0046"));
+      db.run("INSERT INTO lessons (id, title, created_at, updated_at) VALUES ('lesson', 'Lesson', 'then', 'then')");
+      db.run("INSERT INTO reading_state (client_id, lesson_id, draft, draft_at, updated_at) VALUES ('web', 'lesson', 'follow-up', 42, 'now')");
+      expect(db.migrate(MIGRATIONS.filter(([name]) => name <= "0046_draft_selection.sql"))).toEqual(["0046_draft_selection.sql"]);
+      expect(db.get("SELECT draft, draft_at, draft_selection_json FROM reading_state"))
+        .toMatchObject({ draft: "follow-up", draft_at: 42, draft_selection_json: null });
+    } finally {
+      db.close();
+    }
+  });
+
   it("enforces foreign keys and applies migrations once", () => {
     const db = new Database(join(tempDir(), "x.sqlite3"));
     try {

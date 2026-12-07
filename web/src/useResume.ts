@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { TranscriptAnchor } from "@learnt/protocol";
+import type { DraftSelection, TranscriptAnchor } from "@learnt/protocol";
 import { api } from "./api.ts";
 import { clientId, DraftKeeper, sameAnchor, type KeyValueStore } from "./resume.ts";
 
@@ -16,6 +16,7 @@ export const CLIENT_ID = clientId(localStore());
 
 export interface Restored {
   draft: string;
+  selection: DraftSelection | null;
   anchor: TranscriptAnchor | null;
 }
 
@@ -66,9 +67,9 @@ export function useResume(lessonId: string) {
           api.saveReading(lessonId, { clientId: CLIENT_ID, anchor: cached.anchor, anchorAt: cached.at }).catch(() => {});
         }
         a.at = Math.max(a.at, r.anchorAt, cached?.at ?? 0);
-        setRestored({ draft: keeper.restore(r), anchor: a.saved });
+        setRestored({ draft: keeper.restore(r), selection: keeper.selection, anchor: a.saved });
       },
-      () => live && setRestored({ draft: keeper.restore(null), anchor: cached?.anchor ?? null }),
+      () => live && setRestored({ draft: keeper.restore(null), selection: keeper.selection, anchor: cached?.anchor ?? null }),
     );
     // This visit makes the lesson the one Home offers to Continue.
     api.saveReading(lessonId, { clientId: CLIENT_ID, opened: true }).catch(() => {});

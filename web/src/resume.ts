@@ -6,7 +6,7 @@
  *  - transcript anchor capture and restore,
  *  - the Continue card's text.
  */
-import type { ContinuePreview, ReadingState, ReadingUpdate, TranscriptAnchor } from "@learnt/protocol";
+import { normalizeDraftSelection, sameDraftSelection, type ContinuePreview, type DraftSelection, type LessonDraft, type ReadingState, type ReadingUpdate, type TranscriptAnchor } from "@learnt/protocol";
 
 export interface KeyValueStore {
   getItem(key: string): string | null;
@@ -32,11 +32,6 @@ export function clientId(storage: KeyValueStore | null, random: () => string = (
 
 // ---------------------------------------------------------------- drafts
 
-interface LocalDraft {
-  text: string;
-  at: number;
-}
-
 export type SaveReading = (update: ReadingUpdate, opts: { keepalive: boolean }) => Promise<unknown>;
 
 export interface DraftKeeperOptions {
@@ -57,7 +52,7 @@ export interface DraftKeeperOptions {
  * Home's Continue shows). On reopen, the newer of the two wins.
  */
 export class DraftKeeper {
-  private pending: LocalDraft | null = null;
+  private pending: LessonDraft | null = null;
   private timer: unknown = null;
   private readonly now: () => number;
   private readonly delayMs: number;
@@ -65,6 +60,7 @@ export class DraftKeeper {
   private readonly clearTimer: (handle: unknown) => void;
   private lastAt = 0;
   private text = "";
+  private range: DraftSelection | null = null;
 
   constructor(private readonly opts: DraftKeeperOptions) {
     this.now = opts.now ?? Date.now;
@@ -83,18 +79,19 @@ export class DraftKeeper {
     return this.lastAt;
   }
 
-  private readLocal(): LocalDraft | null {
+  private readLocal(): LessonDraft | null {
     try {
       const raw = this.opts.storage?.getItem(this.key);
       if (!raw) return null;
-      const v = JSON.parse(raw) as LocalDraft;
-      return typeof v.text === "string" && typeof v.at === "number" ? v : null;
+      const v = JSON.parse(raw) as LessonDraft;
+      return typeof v.text === "string" && Number.isSafeInteger(v.at) && v.at >= 0
+        ? { ...v, selection: normalizeDraftSelection(v.text, v.selection) } : null;
     } catch {
       return null;
     }
   }
 
-  private writeLocal(d: LocalDraft): void {
+  private writeLocal(d: LessonDraft): void {
     try {
       this.opts.storage?.setItem(this.key, JSON.stringify(d));
     } catch {
@@ -107,30 +104,34 @@ export class DraftKeeper {
    * browser's copy. A newer local copy (typed while the host was down) is
    * sent to the host.
    */
-  restore(host: Pick<ReadingState, "draft" | "draftAt"> | null): string {
+  restore(host: Pick<ReadingState, "draft" | "draftAt" | "draftSelection"> | null): string {
     const local = this.readLocal();
     const hostAt = host?.draftAt ?? 0;
     if (local && local.at > hostAt) {
       this.text = local.text;
+      this.range = local.selection ?? null;
       this.lastAt = Math.max(this.lastAt, local.at);
-      if (local.text !== (host?.draft ?? "")) {
-        this.pending = local;
-        void this.flush();
-      }
+      this.pending = local;
+      void this.flush();
       return local.text;
     }
     this.lastAt = Math.max(this.lastAt, hostAt);
     const text = host?.draft ?? "";
     this.text = text;
-    if (host && (local === null || local.text !== text || local.at !== hostAt)) {
-      this.writeLocal({ text, at: hostAt });
+    // An older host omits the field. Its matching local mirror may still have the range.
+    const selection = host?.draftSelection === undefined && local?.at === hostAt && local.text === text
+      ? local.selection : host?.draftSelection;
+    this.range = normalizeDraftSelection(text, selection);
+    if (host && (local === null || local.text !== text || local.at !== hostAt || !sameDraftSelection(local.selection, this.range))) {
+      this.writeLocal({ text, at: hostAt, selection: this.range });
     }
     return text;
   }
 
-  change(text: string): void {
+  change(text: string, selection?: DraftSelection | null): void {
     this.text = text;
-    const d = { text, at: this.stamp() };
+    this.range = normalizeDraftSelection(text, selection);
+    const d = { text, at: this.stamp(), selection: this.range };
     this.writeLocal(d);
     this.pending = d;
     if (this.timer !== null) this.clearTimer(this.timer);
@@ -140,11 +141,21 @@ export class DraftKeeper {
     }, this.delayMs);
   }
 
+  select(text: string, selection: DraftSelection): void {
+    const range = normalizeDraftSelection(text, selection);
+    if (text === this.text && !sameDraftSelection(this.range, range)) this.change(text, range);
+  }
+
+  get selection(): DraftSelection | null {
+    return this.range;
+  }
+
   /** Observe a sibling tab's write without echoing it back to the host. */
   sharedDraft(): string | undefined {
     const local = this.readLocal();
-    if (!local || local.at < this.lastAt || (local.at === this.lastAt && local.text === this.text)) return;
+    if (!local || local.at < this.lastAt || (local.at === this.lastAt && local.text === this.text && sameDraftSelection(local.selection, this.range))) return;
     this.text = local.text;
+    this.range = local.selection ?? null;
     this.lastAt = local.at;
     this.pending = null;
     return local.text;
@@ -163,6 +174,7 @@ export class DraftKeeper {
     }
     if (this.lastAt > at) return this.text;
     this.text = "";
+    this.range = null;
     if (this.timer !== null) this.clearTimer(this.timer);
     this.timer = null;
     this.pending = null;
@@ -177,7 +189,7 @@ export class DraftKeeper {
     const d = this.pending;
     if (!d) return;
     try {
-      await this.opts.save({ clientId: this.opts.clientId, draft: d.text, draftAt: d.at }, { keepalive: opts.keepalive ?? false });
+      await this.opts.save({ clientId: this.opts.clientId, draft: d.text, draftAt: d.at, ...(d.selection ? { draftSelection: d.selection } : {}) }, { keepalive: opts.keepalive ?? false });
       if (this.pending === d) this.pending = null;
     } catch {
       // Host unreachable: the local copy stays newer and is resent on the next restore.

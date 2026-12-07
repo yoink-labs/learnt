@@ -32,27 +32,31 @@ describe("reading state", () => {
     const lesson = await first.createLesson();
     const other = await first.createLesson("Another");
     const anchor: TranscriptAnchor = { messageId: "msg_x", offset: 42, atEnd: false };
-    expect((await put(first, lesson, { clientId: A, draft: "Half a thought", draftAt: 10, anchor, anchorAt: 10 })).status).toBe(200);
+    const draftSelection = { start: 5, end: 9 };
+    expect((await put(first, lesson, { clientId: A, draft: "Half a thought", draftAt: 10, draftSelection, anchor, anchorAt: 10 })).status).toBe(200);
     expect((await put(first, lesson, { clientId: B, draft: "B's own draft", draftAt: 10 })).status).toBe(200);
     await first.stop();
 
     const host = await startHost(dir, { cookie: first.cookie });
-    expect(await reading(host, lesson)).toMatchObject({ draft: "Half a thought", draftAt: 10, anchor, anchorFromOtherClient: false });
+    expect(await reading(host, lesson)).toMatchObject({ draft: "Half a thought", draftAt: 10, draftSelection, anchor, anchorFromOtherClient: false });
     // B's draft is B's; B has no anchor of its own yet, so it starts where A was reading.
-    expect(await reading(host, lesson, B)).toMatchObject({ draft: "B's own draft", anchor, anchorFromOtherClient: true });
+    expect(await reading(host, lesson, B)).toMatchObject({ draft: "B's own draft", draftSelection: null, anchor, anchorFromOtherClient: true });
     // A new client gets the reading position but never another client's draft.
     expect(await reading(host, lesson, "web-new")).toMatchObject({ draft: "", anchor, anchorFromOtherClient: true });
     // Nothing leaks across lessons.
-    expect(await reading(host, other)).toMatchObject({ draft: "", anchor: null, openedAt: null });
+    expect(await reading(host, other)).toMatchObject({ draft: "", draftSelection: null, anchor: null, openedAt: null });
   });
 
   it("keeps the newest write of each part, so a late save can't bring back older text", async () => {
     const host = await startHost(tempDir());
     const lesson = await host.createLesson();
-    await put(host, lesson, { clientId: A, draft: "newer", draftAt: 200 });
-    const late = (await put(host, lesson, { clientId: A, draft: "older", draftAt: 100, anchor: { messageId: null, offset: 0, atEnd: true }, anchorAt: 100 })).json();
+    await put(host, lesson, { clientId: A, draft: "🧭", draftAt: 200, draftSelection: { start: 1, end: 80 } });
+    const late = (await put(host, lesson, { clientId: A, draft: "older", draftAt: 100, draftSelection: { start: 0, end: 1 }, anchor: { messageId: null, offset: 0, atEnd: true }, anchorAt: 100 })).json();
     // The draft part is stale and ignored; the anchor part is new and kept.
-    expect(late).toMatchObject({ draft: "newer", draftAt: 200, anchor: { atEnd: true }, anchorAt: 100 });
+    expect(late).toMatchObject({ draft: "🧭", draftAt: 200, draftSelection: { start: 1, end: 2 }, anchor: { atEnd: true }, anchorAt: 100 });
+    // An older client can write a new revision without carrying the previous range forward.
+    expect((await put(host, lesson, { clientId: A, draft: "legacy", draftAt: 201 })).json())
+      .toMatchObject({ draft: "legacy", draftAt: 201, draftSelection: null });
   });
 
   it("persists a cleared native attachment caption without clearing edits made after handoff", async () => {
@@ -82,10 +86,10 @@ describe("reading state", () => {
     const host = await startHost(tempDir());
     const lesson = await host.createLesson();
     const t0 = Date.now() - 1000;
-    await put(host, lesson, { clientId: A, draft: "  What about drag?  ", draftAt: t0 });
+    await put(host, lesson, { clientId: A, draft: "  What about drag?  ", draftAt: t0, draftSelection: { start: 2, end: 6 } });
     await put(host, lesson, { clientId: B, draft: "What about drag?", draftAt: t0 });
     expect((await sendFrom(host, lesson, "What about drag?")).status).toBe(200);
-    expect(await reading(host, lesson)).toMatchObject({ draft: "" });
+    expect(await reading(host, lesson)).toMatchObject({ draft: "", draftSelection: null });
     expect(await reading(host, lesson, B)).toMatchObject({ draft: "What about drag?" });
     // A debounced save of the sent text that was still in flight is older than the clear.
     await put(host, lesson, { clientId: A, draft: "What about drag?", draftAt: t0 + 1 });
@@ -143,6 +147,7 @@ describe("reading state", () => {
     expect((await host.get(`/api/v1/lessons/${lesson}/reading?client=not%20ok`)).status).toBe(400);
     expect((await host.get(`/api/v1/continue`)).status).toBe(400);
     expect((await put(host, lesson, { clientId: A, draft: "no clock" })).status).toBe(400);
+    expect((await put(host, lesson, { clientId: A, draftSelection: { start: 0, end: 1 } })).status).toBe(400);
     expect((await put(host, lesson, { clientId: A, anchor: { messageId: null, offset: -1, atEnd: false }, anchorAt: 1 })).status).toBe(400);
     expect((await put(host, lesson, { clientId: A, draft: "x".repeat(20_001), draftAt: 1 })).status).toBe(400);
     expect((await put(host, lesson, { clientId: A, extra: 1 })).status).toBe(400);
