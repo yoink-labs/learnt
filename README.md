@@ -87,6 +87,16 @@ The document has `schemaVersion: 1` and a `packages` array of complete manifests
 It is limited to 4 MiB. Publish changed manifests under new package versions
 and keep any earlier releases you want learners to discover in the array.
 Capabilities must use tools and engines already supported by the host.
+Releases can declare `compatibleHost` with stable `minimum` (inclusive) and
+`before` (exclusive) versions. The host compares the range with the version in
+`host/package.json`. A release can declare `contentHash` as the lowercase
+SHA-256 hex digest of its full manifest with `contentHash` omitted. Hash compact
+JSON with recursively sorted object keys, original array order, and non-ASCII
+characters escaped (Python `json.dumps(manifest, sort_keys=True, separators=(",", ":"))`).
+The digest covers the inline release and its tool references. Preview and install
+check declarations on the release and the tools it needs. Existing manifests can
+omit either field.
+
 If the feed is unavailable or invalid, the host keeps its last valid catalog
 for that run. The bundled releases, installed library, and private pack
 imports with locally available dependencies work offline after restart.
