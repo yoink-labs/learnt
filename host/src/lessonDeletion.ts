@@ -38,12 +38,19 @@ function deletionDetails(db: Database, id: string): LessonDeletionPreview {
       row.study ? "This lesson belongs to a study plan. Archive it to keep the planning history." :
         row.explorations ? "This lesson is linked to an exploration. Keep it to preserve its return point." :
           row.linked_work ? "Another lesson uses this lesson’s work. Archive it to preserve the linked evidence." : null;
+  // A draft save can change what deletion removes without creating a lesson event.
+  // Cursor and reading-position changes leave the saved material unchanged.
+  const savedDrafts = db.all(
+    "SELECT client_id, draft FROM reading_state WHERE lesson_id = ? AND draft <> '' ORDER BY client_id",
+    id,
+  );
   const result = {
     id, title: String(row.title), messages: Number(row.messages), canvasObjects: Number(row.canvas_objects),
     notebookPages: Number(row.notebook_pages), attempts: Number(row.attempts), cards: Number(row.cards),
+    drafts: savedDrafts.length,
     evidence: Number(row.evidence), conceptLinks: Number(row.concept_links), chessAnalyses: Number(row.chess_analyses), blocked,
   };
-  return { ...result, confirmation: payloadHash(id, { ...result, sequence: Number(row.last_sequence) }) };
+  return { ...result, confirmation: payloadHash(id, { ...result, sequence: Number(row.last_sequence), savedDrafts }) };
 }
 
 export function deleteLibraryLesson(store: Store, id: string, confirmation: unknown) {

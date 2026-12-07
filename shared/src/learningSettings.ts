@@ -72,6 +72,7 @@ export interface LessonDeletionPreview {
   evidence: number;
   conceptLinks: number;
   chessAnalyses?: number;
+  drafts?: number;
   blocked: string | null;
   confirmation: string;
 }
@@ -83,6 +84,7 @@ export function lessonDeletionImpact(preview: LessonDeletionPreview) {
     [preview.canvasObjects, "canvas object"],
     [preview.chessAnalyses ?? 0, "saved chess analysis", "saved chess analyses"],
     [preview.notebookPages, "notebook page"],
+    [preview.drafts ?? 0, "saved draft"],
     [preview.attempts, "attempt"],
     [preview.evidence, "evidence record"],
     [preview.conceptLinks, "concept link"],

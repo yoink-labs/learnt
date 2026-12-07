@@ -54,6 +54,16 @@ test("Learning Settings restores saved material and confirms deletion", async ({
   await page.goto(learning);
   await draft.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(draft.getByText(/This removes 1 notebook page/)).toBeVisible();
+  const draftSave = await page.request.put(`${host.origin}/api/v1/lessons/${draftId}/reading`, {
+    headers: { Origin: host.origin },
+    data: { clientId: "other-client", draft: "Try a different example.", draftAt: 1 },
+  });
+  expect(draftSave.ok()).toBeTruthy();
+  await draft.getByRole("button", { name: "Delete lesson permanently" }).click();
+  await expect(draft.getByRole("alert")).toHaveText("Review the current deletion preview before deleting this lesson.");
+
+  await draft.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(draft.getByText(/This removes 1 notebook page and 1 saved draft/)).toBeVisible();
   await pauseForRecording();
   await draft.getByRole("button", { name: "Delete lesson permanently" }).click();
   await expect(draft).toHaveCount(0);

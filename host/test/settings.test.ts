@@ -334,6 +334,62 @@ describe("library Settings", () => {
     expect((await read(host)).learning?.lessons).toMatchObject([{ id: keep }]);
   });
 
+  it("protects per-client saved drafts while allowing cursor-only changes after a deletion preview", async () => {
+    const host = await startHost(tempDir());
+    const lesson = await host.createLesson("Drafts to manage");
+    const path = `/api/v1/library/data/lessons/${lesson}`;
+    const reading = `/api/v1/lessons/${lesson}/reading`;
+    const save = async (clientId: string, draft: string, draftAt: number, draftSelection?: { start: number; end: number }) => {
+      const response = await host.request("PUT", reading, {
+        headers: { origin: host.origin }, body: { clientId, draft, draftAt, draftSelection },
+      });
+      expect(response.status, response.text).toBe(200);
+      return response.json();
+    };
+    const preview = async () => {
+      const response = await host.get(path);
+      expect(response.status, response.text).toBe(200);
+      expect(response.text).not.toContain("Private draft");
+      return response.json();
+    };
+    const remove = (confirmation: string) => host.request("DELETE", path, {
+      headers: { origin: host.origin, "if-match": `"${confirmation}"` },
+    });
+    const expectStale = async (confirmation: string) => {
+      const response = await remove(confirmation);
+      expect(response.status).toBe(409);
+      expect(response.json().error.code).toBe("lesson_changed");
+    };
+
+    await save("first", "Private draft A", 1);
+    const initial = await preview();
+    expect(initial.drafts).toBe(1);
+    await save("second", "Private draft B", 1);
+    await expectStale(initial.confirmation);
+    expect((await host.get(`${reading}?client=first`)).json().draft).toBe("Private draft A");
+    expect((await host.get(`${reading}?client=second`)).json().draft).toBe("Private draft B");
+
+    const beforeEdit = await preview();
+    expect(beforeEdit.drafts).toBe(2);
+    await save("second", "Private draft C", 2);
+    await expectStale(beforeEdit.confirmation);
+    const beforeRemoval = await preview();
+    expect(beforeRemoval.drafts).toBe(2);
+
+    // Replace the removed draft with identical text from a different client.
+    await save("second", "", 3);
+    await save("third", "Private draft C", 1);
+    const refreshed = await preview();
+    expect(refreshed.drafts).toBe(2);
+    await expectStale(beforeRemoval.confirmation);
+
+    const moved = await save("third", "Private draft C", 2, { start: 1, end: 3 });
+    expect(moved.draftSelection).toEqual({ start: 1, end: 3 });
+    expect((await preview()).confirmation).toBe(refreshed.confirmation);
+    expect((await remove(refreshed.confirmation)).status).toBe(200);
+    expect((await host.get(`${reading}?client=third`)).status).toBe(404);
+  });
+
   it("restores the original prompt title and instruction bytes for the next focus turn", async () => {
     const tutor = new RoutingFake((model, _prompt, sink) => sink.completed("Ready", model));
     const host = await startHost(tempDir(), { tutor });

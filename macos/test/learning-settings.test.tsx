@@ -16,7 +16,7 @@ test('Mac Learning archives and restores a focus and confirms permanent lesson d
   const lesson: LearningItem = { id: 'lesson1', title: 'Fraction notes', archived: false };
   const focus: LearningItem = { id: 'fractions', title: 'fractions', archived: false };
   const preview: LessonDeletionPreview = {
-    id: lesson.id, title: lesson.title, messages: 2, notebookPages: 1, canvasObjects: 0,
+    id: lesson.id, title: lesson.title, messages: 2, notebookPages: 1, canvasObjects: 0, drafts: 1,
     attempts: 0, cards: 0, evidence: 0, conceptLinks: 0, blocked: null, confirmation: 'current-preview',
   };
   const snapshot: SettingsSnapshot = {
@@ -77,7 +77,7 @@ test('Mac Learning archives and restores a focus and confirms permanent lesson d
   await press('Restore');
   assert.match(text(), /Active focus/);
   await press('Delete', 1);
-  assert.match(text(), /2 messages and 1 notebook page/);
+  assert.match(text(), /2 messages, 1 notebook page and 1 saved draft/);
   await press('Cancel');
   assert.equal(deletes, 0);
   await press('Delete', 1);
