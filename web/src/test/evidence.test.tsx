@@ -1,5 +1,8 @@
+// @vitest-environment happy-dom
 /** S11 web: Hint / Show answer / Skip / Ask from the question card, the draft, and the attempt history in plain language. */
-import { describe, expect, it } from "vitest";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   AnswerStore,
@@ -162,6 +165,38 @@ const card = (view: Partial<AnswerView> & Pick<AnswerView, "questions">, store?:
     />,
   );
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+
+it("keeps an unapplied edit and an applied answer out of the next question version", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const state = question("q1", "fractions");
+  state.question = { ...state.question, kind: "numeric", criteria: { kind: "numeric", tolerance: 0 } };
+  const answers = new AnswerStore(L, new FakeHost());
+  const mount = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(mount);
+  const render = () => act(async () => root.render(
+    <QuestionCard view={{ ...answers.state, questions: [state] }} answers={answers}
+      markCount={0} marking={false} viewing={null} onMarkTool={noop} onCheck={noop} />,
+  ));
+  try {
+    await render();
+    const input = mount.querySelector("input")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "1/1");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => mount.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]')!.click());
+    expect(mount.querySelector("textarea")?.value).toBe("1/1");
+    state.question = { ...state.question, version: 2 };
+    await render();
+    expect(mount.querySelector("dialog")).toBeNull();
+    expect(mount.querySelector("input")?.value).toBe("");
+    expect(mount.querySelector<HTMLButtonElement>('[type="submit"]')?.disabled).toBe(true);
+  } finally {
+    await act(async () => root.unmount());
+    mount.remove();
+    vi.unstubAllGlobals();
+  }
+});
 
 describe("the question card's history in plain language", () => {
   it("lists the first answer, the hint and the revision in order, with the help seen before each", () => {

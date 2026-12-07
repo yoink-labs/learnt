@@ -583,7 +583,7 @@ export class QuestionStore {
           if ([...cmd.answer].length > 200) throw new InvalidPayload("body.answer: must have at most 200 characters");
           const value = parseNumberAnswer(cmd.answer);
           if (value === null) throw new CommandRejected("answer_unreadable", "Enter a number or a fraction such as 3/4.", 400);
-          answer = cmd.answer.trim();
+          answer = cmd.answer;
           result = gradeNumericAnswer(criteria, answer, value);
         } else {
           answer = cmd.answer;

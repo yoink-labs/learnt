@@ -2,16 +2,17 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Equation } from "./MathText.tsx";
 import { insertAt, readDerivation, structures, writeDerivation } from "@learnt/protocol";
 
-export function EquationEditor({ latex, display, maxLength, onSave, onClose, mathKeyboard = true }: {
+export function EquationEditor({ latex, display, maxLength, onSave, onClose, mathKeyboard = true, numericAnswer = false }: {
   latex: string;
   display: boolean;
   mathKeyboard?: boolean;
+  numericAnswer?: boolean;
   maxLength: number;
   onSave: (latex: string, display: boolean) => void;
   onClose: () => void;
 }) {
-  const [original] = useState(() => readDerivation(latex));
-  const [lines, setLines] = useState(original.lines);
+  const [original] = useState(() => readDerivation(numericAnswer ? "" : latex));
+  const [lines, setLines] = useState(numericAnswer ? [latex] : original.lines);
   const [active, setActive] = useState(0);
   const field = useRef<HTMLTextAreaElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -21,7 +22,8 @@ export function EquationEditor({ latex, display, maxLength, onSave, onClose, mat
   const multiline = lines.length > 1 || !!original.prefix;
   // Inline dollar delimiters require non-whitespace edges and a single line.
   const requiresBlock = multiline || /^\s|\s$|\n/.test(source);
-  const tooLong = source.length + (block || requiresBlock ? 4 : 2) > maxLength;
+  const delimiterLength = numericAnswer ? 0 : block || requiresBlock ? 4 : 2;
+  const tooLong = source.length + delimiterLength > maxLength;
   const [systemKeyboard, setSystemKeyboard] = useState(() => !matchMedia("(pointer: coarse)").matches);
 
   useEffect(() => {
@@ -31,7 +33,8 @@ export function EquationEditor({ latex, display, maxLength, onSave, onClose, mat
     return () => modal.close();
   }, []);
 
-  const change = (text: string) => setLines((previous) => previous.map((line, i) => i === active ? text : line));
+  const change = (text: string) => setLines((previous) => previous.map((line, i) =>
+    i === active ? (numericAnswer ? text.replace(/\r?\n/g, " ") : text) : line));
   const moveCursor = (direction: -1 | 1) => {
     const el = field.current!;
     const { selectionStart, selectionEnd, value } = el;
@@ -115,16 +118,20 @@ export function EquationEditor({ latex, display, maxLength, onSave, onClose, mat
           onClick={() => { setSystemKeyboard(!systemKeyboard); field.current?.focus(); }}>ABC</button>
       </div>}
       <div className="equation-dialog__actions">
-        <button type="button" className="btn btn--secondary btn--small" onClick={() => {
-          setLines([...lines, ""]);
-          setActive(lines.length);
-          field.current?.focus();
-        }}>Add line</button>
-        <label className="equation-dialog__display">
-          <input type="checkbox" checked={block || requiresBlock} disabled={requiresBlock} onChange={(e) => setBlock(e.target.checked)} /> Block
-        </label>
+        {!numericAnswer && (
+          <>
+            <button type="button" className="btn btn--secondary btn--small" onClick={() => {
+              setLines([...lines, ""]);
+              setActive(lines.length);
+              field.current?.focus();
+            }}>Add line</button>
+            <label className="equation-dialog__display">
+              <input type="checkbox" checked={block || requiresBlock} disabled={requiresBlock} onChange={(e) => setBlock(e.target.checked)} /> Block
+            </label>
+          </>
+        )}
         <button type="button" className="btn btn--primary btn--small" disabled={tooLong || !lines.some((line) => line.trim())}
-          onClick={() => onSave(source, block || requiresBlock)}>{latex ? "Save equation" : "Insert equation"}</button>
+          onClick={() => onSave(source, block || requiresBlock)}>{numericAnswer ? "Use equation" : latex ? "Save equation" : "Insert equation"}</button>
       </div>
     </dialog>
   );

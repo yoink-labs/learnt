@@ -73,6 +73,13 @@ it("grades each keyed format, preserves written submissions, and replays public 
   expect(ask("code", { kind: "code", rubric: "REVISED RUBRIC" }, { prompt: "Write an updated function" })).toMatchObject({ ok: true, value: { version: 2 } });
   expect((await submit("code", { answer })).json().error.code).toBe("question_version_stale");
 
+  expect(ask("numeric", { kind: "numeric", value: 42, tolerance: 0 })).toMatchObject({ ok: true });
+  const numericAnswer = `${" ".repeat(198)}42`;
+  expect((await submit("numeric", { answer: `${numericAnswer} ` })).status).toBe(400);
+  expect((await submit("numeric", { answer: numericAnswer })).json().result.attempt).toMatchObject({
+    answer: numericAnswer, number: 1, result: { kind: "numeric", correct: true, given: numericAnswer, value: 42 },
+  });
+
   host.fake.release(turnId);
   await host.waitSettled(lesson);
   await host.stop();
@@ -86,7 +93,7 @@ it("grades each keyed format, preserves written submissions, and replays public 
   const replay = (await socket.subscribe(lesson, 0)).flatMap((frame) => frame.kind === "event" ? [frame.event] : []);
   await socket.close();
   const opened = replay.filter((event) => event.type === "question.opened");
-  expect(opened).toHaveLength(6);
+  expect(opened).toHaveLength(7);
   opened.forEach((event) => expectValid(lessonEvent, event));
   expect(JSON.stringify(opened)).not.toMatch(/PRIVATE|REVISED RUBRIC|AUTHORED SOLUTION|"key"|"rubric"/);
   expect(replay).toContainEqual(expect.objectContaining({ type: "attempt.submitted", result: { attempt: original } }));

@@ -343,8 +343,8 @@ h1, h2, h3 { margin: 0; }
 .evidence-correct__actions { display: flex; gap: 10px; align-items: center; }
 .question-card__target { font-size: 12px; margin: 2px 0 6px; color: var(--text-secondary); }
 .pill--fresh { margin-left: 0; margin-right: 4px; background: var(--tutor-badge-bg); color: var(--tutor-badge-text); }
-.question-card__typed { display: flex; gap: 8px; align-items: center; }
-.question-answer__input { flex: 1; min-width: 0; font: inherit; padding: 5px 8px; border: 1px solid var(--border-default); border-radius: var(--radius-sm); background: var(--bg-surface); color: var(--text-primary); }
+.question-card__typed { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.question-answer__input { flex: 1 1 10rem; min-width: 0; font: inherit; padding: 5px 8px; border: 1px solid var(--border-default); border-radius: var(--radius-sm); background: var(--bg-surface); color: var(--text-primary); }
 .question-answer__choices, .question-answer__written { display: grid; gap: 8px; justify-items: start; }
 .question-answer__choices fieldset { display: grid; gap: 6px; border: 0; padding: 0; min-width: 0; }
 .question-answer__choices legend { margin-bottom: 6px; }

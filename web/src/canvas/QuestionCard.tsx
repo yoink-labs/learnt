@@ -10,9 +10,29 @@ import { REVEAL_ORDER_LABEL } from "@learnt/protocol";
 import { useState } from "react";
 import { currentQuestion, QUESTION_KIND_LABEL, questionOptions, STATUS_TEXT, type AnswerStore, type AnswerView, type Attempt, type EvidenceInput, type Question } from "@learnt/protocol";
 import { MathText } from "../math/MathText.tsx";
+import { EquationEditor } from "../math/EquationEditor.tsx";
 import { historyLines, statusLine } from "./evidenceText.ts";
 
 const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+
+function NumericEquation({ answer, disabled, onChange }: { answer: string; disabled: boolean; onChange: (value: string) => void }) {
+  const [editing, setEditing] = useState(false);
+  return (
+    <>
+      <button type="button" className="btn btn--secondary btn--small" aria-haspopup="dialog" disabled={disabled} onClick={() => setEditing(true)}>
+        Equation editor
+      </button>
+      {editing && (
+        <EquationEditor latex={answer} display={false} numericAnswer maxLength={200}
+          onSave={(source) => {
+            onChange(source);
+            setEditing(false);
+          }}
+          onClose={() => setEditing(false)} />
+      )}
+    </>
+  );
+}
 
 export interface QuestionCardProps {
   view: AnswerView;
@@ -36,7 +56,7 @@ export interface QuestionCardProps {
 
 export function QuestionCard({ view, answers, markCount, marking, viewing, submittedQuestion, onMarkTool, onCheck, onWhy, savedCards, onSave, saving }: QuestionCardProps) {
   const [confirmReveal, setConfirmReveal] = useState<string | null>(null);
-  /** Typed answers being written, per question (S12). */
+  /** Typed answers being written, per question version. */
   const [typed, setTyped] = useState<Record<string, string>>({});
   const state = viewing ? view.questions.find((q) => q.question.id === viewing.questionId) : currentQuestion(view);
   if (!state) return null;
@@ -69,6 +89,7 @@ export function QuestionCard({ view, answers, markCount, marking, viewing, submi
   const choose = (index: number) => answers.editAnswerDraft?.(question.id, { choices: multiple
     ? picked.includes(index) ? picked.filter((choice) => choice !== index) : [...picked, index]
     : [index] });
+  const changeTyped = (value: string) => setTyped((t) => ({ ...t, [draftKey]: value }));
   const checkTyped = () => {
     if (written) answers.select(question.id);
     void answers.submitTyped?.(question.id, question.version, typedAnswer).then((a) => {
@@ -210,10 +231,11 @@ export function QuestionCard({ view, answers, markCount, marking, viewing, submi
             placeholder="Your answer, e.g. 3/4"
             value={viewing ? viewing.answer ?? "" : typedAnswer}
             disabled={!!viewing}
-            onChange={(e) => setTyped((t) => ({ ...t, [draftKey]: e.target.value }))}
+            onChange={(e) => changeTyped(e.target.value)}
             data-testid="typed-answer"
           />
           {question.criteria.kind === "numeric" && question.criteria.unit && <span className="meta">{question.criteria.unit}</span>}
+          {!viewing && <NumericEquation key={draftKey} answer={typedAnswer} disabled={busy} onChange={changeTyped} />}
           <button type="submit" className="btn btn--primary btn--small" disabled={!!view.submitting || !!viewing || !typedAnswer.trim()} data-testid="check-answer">
             {view.submitting ? "Checking…" : "Check my answer"}
           </button>
