@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { AssetStore } from "./assets.ts";
 /**
  * Runs tutor turns through the in-process adapter and commits their outcome.
@@ -429,11 +430,13 @@ export class TurnService {
       counts.set(digest, occurrence);
       return `tcmd_${payloadHash(digest, { occurrence })}`;
     };
+    // Provider callbacks may arrive on a shared stream created by another request.
+    const inTurn = AsyncLocalStorage.snapshot();
     return {
-      delta: (index, text) => this.guard(() => { if (valid()) this.onDelta(turnId, index, text); }),
-      tool: (call) => valid() ? this.classroomTool(turnId, call, attemptId) : ended,
-      canvas: (command) => valid() ? this.tutorEdit(turnId, { ...command, commandId: commandId(command) }) : ended,
-      question: (command) => valid() ? this.tutorQuestion(turnId, { ...command, commandId: commandId(command) }) : ended,
+      delta: (index, text) => inTurn(() => this.guard(() => { if (valid()) this.onDelta(turnId, index, text); })),
+      tool: (call) => inTurn(() => valid() ? this.classroomTool(turnId, call, attemptId) : ended),
+      canvas: (command) => inTurn(() => valid() ? this.tutorEdit(turnId, { ...command, commandId: commandId(command) }) : ended),
+      question: (command) => inTurn(() => valid() ? this.tutorQuestion(turnId, { ...command, commandId: commandId(command) }) : ended),
     };
   }
 

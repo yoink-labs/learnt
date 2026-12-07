@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import { WebSocket } from "ws";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cid, startHost, tempDir, WsClient } from "./harness.ts";
+import { cid, rawRequest, startHost, tempDir, WsClient } from "./harness.ts";
 
 const credential = "synthetic-credential-canary";
 const learnerText = "synthetic-learner-content-canary";
@@ -103,6 +103,65 @@ describe("local request diagnostics", () => {
     await client.close();
     expect(logged.mock.calls).toEqual(["invalid_frame", "not_found", "internal"].map((category) =>
       ["[learnt] failure", { requestId, transport: "events", category }]));
+  });
+
+  it("keeps overlapping HTTP, socket, adapter output and cancellation failures associated", async () => {
+    const host = await startHost(tempDir());
+    host.fake.auto = false;
+    const [first, second] = await Promise.all([host.createLesson(), host.createLesson()]);
+    const [sent, other] = await Promise.all([host.send(first, learnerText), host.send(second, learnerText)]);
+    const firstTurn = sent.json().result.turnId;
+    const secondTurn = other.json().result.turnId;
+    const sink = host.fake.sinks.get(firstTurn)!;
+    host.host.bus.subscribe(first, frame => {
+      if (frame.kind === "delta") throw new Error(learnerText);
+    });
+    vi.spyOn(host.fake, "cancel").mockImplementationOnce(() => {
+      // A shared provider can dispatch output for the first turn while cancelling the second.
+      sink.delta(0, learnerText);
+      throw new Error(credential);
+    });
+    const ws = new WebSocket(`ws://127.0.0.1:${host.port}/api/v1/events`, {
+      headers: { origin: host.origin, cookie: `learnt_session=${host.cookie}`, "x-request-id": forgedId },
+    });
+    const client = new WsClient(ws);
+    const opened = once(ws, "open");
+    const [upgrade] = await once(ws, "upgrade");
+    await opened;
+    const [cancel, missing, frames] = await Promise.all([
+      host.post(`/api/v1/lessons/${second}/commands`, { commandId: cid(), kind: "turn.cancel", turnId: secondTurn }),
+      host.get(`/api/v1/lessons/${learnerText}/snapshot`),
+      client.subscribe(learnerText, 0),
+    ]);
+    await client.close();
+    sink.completed("done", "fake");
+    expect((await host.waitSettled(first)).turns[0]?.status).toBe("completed");
+    expect((await host.snapshot(second)).turns[0]?.status).toBe("interrupted");
+    expect(cancel.status).toBe(200);
+    expect(missing.status).toBe(404);
+    expect(frames[0]).toMatchObject({ kind: "error", code: "not_found" });
+    expect(logged.mock.calls).toHaveLength(4);
+    for (const record of [
+      { requestId: sent.headers["x-request-id"], transport: "http", category: "tutor_output" },
+      { requestId: cancel.headers["x-request-id"], transport: "http", category: "tutor_cleanup" },
+      { requestId: missing.headers["x-request-id"], transport: "http", category: "not_found", status: 404 },
+      { requestId: upgrade.headers["x-request-id"], transport: "events", category: "not_found" },
+    ]) expect(logged.mock.calls).toContainEqual(["[learnt] failure", record]);
+  });
+
+  it("correlates a version negotiation rejection and preserves the supported versions", async () => {
+    const host = await startHost(tempDir());
+    const reply = await rawRequest(host.port, "GET", "/api/v1/events", {
+      host: `127.0.0.1:${host.port}`, origin: host.origin, connection: "Upgrade", upgrade: "websocket",
+      "sec-websocket-key": "AAAAAAAAAAAAAAAAAAAAAA==", "sec-websocket-version": "7", "x-request-id": forgedId,
+    });
+    expect(reply.status).toBe(400);
+    expect(reply.headers["sec-websocket-version"]).toBe("13, 8");
+    expect(reply.text).toBe("Missing or invalid Sec-WebSocket-Version header");
+    expect(reply.headers["x-request-id"]).toMatch(uuid);
+    expect(logged.mock.calls).toEqual([["[learnt] failure", {
+      requestId: reply.headers["x-request-id"], transport: "events", category: "invalid_request", status: 400,
+    }]]);
   });
 
   it("preserves the two event access rejection paths", async () => {

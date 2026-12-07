@@ -2,7 +2,7 @@ import { lessonAssets, removeLessonAsset, renameLessonAsset } from "./lessonAsse
 import { AssetStore, readImage } from "./assets.ts";
 /** The host: versioned API, event WebSocket, bootstrap exchange and the built web UI, all on one origin. */
 import { closeSync, constants, mkdirSync, openSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createServer, STATUS_CODES, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { hostname } from "node:os";
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -913,6 +913,18 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     if (requestId) headers.push(`${requestIdHeader}: ${requestId}`);
   });
 
+  wss.on("wsClientError", (error, socket, req) => {
+    // ws supplies the rejection body. Preserve its method and version negotiation responses.
+    const status = req.method === "GET" ? 400 : 405;
+    const version = error.message === "Missing or invalid Sec-WebSocket-Version header"
+      ? "Sec-WebSocket-Version: 13, 8\r\n" : "";
+    logFailure("invalid_request", status);
+    socket.once("finish", () => socket.destroy());
+    socket.end(`HTTP/1.1 ${status} ${STATUS_CODES[status]}\r\nConnection: close\r\n` +
+      `Content-Type: text/html\r\nContent-Length: ${Buffer.byteLength(error.message)}\r\n` +
+      `${version}${requestIdHeader}: ${currentRequestId()}\r\n\r\n${error.message}`);
+  });
+
   function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer, request: RequestLog): void {
     const reject = (status: number, text: string) => {
       request.failure(statusFailure(status), status);
@@ -930,13 +942,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       const refused = lanGuard.check(req, true);
       if (refused) return reject(refused.status, refused.status === 401 ? "Unauthorized" : refused.status === 404 ? "Not Found" : "Forbidden");
     } else if (guard.check(req, true)) return reject(403, "Forbidden");
-    // ws performs its own handshake validation before accepting the connection.
-    let accepted = false;
-    wss.handleUpgrade(req, socket, head, (ws) => {
-      accepted = true;
-      events(ws, req, connection, request);
-    });
-    if (!accepted) request.failure("invalid_request");
+    wss.handleUpgrade(req, socket, head, (ws) => events(ws, req, connection, request));
   }
 
   function events(ws: WebSocket, req: IncomingMessage, connection: Route, request: RequestLog): void {
