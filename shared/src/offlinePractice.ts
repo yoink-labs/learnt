@@ -5,6 +5,8 @@ import type { Point } from "./viewport.ts";
 export const MAX_PRACTICE_CARDS = 12;
 export const MAX_PRACTICE_MARKS = 50;
 export const MAX_PRACTICE_ANSWER = 2000;
+/** Clients opt in when selecting and downloading. Existing outbox entries need no capability. */
+export const OPEN_TEXT_PRACTICE_V1 = "open_text_v1";
 
 export interface PracticeChoice {
   cardId: string;

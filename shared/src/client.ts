@@ -21,7 +21,7 @@ import type { AssessmentCommand, AssessmentLibrary, AssessmentResult, Assessment
 import type { ExplorationCommand, ExplorationResult, LessonExplorations } from "./exploration.ts";
 import type { ImageAsset, LessonAsset } from "./assets.ts";
 import type { CanvasAtSequence, CanvasHistory, CanvasObject, ObjectRevision, SaveViewStateRequest, ViewState } from "./canvas.ts";
-import type { PracticeChoice, PracticeDownload, PracticeFeedback, PracticeUpload } from "./offlinePractice.ts";
+import type { OPEN_TEXT_PRACTICE_V1, PracticeChoice, PracticeDownload, PracticeFeedback, PracticeUpload } from "./offlinePractice.ts";
 import { LessonSync } from "./lessonSync.ts";
 import type { EquationMatch, LibraryEquationMatch } from "./math.ts";
 import type { AnswerInput, Attempt, LessonQuestions, Question, QuestionDraft } from "./questions.ts";
@@ -130,10 +130,12 @@ export function createHostApi(opts: HostApiOptions = {}) {
     session: (signal?: AbortSignal) => call<SessionInfo>("/session", { signal }),
     diagnostics: () => call<HostDiagnostics>("/diagnostics"),
     tutor: () => call<TutorInfo>("/tutor"),
-    practiceChoices: (goal: string, goalId?: string) =>
-      call<{ goal: string; cards: PracticeChoice[] }>(`/practice?${new URLSearchParams({ goal, ...(goalId ? { goalId } : {}) })}`),
-    practiceDownload: (goal: string, cards: { cardId: string; version: number }[]) =>
-      call<PracticeDownload>("/practice/downloads", { method: "POST", body: JSON.stringify({ goal, cards }) }),
+    practiceChoices: (goal: string, goalId?: string, capability?: typeof OPEN_TEXT_PRACTICE_V1) =>
+      call<{ goal: string; cards: PracticeChoice[] }>(`/practice?${new URLSearchParams({
+        goal, ...(goalId ? { goalId } : {}), ...(capability ? { capability } : {}),
+      })}`),
+    practiceDownload: (goal: string, cards: { cardId: string; version: number }[], capability?: typeof OPEN_TEXT_PRACTICE_V1) =>
+      call<PracticeDownload>("/practice/downloads", { method: "POST", body: JSON.stringify({ goal, cards, capability }) }),
     practiceUpload: (upload: PracticeUpload) =>
       call<{ attemptId: string }>("/practice/attempts", { method: "POST", body: JSON.stringify(upload) }),
     practiceFeedback: (downloadId: string, attemptId: string) =>

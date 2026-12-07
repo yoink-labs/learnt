@@ -1,7 +1,8 @@
 import { Prose } from "../markdown/Prose.tsx";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
-  MAX_PRACTICE_ANSWER, MAX_PRACTICE_CARDS, MAX_PRACTICE_MARKS, WORLD_LIMIT, newCommandId, practicePending, practicePoint, practiceRemaining,
+  MAX_PRACTICE_ANSWER, MAX_PRACTICE_CARDS, MAX_PRACTICE_MARKS, OPEN_TEXT_PRACTICE_V1, WORLD_LIMIT,
+  newCommandId, practicePending, practicePoint, practiceRemaining,
   REVEAL_ORDER_LABEL, type Point, type PracticeChoice, type PracticeQuestion, type SavedPractice, type StudyGoalSummary,
 } from "@learnt/protocol";
 import { api, HttpError } from "../api.ts";
@@ -130,7 +131,7 @@ export function PracticePage({ initialGoalId }: { initialGoalId?: string }) {
         <form className="practice-form" onSubmit={(event) => {
           event.preventDefault();
           void perform(async () => {
-            const result = await api.practiceChoices(goal, goalId || undefined);
+            const result = await api.practiceChoices(goal, goalId || undefined, OPEN_TEXT_PRACTICE_V1);
             setPrepared(result);
             setSelected(result.cards.filter((c) => c.suggested).map((c) => c.cardId));
           });
@@ -160,7 +161,7 @@ export function PracticePage({ initialGoalId }: { initialGoalId?: string }) {
             </ul>
             <button className="btn btn--primary" disabled={busy || !sync.online || !selected.length} onClick={() => void perform(async () => {
               const cards = prepared.cards.filter((c) => selected.includes(c.cardId)).map(({ cardId, version }) => ({ cardId, version }));
-              const download = await api.practiceDownload(prepared.goal, cards);
+              const download = await api.practiceDownload(prepared.goal, cards, OPEN_TEXT_PRACTICE_V1);
               await shelf.add(download);
               void navigator.storage?.persist?.().catch(() => {});
               setPrepared(null);

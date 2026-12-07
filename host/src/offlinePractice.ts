@@ -1,7 +1,7 @@
 import sharp from "sharp";
 import { AdapterError, type TutorAdapter } from "@learnt/bridge";
 import {
-  layoutObjects, placedBounds, MAX_PRACTICE_ANSWER, MAX_PRACTICE_CARDS, MAX_PRACTICE_MARKS, REVEAL_ORDERS,
+  layoutObjects, placedBounds, MAX_PRACTICE_ANSWER, MAX_PRACTICE_CARDS, MAX_PRACTICE_MARKS, OPEN_TEXT_PRACTICE_V1, REVEAL_ORDERS,
   WORLD_LIMIT, practiceAnswerError, type CanvasObject, type LessonEvent, type PracticeChoice,
   type PracticeDownload, type PracticeFeedback, type PracticeQuestion, type PracticeUpload,
 } from "@learnt/protocol";
@@ -148,12 +148,12 @@ export class OfflinePractice {
 
   close() { this.stop.abort(); }
 
-  async choices(rawGoal: string | null, goalId: string | null, clientSignal: AbortSignal): Promise<{ goal: string; cards: PracticeChoice[] }> {
+  async choices(rawGoal: string | null, goalId: string | null, clientSignal: AbortSignal, openText = false): Promise<{ goal: string; cards: PracticeChoice[] }> {
     const plan = goalId ? this.study.plan(id(goalId), { includeDeleted: true }) : null;
     if (plan?.archivedAt) throw new CommandRejected("goal_archived", "Choose an active goal.", 409);
     const goal = plan?.title ?? string(rawGoal, 200).trim();
     const skills = new Set(plan?.items.map((item) => item.skillId));
-    const ranked = this.rank(goal, skills);
+    const ranked = this.rank(goal, skills, openText);
     const candidates = ranked.slice(0, MAX_TUTOR_CANDIDATES).map(({ question, card }) => ({
       cardId: card.cardId, version: card.version,
       prompt: card.prompt.slice(0, 480), lesson: card.lesson.slice(0, 120),
@@ -176,7 +176,7 @@ export class OfflinePractice {
     if (this.stop.signal.aborted || clientSignal.aborted) return { goal, cards: [] };
 
     // A lesson or card can disappear while the tutor is working.
-    const current = this.rank(goal, skills);
+    const current = this.rank(goal, skills, openText);
     const available = new Map(current.map(({ card }) => [card.cardId, card]));
     if (selected && selected.every(({ cardId, version }) => available.get(cardId)?.version === version)) {
       const suggested = selected.map(({ cardId }) => {
@@ -258,7 +258,7 @@ export class OfflinePractice {
     }
   }
 
-  private rank(goal: string, skills: Set<string>) {
+  private rank(goal: string, skills: Set<string>, openText: boolean) {
     const terms = [...new Set(goal.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [])];
     const cards = this.db.all(`SELECT q.*, b.id AS card_id, l.title,
         (SELECT json_extract(a.result_json, '$.correct') FROM attempts a
@@ -267,8 +267,9 @@ export class OfflinePractice {
         (SELECT MAX(a.submitted_at) FROM attempts a
          WHERE a.question_id = q.id AND a.question_version = q.version AND json_extract(a.result_json, '$.status') <> 'ungraded') AS last_attempt
       FROM bank_cards b JOIN questions q ON q.id = b.question_id AND q.version = b.question_version
-      JOIN lessons l ON l.id = b.lesson_id WHERE q.kind IN ('numeric', 'diagram_selection', 'open_text')
-      ORDER BY b.created_at DESC, b.id`);
+      JOIN lessons l ON l.id = b.lesson_id
+      WHERE q.kind IN ('numeric', 'diagram_selection') OR (? = 1 AND q.kind = 'open_text')
+      ORDER BY b.created_at DESC, b.id`, Number(openText));
     return cards.map((row) => {
       const question = toQuestion(row);
       const words = new Set(`${row.title} ${question.skill.label} ${question.topic ?? ""} ${question.prompt}`
@@ -295,6 +296,7 @@ export class OfflinePractice {
   async download(body: unknown): Promise<PracticeDownload> {
     const data = fields(body);
     const goal = string(data.goal, 200).trim();
+    const openText = data.capability === OPEN_TEXT_PRACTICE_V1;
     if (!Array.isArray(data.cards) || data.cards.length < 1 || data.cards.length > MAX_PRACTICE_CARDS) throw invalid();
     const selection = data.cards.map((raw: unknown) => {
       const card = fields(raw);
@@ -314,7 +316,7 @@ export class OfflinePractice {
         JOIN questions q ON q.id = b.question_id AND q.version = b.question_version
         JOIN lessons l ON l.id = b.lesson_id WHERE b.id = ? AND b.question_version = ?`, card.cardId, card.version);
       if (!row) throw new CommandRejected("card_not_found", "A selected card changed or was removed. Prepare the selection again.", 409);
-      if (!supportsDownload(row.kind)) {
+      if (!supportsDownload(row.kind) || (row.kind === "open_text" && !openText)) {
         throw new InvalidPayload("This question format is available in connected classroom practice.");
       }
       const { q, objects, explanation } = this.material(row);
