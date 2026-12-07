@@ -26,6 +26,9 @@ jobs:
         with:
           node-version: 26
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            macos/package-lock.json
 
       - name: Install
         run: npm ci
@@ -49,6 +52,12 @@ jobs:
 
       - name: Build (host bundle + web)
         run: npm run build
+
+      - name: Install Mac client test dependencies
+        run: npm ci --prefix macos
+
+      - name: Test Mac Home against the built host
+        run: npm run test:home --prefix macos
 
   macos-paths:
     if: github.event_name == 'pull_request'

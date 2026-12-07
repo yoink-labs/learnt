@@ -221,6 +221,20 @@ final class LearntLaunch: RCTEventEmitter {
     writeOfflineFile("recent-lessons.json", json: json, expected: expected, resolve: resolve, reject: reject)
   }
 
+  @objc(readHomeQuestions:rejecter:)
+  func readHomeQuestions(resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
+    do {
+      resolve(try offlineContents(offlineFile("home-questions.json")))
+    } catch {
+      reject("E_HOME_QUESTIONS", "Could not open saved Home questions.", error)
+    }
+  }
+
+  @objc(writeHomeQuestions:expected:resolver:rejecter:)
+  func writeHomeQuestions(_ json: String, expected: String?, resolver resolve: RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
+    writeOfflineFile("home-questions.json", json: json, expected: expected, resolve: resolve, reject: reject)
+  }
+
   private func writeOfflineFile(_ name: String, json: String, expected: String?,
                                 resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
     do {
