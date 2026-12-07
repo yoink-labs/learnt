@@ -9,6 +9,12 @@ import { Diagram } from './QuestionBankView';
 import { startLesson } from './startLesson';
 import { MAC_CLIENT, saveLocalLessonDrafts } from './useLessonDraft';
 
+/**
+ * The unsent Home question for each library, with the IDs of its last attempt. Home unmounts for
+ * every other destination and for the offline screen, so this outlives the view until the app quits.
+ */
+const homeQuestions = new Map<string, { text: string; attempt?: { text: string; lesson: string; message: string } }>();
+
 export function HomeView({ conn, plan, planError, revision, colors, scale, onOpen, onPlan }: {
   conn: HostConnection;
   plan?: StudyPlan | null;
@@ -20,7 +26,13 @@ export function HomeView({ conn, plan, planError, revision, colors, scale, onOpe
   onPlan(goalId: string): void;
 }) {
   const styles = makeStyles(colors, scale);
-  const [question, setQuestion] = useState('');
+  const library = conn.recentLibrary?.fingerprint ?? conn.hostUrl;
+  const [question, setQuestionText] = useState(() => homeQuestions.get(library)?.text ?? '');
+  const setQuestion = (text: string) => {
+    setQuestionText(text);
+    if (text) homeQuestions.set(library, { text, attempt: homeQuestions.get(library)?.attempt });
+    else homeQuestions.delete(library);
+  };
   const [preview, setPreview] = useState<ContinuePreview>();
   const [previewError, setPreviewError] = useState<string>();
   const [objects, setObjects] = useState<CanvasObject[]>([]);
@@ -29,7 +41,6 @@ export function HomeView({ conn, plan, planError, revision, colors, scale, onOpe
   const [practiceError, setPracticeError] = useState<string>();
   const mounted = useRef(false);
   const busy = useRef(false);
-  const attempt = useRef<{ text: string; lesson: string; message: string }>(undefined);
   const intents = useRef(new Intents());
 
   useEffect(() => {
@@ -71,12 +82,17 @@ export function HomeView({ conn, plan, planError, revision, colors, scale, onOpe
   const ask = async () => {
     const text = question.trim();
     if (!text || busy.current) return;
-    if (attempt.current?.text !== text) attempt.current = { text, lesson: newCommandId(), message: newCommandId() };
+    // A retry of the same question, even after leaving Home, reuses the lesson a lost send created.
+    const previous = homeQuestions.get(library)?.attempt;
+    const attempt = previous?.text === text ? previous : { text, lesson: newCommandId(), message: newCommandId() };
+    homeQuestions.set(library, { text: question, attempt });
     busy.current = true;
     setPending('question');
     setQuestionError(undefined);
     try {
-      const id = await startLesson(conn.api, text, attempt.current);
+      const id = await startLesson(conn.api, text, attempt);
+      // A different question typed on a later visit to Home stays.
+      if (homeQuestions.get(library)?.text.trim() === text) homeQuestions.delete(library);
       if (mounted.current) onOpen(id);
     } catch (err) {
       if (mounted.current) setQuestionError(`${errorText(err)} Your question is still here.`);

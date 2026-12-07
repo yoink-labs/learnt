@@ -105,6 +105,30 @@ test('normal Mac launch starts an empty-library question, continues its saved dr
       assert.equal(find('home-continue'), undefined);
       assert.equal((await node('home-start')).props.disabled, true);
       await input('home-question', question);
+      // The lesson is created, then the question's first send is lost on the way to the host.
+      const realFetch = globalThis.fetch;
+      let lost = 0;
+      globalThis.fetch = async (...args: Parameters<typeof fetch>) => {
+        if (!lost && String(args[1]?.body ?? '').includes('"message.send"')) {
+          lost++;
+          throw new TypeError('Network request failed');
+        }
+        return realFetch(...args);
+      };
+      try {
+        await press('home-start');
+        await until(() => tree?.root.findAll((item) => item.props.accessibilityRole === 'alert' && typeof item.type === 'string').length, 'failed start alert');
+      } finally {
+        globalThis.fetch = realFetch;
+      }
+      assert.equal(lost, 1);
+      const partial = (await api.lessons()).lessons;
+      assert.equal(partial.length, 1);
+      assert.deepEqual((await api.snapshot(partial[0]!.id)).messages, []);
+      await press('open-search');
+      await until(() => !find('mac-home'), 'Search instead of Home');
+      await press('open-home');
+      await until(() => value('home-question') === question, 'the unsent question after leaving Home');
       const start = await node('home-start');
       await act(async () => {
         start.props.onPress();
@@ -119,11 +143,12 @@ test('normal Mac launch starts an empty-library question, continues its saved dr
       assert.equal(snapshot.messages.filter((message) => message.author === 'learner').length, 1);
       assert.equal(snapshot.messages[0]?.text, question);
       assert.equal(snapshot.turns[0]?.status, 'completed');
-      console.log('Empty library → native Home question → one saved Demo lesson and reply');
+      console.log('Empty library → lost first send → leave Home → retry → one saved Demo lesson and reply');
 
       await input('composer', draft);
       await press('open-home');
       await node('home-continue-draft');
+      assert.equal(value('home-question'), '');
       await until(async () => (await api.reading(id, 'macos')).draft === draft, 'saved Mac draft');
       await unmount();
       await host.stop();
