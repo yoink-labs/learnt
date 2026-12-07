@@ -32,9 +32,13 @@ export class UnavailableAdapter implements TutorAdapter {
  * The daex adapter keeps its SDK state (`<data dir>/daex`) and provider
  * workspace beside the library, so it gets the host's data dir.
  */
-export function loadAdapter(name: string, dataDir: string, env: NodeJS.ProcessEnv = process.env): TutorAdapter {
+export function loadAdapter(name: string, dataDir: string, daexRuntime?: string): TutorAdapter {
   try {
-    return makeAdapter(name, { ...env, LEARNT_DATA_DIR: dataDir }, (line) => console.info(`[daex] ${line}`));
+    return makeAdapter(name, {
+      ...process.env,
+      LEARNT_DATA_DIR: dataDir,
+      ...(daexRuntime && { LEARNT_DAEX_RUNTIME: daexRuntime }),
+    }, (line) => console.info(`[daex] ${line}`));
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);
     console.warn(`[learnt] tutor adapter "${name}" unavailable: ${detail}`);
