@@ -61,6 +61,36 @@ async function library(host: Running): Promise<PackageLibrary> {
 }
 
 describe("S30 package API", () => {
+  it("removes only the selected capability and retains the saved pack lesson through reinstall", async () => {
+    const host = await startHost(tempDir());
+    await install(host, catalog(pack));
+    const selection = { id: pack.id, version: pack.version, activityId: pack.activities[0]!.id };
+    const activityUrl = libraryUrl + "/open-activity";
+    const { lessonId } = (await host.post(activityUrl, selection)).json();
+    const snapshot = await host.snapshot(lessonId);
+    const before = await library(host);
+    const command = { kind: "capability.uninstall", commandId: cid(), id: tool.id, version: tool.version, after: before.latestSequence };
+    const uninstallUrl = libraryUrl + "/uninstall";
+    expect((await host.post(uninstallUrl, { ...command, id: pack.id, version: pack.version })).status).toBe(409);
+    const removed = await host.post(uninstallUrl, command);
+    expect(removed.status, removed.text).toBe(200);
+    expect(removed.json()).toMatchObject({ type: "package.uninstalled", sequence: before.latestSequence + 1 });
+    expect((await host.get(`${eventsUrl}?after=${before.latestSequence}`)).json().events).toEqual([removed.json()]);
+    expect((await library(host)).packages).toEqual(before.packages.filter(({ manifest }) => manifest.kind === "lesson-pack"));
+    expect((await host.post(activityUrl, selection)).json()).toEqual({ lessonId });
+    expect(await host.snapshot(lessonId)).toEqual(snapshot);
+    expect(() => host.host.packages.resolveCapability(pack.requires[0]!)).toThrow("Install grid-distance");
+
+    await install(host, catalog(tool));
+    const restored = await library(host);
+    expect((await host.post(uninstallUrl, command)).json()).toEqual(removed.json());
+    expect((await host.post(uninstallUrl, { ...command, commandId: cid() })).status).toBe(409);
+    expect((await host.post(uninstallUrl, { ...command, after: restored.latestSequence })).json().error.code).toBe("command_id_reused");
+    expect(await library(host)).toEqual(restored);
+    expect(host.host.packages.resolveCapability(pack.requires[0]!).tool.run?.(pack.activities[0]!.position!.value)).toBe(5);
+    expect(await host.snapshot(lessonId)).toEqual(snapshot);
+  });
+
   it("keeps the last valid release and rechecks dependencies before committing a catalog install", async () => {
     const nextPack = { ...pack, version: "1.1.0", requires: [{ id: tool.id, minimumVersion: "1.1.0" }] };
     const nextTool = { ...tool, version: "1.1.0" };
@@ -471,12 +501,17 @@ describe("package swap validation", () => {
   it("applies migration 0021 and later fills reserved migration numbers without deleting packages", () => {
     const db = new Database(":memory:");
     try {
-      db.migrate(MIGRATIONS.filter(([name]) => name !== "0021_packages.sql"));
-      expect(db.migrate()).toEqual(["0021_packages.sql"]);
+      const beforeUninstall = MIGRATIONS.filter(([name]) => name !== "0053_package_uninstall.sql");
+      db.migrate(beforeUninstall.filter(([name]) => name !== "0021_packages.sql"));
+      expect(db.migrate(beforeUninstall)).toEqual(["0021_packages.sql"]);
       const packages = new PackageStore(db);
       const source = catalog(pack);
-      packages.install(command(source, packages.preview(source).token));
+      const installed = packages.install(command(source, packages.preview(source).token));
       const before = packages.library();
+      expect(db.migrate()).toEqual(["0053_package_uninstall.sql"]);
+      expect(packages.events(0).events).toMatchObject(installed.result.installed.map(({ manifest, installedAt }) => ({
+        type: "package.installed", result: { id: manifest.id, installedAt },
+      })));
       const nextVersion = String(db.schemaVersion() + 1).padStart(4, "0");
       const extra = [`${nextVersion}_reserved_order_test.sql`, "CREATE TABLE package_migration_probe (id TEXT PRIMARY KEY)"] as const;
       const withBackfill = [...MIGRATIONS, extra];
