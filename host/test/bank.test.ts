@@ -559,5 +559,20 @@ describe("study goal titles on bank cards", () => {
       );
     });
     expect((await titlesByCard())[sharedCard]).toEqual(["Payments systems exam", "Platform interview"]);
+
+    const deleteGoal = (id: string) => host.host.db.write(() => {
+      host.host.db.run("UPDATE study_goals SET deleted_at = CURRENT_TIMESTAMP WHERE lesson_id = ?", id);
+    });
+    deleteGoal(linked);
+    expect((await titlesByCard())[sharedCard]).toEqual(["Platform interview"]);
+
+    // A surviving linked goal no longer uses a deleted owner's lesson.
+    host.host.db.write(() => {
+      host.host.db.run("UPDATE study_goals SET deleted_at = NULL WHERE lesson_id = ?", linked);
+    });
+    deleteGoal(owner);
+    expect(await titlesByCard()).toEqual({
+      [sharedCard]: [], [pagingCard]: [], [reviewCard]: [], [goalLessonCard]: [], [unrelatedCard]: [],
+    });
   });
 });
