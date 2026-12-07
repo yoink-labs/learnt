@@ -131,7 +131,7 @@ describe("saving an exchange (the learner, from the question card)", () => {
 
     const listed = await bank(g.host, `/api/v1/lessons/${g.lesson}/cards`);
     expect(listed.cards).toHaveLength(1);
-    expect(listed.cards[0]).toMatchObject({ card, lessonTitle: "How GPS finds you", firstAttempt: first, attempts: 1, status: { status: "difficulty" } });
+    expect(listed.cards[0]).toMatchObject({ card, lessonTitle: "How GPS finds you", goalTitles: [], firstAttempt: first, attempts: 1, status: { status: "difficulty" } });
     // The link back to the exchange: the tutor reply that asked the question.
     const asked = (await g.host.snapshot(g.lesson)).messages.find((m) => m.author === "tutor")!;
     expect(listed.cards[0]!.exchange).toEqual({ turnId: asked.turnId, messageId: asked.id });

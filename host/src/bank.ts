@@ -242,6 +242,19 @@ export class BankStore {
     const evidence = this.db.all("SELECT * FROM question_evidence WHERE question_id = ? AND question_version = ? ORDER BY sequence", card.questionId, card.questionVersion).map(toEvidence);
     const firstAttempt = attempts[0] ?? null;
     const lessonTitle = s(this.db.get("SELECT title FROM lessons WHERE id = ?", card.lessonId)!.title);
+    const goalTitles = this.db.all(
+      `SELECT DISTINCT json_extract(goal.target_json, '$.title') AS title
+       FROM study_goals goal
+       WHERE goal.deleted_at IS NULL AND goal.lesson_id IN (
+         SELECT goal_id FROM study_sessions WHERE lesson_id = ?
+         UNION ALL
+         SELECT link.goal_id FROM study_objective_links link
+         JOIN study_goals owner ON owner.lesson_id = link.owner_id AND owner.deleted_at IS NULL
+         WHERE link.lesson_id = ?
+       )
+       ORDER BY title`,
+      card.lessonId, card.lessonId,
+    ).map((goal) => s(goal.title));
     const asking = question.turnId ? this.db.get("SELECT id FROM messages WHERE turn_id = ? AND author = 'tutor' ORDER BY position LIMIT 1", question.turnId) : undefined;
     const practice: CardPractice[] = this.db
       .all(
@@ -258,6 +271,7 @@ export class BankStore {
     return {
       card,
       lessonTitle,
+      goalTitles,
       question,
       firstAttempt,
       attempts: attempts.length,
