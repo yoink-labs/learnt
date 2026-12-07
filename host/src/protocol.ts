@@ -1,5 +1,6 @@
 import { STUDY_SOURCE_KINDS, type SharedStudyPlan, type StudyCommand, type StudyProposal } from "@learnt/protocol";
 import { MAX_ATTACHMENT_PAGES } from "@learnt/protocol";
+import { fixedStudyDates, studyActivityOrder } from "./scheduleStudy.ts";
 /**
  * Runtime validation for the wire types in shared/src/host.ts.
  *
@@ -1153,6 +1154,7 @@ const studyProposal = obj({
     id: activityId, title: studyText(120), description: studyText(800),
     minutes: boundedInt(1, 1440), skillId: objectIdCheck,
     sourceIndexes: listOf(boundedInt(0, 11), 1, 12),
+    prerequisiteIds: optional(listOf(activityId, 0, 15)),
   }), 1, 16),
 });
 
@@ -1166,6 +1168,17 @@ export function parseStudyProposal(value: unknown): StudyProposal {
       || new Set(activity.sourceIndexes).size !== activity.sourceIndexes.length) {
       throw new InvalidPayload("Each activity needs distinct indexes of sources in the proposal.");
     }
+  }
+  ids.delete("diagnostic");
+  const prior = new Set<string>();
+  for (const { id, prerequisiteIds = [] } of studyActivityOrder(proposal.activities)) {
+    if (new Set(prerequisiteIds).size !== prerequisiteIds.length || prerequisiteIds.some((entry) => !ids.has(entry))) {
+      throw new InvalidPayload("Prerequisites must be distinct activity IDs in the same plan.");
+    }
+    if (prerequisiteIds.some((entry) => !prior.has(entry))) {
+      throw new InvalidPayload("Study prerequisites cannot form a cycle.");
+    }
+    prior.add(id);
   }
   return proposal;
 }
@@ -1198,7 +1211,10 @@ export function parseSharedStudy(value: unknown): SharedStudyPlan {
     if (Object.keys(dates).length !== ids.length || ids.some((id) => !Object.hasOwn(dates, id))) {
       throw new InvalidPayload("A fixed timeline needs a date or an unscheduled entry for each activity.");
     }
-
+    const valid = fixedStudyDates(share.proposal.activities, dates);
+    if (ids.some((id) => valid[id] !== dates[id])) {
+      throw new InvalidPayload("A fixed timeline must schedule prerequisites before their dependent activities.");
+    }
   }
   return share;
 }

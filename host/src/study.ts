@@ -10,7 +10,7 @@ import { parseStudyProposal } from "./protocol.ts";
 import type { QuestionStore } from "./questions.ts";
 import { CommandRejected, newId, payloadHash, type Outcome, type Store } from "./store.ts";
 import type { LibrarySettings } from "./settings.ts";
-import { fitSharedStudy, fitStudy, nextStudyDay, reserveStudyReviews, studyCapacity } from "./scheduleStudy.ts";
+import { fitSharedStudy, fitStudy, fixedStudyDates, nextStudyDay, prerequisiteStart, reserveStudyReviews, studyCapacity } from "./scheduleStudy.ts";
 import { reviewPrompts, reviewTimeline } from "./studyReviews.ts";
 
 type PendingTurn = { lessonId: string; turnId: string; text: string };
@@ -28,6 +28,10 @@ interface Goal extends StudyGoalSummary {
 }
 
 type GoalBooking = NonNullable<StudyItem["sharedWith"]> & { date: string; skillId: string; minutes: number; shareable: boolean };
+
+function prerequisiteActivities(activities: readonly StudyActivity[]): Set<string> {
+  return new Set(activities.flatMap(({ id, prerequisiteIds }) => prerequisiteIds?.length ? [id, ...prerequisiteIds] : []));
+}
 
 function practiceCompleted(skillId: string, questions: readonly QuestionState[]): boolean {
   return questions.some(({ question, attempts }) => question.skill.id === skillId &&
@@ -85,11 +89,11 @@ export class StudyStore {
       }, assessment.anchors);
       const sessions = new Map(this.db.all("SELECT activity_id, lesson_id FROM study_sessions WHERE goal_id = ?", goal.id)
         .map((row) => [String(row.activity_id), String(row.lesson_id)]));
-      const practices = activities.flatMap(({ id, skillId, minutes }) => {
+      const practices = activities.map(({ id, skillId, minutes, prerequisiteIds }) => {
         const date = goal.dates[id];
-        if (!date) return [];
         const lesson = sessions.get(id);
-        return [{ id, date, minutes, completed: !!lesson && practiceCompleted(skillId, this.questions.listIn(lesson).questions) }];
+        return { id, date: date ?? null, minutes, prerequisiteIds,
+          completed: !!lesson && practiceCompleted(skillId, this.questions.listIn(lesson).questions) };
       });
       return { ...goal.target, id: goal.id, today, fixed: goal.sharedSchedule === "fixed",
         ordered: goal.sharedSchedule === "flexible", practices, reviews, assessment };
@@ -102,11 +106,12 @@ export class StudyStore {
       AND deleted_at IS NULL AND dates_json IS NOT NULL ORDER BY rowid`, goalId).flatMap((row) => {
       const goal = goalFromRow(row);
       const activities = goal.proposal?.activities ?? [];
+      const constrained = prerequisiteActivities(activities);
       return activities.flatMap(({ id, skillId, minutes }) => {
         const projected = dates?.get(goal.id);
         const date = projected?.has(id) ? projected.get(id) : goal.dates[id];
         return date ? [{ goalId: goal.id, goalTitle: goal.title, activityId: id, date, minutes, skillId,
-          shareable: activities.filter((activity) => activity.skillId === skillId).length === 1 }] : [];
+          shareable: !constrained.has(id) && activities.filter((activity) => activity.skillId === skillId).length === 1 }] : [];
       });
     });
   }
@@ -235,9 +240,14 @@ export class StudyStore {
       ? plan.items.slice(index + 1).find((entry) => entry.date)?.date
       : null;
     const deadline = successorDate && successorDate < plan.deadline ? successorDate : plan.deadline;
-    const suggestedDate = plan.sharedSchedule !== "fixed" && plan.today < deadline
-      ? fitStudy([item], nextStudyDay(plan.today), deadline, plan.availability, otherItems)[item.id] ?? null
+    const completed = new Set(plan.items.filter((entry) => entry.completed).map(({ id }) => id));
+    const next = plan.today < deadline ? nextStudyDay(plan.today) : null;
+    const start = next && prerequisiteStart(item, next, new Map(plan.items.map(({ id, date }) => [id, date])), completed);
+    const date = plan.sharedSchedule !== "fixed" && start
+      ? fitStudy([{ id: item.id, minutes: item.minutes }], start, deadline, plan.availability, otherItems)[item.id] ?? null
       : null;
+    const suggestedDate = date && !plan.items.some((entry) => !entry.completed && entry.prerequisiteIds?.includes(item.id)
+      && ((entry.date && entry.date <= date) || (goal.dates[entry.id] && goal.dates[entry.id]! <= date))) ? date : null;
     return {
       goalId: plan.id, activityId, revision: plan.revision, title: item.title,
       date: item.date, minutes: item.minutes, suggestedDate,
@@ -254,7 +264,7 @@ export class StudyStore {
         format: "learnt.study-plan", version: 1, target: { title, description, deadline, timezone },
         proposal: goal.proposal,
         timeline: schedule === "fixed"
-          ? { kind: "fixed", dates: Object.fromEntries(goal.proposal.activities.map(({ id }) => [id, goal.dates[id] ?? null])) }
+          ? { kind: "fixed", dates: fixedStudyDates(goal.proposal.activities, goal.dates) }
           : { kind: "flexible" },
         ...(includePrompt && prompt ? { prompt } : {}),
         ...(includeGuidance && guidance ? { guidance } : {}),
@@ -494,10 +504,14 @@ export class StudyStore {
     const bookings = this.otherBookings(goalId);
     const previous = new Map(existing.map((item) => [item.id, item]));
     const completed = existing.filter((item) => item.completed);
+    const completedIds = new Set(completed.map(({ id }) => id));
+    // Keep linked sequences local so another goal's refit cannot break their order.
+    const constrained = prerequisiteActivities(activities);
     const dates: Goal["dates"] = {};
     const pending = activities.filter((activity) => {
       const item = previous.get(activity.id);
       if (item?.completed) return false;
+      if (constrained.has(activity.id)) return true;
       if (item?.lessonId) {
         const shared = item.sharedWith;
         const owner = shared && bookings.find(({ goalId, activityId }) =>
@@ -518,7 +532,7 @@ export class StudyStore {
       return false;
     });
     const fit = flexible ? fitSharedStudy : fitStudy;
-    return { ...dates, ...fit(pending, today, timing.deadline, timing.availability, [...bookings, ...completed]) };
+    return { ...dates, ...fit(pending, today, timing.deadline, timing.availability, [...bookings, ...completed], completedIds) };
   }
 
   private changed(lessonId: string, commandId: string, revision: number, change: StudyChangedEvent["result"]["change"]) {

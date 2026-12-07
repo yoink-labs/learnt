@@ -40,6 +40,8 @@ export interface StudyActivity {
   skillId: string;
   /** Zero-based indexes into the proposal's sources. */
   sourceIndexes: number[];
+  /** IDs of activities in this proposal that need to come first. */
+  prerequisiteIds?: string[];
 }
 
 export interface StudyProposal {
