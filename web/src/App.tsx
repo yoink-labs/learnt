@@ -181,15 +181,16 @@ export function App() {
     const classroomSession = session.kind === "ok" ? session.session
       : openClassroom?.lessonId === lessonId && openClassroom.navigation === navigation ? openClassroom.session : undefined;
     if (!classroomSession) return offlineView;
-    return <Classroom key={`${classroomSession.fingerprint ?? "legacy"}:${lessonId}`} lessonId={lessonId} target={target}
+    const draftScope = `${classroomSession.fingerprint ?? "legacy"}:${lessonId}`;
+    return <Classroom key={draftScope} lessonId={lessonId} target={target}
           library={classroomSession.fingerprint} connections={route.connections} demo={classroomSession.demo} appearance={appearance}
           practiceDrafts={practiceDrafts.current}
-          files={stagedFiles.get(lessonId) ?? []}
+          files={stagedFiles.get(draftScope) ?? []}
           setFiles={(update) => setStagedFiles((current) => {
-            const files = update(current.get(lessonId) ?? []);
+            const files = update(current.get(draftScope) ?? []);
             const next = new Map(current);
-            if (files.length) next.set(lessonId, files);
-            else next.delete(lessonId);
+            if (files.length) next.set(draftScope, files);
+            else next.delete(draftScope);
             return next;
           })} />;
   }

@@ -29,6 +29,7 @@ import {
   commonIntersections,
   gradeRingAnswer,
   questionStatus,
+  questionOptions,
   strongest,
   type Evidence,
   type EvidenceInput,
@@ -43,6 +44,7 @@ import {
   markPoint,
   ringCircle,
   type AnswerCriteria,
+  type AnswerInput,
   type AssistanceSeen,
   type Attempt,
   type Message,
@@ -65,7 +67,7 @@ import {
 import type { Actor, CanvasStore } from "./canvas.ts";
 import { toCanvasObject } from "./canvas.ts";
 import { utcnow, type Row } from "./db.ts";
-import { InvalidPayload, objectIdCheck, parseLessonCommand, parseSaveDraft } from "./protocol.ts";
+import { answerDraftRequest, InvalidPayload, objectIdCheck, parseLessonCommand, parseSaveDraft } from "./protocol.ts";
 import { canonicalJson, CommandRejected, newId, payloadHash, type Outcome, type Receipt, type Store } from "./store.ts";
 
 const s = (v: unknown) => v as string;
@@ -83,7 +85,8 @@ export const DEFAULT_NUMERIC_HINTS = ["Write down what the question gives you an
 export function hintsOf(row: Row): string[] {
   const own = JSON.parse(s(row.hints_json ?? "[]")) as string[];
   if (own.length) return own;
-  return row.kind === "numeric" ? DEFAULT_NUMERIC_HINTS : DEFAULT_RING_HINTS;
+  if (row.kind === "numeric") return DEFAULT_NUMERIC_HINTS;
+  return row.kind === "diagram_selection" ? DEFAULT_RING_HINTS : [];
 }
 
 const fmt = (n: number) => String(Math.round(n));
@@ -95,7 +98,24 @@ export function topicOf(skillId: string | null, topic: string | null = null): st
   return skillId && skillId.includes(".") ? skillId.slice(0, skillId.indexOf(".")) : null;
 }
 
+export function criteriaOf(row: Row): AnswerCriteria {
+  return JSON.parse(s(row.criteria_json)) as AnswerCriteria;
+}
+
+export function choiceKey(criteria: Extract<AnswerCriteria, { key: unknown }>): number[] {
+  return criteria.kind === "true_false" ? [criteria.key ? 0 : 1] : criteria.key;
+}
+
 export function toQuestion(row: Row): Question {
+  const criteria = criteriaOf(row);
+  let presentation: Question["criteria"];
+  switch (criteria.kind) {
+    case "numeric": presentation = { kind: criteria.kind, tolerance: criteria.tolerance, unit: criteria.unit }; break;
+    case "ring_intersection": presentation = criteria; break;
+    case "single_choice":
+    case "multiple_choice": presentation = { kind: criteria.kind, options: criteria.options }; break;
+    default: presentation = { kind: criteria.kind };
+  }
   const skill: QuestionSkill = row.skill_id
     ? { id: s(row.skill_id), label: s(row.skill_label) }
     : { id: s(row.id), label: s(row.prompt).length > 80 ? `${s(row.prompt).slice(0, 77)}…` : s(row.prompt) };
@@ -105,7 +125,8 @@ export function toQuestion(row: Row): Question {
     version: Number(row.version),
     kind: s(row.kind) as Question["kind"],
     prompt: s(row.prompt),
-    criteria: JSON.parse(s(row.criteria_json)) as AnswerCriteria,
+    criteria: presentation,
+    ...((criteria.kind === "open_text" || criteria.kind === "code") && { canReveal: !!row.solution }),
     author: s(row.author) as Question["author"],
     turnId: sn(row.turn_id),
     createdAt: s(row.created_at),
@@ -209,7 +230,11 @@ export class QuestionStore {
           const evidence = this.db.all("SELECT * FROM question_evidence WHERE question_id = ? ORDER BY sequence", s(r.id)).map(toEvidence);
           const d = this.db.get("SELECT * FROM question_drafts WHERE question_id = ?", s(r.id));
           const draft: QuestionDraft | null = d ? { questionId: s(r.id), text: s(d.text), updatedAt: s(d.updated_at) } : null;
-          return { question: toQuestion(r), attempts, evidence, status: questionStatus(attempts, evidence, Number(r.version)), draft };
+          const answerDraft = this.db.get(
+            "SELECT answer_json FROM question_answer_drafts WHERE question_id = ? AND question_version = ?", s(r.id), Number(r.version),
+          );
+          return { question: toQuestion(r), attempts, evidence, status: questionStatus(attempts, evidence, Number(r.version)), draft,
+            ...(answerDraft && { answerDraft: JSON.parse(s(answerDraft.answer_json)) as AnswerInput }) };
         }),
       };
     }
@@ -244,7 +269,12 @@ export class QuestionStore {
     }));
     const evidence = active.evidence.slice(-6);
     const skills = this.skillsIn(lessonId).skills.map(({ skill, status, questionIds }) => ({ skill, status, questionIds }));
-    return { question: active.question, recentAttempts, evidence, status: active.status, skills };
+    const gradingCriteria = this.gradingCriteriaIn(active.question);
+    return { question: active.question, gradingCriteria, recentAttempts, evidence, status: active.status, skills };
+  }
+
+  gradingCriteriaIn(question: Question): AnswerCriteria {
+    return criteriaOf(this.db.get("SELECT criteria_json FROM questions WHERE id = ? AND version = ?", question.id, question.version)!);
   }
 
   /**
@@ -325,6 +355,33 @@ export class QuestionStore {
         now,
       );
       return { questionId, text, updatedAt: now };
+    });
+  }
+
+  saveAnswerDraft(lessonId: string, questionId: string, version: number, lastAttempt: number, input: AnswerInput): void {
+    this.db.write(() => {
+      const question = toQuestion(this.questionForSubmission(lessonId, { questionId, questionVersion: version }));
+      const latest = this.db.get(
+        "SELECT MAX(number) AS number FROM attempts WHERE question_id = ? AND question_version = ?", questionId, version,
+      );
+      if (Number(latest?.number ?? 0) !== lastAttempt) {
+        throw new CommandRejected("answer_draft_stale", "An answer was submitted. Review its attempt before editing again.", 409);
+      }
+      const options = questionOptions(question.criteria);
+      if ("choices" in input) {
+        if (!options || input.choices.some((index) => index >= options.length)
+          || new Set(input.choices).size !== input.choices.length
+          || (question.kind !== "multiple_choice" && input.choices.length > 1)) {
+          throw new InvalidPayload("Select valid choices for this question.");
+        }
+      } else if (question.kind !== "open_text" && question.kind !== "code") {
+        throw new InvalidPayload("This question does not take a written draft.");
+      }
+      this.db.run(
+        `INSERT INTO question_answer_drafts VALUES (?, ?, ?, ?)
+         ON CONFLICT(question_id, question_version) DO UPDATE SET answer_json = excluded.answer_json`,
+        lessonId, questionId, version, JSON.stringify(input),
+      );
     });
   }
 
@@ -431,7 +488,7 @@ export class QuestionStore {
         id: cmd.questionId,
         lesson_id: lessonId,
         version,
-        kind: cmd.criteria.kind === "numeric" ? "numeric" : "diagram_selection",
+        kind: cmd.criteria.kind === "ring_intersection" ? "diagram_selection" : cmd.criteria.kind,
         prompt: cmd.prompt,
         criteria_json: JSON.stringify(cmd.criteria),
         author: actor.author,
@@ -440,6 +497,7 @@ export class QuestionStore {
         skill_id: cmd.skill?.id ?? null,
         skill_label: cmd.skill?.label ?? null,
         hints_json: JSON.stringify(cmd.hints ?? []),
+        solution: cmd.solution ?? null,
         topic,
         target_observation_id: target?.observationId ?? null,
         target_step: target?.step ?? null,
@@ -459,7 +517,7 @@ export class QuestionStore {
         lessonId,
         question.kind,
         question.prompt,
-        JSON.stringify(question.criteria),
+        row.criteria_json!,
         actor.author,
         turnId,
         cmd.commandId,
@@ -504,16 +562,35 @@ export class QuestionStore {
       let selected: SelectedPosition[] = [];
       let answer: string | null = null;
       let result: AnswerResult;
-      const criteria = question.criteria;
-      if (criteria.kind === "numeric") {
-        if (cmd.markIds?.length) throw new InvalidPayload("body.markIds: this question takes a typed answer");
+      const criteria = criteriaOf(qrow);
+      if ("key" in criteria) {
+        if (cmd.answer !== undefined || cmd.markIds !== undefined) throw new InvalidPayload("This question takes a choice selection.");
+        const options = questionOptions(question.criteria)!;
+        const choices = cmd.choices;
+        if (!choices || new Set(choices).size !== choices.length || choices.some((index) => index >= options.length)
+          || (criteria.kind !== "multiple_choice" && choices.length !== 1)) {
+          throw new InvalidPayload("Select valid choices for this question.");
+        }
+        const key = choiceKey(criteria);
+        const correct = choices.length === key.length && key.every((index) => choices.includes(index));
+        result = { kind: "choice", status: correct ? "correct" : "incorrect", correct, choices,
+          labels: choices.map((index) => options[index]!),
+          feedback: correct ? "Your selection is correct." : "Check the options and try again." };
+      } else if (criteria.kind !== "ring_intersection") {
+        if (cmd.choices !== undefined || cmd.markIds?.length) throw new InvalidPayload("This question takes a typed answer.");
         if (cmd.answer === undefined || !cmd.answer.trim()) throw new InvalidPayload("body.answer: type your answer first");
-        const value = parseNumberAnswer(cmd.answer);
-        if (value === null) throw new CommandRejected("answer_unreadable", "Enter a number or a fraction such as 3/4.", 400);
-        answer = cmd.answer;
-        result = gradeNumericAnswer(criteria, answer, value);
+        if (criteria.kind === "numeric") {
+          if ([...cmd.answer].length > 200) throw new InvalidPayload("body.answer: must have at most 200 characters");
+          const value = parseNumberAnswer(cmd.answer);
+          if (value === null) throw new CommandRejected("answer_unreadable", "Enter a number or a fraction such as 3/4.", 400);
+          answer = cmd.answer;
+          result = gradeNumericAnswer(criteria, answer, value);
+        } else {
+          answer = cmd.answer;
+          result = { kind: criteria.kind, status: "ungraded", correct: false, feedback: "Your response was saved for tutor review." };
+        }
       } else {
-        if (cmd.answer !== undefined) throw new InvalidPayload("body.answer: this question is answered by marking the diagram");
+        if (cmd.answer !== undefined || cmd.choices !== undefined) throw new InvalidPayload("This question is answered by marking the diagram.");
         if (!cmd.markIds) throw new InvalidPayload("body.markIds: select the marks for this question");
         selected = cmd.markIds.map((id) => {
           const o = byId.get(id);
@@ -631,6 +708,7 @@ export class QuestionStore {
   }
 
   private insertAttemptIn(attempt: Attempt, commandId: string): LessonEvent {
+    this.db.run("DELETE FROM question_answer_drafts WHERE question_id = ? AND question_version = ?", attempt.questionId, attempt.questionVersion);
     const event = this.store.appendEvent(attempt.lessonId, "attempt.submitted", commandId, { attempt });
     if (event.sequence !== attempt.sequence) throw new Error("attempt sequence out of order");
     this.db.run(
@@ -672,7 +750,7 @@ export class QuestionStore {
     if (upload.revealOrder === "before") assistance.push({ kind: "reveal", evidenceId: reveal() });
 
     const previous = this.db.get("SELECT number FROM attempts WHERE question_id = ? ORDER BY number DESC LIMIT 1", question.id);
-    const criteria = question.criteria;
+    const criteria = criteriaOf(qrow);
     const selected: SelectedPosition[] = "marks" in upload.answer
       ? upload.answer.marks.map((point) => ({ ...point, objectId: newId("mark"), revision: 1 })) : [];
     const answer = "text" in upload.answer ? upload.answer.text.trim() : null;
@@ -873,8 +951,8 @@ export class QuestionStore {
 
   /** The reveal for a ring question without an authored solution: where its rings meet on the canvas now. */
   private revealText(lessonId: string, qrow: Row): string {
-    const criteria = JSON.parse(s(qrow.criteria_json)) as AnswerCriteria;
-    if (criteria.kind === "numeric") return `The answer is ${fmtNumber(criteria.value)}${criteria.unit ? ` ${criteria.unit}` : ""}.`;
+    const criteria = criteriaOf(qrow);
+    if (criteria.kind !== "ring_intersection") return this.practiceExplanation(qrow, []);
     const rings = criteria.ringIds
       .map((id) => this.db.get("SELECT * FROM canvas_objects WHERE id = ? AND lesson_id = ? AND deleted = 0", id, lessonId))
       .filter((r): r is Row => !!r)
@@ -887,8 +965,15 @@ export class QuestionStore {
 
   practiceExplanation(qrow: Row, objects: CanvasObject[]): string {
     if (qrow.solution) return s(qrow.solution);
-    const criteria = JSON.parse(s(qrow.criteria_json)) as AnswerCriteria;
+    const criteria = criteriaOf(qrow);
     if (criteria.kind === "numeric") return `The answer is ${fmtNumber(criteria.value)}${criteria.unit ? ` ${criteria.unit}` : ""}.`;
+    if ("key" in criteria) {
+      const options = questionOptions(toQuestion(qrow).criteria)!;
+      return choiceKey(criteria).map((index) => options[index]!).join("\n\n");
+    }
+    if (criteria.kind !== "ring_intersection") {
+      throw new CommandRejected("no_solution", "This question has no authored solution.", 409);
+    }
     const rings = criteria.ringIds.map((id) => objects.find((o) => o.id === id && o.kind === "ring"));
     if (rings.some((ring) => !ring)) throw new CommandRejected("ring_missing", "A ring is missing from the saved diagram.", 409);
     const names = rings.map((r) => r!.text || r!.id).join(", ");
@@ -912,6 +997,16 @@ export async function questionRoute(
   route: string,
   body: () => Promise<unknown>,
 ): Promise<{ status: number; body: unknown } | null> {
+  const answerDraft = /^\/lessons\/([^/]+)\/questions\/([^/]+)\/answer-draft$/.exec(route);
+  if (answerDraft && method === "PUT") {
+    const request = await body();
+    const questionId = decodeURIComponent(answerDraft[2]!);
+    const error = objectIdCheck(questionId, "questionId") ?? answerDraftRequest(request, "body");
+    if (error) throw new InvalidPayload(error);
+    const { version, lastAttempt, input } = request as { version: number; lastAttempt: number; input: AnswerInput };
+    questions.saveAnswerDraft(decodeURIComponent(answerDraft[1]!), questionId, version, lastAttempt, input);
+    return { status: 200, body: {} };
+  }
   const d = /^\/lessons\/([^/]+)\/questions\/([^/]+)\/draft$/.exec(route);
   if (d) {
     if (method !== "PUT") return { status: 405, body: { error: { code: "bad_request", message: "Method not allowed" } } };

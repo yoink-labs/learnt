@@ -39,6 +39,7 @@ const historyTransport: HistoryTransport = {
 
 const answerTransport: AnswerTransport = {
   questions: (lessonId) => canvasApi.questions(lessonId),
+  saveAnswerDraft: api.saveAnswerDraft,
   submit: (lessonId, command) => canvasApi.submitAnswer(lessonId, command),
   record: (lessonId, command) => canvasApi.recordEvidence(lessonId, command),
   saveDraft: (lessonId, questionId, text) => canvasApi.saveQuestionDraft(lessonId, questionId, text),
@@ -62,6 +63,7 @@ export function useCanvas(lessonId: string, library?: string) {
         host ? {
           ...answerTransport,
           questions: host.questions,
+          saveAnswerDraft: host.saveAnswerDraft,
           submit: (id, command) => host.command(id, command),
           record: (id, command) => host.command(id, command),
           saveDraft: host.saveQuestionDraft,

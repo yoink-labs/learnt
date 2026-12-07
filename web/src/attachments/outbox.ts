@@ -17,15 +17,21 @@ export interface PausedComposerDraft {
   photoTarget?: PhotoAnswerTarget;
 }
 
+// A copied tab can restore a released draft during this grace period.
+const PAUSED_DRAFT_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
+
 function openOutbox(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open("learnt-attachment-outbox", 2);
+    const request = indexedDB.open("learnt-attachment-outbox", 3);
     request.onupgradeneeded = () => {
       const db = request.result;
       if (!db.objectStoreNames.contains("pending")) {
         db.createObjectStore("pending", { keyPath: "command.commandId" }).createIndex("lesson", "lessonId");
       }
-      if (!db.objectStoreNames.contains("paused-composer")) db.createObjectStore("paused-composer");
+      const parked = db.objectStoreNames.contains("paused-composer")
+        ? request.transaction!.objectStore("paused-composer")
+        : db.createObjectStore("paused-composer");
+      if (!parked.indexNames.contains("releasedAt")) parked.createIndex("releasedAt", "releasedAt");
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
@@ -53,7 +59,7 @@ type StoredFile = Omit<PickedFile, "file"> & {
   lastModified: number;
 };
 type StoredIntent = Omit<AttachmentIntent, "files"> & { files: (PickedFile | StoredFile)[] };
-type StoredComposer = Omit<PausedComposerDraft, "files"> & { files: StoredFile[] };
+type StoredComposer = Omit<PausedComposerDraft, "files"> & { files: StoredFile[]; releasedAt?: number };
 
 function storedFiles(files: PickedFile[]): Promise<StoredFile[]> {
   // Private WebKit stores bytes in IndexedDB but can reject File values.
@@ -66,6 +72,11 @@ function restoreFile(stored: PickedFile | StoredFile): PickedFile {
   if ("file" in stored) return stored;
   const { bytes, type, lastModified, ...metadata } = stored;
   return { ...metadata, file: new File([bytes], metadata.name, { type, lastModified }) };
+}
+
+async function digest(bytes: ArrayBuffer | string): Promise<string> {
+  const hash = await crypto.subtle.digest("SHA-256", typeof bytes === "string" ? new TextEncoder().encode(bytes) : bytes);
+  return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 export const attachmentOutbox = {
@@ -88,10 +99,31 @@ export const pausedComposer = {
     const saved = await transaction<StoredComposer | undefined>("readonly", (store) => store.get(id), "paused-composer");
     return saved && { ...saved, files: saved.files.map(restoreFile) };
   },
-  async save(id: string, draft: PausedComposerDraft) {
-    // A duplicated tab copies the pause ID and can restore the same draft independently.
+  async save(scope: string, draft: PausedComposerDraft): Promise<string> {
     const files = await storedFiles(draft.files);
-    return transaction("readwrite", (store) => store.put({ ...draft, files }, id), "paused-composer");
+    const fingerprints = await Promise.all(files.map(async ({ bytes, ...metadata }) => ({ ...metadata, hash: await digest(bytes) })));
+    const id = await digest(JSON.stringify({ scope, ...draft, files: fingerprints }));
+    await transaction("readwrite", (store) => {
+      const write = store.put({ ...draft, files }, id);
+      const expired = store.index("releasedAt").openKeyCursor(IDBKeyRange.upperBound(Date.now() - PAUSED_DRAFT_GRACE_MS));
+      expired.onsuccess = () => {
+        const cursor = expired.result;
+        if (!cursor) return;
+        store.delete(cursor.primaryKey);
+        cursor.continue();
+      };
+      return write;
+    }, "paused-composer");
+    return id;
+  },
+  release(id: string) {
+    return transaction("readwrite", (store) => {
+      const read = store.get(id);
+      read.onsuccess = () => {
+        if (read.result) store.put({ ...read.result, releasedAt: Date.now() }, id);
+      };
+      return read;
+    }, "paused-composer");
   },
 };
 

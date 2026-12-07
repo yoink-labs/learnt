@@ -213,6 +213,21 @@ test("keeps a staged photo answer and diagram marks through freeform chat and tr
   await expect(copiedTab.getByRole("textbox", { name: "Message", exact: true })).toHaveValue("My two candidate locations");
   await expect(copiedTab.getByRole("list", { name: "Attachments" })).toContainText(attachment.name);
   await copiedTab.close();
+  await card.getByTestId("practice-freeform").click();
+  await page.getByRole("button", { name: "Return to question", exact: true }).click();
+  await expect(page.getByRole("list", { name: "Attachments" })).toContainText(attachment.name);
+  const parkedCopies = await page.evaluate(async () => new Promise<number>((resolve, reject) => {
+    const open = indexedDB.open("learnt-attachment-outbox");
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction("paused-composer");
+      const count = tx.objectStore("paused-composer").count();
+      tx.oncomplete = () => { db.close(); resolve(count.result); };
+      tx.onerror = () => { db.close(); reject(tx.error); };
+    };
+  }));
+  expect(parkedCopies).toBe(1);
   await expect(card).toContainText("2 candidate marks");
   await card.getByRole("button", { name: "Check my answer" }).click();
   await expect(card.getByTestId("answer-result")).toContainText("Correct");

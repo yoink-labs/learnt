@@ -464,8 +464,21 @@ export const MARKS_MAX = 50;
 const questionIdCheck = objectIdCheck;
 const point = obj({ x: num(), y: num() });
 
-export const answerCriteria = union("kind", {
-  ring_intersection: obj({
+const questionOptions = (v: unknown, p: string) => {
+  const error = arr(str({ min: 1, max: 400, nonBlank: "A choice must not be blank" }), { min: 2, max: 12 })(v, p);
+  return error ?? (new Set((v as string[]).map((option) => option.trim())).size === (v as string[]).length ? null : `${p}: choices must be distinct`);
+};
+const choiceIndices = arr(int({ min: 0, max: 11 }), { min: 1, max: 12 });
+const answerDraftInput: Check = (v, p) => isObject(v) && "choices" in v
+  ? obj({ choices: arr(int({ min: 0, max: 11 }), { max: 12 }) })(v, p)
+  : obj({ answer: str({ max: 16_000 }) })(v, p);
+export const answerDraftRequest = obj({
+  version: int({ min: 1 }),
+  lastAttempt: int({ min: 0 }),
+  input: answerDraftInput,
+});
+const rubric = str({ min: 1, max: QUESTION_PROMPT_MAX, nonBlank: "An evaluation rubric must not be blank" });
+const ringCriteria = obj({
     kind: lit("ring_intersection"),
     ringIds: (v, p) => {
       const err = arr(objectIdCheck)(v, p);
@@ -474,13 +487,39 @@ export const answerCriteria = union("kind", {
       return n < 2 || n > 12 ? `${p}: expected 2 to 12 rings` : new Set(v as string[]).size !== n ? `${p}: rings must be distinct` : null;
     },
     tolerance: num({ gt: 0, max: 10_000 }),
-  }),
+});
+const choiceCriteria = (kind: "single_choice" | "multiple_choice"): Check => (v, p) => {
+  const error = obj({ kind: lit(kind), options: questionOptions, key: choiceIndices })(v, p);
+  if (error) return error;
+  const { options, key } = v as { options: string[]; key: number[] };
+  if (kind === "single_choice" && key.length !== 1) return `${p}.key: expected one correct choice`;
+  return new Set(key).size !== key.length || key.some((index) => index >= options.length)
+    ? `${p}.key: expected distinct indices into options` : null;
+};
+
+export const answerCriteria = union("kind", {
+  ring_intersection: ringCriteria,
   numeric: obj({
     kind: lit("numeric"),
     value: num({ min: -1e12, max: 1e12 }),
     tolerance: num({ min: 0, max: 1e9 }),
     unit: optional(str({ min: 1, max: 40, nonBlank: "The unit must not be blank" })),
   }),
+  true_false: obj({ kind: lit("true_false"), key: bool }),
+  single_choice: choiceCriteria("single_choice"),
+  multiple_choice: choiceCriteria("multiple_choice"),
+  open_text: obj({ kind: lit("open_text"), rubric }),
+  code: obj({ kind: lit("code"), rubric }),
+});
+
+const questionPresentation = union("kind", {
+  ring_intersection: ringCriteria,
+  numeric: obj({ kind: lit("numeric"), tolerance: num({ min: 0 }), unit: optional(str()), value: optional(num()) }),
+  true_false: obj({ kind: lit("true_false") }),
+  single_choice: obj({ kind: lit("single_choice"), options: questionOptions }),
+  multiple_choice: obj({ kind: lit("multiple_choice"), options: questionOptions }),
+  open_text: obj({ kind: lit("open_text") }),
+  code: obj({ kind: lit("code") }),
 });
 
 /** A topic key: lowercase letters, digits and hyphens ("gps", "fractions"). */
@@ -543,7 +582,8 @@ export const questionCommands = {
     questionId: questionIdCheck,
     questionVersion: int({ min: 1 }),
     expectedRevisions: optional(revisionMap),
-    answer: optional(str({ max: 200 })),
+    answer: optional(str({ max: 16_000 })),
+    choices: optional(choiceIndices),
     markIds: optional((v, p) => {
       const err = arr(objectIdCheck)(v, p);
       if (err) return err;
@@ -557,9 +597,10 @@ export const question = obj({
   id: str(),
   lessonId: str(),
   version: int({ min: 1 }),
-  kind: lit("diagram_selection", "numeric"),
+  kind: lit("diagram_selection", "numeric", "true_false", "single_choice", "multiple_choice", "open_text", "code"),
   prompt: str(),
-  criteria: answerCriteria,
+  criteria: questionPresentation,
+  canReveal: optional(bool),
   author,
   turnId: nullable(str()),
   createdAt: str(),
@@ -596,6 +637,10 @@ export const attempt = obj({
           feedback: str(), messageId: str(), attachments: attachmentList })(v, p)
     : isObject(v) && v.kind === "numeric"
       ? obj({ kind: lit("numeric"), status: lit("correct", "incorrect"), correct: bool, given: str(), value: num(), feedback: str() })(v, p)
+    : isObject(v) && v.kind === "choice"
+      ? obj({ kind: lit("choice"), status: lit("correct", "incorrect"), correct: bool, choices: choiceIndices, labels: arr(str()), feedback: str() })(v, p)
+    : isObject(v) && (v.kind === "open_text" || v.kind === "code")
+      ? obj({ kind: lit("open_text", "code"), status: lit("ungraded"), correct: lit(false), feedback: str() })(v, p)
       : obj({
           status: answerStatus,
           correct: bool,
@@ -652,6 +697,7 @@ export const lessonQuestions = obj({
       evidence: arr(evidence),
       status: statusBasis,
       draft: nullable(obj({ questionId: str(), text: str(), updatedAt: str() })),
+      answerDraft: optional(answerDraftInput),
     }),
   ),
 });

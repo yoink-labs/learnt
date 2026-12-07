@@ -39,13 +39,14 @@ import { LessonConnections, type ConnectionSeed } from "../concepts/Concepts.tsx
 import { ModelRouting, RouteNotice } from "./ModelRouting.tsx";
 import { embeddedMac, useClassroomShortcut, useShortcut, type Appearance } from "../settings/appearance.ts";
 import { whyByTurn } from "../evidence/whyText.ts";
-import type { QuestionState, QuestionVersionRef } from "@learnt/protocol";
+import type { PausedAnswerDraft, QuestionState, QuestionVersionRef } from "@learnt/protocol";
 
 const MESSAGE_LIMIT = 20_000;
 type PausedQuestion = QuestionState & {
   pendingDraft?: boolean;
   draftBaseAt?: string;
   precedingDraftWrite?: string;
+  pendingAnswer?: PausedAnswerDraft;
   composerId?: string;
   pausedAt?: number;
 };
@@ -241,6 +242,11 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
   const view = useViewState(lessonId);
   const work = useCanvas(lessonId, library);
   const draftScope = `${library ?? "legacy"}:${lessonId}`;
+  const activeClassroom = useRef<object | null>(null);
+  useLayoutEffect(() => {
+    activeClassroom.current = {};
+    return () => { activeClassroom.current = null; };
+  }, [draftScope]);
   const pauseKey = `learnt:freeform:${draftScope}`;
   const [pausedQuestion, setPausedQuestion] = useState<PausedQuestion | null>(() => {
     try {
@@ -799,18 +805,21 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
 
   const pauseQuestion = async (question: QuestionState) => {
     if (practiceTransition) return;
+    const classroom = activeClassroom.current;
     const keepComposer = (mathMode && (draft.trim() || files.length)) || (photoTarget && files.length);
-    const composerId = keepComposer ? newCommandId() : undefined;
-    if (composerId) {
+    let composerId: string | undefined;
+    if (keepComposer) {
       setPracticeTransition(true);
       try {
-        await pausedComposer.save(composerId, { files, text: draft, selection: keeper.selection, attachment,
+        composerId = await pausedComposer.save(draftScope, { files, text: draft, selection: keeper.selection, attachment,
           mathAnswer: mathMode, photoTarget });
       } catch {
+        if (activeClassroom.current !== classroom) return;
         setSendError("Could not save the question’s attachments or math answer on this device.");
         setPracticeTransition(false);
         return;
       }
+      if (activeClassroom.current !== classroom) return;
       const practice = composerDrafts.get(draftScope);
       setFiles(() => practice?.files ?? []);
       setPhotoAnswer(undefined);
@@ -819,6 +828,7 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
       attach(practice?.attachment ?? null);
     }
     const paused = { ...question, composerId, pendingDraft: work.answers.hasPendingDraft(question.question.id),
+      pendingAnswer: work.answers.captureAnswerDraft(question.question.id),
       draftBaseAt: work.answers.savedDraftAt(question.question.id),
       precedingDraftWrite: work.answers.draftBeingSaved(question.question.id), pausedAt: Date.now() };
     try { sessionStorage.setItem(pauseKey, JSON.stringify(paused)); } catch { /* Keep the pause in this view. */ }
@@ -832,10 +842,12 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
 
   const resumeQuestion = async () => {
     if (!pausedQuestion || practiceTransition) return;
+    const classroom = activeClassroom.current;
     setPracticeTransition(true);
     const { composerId } = pausedQuestion;
     const composer = composerId ? await pausedComposer.load(composerId).catch(() => undefined) : undefined;
     await work.answers.refresh();
+    if (activeClassroom.current !== classroom) return;
     const latest = work.answers.state.questions.find(({ question }) => question.id === pausedQuestion.question.id);
     const sameVersion = latest?.question.version === pausedQuestion.question.version;
     let snapshot = JSON.stringify(pausedQuestion);
@@ -850,6 +862,9 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
       && latest.draft.text !== pausedQuestion.precedingDraftWrite;
     if (sameVersion && pausedQuestion.pendingDraft && !savedDraftIsNewer && latest?.draft?.text !== pausedQuestion.draft?.text) {
       work.answers.editDraft(pausedQuestion.question.id, pausedQuestion.draft?.text ?? "");
+    }
+    if (sameVersion && pausedQuestion.pendingAnswer) {
+      work.answers.restoreAnswerDraft(pausedQuestion.question.id, pausedQuestion.pendingAnswer);
     }
     // A local draft can already be visible even while its host write is pending.
     void work.answers.flushDraft(pausedQuestion.question.id).then((saved) => { if (saved || !sameVersion) clearPauseCache(); });
@@ -873,6 +888,7 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
       setAnswer(composer.mathAnswer);
       updateDraft(composer.text, composer.selection ?? undefined);
       attach(composer.attachment);
+      if (composerId) void pausedComposer.release(composerId).catch(() => {});
     }
     setPracticeTransition(false);
     setSendError(composerId && !composer ? "The parked composer draft is unavailable on this device." : null);

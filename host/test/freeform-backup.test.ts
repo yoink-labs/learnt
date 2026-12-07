@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { DemoAdapter } from "@learnt/bridge";
-import { createHostApi, glossaryExchanges } from "@learnt/protocol";
+import { createHostApi, glossaryExchanges, type AnswerCriteria, type AnswerInput } from "@learnt/protocol";
 import { expect, it } from "vitest";
 import { CanvasStore } from "../src/canvas.ts";
 import { dbPath } from "../src/config.ts";
@@ -14,6 +14,13 @@ import { cid, expectValid, startHost, tempDir, type Running } from "./harness.ts
 const reference = { questionId: "fraction-practice", questionVersion: 2 };
 const draft = "Both fractions must count the same units.";
 const beforeFreeform = MIGRATIONS.filter(([name]) => !name.startsWith("0051_"));
+const formats: { id: string; criteria: AnswerCriteria; input: AnswerInput }[] = [
+  { id: "true-false", criteria: { kind: "true_false", key: true }, input: { choices: [0] } },
+  { id: "single", criteria: { kind: "single_choice", options: ["Fourth", "Twelfth"], key: [1] }, input: { choices: [1] } },
+  { id: "multiple", criteria: { kind: "multiple_choice", options: ["3/12", "2/12", "8/12"], key: [0, 2] }, input: { choices: [0, 2] } },
+  { id: "written", criteria: { kind: "open_text", rubric: "Explain equivalent fractions." }, input: { answer: "Multiply both terms by three." } },
+  { id: "code", criteria: { kind: "code", rubric: "Return the common denominator." }, input: { answer: "def denominator():\n    return 12\n" } },
+];
 const priorTerm = {
   term: "Reciprocal",
   definition: "The reciprocal of a number is one divided by that number.",
@@ -36,6 +43,14 @@ function seedLibrary(dataDir: string, migrations = MIGRATIONS) {
       }, { author: "tutor", turnId });
     }
     questions.saveDraft(lessonId, reference.questionId, draft);
+    if (migrations.some(([name]) => name.startsWith("0048_"))) {
+      for (const { id, criteria, input } of formats) {
+        for (const prompt of ["Try this fraction exercise.", "Work the fraction exercise using twelfths."]) {
+          questions.apply(lessonId, { commandId: cid(), kind: "question.open", questionId: id, prompt, criteria }, { author: "tutor", turnId });
+        }
+        questions.saveAnswerDraft(lessonId, id, 2, 0, input);
+      }
+    }
     store.completeTurn(turnId, `${priorTerm.definition} ${priorTerm.example}`, "demo", { glossary: [priorTerm] });
     return lessonId;
   } finally {
@@ -79,10 +94,25 @@ it.each([
     const saved = await api.savePersonalBackup(path);
     const { preview } = await api.previewPersonalBackup(path);
     expect(preview.fingerprint).toEqual(saved.fingerprint);
+    const deletion = await api.lessonDeletionPreview(lessonId);
+    const hasFormats = migrations.some(([name]) => name.startsWith("0048_"));
+    expect(deletion.drafts).toBe(hasFormats ? formats.length : 0);
     const { dataDir: restoredDir } = await api.restorePersonalBackup(path, preview.fingerprint);
     const restored = await startHost(restoredDir);
     expect(await restored.snapshot(lessonId)).toEqual(snapshot);
-    expect(await backupApi(restored).questions(lessonId)).toEqual(questions);
+    const restoredApi = backupApi(restored);
+    const restoredQuestions = await restoredApi.questions(lessonId);
+    expect(restoredQuestions).toEqual(questions);
+    expect(await restoredApi.lessonDeletionPreview(lessonId)).toEqual(deletion);
+    if (hasFormats) {
+      for (const { id, criteria, input } of formats) {
+        expect(restoredQuestions.questions.find(({ question }) => question.id === id))
+          .toMatchObject({ question: { kind: criteria.kind, version: 2 }, answerDraft: input, attempts: [] });
+      }
+      await restoredApi.saveAnswerDraft(lessonId, "code", 2, 0, { answer: "def denominator():\n    return 24\n" });
+      expect(await restoredApi.lessonDeletionPreview(lessonId)).toMatchObject({ drafts: formats.length });
+      await expect(restoredApi.deleteLibraryLesson(lessonId, deletion.confirmation)).rejects.toThrow();
+    }
   },
 );
 
@@ -98,6 +128,7 @@ it("restores a backup exported before 0051 and opens the preserved question and 
   expect((await backupApi(restored).questions(lessonId)).questions[0]).toMatchObject({
     question: { id: reference.questionId, version: 2 }, draft: { text: draft },
   });
+  expect((await backupApi(restored).lessonDeletionPreview(lessonId)).drafts).toBe(formats.length);
 });
 
 it("still rejects a development library that applied 0051 before 0047", async () => {

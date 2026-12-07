@@ -169,7 +169,7 @@ const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "
 it("keeps an unapplied edit and an applied answer out of the next question version", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const state = question("q1", "fractions");
-  state.question = { ...state.question, kind: "numeric", criteria: { kind: "numeric", value: 1, tolerance: 0 } };
+  state.question = { ...state.question, kind: "numeric", criteria: { kind: "numeric", tolerance: 0 } };
   const answers = new AnswerStore(L, new FakeHost());
   const mount = document.body.appendChild(document.createElement("div"));
   const root = createRoot(mount);

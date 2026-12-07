@@ -3,17 +3,18 @@ import { lstatSync, mkdirSync, readFileSync, symlinkSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { Readable, Writable } from "node:stream";
-import { DemoAdapter, FRACTIONS_FIXTURE, GPS_FIXTURE } from "@learnt/bridge";
+import { DemoAdapter, FRACTIONS_FIXTURE, GPS_FIXTURE, type TutorAdapter } from "@learnt/bridge";
 import { commonIntersections, HttpError, studyDate, type LessonQuestions } from "@learnt/protocol";
 import { describe, expect, it } from "vitest";
 import { proseBlock } from "../src/terminalView.ts";
 import { runTerminal } from "../src/terminal.ts";
 import { connectTerminal, listenForTerminal, terminalSocketPath } from "../src/terminalLaunch.ts";
+import { FakeAdapter } from "./fakes.ts";
 import { cid, startHost, tempDir } from "./harness.ts";
 
-async function classroom() {
+async function classroom(tutor: TutorAdapter = new DemoAdapter(0)) {
   const dir = tempDir();
-  const browser = await startHost(dir, { adapter: "demo", tutor: new DemoAdapter(0) });
+  const browser = await startHost(dir, { adapter: "demo", tutor });
   const close = await listenForTerminal(dir, browser.port, browser.host.auth);
   async function terminal(script: string) {
     let transcript = "";
@@ -23,6 +24,34 @@ async function classroom() {
   }
   return { browser, close, terminal };
 }
+
+it("checks numbered choices and submits multiline code with whitespace intact", async () => {
+  const tutor = new FakeAdapter({ auto: false });
+  const { browser, close, terminal } = await classroom(tutor);
+  try {
+    const lesson = await browser.createLesson("Python");
+    const { turnId } = (await browser.send(lesson, "Ask me about Python")).json().result;
+    await expect.poll(() => tutor.sinks.has(turnId)).toBe(true);
+    const tool = tutor.sinks.get(turnId)!.tool!;
+    expect(tool({ name: "ask_question", actionId: cid(), args: {
+      questionId: "choice", prompt: "Which expressions create a list?",
+      criteria: { kind: "multiple_choice", options: ["[]", "()", "list()"], key: [0, 2] },
+    } }).ok).toBe(true);
+    expect(tool({ name: "ask_question", actionId: cid(), args: {
+      questionId: "code", prompt: "Write a function that returns its argument.",
+      criteria: { kind: "code", rubric: "Returns the input." },
+    } }).ok).toBe(true);
+    tutor.release(turnId);
+    await browser.waitSettled(lesson);
+    const transcript = await terminal(":check 3 1\n:show\n:code\ndef identity(n):\n\n    return n\n:check\n:quit\n");
+    expect(transcript).toContain("Your selection is correct.");
+    expect(transcript).toContain("Answer submitted");
+    const { questions } = (await browser.get(`/api/v1/lessons/${lesson}/questions`)).json() as LessonQuestions;
+    expect(questions[1]?.attempts[0]).toMatchObject({ answer: "def identity(n):\n\n    return n", result: { status: "ungraded" } });
+  } finally {
+    await close();
+  }
+});
 
 it("resumes a browser lesson, restores an SSH draft, and records the same tutor and diagram commands", async () => {
   const { browser, close, terminal } = await classroom();
