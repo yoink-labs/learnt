@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
   assessmentReadiness, errorText, formatReviewIntervals, Intents, parseReviewIntervals, REVIEW_INTERVAL_HELP,
-  SKILL_STATUS_TEXT, STUDY_SOURCE_LABEL, studyDuration, studyReviewLabel, type StudyCommand, type StudyPlan,
+  SKILL_STATUS_TEXT, STUDY_SOURCE_LABEL, studyDuration, studyReviewLabel, studySourceDates, type StudyCommand, type StudyPlan, type StudySource,
 } from '@learnt/protocol';
 import { StudySharing } from './StudySharing';
 import { Prose } from './markdown/Prose';
@@ -82,6 +82,9 @@ export function StudyPlanView({ conn, plan, onOpen, onImport, onAssessment, onSe
     if (lessonId) onOpen(lessonId);
     else run({ kind: 'study.start', goalId: plan.id, activityId });
   };
+  const openSource = (source: StudySource) => {
+    void Linking.openURL(source.url).catch(() => setFailure({ message: 'The source link could not be opened.' }));
+  };
 
   return (
     <ScrollView contentContainerStyle={styles.page}>
@@ -94,11 +97,9 @@ export function StudyPlanView({ conn, plan, onOpen, onImport, onAssessment, onSe
           <Text accessibilityRole="header" style={styles.heading}>Research and sources</Text>
           <Prose style={styles.body} text={plan.proposal.summary} />
           {plan.proposal.sources.map((source, index) => (
-            <Pressable key={index} accessibilityRole="link" onPress={() => {
-              void Linking.openURL(source.url).catch(() => setFailure({ message: 'The source link could not be opened.' }));
-            }}>
+            <Pressable key={index} accessibilityRole="link" onPress={() => openSource(source)}>
               <Text style={styles.link}>{source.title}</Text>
-              <Text style={styles.meta}>{STUDY_SOURCE_LABEL[source.kind]}</Text>
+              <Text style={styles.meta}>{[STUDY_SOURCE_LABEL[source.kind], studySourceDates(source)].filter(Boolean).join(' · ')}</Text>
             </Pressable>
           ))}
         </View>
@@ -118,6 +119,12 @@ export function StudyPlanView({ conn, plan, onOpen, onImport, onAssessment, onSe
                   : `${item.completed ? 'Completed' : item.date ?? 'Beyond capacity'} · ${item.minutes} min`} · {SKILL_STATUS_TEXT[item.evidence.status]}
                 {plan.milestoneIds?.includes(item.id) && ' · Milestone'}
               </Text>
+              {item.sourceIndexes.map((index) => {
+                const source = plan.proposal!.sources[index]!;
+                return <Pressable key={index} accessibilityRole="link" onPress={() => openSource(source)}>
+                  <Text style={styles.link}>{[source.title, studySourceDates(source)].filter(Boolean).join(' · ')}</Text>
+                </Pressable>;
+              })}
               {item.evidence.assessment && <Pressable accessibilityRole="link" onPress={() => onAssessment(item.evidence.assessment!)}>
                 <Text style={styles.link}>View assessment submission</Text>
               </Pressable>}

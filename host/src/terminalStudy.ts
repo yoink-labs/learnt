@@ -1,7 +1,7 @@
 import { constants } from "node:fs";
 import { open, writeFile } from "node:fs/promises";
 import {
-  initialSharedStudyTiming, Intents, sharedStudyPrompts, STUDY_DAYS, STUDY_SHARE_MAX_BYTES, studyPrerequisiteSummary,
+  initialSharedStudyTiming, Intents, sharedStudyPrompts, STUDY_DAYS, STUDY_SHARE_MAX_BYTES, studyPrerequisiteSummary, studySourceDates,
   type FocusBundleOptions, type HostApi, type StudyActivity, type StudyGoalSummary, type StudyPlan, type StudyShare,
 } from "@learnt/protocol";
 import { terminalText, textBlock } from "./terminalView.ts";
@@ -32,10 +32,16 @@ function describeShare(share: StudyShare, original?: readonly StudyActivity[]): 
       : "Flexible schedule · Activities are placed before the recipient’s deadline.",
     ...share.proposal.activities.map((item, index) => textBlock(
       `${index + 1}. ${terminalText(item.title)} · ${item.minutes} min${fixed ? ` · ${fixed[item.id] ?? "Unscheduled"}` : ""}${milestones.includes(item.id) ? " · Milestone" : ""}`,
-      [...studyPrerequisiteSummary(item, share.proposal.activities, original), item.description].join("\n"),
+      [
+        ...studyPrerequisiteSummary(item, share.proposal.activities, original), item.description,
+        ...item.sourceIndexes.map((index) => {
+          const source = share.proposal.sources[index]!;
+          return [source.title, studySourceDates(source)].filter(Boolean).join(" · ");
+        }),
+      ].join("\n"),
     )),
     textBlock("Plan summary", share.proposal.summary),
-    ...share.proposal.sources.map(({ title, url }) => textBlock("Source", `${title} · ${url}`)),
+    ...share.proposal.sources.map((source) => textBlock("Source", [source.title, studySourceDates(source), source.url].filter(Boolean).join(" · "))),
     ...sharedStudyPrompts(share).map(({ title, text }, index) =>
       textBlock(`${index === active ? "Active prompt" : "Library prompt"} · ${terminalText(title)}`, text)),
     ...(share.guidance ? [textBlock("Focus guidance", share.guidance)] : []),

@@ -1,12 +1,13 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import {
-  assessmentReadiness, dueStudyItems, errorText, Intents, studyDuration, SKILL_STATUS_TEXT, STUDY_DAYS, STUDY_SOURCE_LABEL, studyDate,
+  assessmentReadiness, dueStudyItems, errorText, Intents, studyDuration, SKILL_STATUS_TEXT, STUDY_DAYS, STUDY_SOURCE_LABEL, studyDate, studySourceDates,
   type StudyCommand, type StudyCommandResult, type StudyItem, type StudyLibrary, type StudyPlan, type StudyTarget, type StudyTiming,
 } from "@learnt/protocol";
 import { api } from "../api.ts";
 import { Prose } from "../markdown/Prose.tsx";
 import { navigate } from "../router.ts";
 import { BankIcon, HomeIcon, SettingsIcon, StudyIcon } from "./icons.tsx";
+import { StudyCitations } from "./StudyCitations.tsx";
 import { ExportStudy, ImportStudy } from "./StudySharing.tsx";
 import { StudyReviews } from "./StudyReviews.tsx";
 import "./study.css";
@@ -395,7 +396,7 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                   <ul className="study-sources">
                     {ready.sources.map((source, index) => <li key={index}>
                       <a className="study-link" href={source.url} target="_blank" rel="noreferrer">{source.title} ↗</a>
-                      <span className="meta">{STUDY_SOURCE_LABEL[source.kind]}</span>
+                      <span className="meta">{[STUDY_SOURCE_LABEL[source.kind], studySourceDates(source)].filter(Boolean).join(" · ")}</span>
                     </li>)}
                   </ul>
                 </div>
@@ -438,6 +439,7 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                     <strong><Prose compact text={item.title} /></strong>
                     <div className="meta">{item.minutes} min{plan.milestoneIds?.includes(item.id) && " · Milestone"}</div>
                     <StudyPrerequisites item={item} titles={activityTitles} />
+                    <StudyCitations item={item} sources={ready.sources} />
                   </div>
                   <StartPractice item={item} busy={action.busy} archived={!active} start={() => start(plan, item.id)} />
                 </div>)}
@@ -469,10 +471,7 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                       <strong><Prose compact text={item.title} /></strong>
                       <StudyPrerequisites item={item} titles={activityTitles} />
                       <div className="study-item-description"><Prose text={item.description} /></div>
-                      <div className="study-item-sources">
-                        {item.sourceIndexes.map((index) => <a key={index} className="study-link"
-                          href={ready.sources[index]!.url} target="_blank" rel="noreferrer">{ready.sources[index]!.title}</a>)}
-                      </div>
+                      <StudyCitations item={item} sources={ready.sources} />
                     </div>
                     <StartPractice item={item} busy={action.busy} archived={!active} start={() => start(plan, item.id)} />
                   </div>)}
@@ -481,6 +480,7 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                       <div className="meta">Shared with {item.sharedWith!.goalTitle} · {item.sharedWith!.date
                         ? dateLabel(item.sharedWith!.date) : "Beyond capacity"}{plan.milestoneIds?.includes(item.id) && " · Milestone"}</div>
                       <strong><Prose compact text={item.title} /></strong>
+                      <StudyCitations item={item} sources={ready.sources} />
                     </div>
                     <StartPractice item={item} busy={action.busy} archived={!active} start={() => start(plan, item.id)} />
                   </div>)}
