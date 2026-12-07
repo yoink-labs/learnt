@@ -1,6 +1,6 @@
 /**
  * Leave and resume (S05), without React or the DOM so it is testable:
- *  - this browser's client ID (view state is per client and lesson),
+ *  - this browser profile's draft and Continue identity,
  *  - DraftKeeper: the composer draft, mirrored locally at once and saved to
  *    the host after a typing pause, so it survives a closed tab or a host crash,
  *  - transcript anchor capture and restore,
@@ -13,11 +13,11 @@ export interface KeyValueStore {
   setItem(key: string, value: string): void;
 }
 
-/** Shared with the canvas view state (web/src/canvas/canvasApi.ts), so both are keyed by the same client. */
+/** Also identifies pre-window canvas checkpoints for this browser profile. */
 export const CLIENT_KEY = "learnt:clientId";
 const VALID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 
-/** One ID per browser profile, kept in localStorage: a closed and reopened tab is the same client. */
+/** One ID per browser profile, kept in localStorage across tabs and relaunches. */
 export function clientId(storage: KeyValueStore | null, random: () => string = () => crypto.randomUUID()): string {
   const existing = storage?.getItem(CLIENT_KEY);
   if (existing && VALID.test(existing)) return existing;

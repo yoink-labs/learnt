@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DraftSelection, TranscriptAnchor } from "@learnt/protocol";
 import { libraryApi } from "./api.ts";
 import { clientId, DraftKeeper, sameAnchor, type KeyValueStore } from "./resume.ts";
@@ -11,7 +11,7 @@ function localStore(): KeyValueStore | null {
   }
 }
 
-/** This browser's client ID for per-client view state. */
+/** The profile still owns the composer draft and Continue card. */
 export const CLIENT_ID = clientId(localStore());
 
 export interface Restored {
@@ -22,12 +22,32 @@ export interface Restored {
 
 const ANCHOR_DELAY_MS = 300;
 
+interface AnchorCheckpoint {
+  anchor: TranscriptAnchor | null;
+  at: number;
+  pending?: boolean;
+}
+
+function readAnchor(key: string): AnchorCheckpoint | null {
+  try { return JSON.parse(sessionStorage.getItem(key) ?? "null"); }
+  catch { return null; }
+}
+
+function rememberAnchor(key: string, checkpoint: AnchorCheckpoint): boolean {
+  try {
+    sessionStorage.setItem(key, JSON.stringify(checkpoint));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Saved draft and reading position for one lesson in this browser. `restored`
  * is null until the host answered (or failed: then the local draft and the end
  * of the transcript). Saves are flushed when the tab hides or closes.
  */
-export function useResume(lessonId: string, library?: string) {
+export function useResume(lessonId: string, viewClient: string, library?: string) {
   const api = useMemo(() => libraryApi(library), [library]);
   const [restored, setRestored] = useState<Restored | null>(null);
   const keeper = useMemo(
@@ -41,87 +61,105 @@ export function useResume(lessonId: string, library?: string) {
         onSent: (key) => window.dispatchEvent(new StorageEvent("storage", { key })),
         save: (update, opts) => api.saveReading(lessonId, update, opts),
       }),
-    [lessonId, library],
+    [api, lessonId, library],
   );
-  const anchor = useRef<{ saved: TranscriptAnchor | null; pending: TranscriptAnchor | null; at: number; timer: ReturnType<typeof setTimeout> | null }>({
-    saved: null,
-    pending: null,
-    at: 0,
-    timer: null,
+  const anchor = useRef({
+    checkpoint: null as AnchorCheckpoint | null,
+    inFlight: null as AnchorCheckpoint | null,
+    timer: null as ReturnType<typeof setTimeout> | null,
   });
+  const anchorKey = `learnt:anchor:${library ?? "legacy"}:${viewClient.startsWith("macview_") ? "embedded:" : ""}${lessonId}`;
 
-  const anchorKey = `learnt:anchor:${library ?? "legacy"}:${lessonId}`;
+  const flushAnchor = useCallback((keepalive: boolean) => {
+    const a = anchor.current;
+    if (a.timer) clearTimeout(a.timer);
+    a.timer = null;
+    const next = a.checkpoint;
+    if (!next?.pending || a.inFlight === next) return;
+    a.inFlight = next;
+    void api.saveReading(lessonId, {
+      clientId: viewClient, anchor: next.anchor, anchorAt: next.at,
+    }, { keepalive }).then((saved) => {
+      const current = readAnchor(anchorKey);
+      const accepted = { anchor: saved.anchor, at: saved.anchorAt, pending: false };
+      if (a.checkpoint === next) a.checkpoint = accepted;
+      if (current?.pending && current.at === next.at && sameAnchor(current.anchor, next.anchor)) {
+        rememberAnchor(anchorKey, accepted);
+      }
+    }).catch(() => {
+      // Keep the original timestamp for a retry on reconnect or reload.
+    }).finally(() => {
+      if (a.inFlight === next) a.inFlight = null;
+    });
+  }, [api, anchorKey, lessonId, viewClient]);
+
   useEffect(() => {
-    let cached: { anchor: TranscriptAnchor; at: number } | null = null;
-    try {
-      cached = JSON.parse(sessionStorage.getItem(anchorKey) ?? "null");
-    } catch { /* host copy is still available */ }
+    const cached = readAnchor(anchorKey);
+    const legacyKey = `learnt:anchor:${lessonId}`;
     let live = true;
     const a = anchor.current;
-    a.saved = null;
-    a.pending = null;
+    a.checkpoint = cached;
     setRestored(null);
-    api.reading(lessonId, CLIENT_ID).then(
-      (r) => {
-        if (!live) return;
-        // Each open window retains its own reading position, including a scroll
-        // just before a crash. The host supplies the fallback for a new window.
-        a.saved = cached?.anchor ?? r.anchor;
-        if (cached && cached.at > r.anchorAt) {
-          api.saveReading(lessonId, { clientId: CLIENT_ID, anchor: cached.anchor, anchorAt: cached.at }).catch(() => {});
+    Promise.allSettled([
+      api.reading(lessonId, CLIENT_ID),
+      api.reading(lessonId, viewClient),
+    ]).then(([draft, position]) => {
+      if (!live) return;
+      const saved = position.status === "fulfilled" ? position.value : null;
+      const profile = draft.status === "fulfilled" ? draft.value : null;
+      const legacy = !cached && profile?.anchorAt && saved ? readAnchor(legacyKey) : null;
+      let local = cached ?? legacy;
+      // The profile writer used both legacy keys before window-specific anchors.
+      // Retry a newer, unmarked local scroll only after verifying the library.
+      if (local && local.pending === undefined && saved && profile) {
+        local = { ...local, pending: local.anchor !== null && local.at > Math.max(saved.anchorAt, profile.anchorAt) };
+      }
+      // A new tab seeds from the latest checkpoint without publishing a new position.
+      a.checkpoint = local && (!saved || local.at >= saved.anchorAt)
+        ? local
+        : { anchor: saved?.anchor ?? null, at: saved?.anchorAt ?? 0, pending: false };
+      if (saved) {
+        if (rememberAnchor(anchorKey, a.checkpoint) && legacy) {
+          try { sessionStorage.removeItem(legacyKey); } catch { /* The scoped position is available. */ }
         }
-        a.at = Math.max(a.at, r.anchorAt, cached?.at ?? 0);
-        setRestored({ draft: keeper.restore(r), selection: keeper.selection, anchor: a.saved });
-      },
-      () => live && setRestored({ draft: keeper.restore(null), selection: keeper.selection, anchor: cached?.anchor ?? null }),
-    );
-    // This visit makes the lesson the one Home offers to Continue.
+        flushAnchor(false);
+      }
+      setRestored({ draft: keeper.restore(profile), selection: keeper.selection, anchor: a.checkpoint?.anchor ?? null });
+    });
     api.saveReading(lessonId, { clientId: CLIENT_ID, opened: true }).catch(() => {});
     return () => {
       live = false;
     };
-  }, [lessonId, keeper]);
-
-  const flushAnchor = (keepalive: boolean) => {
-    const a = anchor.current;
-    if (a.timer) clearTimeout(a.timer);
-    a.timer = null;
-    const next = a.pending;
-    if (!next) return;
-    a.pending = null;
-    a.saved = next;
-    api.saveReading(lessonId, { clientId: CLIENT_ID, anchor: next, anchorAt: a.at }, { keepalive }).catch(() => {});
-  };
+  }, [lessonId, keeper, viewClient, anchorKey, api, flushAnchor]);
 
   useEffect(() => {
     const hide = () => {
       void keeper.flush({ keepalive: true });
       flushAnchor(true);
     };
+    const retry = () => flushAnchor(false);
     const onVisibility = () => document.visibilityState === "hidden" && hide();
     window.addEventListener("pagehide", hide);
+    window.addEventListener("online", retry);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       window.removeEventListener("pagehide", hide);
+      window.removeEventListener("online", retry);
       document.removeEventListener("visibilitychange", onVisibility);
-      hide(); // leaving the lesson inside the app
+      hide();
     };
-    // flushAnchor only reads refs and lessonId.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [keeper]);
+  }, [keeper, flushAnchor]);
 
   /** Record where the learner is reading; saved after a scroll pause. */
   const noteAnchor = (next: TranscriptAnchor) => {
     const a = anchor.current;
-    if (sameAnchor(next, a.pending ?? a.saved)) return;
-    a.pending = next;
-    a.at = Math.max(Date.now(), a.at + 1);
-    try {
-      sessionStorage.setItem(anchorKey, JSON.stringify({ anchor: next, at: a.at }));
-    } catch { /* host save still runs */ }
+    if (sameAnchor(next, a.checkpoint?.anchor ?? null)) return;
+    const checkpoint: AnchorCheckpoint = { anchor: next, at: Math.max(Date.now(), (a.checkpoint?.at ?? 0) + 1), pending: true };
+    a.checkpoint = checkpoint;
+    rememberAnchor(anchorKey, checkpoint);
     if (a.timer) clearTimeout(a.timer);
     a.timer = setTimeout(() => flushAnchor(false), ANCHOR_DELAY_MS);
   };
 
-  return { restored, keeper, noteAnchor };
+  return { restored, keeper, noteAnchor, flushAnchor };
 }

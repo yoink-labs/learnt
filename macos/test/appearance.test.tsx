@@ -18,11 +18,11 @@ test('edits and restores local Appearance with the host unreachable', async (t) 
   Object.assign(NativeModules, { LearntLaunch: {
     readAppearance: async () => saved,
     writeAppearance: (value: string) => { saved = value; },
-    captureShortcut: (active: boolean) => { capturing = active; },
+    captureShortcut: (_windowId: string, active: boolean) => { capturing = active; },
   } });
   const editor = createRef<EquationEditorHandle>();
   function Harness({ settings }: { settings: boolean }) {
-    const { appearance, change, capture } = useMacAppearance(() => {}, (action) => {
+    const { appearance, change, capture } = useMacAppearance('primary', () => {}, (action) => {
       actions.push(action);
       if (action === 'equation') editor.current?.open();
     });
@@ -43,7 +43,9 @@ test('edits and restores local Appearance with the host unreachable', async (t) 
   };
   t.after(async () => { await act(async () => tree.unmount()); });
   const label = (accessibilityLabel: string) => tree.root.findByProps({ accessibilityLabel });
-  const key = async (event: unknown) => { await act(async () => nativeEvent('LearntKeyboard', event)); };
+  const key = async (event: object) => {
+    await act(async () => nativeEvent('LearntKeyboard', { ...event, windowId: 'primary' }));
+  };
   const press = async (name: string) => { await act(async () => label(name).props.onPress()); };
   const text = () => tree.root.findAllByType('NativeText').map((node) => node.children.join('')).join('\n');
 
@@ -94,4 +96,34 @@ test('edits and restores local Appearance with the host unreachable', async (t) 
   assert.equal(tree.root.findAllByProps({ accessibilityLabel: 'Fraction' }).length, 0);
   await act(async () => label('LaTeX').props.onChangeText('x+1'));
   assert.equal(label('LaTeX').props.value, 'x+1');
+});
+
+
+test('directs shortcut and Settings events to the matching Mac window', async (t) => {
+  const captures: [string, boolean][] = [];
+  const actions: string[] = [];
+  Object.assign(NativeModules, { LearntLaunch: {
+    readAppearance: async () => null,
+    captureShortcut: (id: string, active: boolean) => { captures.push([id, active]); },
+  } });
+  const controls = new Map<string, ReturnType<typeof useMacAppearance>['capture']>();
+  function Window({ id }: { id: string }) {
+    const { capture } = useMacAppearance(id, () => actions.push(`${id}:settings`), (action) => actions.push(`${id}:${action}`));
+    controls.set(id, capture);
+    return null;
+  }
+  let tree!: ReactTestRenderer;
+  await act(async () => { tree = create(<><Window key="a" id="a" /><Window key="b" id="b" /></>); });
+  t.after(async () => { await act(async () => tree.unmount()); });
+  await act(async () => {
+    nativeEvent('LearntKeyboard', { windowId: 'b', action: 'search' });
+    nativeEvent('LearntOpenSettings', { windowId: 'a' });
+    controls.get('a')!((key) => actions.push(`a:capture:${key}`));
+    nativeEvent('LearntKeyboard', { windowId: 'b', action: 'workspace' });
+    nativeEvent('LearntKeyboard', { windowId: 'a', key: 'Mod+J' });
+  });
+  assert.deepEqual(actions, ['b:search', 'a:settings', 'b:workspace', 'a:capture:Mod+J']);
+  assert.deepEqual(captures, [['a', true]]);
+  await act(async () => tree.update(<><Window key="b" id="b" /></>));
+  assert.deepEqual(captures, [['a', true], ['a', false]]);
 });

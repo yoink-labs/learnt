@@ -112,7 +112,7 @@ jobs:
       - name: Test native launch file consumption
         if: runner.os == 'macOS'
         run: |
-          swiftc macos/macos/LearntMac-macOS/LaunchFile.swift macos/test/main.swift -o "$RUNNER_TEMP/test-launch"
+          swiftc macos/macos/LearntMac-macOS/{LaunchFile,LessonWindow}.swift macos/test/main.swift -o "$RUNNER_TEMP/test-launch"
           "$RUNNER_TEMP/test-launch"
 
       # Ruby and every gem (CocoaPods 1.17.0, json, …) come from macos/.ruby-version and

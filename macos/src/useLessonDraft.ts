@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { clearSentLessonDraft, normalizeDraftSelection, sameDraftSelection, type DraftSelection, type LessonDraft, type TranscriptAnchor } from '@learnt/protocol';
+import { clearSentLessonDraft, normalizeDraftSelection, sameDraftSelection, type DraftSelection, type LessonDraft } from '@learnt/protocol';
 import type { HostConnection } from './host';
 
 export const MAC_CLIENT = 'macos';
@@ -33,8 +33,6 @@ export function useLessonDraft(conn: HostConnection, lessonId: string, connected
   const [selectionOverride, setSelectionOverride] = useState(() => current.current.selection ?? undefined);
   const selection = useRef<DraftSelection | null>(current.current.selection ?? null);
 
-  const [initialAnchor, setInitialAnchor] = useState<TranscriptAnchor | null>();
-
   const store = (next: LessonDraft, needsSave = false) => {
     drafts.set(key, next);
     if (needsSave) pendingDrafts.set(key, next);
@@ -66,7 +64,6 @@ export function useLessonDraft(conn: HostConnection, lessonId: string, connected
     const requested = current.current;
     conn.api.reading(lessonId, MAC_CLIENT).then((reading) => {
       if (!live) return;
-      setInitialAnchor(reading.anchorFromOtherClient ? null : reading.anchor);
       const previous = current.current;
       if (reading.draftAt < previous.at || (requested !== previous && reading.draftAt === previous.at)) return;
       const matching = reading.draftAt === previous.at && reading.draft === previous.text;
@@ -76,7 +73,7 @@ export function useLessonDraft(conn: HostConnection, lessonId: string, connected
       selection.current = range;
       setSelectionOverride(range ?? { start: reading.draft.length, end: reading.draft.length });
       store({ text: reading.draft, at: reading.draftAt, selection: range });
-    }).catch(() => { if (live) setInitialAnchor(null); });
+    }).catch(() => {});
     return () => { live = false; };
   }, [conn, lessonId]);
 
@@ -93,10 +90,7 @@ export function useLessonDraft(conn: HostConnection, lessonId: string, connected
   };
 
   return {
-    draft: draft.text, initialAnchor, selection, selectionOverride,
-    savePlace: (anchor: TranscriptAnchor) => conn.api.saveReading(lessonId, {
-      ...draftUpdate(current.current), anchor, anchorAt: Date.now(),
-    }),
+    draft: draft.text, selection, selectionOverride,
     change: (text: string) => {
       const caret = { start: text.length, end: text.length };
       setSelectionOverride(caret);

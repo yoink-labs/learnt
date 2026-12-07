@@ -20,6 +20,7 @@ import {
   type SearchLocation,
   type EffectiveInstructions,
   type TimelineItem,
+  type TranscriptAnchor,
   type CoachingNote,
   type Turn,
 } from '@learnt/protocol';
@@ -27,6 +28,7 @@ import type { HostConnection } from './host';
 import { MAC_CLIENT, useLessonDraft } from './useLessonDraft';
 import { Diagram } from './QuestionBankView';
 import { useLessonFeed } from './useLessonFeed';
+import { useTranscriptPosition } from './useTranscriptPosition';
 import { StudyTimer, useStudyTimer } from './StudyTimer';
 import { NotebookView } from './NotebookView';
 import { EquationTools, type EquationEditorHandle } from './math/EquationTools';
@@ -149,7 +151,7 @@ interface ClassroomRequest {
 }
 /** The legacy AppKit view takes layout styles. Interaction belongs to the RN wrapper. */
 export interface NativeClassroomProps {
-  request: ClassroomRequest & { lessonId: string };
+  request: ClassroomRequest & { lessonId: string; windowId: string; hostUrl: string };
   deviceAppearance: DeviceAppearance;
   shortcut?: { action: 'equation' | 'ask'; id: number };
   pointerEvents?: never;
@@ -168,9 +170,11 @@ function targetMessage(target: SearchLocation | undefined): string | null {
  * `target` (S14): a search result in this lesson. Its message is highlighted and scrolled to; a
  * diagram is shown at the revision found and links to its canvas location.
  */
-export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPreview, colors, scale, appearance, shortcut, settingsOpen }: {
+export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStudy, target, diagramPreview, colors, scale, appearance, shortcut, settingsOpen }: {
   conn: HostConnection;
   lessonId: string;
+  windowId: string;
+  positions: Map<string, TranscriptAnchor | null>;
   onOpen: (id: string, messageId?: string) => void;
   onStudy: () => void;
   target?: SearchLocation;
@@ -187,6 +191,7 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
   const { state, error, connection } = useLessonFeed(conn, lessonId);
   const draftState = useLessonDraft(conn, lessonId, connection === 'live');
   const { draft, selection } = draftState;
+  const transcript = useTranscriptPosition(conn, lessonId, windowId, positions);
   const [explorations, setExplorations] = useState<LessonExplorations | null>(null);
   const [exploreError, setExploreError] = useState<string | null>(null);
   const [exploreBusy, setExploreBusy] = useState(false);
@@ -249,14 +254,34 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
   const landed = useRef(false);
   const followReplies = useRef(focusMessage === null);
 
-  const place = useRef({ messageId: null, offset: 0, atEnd: true });
+  const messageTops = useRef(new Map<string, number>());
+  const contentLaidOut = useRef(false);
+  const place = useRef<TranscriptAnchor>({ messageId: null, offset: 0, atEnd: true });
   const positioned = useRef(false);
   const openFromHere = async (id: string, messageId?: string) => {
-    await draftState.savePlace(place.current);
+    transcript.flush();
     onOpen(id, messageId);
   };
 
   const items = state ? timeline(state) : [];
+  const placeInitial = () => {
+    if (positioned.current || !contentLaidOut.current) return;
+    const anchor = transcript.initial;
+    if (focusMessage || target?.kind === 'object') {
+      place.current = { messageId: null, offset: 0, atEnd: false };
+    } else if (anchor && !anchor.atEnd) {
+      const messageExists = anchor.messageId && items.some((item) => item.kind === 'message' && item.message.id === anchor.messageId);
+      const top = messageExists ? messageTops.current.get(anchor.messageId!) : 0;
+      if (top === undefined) return;
+      if (messageExists || anchor.messageId === null) {
+        place.current = anchor;
+        scroller.current?.scrollTo({ y: top + anchor.offset, animated: false });
+      }
+    }
+    positioned.current = true;
+    if (place.current.atEnd) scroller.current?.scrollToEnd({ animated: false });
+  };
+
   useEffect(() => {
     const sent = forwarded.current;
     if (sent && state?.messages.some((message) => message.text === sent.draft.trim() &&
@@ -472,26 +497,34 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
       )}
       {exploreError && <Text accessibilityRole="alert" style={styles.sendErrorText}>{exploreError}</Text>}
       <LessonGlossary exchanges={glossaryExchanges(state?.messages ?? [])} onSource={onOpen} colors={colors} scale={scale} />
-      {draftState.initialAnchor !== undefined && (state || error) && <ScrollView
+      {transcript.initial !== undefined && (state || error) && <ScrollView
         onScrollBeginDrag={studyTimer.activity}
         ref={scroller}
         style={styles.scroll}
         contentContainerStyle={styles.scrollContent}
         scrollEventThrottle={16}
         onScroll={({ nativeEvent: { contentOffset, layoutMeasurement, contentSize } }) => {
-          if (positioned.current) place.current = {
-            messageId: null, offset: Math.max(0, Math.round(contentOffset.y)),
-            atEnd: contentSize.height - layoutMeasurement.height - contentOffset.y < 8,
+          if (!positioned.current || embedded || notebook || settingsOpen || !layoutMeasurement.height) return;
+          const atEnd = contentSize.height - layoutMeasurement.height - contentOffset.y < 8;
+          let messageId: string | null = null;
+          let top = -Infinity;
+          if (!atEnd) {
+            for (const [id, y] of messageTops.current) {
+              if (y <= contentOffset.y + 1 && y > top) { messageId = id; top = y; }
+            }
+          }
+          place.current = {
+            messageId,
+            offset: atEnd ? 0 : Math.max(0, Math.round(contentOffset.y - (messageId ? top : 0))),
+            atEnd,
           };
+          transcript.note(place.current);
         }}
         onContentSizeChange={() => {
-          if (!positioned.current) {
-            const anchor = draftState.initialAnchor;
-            place.current = { messageId: null, offset: anchor?.offset ?? 0, atEnd: focusMessage || target?.kind === 'object' ? false : anchor?.atEnd ?? true };
-            positioned.current = true;
-            if (!focusMessage && target?.kind !== 'object' && !place.current.atEnd) scroller.current?.scrollTo({ y: place.current.offset, animated: false });
-          }
-          if (followReplies.current && place.current.atEnd && target?.kind !== 'object') scroller.current?.scrollToEnd({ animated: !reducedMotion && wasLoaded.current && !streaming });
+          contentLaidOut.current = true;
+          const wasPositioned = positioned.current;
+          placeInitial();
+          if (wasPositioned && followReplies.current && place.current.atEnd && target?.kind !== 'object') scroller.current?.scrollToEnd({ animated: !reducedMotion && wasLoaded.current && !streaming });
           if (state) wasLoaded.current = true;
         }}>
         {target?.kind === 'object' && (
@@ -522,27 +555,30 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
           }
           const turn = item.kind === 'message' && item.message.author === 'learner' ? turnsByMessage.get(item.message.id)
             : state?.turns[item.kind === 'message' ? item.message.turnId : item.turnId];
-          return item.kind === 'message' && item.message.id === focusMessage ? (
-            <View
-              key={item.message.id}
-              style={styles.targetMessage}
-              testID="search-target-message"
-              onLayout={(e) => {
-                if (landed.current) return;
-                landed.current = true;
-                scroller.current?.scrollTo({ y: Math.max(0, e.nativeEvent.layout.y - 40), animated: false });
+          const message = item.kind === 'message' ? item.message : null;
+          const row = <Item styles={styles} key={item.kind === 'message' ? item.message.id : `provisional-${item.turnId}`} item={item} conn={conn} turn={turn} openLesson={openFromHere}
+            explore={explorations && !exploreBusy ? startExploration : undefined}
+            suggestion={message?.author === 'tutor'
+              ? explorations?.suggestions[state?.turns[message.turnId]?.learnerMessageId ?? ''] : undefined} />;
+          if (!message) return row;
+          const focused = message.id === focusMessage;
+          return (
+            <View key={message.id} collapsable={false}
+              style={focused ? styles.targetMessage : undefined}
+              testID={focused ? 'search-target-message' : undefined}
+              onLayout={(event) => {
+                const { y } = event.nativeEvent.layout;
+                messageTops.current.set(message.id, y);
+                placeInitial();
+                if (focused && !landed.current) {
+                  landed.current = true;
+                  scroller.current?.scrollTo({ y: Math.max(0, y - 40), animated: false });
+                }
               }}>
-              <Item styles={styles} item={item} conn={conn} turn={turn} openLesson={openFromHere}
-                explore={explorations && !exploreBusy ? startExploration : undefined}
-                suggestion={item.message.author === 'tutor'
-                  ? explorations?.suggestions[state?.turns[item.message.turnId]?.learnerMessageId ?? ''] : undefined} />
+              {row}
             </View>
-          ) : (
-            <Item styles={styles} key={item.kind === 'message' ? item.message.id : `provisional-${item.turnId}`} item={item} conn={conn} turn={turn} openLesson={openFromHere}
-              explore={explorations && !exploreBusy ? startExploration : undefined}
-              suggestion={item.kind === 'message' && item.message.author === 'tutor'
-                ? explorations?.suggestions[state?.turns[item.message.turnId]?.learnerMessageId ?? ''] : undefined} />
           );
+
         })}
       </ScrollView>}
       {note && <WatchNote styles={styles} key={note.id} {...{ conn, lessonId, note }} connected={connection === 'live'} replying={!!streaming} />}
@@ -629,7 +665,7 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
       </View>
       {state && <View style={[styles.embedded, !embedded && styles.concealed]}
         accessibilityElementsHidden={!embedded} pointerEvents={embedded ? 'auto' : 'none'}>
-        <EmbeddedClassroom style={styles.content} deviceAppearance={appearance} shortcut={embeddedShortcut} request={{ ...request, lessonId }} />
+        <EmbeddedClassroom style={styles.content} deviceAppearance={appearance} shortcut={embeddedShortcut} request={{ ...request, lessonId, windowId, hostUrl: conn.hostUrl }} />
       </View>}
       </View>
     </View>

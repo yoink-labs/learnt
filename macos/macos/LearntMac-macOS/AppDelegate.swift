@@ -11,10 +11,10 @@ struct LearntMacApp: App {
   @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
 
   var body: some Scene {
-    Window("learnt", id: "main") {
-      Group {
+    WindowGroup("learnt") {
+      LessonWindow { windowId in
         if let properties = appDelegate.properties {
-          ReactNativeView(factory: appDelegate.reactNativeFactory, properties: properties)
+          ReactNativeView(factory: appDelegate.reactNativeFactory, properties: properties, windowId: windowId)
         } else {
           ProgressView("Opening your library…")
         }
@@ -23,8 +23,6 @@ struct LearntMacApp: App {
     }
     .defaultSize(width: 1100, height: 720)
     .commands {
-      // One lesson window; the standard app, Edit (copy/paste in the composer) and Window menus stay.
-      CommandGroup(replacing: .newItem) {}
       CommandGroup(after: .appInfo) {
         Button("Settings…") {
           NotificationCenter.default.post(name: LearntLaunch.openSettings, object: nil)
@@ -95,8 +93,9 @@ final class LearntLaunch: RCTEventEmitter {
   static let openSettings = Notification.Name("LearntOpenSettings")
   private var settingsObserver: NSObjectProtocol?
   private var keyMonitor: Any?
-  private var shortcuts: [String: String] = [:]
-  private var capturingShortcut = false
+  private var shortcuts: [String: [String: String]] = [:]
+  private var capturingShortcut = Set<String>()
+  fileprivate static let windowRoots = LessonWindowRoots<NSView, NSWindow>(window: { $0.window })
   private static let keyboardEvent = "LearntKeyboard"
   private static let appearanceKey = "learnt.deviceAppearance"
 
@@ -106,7 +105,8 @@ final class LearntLaunch: RCTEventEmitter {
     DispatchQueue.main.async { [weak self] in
       guard let self, self.keyMonitor == nil else { return }
       self.settingsObserver = NotificationCenter.default.addObserver(forName: Self.openSettings, object: nil, queue: .main) { [weak self] _ in
-        self?.sendEvent(withName: Self.openSettings.rawValue, body: nil)
+        guard let windowId = Self.windowRoots.id(for: NSApp.keyWindow) else { return }
+        self?.sendEvent(withName: Self.openSettings.rawValue, body: ["windowId": windowId])
       }
       self.keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
         guard let self else { return event }
@@ -121,36 +121,41 @@ final class LearntLaunch: RCTEventEmitter {
       if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
       settingsObserver = nil
       keyMonitor = nil
-      capturingShortcut = false
+      capturingShortcut.removeAll()
     }
   }
 
-  @objc(setShortcuts:)
-  func setShortcuts(_ values: [String: String]) {
-    DispatchQueue.main.async { self.shortcuts = values }
+  @objc(setShortcuts:values:)
+  func setShortcuts(_ windowId: String, values: [String: String]) {
+    DispatchQueue.main.async { self.shortcuts[windowId] = values.isEmpty ? nil : values }
   }
 
-  @objc(captureShortcut:)
-  func captureShortcut(_ active: Bool) {
-    DispatchQueue.main.async { self.capturingShortcut = active }
+  @objc(captureShortcut:active:)
+  func captureShortcut(_ windowId: String, active: Bool) {
+    DispatchQueue.main.async {
+      if active { self.capturingShortcut.insert(windowId) }
+      else { self.capturingShortcut.remove(windowId) }
+    }
   }
 
   private func handleKey(_ event: NSEvent) -> NSEvent? {
     guard let window = event.window, window == NSApp.keyWindow, window.sheetParent == nil,
-          NSApp.modalWindow == nil else { return event }
+          NSApp.modalWindow == nil, let windowId = Self.windowRoots.id(for: window) else { return event }
     let key = shortcutKey(event)
-    if capturingShortcut {
+    if capturingShortcut.contains(windowId) {
       // Escape cancels. Tab also leaves capture and continues keyboard navigation.
       let tab = event.keyCode == 48 && key == nil
       let cancel = tab || event.keyCode == 53
       if !event.isARepeat {
-        let body: [String: Any] = cancel ? ["cancel": true] : ["key": key ?? ""]
+        var body: [String: Any] = ["windowId": windowId]
+        if cancel { body["cancel"] = true }
+        else { body["key"] = key ?? "" }
         sendEvent(withName: Self.keyboardEvent, body: body)
       }
       return tab ? event : nil
     }
-    guard let key, let action = shortcuts.first(where: { $0.value == key })?.key else { return event }
-    if !event.isARepeat { sendEvent(withName: Self.keyboardEvent, body: ["action": action]) }
+    guard let key, let action = shortcuts[windowId]?.first(where: { $0.value == key })?.key else { return event }
+    if !event.isARepeat { sendEvent(withName: Self.keyboardEvent, body: ["windowId": windowId, "action": action]) }
     return nil
   }
 
@@ -235,10 +240,11 @@ final class LearntLaunch: RCTEventEmitter {
     }
   }
 
-  fileprivate static var browserSession: String?
-  fileprivate static var hostUrl: String?
+  fileprivate static var browserSessions: [String: String] = [:]
+  fileprivate static var originalOrigin: String?
+  fileprivate static var restoredWebData = WKWebsiteDataStore.nonPersistent()
   private static var handoff: LaunchHandoff?
-  private static var restoredHost: PackagedHost?
+  private static var restoredLibrary: (owner: String, host: PackagedHost, origin: String?)?
 
   static func configure(_ launch: LaunchHandoff) {
     handoff = launch
@@ -251,10 +257,14 @@ final class LearntLaunch: RCTEventEmitter {
     resolve(token)
   }
   @objc(setBrowserSession:hostUrl:resolver:rejecter:)
-  func setBrowserSession(_ token: String, hostUrl: String, resolve: @escaping RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
+  func setBrowserSession(_ token: String, hostUrl: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
     DispatchQueue.main.async {
-      Self.hostUrl = hostUrl
-      Self.browserSession = token
+      if Self.originalOrigin == nil { Self.originalOrigin = hostUrl }
+      guard hostUrl == Self.originalOrigin || hostUrl == Self.restoredLibrary?.origin else {
+        reject("E_BACKUP", "This separate library has closed.", nil)
+        return
+      }
+      Self.browserSessions[hostUrl] = token
       resolve(nil)
     }
   }
@@ -290,38 +300,53 @@ final class LearntLaunch: RCTEventEmitter {
     }
   }
 
-  @objc(startRestoredLibrary:resolver:rejecter:)
-  func startRestoredLibrary(_ dataDir: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+  @objc(startRestoredLibrary:windowId:resolver:rejecter:)
+  func startRestoredLibrary(_ dataDir: String, windowId: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
     DispatchQueue.main.async {
-      guard Self.restoredHost == nil, let resources = Bundle.main.resourceURL,
+      guard Self.windowRoots.isOpen(windowId) else {
+        reject("E_BACKUP", "The window that opened this backup has closed.", nil)
+        return
+      }
+      guard Self.restoredLibrary == nil else {
+        reject("E_BACKUP", "A separate library is already open in learnt.", nil)
+        return
+      }
+      guard let resources = Bundle.main.resourceURL,
             let release = Bundle.main.object(forInfoDictionaryKey: "LearntPackageRelease") as? String else {
         reject("E_BACKUP", "The packaged Mac app is required to open a separate library.", nil)
         return
       }
       let host = PackagedHost()
-      Self.restoredHost = host
+      Self.restoredLibrary = (windowId, host, nil)
       host.start(resources: resources, release: release, dataDir: dataDir) { reply in
+        guard Self.restoredLibrary?.host === host else {
+          reject("E_BACKUP", "This separate library has closed.", nil)
+          return
+        }
         guard let reply, reply.release == release, let url = reply.hostUrl, let token = reply.token else {
-          _ = Self.stopRestoredHost {}
+          _ = Self.stopRestoredHost(owner: windowId) {}
           reject("E_BACKUP", reply?.error ?? "Could not start the restored library.", nil)
           return
         }
+        Self.restoredLibrary?.origin = url
         resolve(["hostUrl": url, "token": token])
       }
     }
   }
 
-  @objc(closeRestoredLibrary:rejecter:)
-  func closeRestoredLibrary(resolve: @escaping RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
+  @objc(closeRestoredLibrary:resolver:rejecter:)
+  func closeRestoredLibrary(_ windowId: String, resolve: @escaping RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
     DispatchQueue.main.async {
-      if !Self.stopRestoredHost(completion: { resolve(nil) }) { resolve(nil) }
+      if !Self.stopRestoredHost(owner: windowId, completion: { resolve(nil) }) { resolve(nil) }
     }
   }
 
-  fileprivate static func stopRestoredHost(completion: @escaping () -> Void) -> Bool {
-    let host = restoredHost
-    restoredHost = nil
-    return host?.stop(completion: completion) ?? false
+  fileprivate static func stopRestoredHost(owner: String? = nil, completion: @escaping () -> Void) -> Bool {
+    guard let library = restoredLibrary, owner == nil || owner == library.owner else { return false }
+    restoredLibrary = nil
+    browserSessions = browserSessions.filter { $0.key == originalOrigin }
+    restoredWebData = WKWebsiteDataStore.nonPersistent()
+    return library.host.stop(completion: completion)
   }
 }
 
@@ -374,13 +399,14 @@ final class LearntClassroom: NSView, WKNavigationDelegate, WKUIDelegate, WKDownl
   }
 
   private func openClassroom() {
-    guard let request, let rawOrigin = LearntLaunch.hostUrl,
+    guard let request, let rawOrigin = request["hostUrl"] as? String,
           let origin = URL(string: rawOrigin), origin.scheme == "http",
           origin.host == "127.0.0.1" || origin.host == "localhost",
           origin.port != nil, (origin.path.isEmpty || origin.path == "/"), origin.user == nil, origin.password == nil,
           origin.query == nil, origin.fragment == nil,
           let lesson = request["lessonId"] as? String,
-          let credential = LearntLaunch.browserSession else { return }
+          let windowId = request["windowId"] as? String, let uuid = UUID(uuidString: windowId),
+          let credential = LearntLaunch.browserSessions[rawOrigin] else { return }
     if web != nil {
       if ready { publishRequest() }
       return
@@ -393,7 +419,18 @@ final class LearntClassroom: NSView, WKNavigationDelegate, WKUIDelegate, WKDownl
     var navigation = URLRequest(url: endpoint)
     navigation.setValue("Bearer " + credential, forHTTPHeaderField: "Authorization")
 
-    let view = WKWebView()
+    let configuration = WKWebViewConfiguration()
+    if rawOrigin != LearntLaunch.originalOrigin {
+      configuration.websiteDataStore = LearntLaunch.restoredWebData
+    }
+    let viewId = "macview_" + uuid.uuidString.lowercased()
+    let script = """
+      if (location.origin === '\(origin.absoluteString)' && new URLSearchParams(location.search).get('mac') === '1') {
+        window.learntMacViewId = '\(viewId)';
+      }
+      """
+    configuration.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    let view = WKWebView(frame: .zero, configuration: configuration)
     view.translatesAutoresizingMaskIntoConstraints = false
     view.navigationDelegate = self
     view.uiDelegate = self
@@ -481,6 +518,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
   let reactNativeFactory: RCTReactNativeFactory
   @Published private(set) var properties: [AnyHashable: Any]?
   private var packagedHost: PackagedHost?
+  private var windowCloseObserver: NSObjectProtocol?
 
   override init() {
     let delegate = ReactNativeDelegate()
@@ -493,6 +531,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
   }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    windowCloseObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { event in
+      guard let id = LearntLaunch.windowRoots.close(event.object as? NSWindow) else { return }
+      _ = LearntLaunch.stopRestoredHost(owner: id) {}
+    }
     let launch = LaunchHandoff.take()
     guard launch.hostUrl == nil, launch.launchToken == nil, launch.launchFileError == nil,
           let resources = Bundle.main.resourceURL,
@@ -574,9 +616,14 @@ class ReactNativeDelegate: RCTDefaultReactNativeFactoryDelegate {
 struct ReactNativeView: NSViewRepresentable {
   let factory: RCTReactNativeFactory
   let properties: [AnyHashable: Any]
+  let windowId: String
 
   func makeNSView(context: Context) -> NSView {
-    factory.rootViewFactory.view(withModuleName: "LearntMac", initialProperties: properties)
+    var initial = properties
+    initial["windowId"] = windowId
+    let root = factory.rootViewFactory.view(withModuleName: "LearntMac", initialProperties: initial)
+    LearntLaunch.windowRoots.register(root, id: windowId)
+    return root
   }
 
   func updateNSView(_ nsView: NSView, context: Context) {}

@@ -76,17 +76,21 @@ export const canvasApi = {
     send<TutorUndoPreview>(`${lessonPath(lessonId)}/history/tutor-undo?gestureId=${encodeURIComponent(gestureId)}`, { method: "GET" }),
   canvasAt: (lessonId: string, sequence: number) =>
     send<CanvasAtSequence>(`${lessonPath(lessonId)}/canvas?atSequence=${sequence}`, { method: "GET" }),
-  view: (lessonId: string, clientId: string) =>
-    send<{ view: ViewState | null }>(`${lessonPath(lessonId)}/views/${encodeURIComponent(clientId)}`, { method: "GET" }),
-  saveView: (lessonId: string, clientId: string, body: SaveViewStateRequest, keepalive = false) =>
+  view: (lessonId: string, clientId: string, resume: string, library?: string) =>
+    send<{ view: ViewState | null }>(`${lessonPath(lessonId)}/views/${encodeURIComponent(clientId)}?resume=${encodeURIComponent(resume)}`, {
+      method: "GET",
+      headers: library ? { "x-learnt-library": library } : undefined,
+    }),
+  saveView: (lessonId: string, clientId: string, body: SaveViewStateRequest, keepalive = false, library?: string) =>
     send<{ view: ViewState }>(`${lessonPath(lessonId)}/views/${encodeURIComponent(clientId)}`, {
       method: "PUT",
       body: JSON.stringify(body),
       keepalive,
+      headers: library ? { "x-learnt-library": library } : undefined,
     }),
 };
 
-/** One ID per browser profile: view state is kept per client and lesson. Shared with drafts and reading position. */
+/** The browser profile ID also identifies saved canvas positions from older clients. */
 export function clientId(storage: Pick<Storage, "getItem" | "setItem"> = localStorage): string {
   return sharedClientId(storage);
 }

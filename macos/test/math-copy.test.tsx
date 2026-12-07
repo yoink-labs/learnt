@@ -113,9 +113,9 @@ test('a Mac opening reply offers equation copy alongside both earlier-lesson act
     openSocket: () => ({ onopen: null, onmessage: null, onclose: null, send() {}, close() {} }),
     imageSource: () => { throw new Error('Unexpected image'); },
   };
-  const { tree, clipboard } = await mount(t, <LessonView conn={conn} lessonId={lessonId}
+  const { tree, clipboard } = await mount(t, <LessonView conn={conn} lessonId={lessonId} windowId="test-window" positions={new Map()}
     onOpen={(id, messageId) => opened.push([id, messageId])} onStudy={() => {}}
-    colors={colors} scale={1} appearance={DEFAULT_APPEARANCE} settingsOpen />);
+    colors={colors} scale={1} appearance={DEFAULT_APPEARANCE} settingsOpen={false} />);
   const reply = tree.root.findByProps({ testID: 'tutor-message' });
   const actions = reply.findAllByType('NativePressable');
   const copyButtons = actions.filter((node) => node.props.accessibilityLabel === 'Copy LaTeX');
@@ -133,12 +133,22 @@ test('a Mac opening reply offers equation copy alongside both earlier-lesson act
   assert.ok(earlier);
   assert.ok(resume);
   assert.equal(earlier.props.accessibilityRole, 'link');
-  await act(async () => earlier.props.onPress());
-  await act(async () => resume.props.onPress());
+  const scroller = tree.root.findAllByType('NativeScrollView').find((node) => typeof node.props.onContentSizeChange === 'function' && typeof node.props.onScroll === 'function');
+  assert.ok(scroller);
+  await act(async () => {
+    scroller.props.onContentSizeChange(400, 900);
+    scroller.props.onScroll({ nativeEvent: {
+      contentOffset: { y: 20 }, layoutMeasurement: { height: 300 }, contentSize: { height: 900 },
+    } });
+    composer.props.onSelectionChange({ nativeEvent: { selection: { start: 4, end: 8 } } });
+    await earlier.props.onPress();
+    await resume.props.onPress();
+    tree.update(null);
+  });
   assert.deepEqual(opened, [['earlier', 'prior-message'], ['earlier', undefined]]);
-  assert.deepEqual(saved.map(({ draft, draftSelection, anchor }) => [draft, draftSelection, anchor]), [
-    [reading.draft, reading.draftSelection, { messageId: null, offset: 0, atEnd: true }],
-    [reading.draft, reading.draftSelection, { messageId: null, offset: 0, atEnd: true }],
+  assert.deepEqual(saved.map(({ clientId, draft, draftSelection, anchor }) => [clientId, draft, draftSelection, anchor]), [
+    ['macos_test-window', undefined, undefined, { messageId: null, offset: 20, atEnd: false }],
+    ['macos', reading.draft, { start: 4, end: 8 }, undefined],
   ]);
 });
 

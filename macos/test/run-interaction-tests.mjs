@@ -5,7 +5,7 @@ import { build } from 'esbuild';
 
 await mkdir('build', { recursive: true });
 const directory = await mkdtemp('build/interaction-tests-');
-const suites = ['notebook', 'profile-settings', 'assessment', 'lesson-draft', 'appearance', 'learning-settings', 'offline-lessons', 'math-copy'];
+const suites = ['notebook', 'profile-settings', 'assessment', 'lesson-draft', 'appearance', 'learning-settings', 'offline-lessons', 'math-copy', 'transcript-position'];
 try {
   suites.push('pdf-citations');
   await build({

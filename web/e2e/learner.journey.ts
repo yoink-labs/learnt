@@ -194,7 +194,7 @@ test("a pending send clears its draft after the same tab reopens the lesson", as
   await expect.poll(() => composer.evaluate(selectionOf)).toEqual([0, 0]);
 });
 
-test("a related opening answers from prior work and offers an explicit resume", async ({ page, host }, testInfo) => {
+test("a related opening answers from prior work and offers an explicit resume", async ({ page, context, host }, testInfo) => {
   await page.goto(host.signIn);
   await startLesson(page, lesson);
   const sourceUrl = page.url();
@@ -211,6 +211,29 @@ test("a related opening answers from prior work and offers an explicit resume", 
   await composer.fill(sourceDraft);
   await composer.press("Shift+ArrowLeft");
   const sourceRange = [sourceDraft.length - 1, sourceDraft.length];
+
+  const sourceApi = `${host.origin}/api/v1${new URL(sourceUrl).hash.slice(1)}`;
+  for (const [index, text] of ["Equal pieces", "Common denominator"].entries()) {
+    const result = await page.request.post(`${sourceApi}/commands`, {
+      headers: { Origin: host.origin },
+      data: {
+        commandId: crypto.randomUUID(), kind: "object.create",
+        object: { kind: "rect", x: 64, y: 64 + index * 96, width: 155, height: 62, text },
+      },
+    });
+    expect(result.ok(), await result.text()).toBe(true);
+  }
+  const selected = (client: Page) => client.locator(".cobj--selected");
+  const select = async (client: Page, label: string) => {
+    const object = client.getByRole("button", { name: `Box, “${label}”`, exact: true });
+    const id = await object.getAttribute("data-object-id");
+    const saved = client.waitForResponse((response) => response.ok() && response.request().method() === "PUT" &&
+      response.url().startsWith(`${sourceApi}/views/`) && response.request().postDataJSON()?.selectedObjectId === id);
+    await object.focus();
+    await expect(selected(client)).toHaveText(label);
+    await saved;
+  };
+  await select(page, "Equal pieces");
 
   await home(page).click();
   await startLesson(page, "How do I add fractions with different denominators?");
@@ -245,11 +268,17 @@ test("a related opening answers from prior work and offers an explicit resume", 
   await reference.close();
   await expect(page).toHaveURL(openingUrl);
 
+  const sibling = await context.newPage();
+  await sibling.goto(sourceUrl);
+  await select(sibling, "Common denominator");
   await resume.click();
   await expect(page).toHaveURL(sourceUrl);
   await expect(chat.getByTestId("tutor-message")).toHaveCount(2);
   await expect(composer).toHaveValue(sourceDraft);
   await expect.poll(() => composer.evaluate(selectionOf)).toEqual(sourceRange);
+  await expect(selected(page)).toHaveText("Equal pieces");
+  await expect(selected(sibling)).toHaveText("Common denominator");
+  await sibling.close();
   await page.goBack();
   await expect(page).toHaveURL(openingUrl);
   await expect(composer).toHaveValue(draft);

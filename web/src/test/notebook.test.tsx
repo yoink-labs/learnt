@@ -19,7 +19,7 @@ const mocks = vi.hoisted(() => ({
   resume: {
     restored: { draft: "", selection: null, anchor: null },
     keeper: { revision: 0, change() {}, select() {}, flush() {} },
-    noteAnchor() {},
+    noteAnchor() {}, flushAnchor() {},
   },
 }));
 vi.mock("../useLesson.ts", () => ({ useLesson: () => mocks.feed }));
@@ -54,6 +54,7 @@ vi.mock("../api.ts", async (original) => {
   const actual = await original<typeof import("../api.ts")>();
   return {
     ...actual,
+    libraryApi: () => ({ explorationCommand: mocks.explorationCommand }),
     api: {
       command: mocks.command,
       session: async () => ({ demo: true }),

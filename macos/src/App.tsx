@@ -14,12 +14,14 @@ import { Settings } from './Settings';
 import { OfflineLessons } from './OfflineLessons';
 import { PACKAGED_LIBRARY, recentLessons } from './recentLessonStorage';
 import { saveLocalLessonDrafts } from './useLessonDraft';
+import type { TranscriptAnchor } from '@learnt/protocol';
 import { useMacAppearance } from './useMacAppearance';
 import type { MacShortcut } from './appearance';
 
 interface Props {
   /** From the launcher, via the app's initial properties (see AppDelegate.swift). */
   hostUrl?: string;
+  windowId: string;
   /** Lesson to open first (`--lesson <id>`). */
   lessonId?: string;
   /** Why the launch file was refused (see AppDelegate.swift). */
@@ -28,9 +30,10 @@ interface Props {
   defaultPackagedLibrary?: boolean;
 }
 
-export default function App({ hostUrl, lessonId, launchError, personalBackupAvailable = false, defaultPackagedLibrary = false }: Props) {
+export default function App({ hostUrl, windowId, lessonId, launchError, personalBackupAvailable = false, defaultPackagedLibrary = false }: Props) {
   const [settings, setSettings] = useState<'default' | 'models' | null>(null);
   const settingsOpen = settings !== null;
+  const transcriptPositions = useRef(new WeakMap<MacHostConnection, Map<string, TranscriptAnchor | null>>());
   const [conn, setConn] = useState<MacHostConnection | null>(null);
   const activeConnection = useRef<MacHostConnection | null>(null);
   const originalConnection = useRef<MacHostConnection | null>(null);
@@ -62,14 +65,15 @@ export default function App({ hostUrl, lessonId, launchError, personalBackupAvai
       setClassroomShortcut((previous) => ({ action, id: (previous?.id ?? 0) + 1 }));
     }
   };
-  const { appearance, change, capture } = useMacAppearance(openSettings, onShortcut);
+  const { appearance, change, capture } = useMacAppearance(windowId, openSettings, onShortcut);
   const { shortcuts, ...deviceAppearance } = appearance;
   useEffect(() => {
     const { settings, search, equation, ask, workspace } = shortcuts;
-    NativeModules.LearntLaunch.setShortcuts({
+    NativeModules.LearntLaunch.setShortcuts(windowId, {
       settings, ...(canSearch ? { search } : {}), ...(canUseClassroomShortcuts ? { equation, ask, workspace } : {}),
     });
-  }, [shortcuts, canSearch, canUseClassroomShortcuts]);
+    return () => NativeModules.LearntLaunch.setShortcuts(windowId, {});
+  }, [windowId, shortcuts, canSearch, canUseClassroomShortcuts]);
 
   const scheme = useColorScheme();
   const dark = appearance.theme === 'dark' || (appearance.theme === 'system' && scheme === 'dark');
@@ -82,6 +86,9 @@ export default function App({ hostUrl, lessonId, launchError, personalBackupAvai
   const [planView, setPlanView] = useState<{ conn: MacHostConnection; goalId: string | null; plan: StudyPlan | null; error?: string }>();
   const [planRefresh, setPlanRefresh] = useState(0);
   const visiblePlan = planView?.conn === conn && planView?.goalId === selectedGoal ? planView : undefined;
+
+  const windowPositions = conn ? transcriptPositions.current.get(conn) ?? new Map<string, TranscriptAnchor | null>() : null;
+  if (conn && windowPositions) transcriptPositions.current.set(conn, windowPositions);
 
   const openLesson = (id: string, messageId?: string) => {
     setSelected(id);
@@ -188,14 +195,14 @@ export default function App({ hostUrl, lessonId, launchError, personalBackupAvai
 
   const openRestored = async (directory: string, title: string) => {
     const native = NativeModules.LearntLaunch;
-    const launch: RestoredLibraryLaunch = await native.startRestoredLibrary(directory);
+    const launch: RestoredLibraryLaunch = await native.startRestoredLibrary(directory, windowId);
     try {
       const connection = await connectRestoredLibrary(launch);
       await connection.api.session();
       await connection.activateClassroom();
       switchLibrary(connection, title);
     } catch (err) {
-      await native.closeRestoredLibrary();
+      await native.closeRestoredLibrary(windowId);
       throw err;
     }
   };
@@ -206,7 +213,7 @@ export default function App({ hostUrl, lessonId, launchError, personalBackupAvai
     await saveLocalLessonDrafts(conn);
     await original.activateClassroom();
     switchLibrary(original, null);
-    await NativeModules.LearntLaunch.closeRestoredLibrary();
+    await NativeModules.LearntLaunch.closeRestoredLibrary(windowId);
   };
 
   const refreshLibrary = useCallback(() => {
@@ -442,6 +449,8 @@ export default function App({ hostUrl, lessonId, launchError, personalBackupAvai
             key={target && target.kind !== 'card' && target.lessonId === selected ? `${selected}-${jump}` : selected}
             conn={conn}
             lessonId={selected}
+            windowId={windowId}
+            positions={windowPositions!}
             colors={colors}
             scale={scale}
             appearance={deviceAppearance}

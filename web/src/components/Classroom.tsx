@@ -53,7 +53,7 @@ type PausedQuestion = QuestionState & {
 };
 export type PracticeComposerDrafts = { files: PickedFile[]; text: string; selection: DraftSelection | null; attachment: SelectionAttachment | null };
 type MacRequest = { mode: "attach" | "canvas" | "assets"; draft: string; id: number; objectId?: string };
-const macWindow = window as Window & { learntMacRequest?: MacRequest };
+const macWindow = window as Window & { learntMacRequest?: MacRequest; learntMacViewId?: string };
 
 function time(iso: string) {
   return new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -229,6 +229,9 @@ function Item({ item, model, onAsk, onKeep, onConnect, citation, onPlace, kept, 
   return null; // status items render through TurnStatus
 }
 
+// A duplicate tab may inherit sessionStorage, but it never inherits this writer ID.
+const viewClient = (embeddedMac ? macWindow.learntMacViewId : undefined) ?? `${CLIENT_ID.slice(0, 80)}_${newCommandId()}`;
+
 export function Classroom({ lessonId, library, demo, target, connections, files, setFiles, appearance, practiceDrafts }: {
   lessonId: string;
   library?: string;
@@ -241,7 +244,7 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
   practiceDrafts?: Map<string, PracticeComposerDrafts>;
 }) {
   const { state, error, connection } = useLesson(lessonId, library);
-  const view = useViewState(lessonId);
+  const view = useViewState(lessonId, viewClient, library);
   const work = useCanvas(lessonId, library);
   const draftScope = `${library ?? "legacy"}:${lessonId}`;
   const activeClassroom = useRef<object | null>(null);
@@ -364,7 +367,7 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
     el.setSelectionRange(start, end);
   }, [placement]);
   const pinned = useRef(true);
-  const { restored, keeper, noteAnchor } = useResume(lessonId, library);
+  const { restored, keeper, noteAnchor, flushAnchor } = useResume(lessonId, viewClient, library);
   /** The saved reading position has been applied; from now on scrolling is recorded. */
   const placed = useRef(false);
   const sendVersions = useRef(new Map<string, number>());
@@ -378,8 +381,11 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
     return () => window.removeEventListener("storage", sync);
   }, [keeper]);
   useEffect(() => {
-    if (connection === "live") void keeper.flush();
-  }, [connection, keeper]);
+    if (connection === "live") {
+      void keeper.flush();
+      flushAnchor(false);
+    }
+  }, [connection, keeper, flushAnchor]);
 
   const typed = useRef(false);
 
@@ -428,7 +434,7 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
   };
 
   const sequence = state?.sequence ?? 0;
-  const explorations = useExplorations(lessonId, sequence);
+  const explorations = useExplorations(lessonId, sequence, viewClient, library);
   const items = state ? timeline(state) : [];
   const streaming = state ? activeTurn(state) : null;
   const retryable = state ? retryableTurn(state) : null;
@@ -1024,7 +1030,7 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
         onScroll={(e) => {
           const el = e.currentTarget;
           pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-          if (placed.current) noteAnchor(captureAnchor(el, messageTops()));
+          if (placed.current && el.clientHeight) noteAnchor(captureAnchor(el, messageTops()));
         }}
       >
         {error && <div className="turn-status turn-status--failed">{error}</div>}
@@ -1393,7 +1399,7 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
         </header>
         {state && <StudyTimer lessonId={lessonId} />}
         {saveError && <p className="form-error" role="alert">Couldn’t confirm the save. {saveError}</p>}
-        <SplitPane storageKey={`learnt:split:${lessonId}`} initial={appearance.split / 100} left={chat} right={workspace}
+        <SplitPane initial={appearance.split / 100} left={chat} right={workspace}
           compactChat={notebook} value={view.view.split} onChange={view.setSplit}
           widerCanvasRequest={state?.widerCanvasRequest}
           canvasActive={!notebook && !workOpen && !work.historyView.preview && !work.historyView.tutorUndo}

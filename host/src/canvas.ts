@@ -18,9 +18,12 @@ import { registerAsset } from "./lessonAssets.ts";
  */
 import {
   CHESS_CAPABILITY,
+  DEFAULT_VIEWPORT,
+  panBy,
   codeRunPreview,
   learnerGestureKey,
   layoutObjects,
+  placedBounds,
   tokenizeMath,
   objectPreview,
   selectionPreview,
@@ -932,12 +935,31 @@ export class CanvasStore {
 
   // ------------------------------------------------------------ view state
 
-  view(lessonId: string, clientId: string): ViewState | null {
-    const row = this.db.read(() => {
+  view(lessonId: string, clientId: string, resume?: string): ViewState | null {
+    return this.db.read(() => {
       this.store.lessonRow(lessonId);
-      return this.db.get("SELECT * FROM view_states WHERE client_id = ? AND lesson_id = ?", clientId, lessonId);
+      const own = this.db.get("SELECT * FROM view_states WHERE client_id = ? AND lesson_id = ?", clientId, lessonId);
+      if (own || !resume) return own ? toView(own) : null;
+
+      const last = this.db.get(
+        `SELECT * FROM view_states WHERE lesson_id = ?
+         ORDER BY updated_at DESC, client_id = ? DESC, client_id LIMIT 1`,
+        lessonId, resume,
+      );
+      if (!last) return null;
+      const view = toView(last);
+      const object = view.selectedObjectId
+        ? layoutObjects(this.classroomObjects(lessonId)).find((entry) => entry.id === view.selectedObjectId)
+        : undefined;
+      const selectedObjectId = object?.id ?? null;
+      if (view.clientId === resume || (/^web_[a-f0-9]{32}$/.test(resume) && view.clientId.startsWith(`${resume}_`))) {
+        return { ...view, clientId, selectedObjectId };
+      }
+      // Across clients only the live selection is needed to seed the default layout.
+      const bounds = object && placedBounds(object);
+      const viewport = bounds ? panBy(DEFAULT_VIEWPORT, -bounds.x, -bounds.y) : DEFAULT_VIEWPORT;
+      return { ...view, clientId, viewport, selectedObjectId, split: null };
     });
-    return row ? toView(row) : null;
   }
 
   saveView(lessonId: string, clientId: string, req: SaveViewStateRequest): ViewState {
@@ -1082,7 +1104,10 @@ export async function canvasRoute(
   }
   if (section === "views" && sub !== undefined && !m[4]) {
     const clientId = checked(clientIdCheck, sub, "clientId");
-    if (get) return { status: 200, body: { view: canvas.view(lessonId, clientId) } };
+    if (get) {
+      const resume = query.get("resume");
+      return { status: 200, body: { view: canvas.view(lessonId, clientId, resume === null ? undefined : checked(clientIdCheck, resume, "resume")) } };
+    }
     if (method === "PUT") return { status: 200, body: { view: canvas.saveView(lessonId, clientId, parseSaveViewState(await readBody())) } };
     return notAllowed;
   }
