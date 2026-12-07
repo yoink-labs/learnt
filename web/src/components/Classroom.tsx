@@ -41,6 +41,9 @@ import { whyByTurn } from "../evidence/whyText.ts";
 import type { QuestionState, QuestionVersionRef } from "@learnt/protocol";
 
 const MESSAGE_LIMIT = 20_000;
+type PausedQuestion = QuestionState & { pendingDraft?: boolean; pausedAt?: number };
+type ComposerDraft = { files: PickedFile[]; text: string; selection: DraftSelection | null; attachment: SelectionAttachment | null };
+export type PracticeComposerDrafts = { photo?: ComposerDraft & { target: PhotoAnswerTarget }; conversation?: ComposerDraft };
 type MacRequest = { mode: "attach" | "canvas" | "assets"; draft: string; id: number; objectId?: string };
 const macWindow = window as Window & { learntMacRequest?: MacRequest };
 
@@ -217,7 +220,7 @@ function Item({ item, model, onAsk, onKeep, onConnect, citation, onPlace, kept, 
   return null; // status items render through TurnStatus
 }
 
-export function Classroom({ lessonId, demo, target, connections, files, setFiles, appearance }: {
+export function Classroom({ lessonId, demo, target, connections, files, setFiles, appearance, practiceDrafts }: {
   lessonId: string;
   demo: boolean;
   target?: LessonTarget;
@@ -225,15 +228,17 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
   appearance: Appearance;
   setFiles: (update: (current: PickedFile[]) => PickedFile[]) => void;
   connections?: true;
+  practiceDrafts?: Map<string, PracticeComposerDrafts>;
 }) {
   const { state, error, connection } = useLesson(lessonId);
   const view = useViewState(lessonId);
   const work = useCanvas(lessonId);
   const pauseKey = `learnt:freeform:${lessonId}`;
-  const [pausedQuestion, setPausedQuestion] = useState<QuestionState | null>(() => {
+  const [pausedQuestion, setPausedQuestion] = useState<PausedQuestion | null>(() => {
     try { return JSON.parse(sessionStorage.getItem(pauseKey) ?? "null"); } catch { return null; }
   });
   const [resumedQuestion, setResumedQuestion] = useState<QuestionState | null>(null);
+  const openRevisionButton = useRef<HTMLButtonElement>(null);
   const freeformQuestion = pausedQuestion ? {
     questionId: pausedQuestion.question.id, questionVersion: pausedQuestion.question.version,
   } : undefined;
@@ -248,6 +253,8 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
   const isCanvasInteracting = useCallback(() =>
     canvasInteraction.current.panning || performance.now() - canvasInteraction.current.lastStep < 200, []);
   const [photoTarget, setPhotoAnswer] = useState<PhotoAnswerTarget>();
+  const localPracticeDrafts = useRef(new Map<string, PracticeComposerDrafts>());
+  const composerDrafts = practiceDrafts ?? localPracticeDrafts.current;
   const photoAnswer = pausedQuestion ? undefined : photoTarget;
   const workspaceKey = `learnt:workspace:${lessonId}`;
   const [notebook, setNotebook] = useState(() => localStorage.getItem(workspaceKey) === "notebook");
@@ -603,8 +610,9 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
     setSending(true);
     setSendError(null);
     try {
-      await once("transcribe:" + JSON.stringify(selectionReference(photo)), (commandId) => api.command(lessonId, {
-        commandId, kind: "message.send", text: "Transcribe this handwritten work.", selection: selectionReference(photo),
+      const selection = selectionReference(photo);
+      await once(`transcribe:${JSON.stringify([selection, freeformQuestion])}`, (commandId) => api.command(lessonId, {
+        commandId, kind: "message.send", text: "Transcribe this handwritten work.", selection, freeformQuestion,
       }));
     } catch (error) {
       setSendError(errorText(error));
@@ -775,9 +783,18 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
   };
 
   const pauseQuestion = (question: QuestionState) => {
-    setPausedQuestion(question);
+    const paused = { ...question, pendingDraft: work.answers.hasPendingDraft(question.question.id), pausedAt: Date.now() };
+    setPausedQuestion(paused);
     setResumedQuestion(null);
-    try { sessionStorage.setItem(pauseKey, JSON.stringify(question)); } catch { /* Keep the pause in this view. */ }
+    if (photoTarget && files.length) {
+      const practice = composerDrafts.get(lessonId)?.conversation;
+      composerDrafts.set(lessonId, { photo: { files, text: draft, selection: keeper.selection, attachment, target: photoTarget } });
+      setFiles(() => practice?.files ?? []);
+      setPhotoAnswer(undefined);
+      updateDraft(practice?.text ?? "", practice?.selection ?? undefined);
+      attach(practice?.attachment ?? null);
+    }
+    try { sessionStorage.setItem(pauseKey, JSON.stringify(paused)); } catch { /* Keep the pause in this view. */ }
     void work.answers.flushDraft(question.question.id);
     input.current?.focus();
   };
@@ -786,12 +803,36 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
     if (!pausedQuestion) return;
     await work.answers.refresh();
     const latest = work.answers.state.questions.find(({ question }) => question.id === pausedQuestion.question.id);
+    const sameVersion = latest?.question.version === pausedQuestion.question.version;
+    const snapshot = JSON.stringify(pausedQuestion);
+    const clearPauseCache = () => {
+      try {
+        if (sessionStorage.getItem(pauseKey) === snapshot) sessionStorage.removeItem(pauseKey);
+      } catch { /* Keep the new mode in this view. */ }
+    };
+    const savedDraftIsNewer = !!(latest?.draft?.updatedAt && pausedQuestion.draft?.updatedAt
+      && latest.draft.updatedAt > pausedQuestion.draft.updatedAt);
+    if (sameVersion && pausedQuestion.pendingDraft && !savedDraftIsNewer && latest?.draft?.text !== pausedQuestion.draft?.text) {
+      work.answers.editDraft(pausedQuestion.question.id, pausedQuestion.draft?.text ?? "");
+    }
+    // A local draft can already be visible even while its host write is pending.
+    void work.answers.flushDraft(pausedQuestion.question.id).then((saved) => { if (saved || !sameVersion) clearPauseCache(); });
     work.answers.select(pausedQuestion.question.id);
     work.history.returnToLive();
-    setResumedQuestion(latest && latest.question.version !== pausedQuestion.question.version ? pausedQuestion : null);
+    setResumedQuestion(latest && !sameVersion ? pausedQuestion : null);
     setPausedQuestion(null);
-    try { sessionStorage.removeItem(pauseKey); } catch { /* Keep the new mode in this view. */ }
-    requestAnimationFrame(() => questionSlot?.querySelector<HTMLButtonElement>('[data-testid="practice-freeform"]')?.focus({ preventScroll: true }));
+    const photo = composerDrafts.get(lessonId)?.photo;
+    if (photo) {
+      composerDrafts.set(lessonId, { conversation: { files, text: draft, selection: keeper.selection, attachment } });
+      setFiles(() => photo.files);
+      setPhotoAnswer(photo.target);
+      updateDraft(photo.text, photo.selection ?? undefined);
+      attach(photo.attachment);
+    }
+    requestAnimationFrame(() => {
+      const target = openRevisionButton.current ?? questionSlot?.querySelector<HTMLButtonElement>('[data-testid="practice-freeform"]');
+      target?.focus({ preventScroll: true });
+    });
   };
 
   const onStop = () => {
@@ -968,12 +1009,13 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
       </div>
       <div className="question-slot" ref={setQuestionSlot} />
       {pausedQuestion && <div className="chat__banner freeform-practice">
-        <span><strong>Freeform practice</strong> · Question paused</span>
-        <button type="button" className="btn btn--secondary btn--small" disabled={!work.answerView.questions.length} onClick={resumeQuestion}>Return to question</button>
+        <span role="status"><strong>Freeform practice</strong> · Question paused</span>
+        <button type="button" className="btn btn--secondary btn--small" disabled={!work.answerView.questions.length || outbox.working || sending}
+          onClick={() => void resumeQuestion()}>Return to question</button>
       </div>}
       {!pausedQuestion && earlierQuestion && <div className="chat__banner freeform-practice">
         <span>The tutor revised this question in another turn.</span>
-        <button type="button" className="btn btn--secondary btn--small" onClick={() => setResumedQuestion(null)}>Open revised question</button>
+        <button ref={openRevisionButton} type="button" className="btn btn--secondary btn--small" onClick={() => setResumedQuestion(null)}>Open revised question</button>
       </div>}
       <div className="composer-wrap">
         <form className={`composer composer--${mode}`} onSubmit={onSend} data-testid="composer" data-mode={mode}
@@ -1162,6 +1204,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
       savingQuestion={savingQuestion}
       questionSlot={questionSlot}
       questionPaused={!!pausedQuestion}
+      pausedCriteria={pausedQuestion?.question.criteria}
       onPauseQuestion={mode === "ready" && !outbox.first && !outbox.working ? pauseQuestion : undefined}
       earlierQuestion={earlierQuestion}
       onAsk={askAbout}

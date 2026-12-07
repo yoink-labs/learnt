@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SessionInfo } from "@learnt/protocol";
 import { api, HttpError } from "./api.ts";
 import { ConceptPage } from "./concepts/Concepts.tsx";
-import { Classroom } from "./components/Classroom.tsx";
+import { Classroom, type PracticeComposerDrafts } from "./components/Classroom.tsx";
 import { StudyPage } from "./components/StudyPlan.tsx";
 import { AssessmentsPage } from "./assessment/AssessmentsPage.tsx";
 import { practiceShelf, syncPracticeIfPending } from "./practice/storage.ts";
@@ -41,6 +41,7 @@ export function App() {
   }, [route]);
   const [session, setSession] = useState<SessionState>({ kind: "loading" });
   const [stagedFiles, setStagedFiles] = useState(() => new Map<string, PickedFile[]>());
+  const practiceDrafts = useRef(new Map<string, PracticeComposerDrafts>());
 
   const viewingSettings = route.name === "settings";
   useEffect(() => {
@@ -107,6 +108,7 @@ export function App() {
   if (route.name === "lesson") {
     const { lessonId, target } = route;
     return <Classroom key={lessonId} lessonId={lessonId} target={target} connections={route.connections} demo={demo} appearance={appearance}
+      practiceDrafts={practiceDrafts.current}
       files={stagedFiles.get(lessonId) ?? []}
       setFiles={(update) => setStagedFiles((current) => {
         const files = update(current.get(lessonId) ?? []);

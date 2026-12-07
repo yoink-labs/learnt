@@ -277,9 +277,14 @@ export class AnswerStore {
     }, delayMs));
   }
 
-  flushDraft(questionId: string): Promise<void> {
+  hasPendingDraft(questionId: string): boolean {
+    return this.dirtyDrafts.has(questionId);
+  }
+
+  async flushDraft(questionId: string): Promise<boolean> {
     this.cancelDraft(questionId);
-    return this.savePendingDraft(questionId);
+    await this.savePendingDraft(questionId);
+    return !this.hasPendingDraft(questionId);
   }
 
   private async savePendingDraft(questionId: string): Promise<void> {

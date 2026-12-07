@@ -74,3 +74,43 @@ test("a phone-width question grades and preserves one fraction entered with math
   ]);
   if (proof) await page.waitForTimeout(1200);
 });
+
+test("pause closes the equation editor, return restores v2, and a revision clears the field", async ({ page, host }) => {
+  await page.goto(host.signIn);
+  await page.getByRole("textbox", { name: "Your question", exact: true }).fill("Can we practice adding fractions?");
+  await page.getByRole("button", { name: "Start lesson", exact: true }).click();
+  const card = page.getByTestId("question-card");
+  await expect(card).toContainText("v2");
+  const editor = page.getByRole("dialog", { name: "Equation editor", exact: true });
+  const edit = card.getByRole("button", { name: "Equation editor", exact: true });
+  const answer = card.getByTestId("typed-answer");
+  const equation = "\\frac{11}{12}";
+  await edit.click();
+  await editor.getByRole("textbox", { name: "LaTeX", exact: true }).fill(equation);
+  await editor.getByRole("button", { name: "Use equation", exact: true }).click();
+  await expect(answer).toHaveValue(equation);
+  await edit.click();
+  await expect(editor).toBeVisible();
+  // Drive the pause action while the native modal owns pointer focus.
+  await card.getByTestId("practice-freeform").dispatchEvent("click");
+  await expect(editor).toHaveCount(0);
+  await expect(card).toBeHidden();
+  await page.reload();
+  await page.getByRole("button", { name: "Return to question", exact: true }).click();
+  await expect(card).toContainText("v2");
+  await expect(answer).toHaveValue(equation);
+  await expect(editor).toHaveCount(0);
+
+  await edit.click();
+  await expect(editor).toBeVisible();
+  const lessonPath = new URL(page.url()).hash.slice(1).split("?")[0];
+  const revised = await page.request.post(`${host.origin}/api/v1${lessonPath}/commands`, {
+    headers: { Origin: host.origin },
+    data: { commandId: crypto.randomUUID(), kind: "message.send", text: "Revise the fraction exercise" },
+  });
+  expect(revised.ok(), await revised.text()).toBe(true);
+  await expect(card).toContainText("v3");
+  await expect(editor).toHaveCount(0);
+  await expect(answer).toHaveValue("");
+  await expect(card.getByTestId("answer-result")).toHaveCount(0);
+});
