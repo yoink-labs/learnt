@@ -237,6 +237,11 @@ const STATUS_WORDS: Record<SkillStatus, string> = {
   independent: "solved independently",
 };
 
+/** Prefer explicit questions over introductory statements when matching prior work. */
+export function questionSentences(text: string): string[] {
+  return text.match(/[^.!?]+\?/g) ?? [text];
+}
+
 /** The context as plain text for a model prompt. Empty when there is nothing to say. */
 export function renderLearnerContext(ctx: TutorLearnerContext | null | undefined): string {
   if (!ctx) return "";

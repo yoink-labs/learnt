@@ -19,6 +19,7 @@
  */
 import {
   activeQuestion,
+  questionSentences,
   CONTEXT_LIMITS,
   type ContextCorrection,
   type ContextObservation,
@@ -93,7 +94,7 @@ function asksAboutTopic(question: string, topic: string): boolean {
   const normalized = phrase.join(" ");
   if (normalized.length < 3 || genericTopics.has(normalized)) return false;
   // The question takes precedence over topic names in separate introductory sentences.
-  return (question.match(/[^.!?]+\?/g) ?? [question]).some((part) => {
+  return questionSentences(question).some((part) => {
     const words = topicWords(part);
     return words.some((_, start) => phrase.every((word, index) => {
       const asked = words[start + index];

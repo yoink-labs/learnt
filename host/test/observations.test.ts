@@ -32,6 +32,7 @@ import {
   withLearnerContext,
   type TurnSink,
 } from "@learnt/bridge";
+import { recall } from "../../bridge/src/adapters/demo/adapt.ts";
 import { Database, MIGRATIONS } from "../src/db.ts";
 import { commandReceipt, lessonEvent, lessonObservations, lessonQuestions, observation as observationCheck } from "../src/protocol.ts";
 import { FakeAdapter } from "./fakes.ts";
@@ -330,6 +331,18 @@ describe("pilot acceptance in demo: solve part, hint on the next step, fresh exe
     expect(reply.snap.messages.at(-1)?.relatedLesson).toEqual({
       lessonId: source, lessonTitle: "First fractions lesson", messageId: opened.turn.learnerMessageId,
     });
+
+    const unrelated = await host.createLesson("Another question");
+    const separate = await say(host, unrelated, "I studied fractions earlier. Why do refractions bend light?");
+    expect(separate.snap.messages.at(-1)?.relatedLesson).toBeUndefined();
+    expect((await questions(host, unrelated)).questions).toHaveLength(0);
+
+    // A restored event may reference an exchange no longer present in the library.
+    host.host.db.write(() => host.host.db.run("DELETE FROM messages WHERE id = ?", opened.turn.learnerMessageId));
+    expect((await host.snapshot(next)).messages.at(-1)?.relatedLesson).toBeUndefined();
+    const completion = host.host.store.eventsAfter(next, 0).find((event) => event.type === "turn.completed");
+    expect(completion?.result.message.id).toBe(reply.snap.messages.at(-1)?.id);
+    expect(completion?.result.message.relatedLesson).toBeUndefined();
   });
 
   it("GPS: observations cite the attempt and the hint; the fresh exercise targets the third-ring step; the next turn uses the correction", async () => {
@@ -608,6 +621,7 @@ describe("pilot acceptance in demo: solve part, hint on the next step, fresh exe
       lessonId: opening, topics: ["fractions"], relatedLesson: offer,
       observations: [{ id: correctedId, lessonId: lessonB, refs: expect.arrayContaining([{ kind: "attempt", id: attemptA.id }]) }],
     });
+    expect(recall(params().learner)).toContain("From your earlier work:");
     expect(related.snap.messages.at(-1)).toMatchObject({ lessonId: opening, relatedLesson: offer });
     const completed = host.host.store.eventsAfter(opening, 0).find((event) => event.type === "turn.completed")!;
     expectValid(lessonEvent, completed);

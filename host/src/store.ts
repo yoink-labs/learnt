@@ -194,7 +194,7 @@ export class Store {
         messages: messages.map((row) => {
           const message = toMessage(row);
           const relatedLesson = relatedLessons.get(message.id);
-          return relatedLesson ? { ...message, relatedLesson } : message;
+          return this.hasRelatedSource(lessonId, relatedLesson) ? { ...message, relatedLesson } : message;
         }),
         ...(coaching && { coaching: JSON.parse(s(coaching.state_json)) }),
         ...(packLesson && { packMaterial: JSON.parse(s(packLesson.material_json)) as PackLessonMaterial }),
@@ -256,11 +256,16 @@ export class Store {
   }
 
   eventsAfter(lessonId: string, after: number): LessonEvent[] {
-    return this.db
-      .read(() =>
-        this.db.all("SELECT * FROM events WHERE lesson_id = ? AND sequence > ? ORDER BY sequence", lessonId, after),
-      )
-      .map(toEvent);
+    return this.db.read(() => this.db.all(
+      "SELECT * FROM events WHERE lesson_id = ? AND sequence > ? ORDER BY sequence", lessonId, after,
+    ).map((row) => {
+      const event = toEvent(row);
+      if (event.type === "turn.completed") {
+        const message = event.result.message;
+        if (message.relatedLesson && !this.hasRelatedSource(lessonId, message.relatedLesson)) delete message.relatedLesson;
+      }
+      return event;
+    }));
   }
 
   /** The origin is the second event committed when creating a linked lesson. */
@@ -307,6 +312,12 @@ export class Store {
 
   learnerMessage(turnId: string): Message {
     return this.messageRow(this.turnRow(turnId).learnerMessageId);
+  }
+
+  private hasRelatedSource(lessonId: string, source?: RelatedLesson): source is RelatedLesson {
+    return !!source && source.lessonId !== lessonId && !!this.db.get(
+      "SELECT 1 FROM messages WHERE id = ? AND lesson_id = ?", source.messageId, source.lessonId,
+    );
   }
 
   /** A retry shares the original learner message and is still the opening question. */
@@ -656,7 +667,7 @@ export class Store {
       );
       this.db.run("UPDATE turns SET status = 'completed', model = ?, completed_at = ? WHERE id = ?", model, now, turnId);
       const turn = this.turnRow(turnId);
-      const message = { ...this.messageRow(messageId), ...(relatedLesson && { relatedLesson }) };
+      const message = { ...this.messageRow(messageId), ...(this.hasRelatedSource(lessonId, relatedLesson) && { relatedLesson }) };
       return [this.appendEvent(lessonId, "turn.completed", this.originCommand(lessonId, turnId), { turn, message })];
     });
   }
