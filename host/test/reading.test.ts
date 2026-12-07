@@ -35,7 +35,7 @@ describe("reading state", () => {
     let lesson: string;
     let untouched: string;
     try {
-      prior.migrate(MIGRATIONS.filter(([name]) => name !== migration));
+      prior.migrate(MIGRATIONS.filter(([name]) => name < migration));
       const store = new Store(prior);
       lesson = store.createLesson(cid(), "Draft to manage").receipt.lessonId;
       untouched = store.createLesson(cid(), "Other draft").receipt.lessonId;

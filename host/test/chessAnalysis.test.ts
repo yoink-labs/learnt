@@ -74,7 +74,7 @@ it("persists a delayed search at its accepted revision and coalesces duplicate r
   const reopened = await startHost(directory);
   const history = await reopened.request("GET", `${lessonPath}/chess-analysis?objectId=${objectId}`);
   expect(history.status, history.text).toBe(200);
-  expect(history.json()).toEqual({ analyses: [{ ...comparison, objectId, revision: 2 }, saved] });
+  expect(history.json()).toEqual({ analyses: [{ ...comparison, objectId, revision: 2 }, saved], capabilityAvailable: true });
   expect((await reopened.request("GET", `/api/v1/lessons/${otherLesson}/chess-analysis?objectId=${objectId}`)).status).toBe(404);
   expect((await reopened.snapshot(lessonId)).objects.find((board) => board.id === objectId)?.revision).toBe(2);
 });
