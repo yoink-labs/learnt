@@ -1104,7 +1104,7 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
         )}
       </div>
       {hasUnseenActivity && <div className="chat__latest">
-        <button type="button" className="btn btn--primary btn--small" onClick={() => {
+        <button type="button" className="btn btn--primary btn--small action-target" onClick={() => {
           followLatest();
           scroller.current?.focus({ preventScroll: true });
         }}>Return to latest</button>
