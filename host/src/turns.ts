@@ -50,6 +50,7 @@ interface Live {
   chunks: Map<number, string>;
   baseline?: Map<string, number>;
   teaching: Pick<TutorPrompt, "instructions" | "learner">;
+  openingQuestion?: string;
 
 }
 
@@ -161,15 +162,18 @@ export class TurnService {
 
   private async run(live: Live, turnId: string, text: string): Promise<void> {
     try {
-      const learner = this.learnerContext(live.lessonId, turnId);
-      const effective = this.librarySettings?.effective(live.lessonId, undefined, learner, this.store.learnerMessage(turnId).id);
+      const message = this.store.learnerMessage(turnId);
+      const openingQuestion = this.store.openingQuestion(live.lessonId, message);
+      if (openingQuestion && !this.study?.turnContext(live.lessonId, message.id)) live.openingQuestion = openingQuestion;
+      const learner = this.learnerContext(live.lessonId, turnId, live.openingQuestion);
+      const effective = this.librarySettings?.effective(live.lessonId, undefined, learner, message.id);
       live.teaching = { learner, instructions: effective?.parts.filter((part) => part.source !== "tutor note") };
       const config = this.router.config();
       const result = config ? await this.route(live, turnId, text, config) : await this.defaultTurn(live, turnId, text);
       if (live.abort.signal.aborted) return;
       this.guard(() => {
         if (result.status === "completed") {
-          const events = this.store.completeTurn(turnId, result.text, result.model);
+          const events = this.store.completeTurn(turnId, result.text, result.model, learner?.relatedLesson);
           if (events.length && live.attempt && live.baseline) this.baselines.set(live.attempt.threadId, live.baseline);
           this.settle(turnId, events);
         } else if (result.status === "failed") {
@@ -441,12 +445,12 @@ export class TurnService {
   }
 
   /** The learner context for a turn (S12); null (and logged) if it can't be read, so a turn never fails on it. */
-  learnerContext(lessonId: string, turnId: string | null = null): TutorLearnerContext | null {
+  learnerContext(lessonId: string, turnId: string | null = null, openingQuestion?: string): TutorLearnerContext | null {
     if (!this.observations) return null;
     try {
-      const context = this.observations.context(lessonId);
       // A Practice turn (S13) carries the saved card the learner wants a fresh question for.
       const practice = turnId && this.bank ? this.bank.practiceFor(turnId) : null;
+      const context = this.observations.context(lessonId, practice ? undefined : openingQuestion);
       return practice ? { ...context, practice } : context;
     } catch {
       logFailure("learner_context");
@@ -475,6 +479,7 @@ export class TurnService {
       selection: resolved?.attachment ?? null,
       selectedObject: resolved?.selectedObject ?? null,
       ...(resolved?.passage ? { passage: resolved.passage } : {}),
+      ...(resolved?.codeRun ? { codeRun: resolved.codeRun } : {}),
       changes,
     };
   }
@@ -483,7 +488,7 @@ export class TurnService {
     const live = this.live.get(turnId);
     if (this.closed || !live || !this.canvas) return { ok: false, code: "turn_ended", message: "This turn has ended." };
     try {
-      const { result, events } = runClassroomTool(this.canvas, live.lessonId, turnId, call, this.questions, this.observations, attemptId, this.study, this.bank, this.notebook, this.librarySettings, this.assessments, this.explorations);
+      const { result, events } = runClassroomTool(this.canvas, live.lessonId, turnId, call, this.questions, this.observations, attemptId, this.study, this.bank, this.notebook, this.librarySettings, this.assessments, this.explorations, live.openingQuestion);
       if (result.ok && call.name === "set_teaching_guidance" && this.librarySettings) {
         const message = this.store.learnerMessage(turnId);
         const effective = this.librarySettings.effective(live.lessonId, undefined, live.teaching.learner, message.id);

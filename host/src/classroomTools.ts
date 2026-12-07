@@ -56,6 +56,7 @@ export function runClassroomTool(
   settings: LibrarySettings | null = null,
   assessments?: AssessmentStore,
   explorations?: ExplorationStore,
+  openingQuestion?: string,
 ): { result: TutorToolOutcome; events: LessonEvent[] } {
   const { store } = canvas;
   const { db } = store;
@@ -226,7 +227,8 @@ export function runClassroomTool(
       } else if (observations && call.name === "read_learner_context") {
         if (Object.keys(args).length) throw new InvalidPayload("This tool takes no arguments.");
         const practice = bank?.practiceForIn(turnId) ?? null;
-        value = practice ? { ...observations.contextIn(lessonId), practice } : observations.contextIn(lessonId);
+        const context = observations.contextIn(lessonId, practice ? undefined : openingQuestion);
+        value = practice ? { ...context, practice } : context;
       } else if (observations && call.name === "record_observation") {
         const recorded = observations.recordIn(lessonId, parseTutorObservation(args), { author: "tutor", turnId }, commandId);
         value = recorded.observation;

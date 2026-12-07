@@ -4,12 +4,13 @@ import { test } from "./fixtures.ts";
 
 test.use({ deviceScaleFactor: 2 });
 
-test("refitting the deadline keeps dependent practice after its prerequisite", async ({ page, host }, testInfo) => {
+test("refits prerequisite practice and previews what each bundle selection carries", async ({ page, host }, testInfo) => {
   const today = studyDate("UTC");
   const nextDay = new Date(Date.parse(today) + 86_400_000);
   const tomorrow = nextDay.toISOString().slice(0, 10);
   const tomorrowLabel = nextDay.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
   const title = "Backend API interview practice";
+  const proof = process.env.LEARNT_E2E_PROOF === "1";
   const share: SharedStudyPlan = {
     format: "learnt.study-plan", version: 1,
     target: { title, description: "Practice reliable API requests.", deadline: today, timezone: "UTC" },
@@ -28,8 +29,8 @@ test("refitting the deadline keeps dependent practice after its prerequisite", a
 
   await page.goto(host.signIn);
   await page.getByRole("link", { name: "Study plan", exact: true }).click();
-  await page.getByRole("button", { name: "Import plan", exact: true }).click();
-  await page.getByLabel("Plan file").setInputFiles({
+  await page.getByRole("button", { name: "Import bundle", exact: true }).click();
+  await page.getByLabel("Bundle or study plan file").setInputFiles({
     name: "backend-api-study.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(share)),
   });
   for (const day of new Set([new Date(today).getUTCDay(), nextDay.getUTCDay()])) {
@@ -43,13 +44,13 @@ test("refitting the deadline keeps dependent practice after its prerequisite", a
   await expect(scheduled.getByText("Safe retries and idempotency", { exact: true })).toBeVisible();
   await expect(scheduled.getByText("API integration drill", { exact: true })).toHaveCount(0);
   await expect(overflow).toContainText("Schedule after Safe retries and idempotency");
-  if (process.env.LEARNT_E2E_PROOF === "1") {
+  if (proof) {
     await page.waitForTimeout(1800);
   }
 
   await page.getByRole("button", { name: "Edit availability" }).click();
   await page.getByLabel("Deadline").fill(tomorrow);
-  if (process.env.LEARNT_E2E_PROOF === "1") {
+  if (proof) {
     await page.waitForTimeout(1500);
   }
   await page.getByRole("button", { name: "Save and refit plan" }).click();
@@ -61,8 +62,38 @@ test("refitting the deadline keeps dependent practice after its prerequisite", a
   await expect(rows.last()).toContainText(`${tomorrowLabel} · 20 min`);
   await expect(rows.last()).toContainText("API integration drill");
   await expect(rows.last()).toContainText("Schedule after Safe retries and idempotency");
-  if (process.env.LEARNT_E2E_PROOF === "1") {
+  if (proof) {
     await page.screenshot({ path: testInfo.outputPath("refitted-plan.png"), animations: "disabled" });
     await page.waitForTimeout(2200);
+  }
+
+  for (const retained of [true, false]) {
+    await page.getByRole("button", { name: "Export bundle", exact: true }).click();
+    const exportPanel = page.getByRole("region", { name: "Export focus bundle" });
+    if (!retained) {
+      await exportPanel.getByRole("checkbox", { name: "Safe retries and idempotency", exact: true }).uncheck();
+    }
+    const preview = exportPanel.getByRole("region", { name: "Export preview" });
+    await expect(preview.getByRole("listitem")).toHaveCount(retained ? 2 : 1);
+    await expect(preview).toContainText(retained ? "Schedule after Safe retries and idempotency"
+      : "Prerequisites omitted from bundle: Safe retries and idempotency");
+    if (proof) {
+      if (!retained) await exportPanel.screenshot({ path: testInfo.outputPath("bundle-omission.png"), animations: "disabled" });
+      await page.waitForTimeout(1700);
+    }
+
+    const downloaded = page.waitForEvent("download");
+    await exportPanel.getByRole("button", { name: "Download bundle" }).click();
+    const file = testInfo.outputPath(retained ? "with-prerequisite.json" : "without-prerequisite.json");
+    await (await downloaded).saveAs(file);
+
+    await page.getByRole("button", { name: "Import bundle", exact: true }).click();
+    const recipient = page.getByRole("form", { name: "Import focus bundle" });
+    await recipient.getByLabel("Bundle or study plan file").setInputFiles(file);
+    await expect(recipient.getByRole("listitem")).toHaveCount(retained ? 2 : 1);
+    await expect(recipient.getByText("Schedule after Safe retries and idempotency")).toHaveCount(retained ? 1 : 0);
+    await expect(recipient.getByText("Prerequisites omitted from bundle", { exact: false })).toHaveCount(0);
+    if (proof) await page.waitForTimeout(1500);
+    await recipient.getByRole("button", { name: "Cancel" }).click();
   }
 });
