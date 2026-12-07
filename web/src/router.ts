@@ -18,7 +18,7 @@ export type Route =
   | { name: "lesson"; lessonId: string; target?: LessonTarget; connections?: true }
   | { name: "concepts" }
   | { name: "bank"; cardId?: string }
-  | { name: "assessments"; runId?: string }
+  | { name: "assessments"; runId?: string; attemptId?: string }
   | { name: "library"; query: string; filter: SearchFilter }
   | { name: "catalog"; installed: boolean };
 
@@ -44,7 +44,8 @@ export function parseRoute(hash: string): Route {
   const assessment = /^#\/assessments(?:\/runs\/([^/?#]+))?$/.exec(hash.split("?")[0]!);
   if (assessment) {
     const runId = assessment[1] && decodeId(assessment[1]);
-    return { name: "assessments", runId: runId || undefined };
+    const attemptId = runId && new URLSearchParams(hash.split("?")[1]).get("attempt");
+    return { name: "assessments", runId: runId || undefined, ...(attemptId ? { attemptId } : {}) };
   }
   if (hash === "#/catalog" || hash === "#/catalog/installed") {
     return { name: "catalog", installed: hash === "#/catalog/installed" };
