@@ -21,6 +21,7 @@ import {
   type TutorToolCall,
   type TutorToolOutcome,
 } from "@learnt/bridge";
+import type { Attachment } from "@learnt/protocol";
 import { resolveSelection, type CanvasStore } from "./canvas.ts";
 import type { AssessmentStore } from "./assessment.ts";
 import type { StudyStore } from "./study.ts";
@@ -58,9 +59,40 @@ interface Live {
 }
 
 type AttemptOutcome =
-  | { status: "completed"; text: string; model: string; glossary: GlossaryTerm[] }
+  | { status: "completed"; text: string; model: string; glossary: GlossaryTerm[]; pdfSources: number[] }
   | { status: "cancelled" }
   | { status: "failed"; error: BridgeErrorBody };
+
+/** Read and citation state belong to one provider attempt and never enter its handoff checkpoint. */
+function capturePdfCitations(
+  tool: (call: TutorToolCall) => TutorToolOutcome, attachments: Attachment[], sources: Set<number>, valid: () => boolean,
+) {
+  const read = new Set<number>();
+  return (call: TutorToolCall): TutorToolOutcome => {
+    if (!valid()) return tool(call);
+    const index = call.args.attachment;
+    if (call.name === "cite_pdf_page") {
+      if (Object.keys(call.args).length !== 1 || typeof index !== "number" || !Number.isInteger(index)
+        || index < 1 || attachments[index - 1]?.page === undefined) {
+        return { ok: false, code: "bad_request", message: "Choose a PDF attachment number from the current message." };
+      }
+      if (!read.has(index)) {
+        return { ok: false, code: "source_unread", message: "Read this PDF page with read_photo before citing it." };
+      }
+      sources.add(index);
+      return { ok: true, value: { attachment: index } };
+    }
+    const result = tool(call);
+    if (call.name !== "read_photo" || !result.ok) return result;
+    const number = index ?? 1;
+    if (typeof number !== "number" || attachments[number - 1]?.page === undefined) return result;
+    if (!result.image) return result;
+    return { ...result, image: result.image.then((image) => {
+      if (valid()) read.add(number);
+      return image;
+    }) };
+  };
+}
 
 const errorBody = (err: unknown): BridgeErrorBody =>
   err instanceof AdapterError
@@ -181,7 +213,9 @@ export class TurnService {
       this.guard(() => {
         if (result.status === "completed") {
           const events = this.store.completeTurn(turnId, result.text, result.model, {
-            glossary: result.glossary, relatedLesson: learner?.relatedLesson,
+            glossary: result.glossary,
+            relatedLesson: learner?.relatedLesson,
+            pdfSources: result.pdfSources,
           });
           if (events.length && live.attempt && live.baseline) {
             const key = this.baselineKey(live.lessonId, live.attempt.threadId);
@@ -404,6 +438,7 @@ export class TurnService {
       const cancelled = () => finish({ status: "cancelled" });
       const fail = (error: BridgeErrorBody) => finish({ status: "failed", error });
       const sink = this.sinkFor(turnId, valid, prompt.turnId);
+      const pdfSources = new Set<number>();
       // Stage glossary entries per attempt. A failed or superseded reply has no source to link.
       const glossary = new Map<string, GlossaryTerm>();
       live.abort.signal.addEventListener("abort", cancelled, { once: true });
@@ -412,7 +447,11 @@ export class TurnService {
         this.stopAdapterTurn(attempt.threadId, attempt.id);
       }, consultant ? Math.min(timeoutMs, 45_000) : timeoutMs).unref();
       try {
-        const learnerMessageId = consultant ? undefined : this.store.learnerMessage(turnId).id;
+        const message = consultant ? undefined : this.store.learnerMessage(turnId);
+        const learnerMessageId = message?.id;
+        if (message?.attachments?.some(({ page }) => page !== undefined)) {
+          sink.tool = capturePdfCitations(sink.tool!, message.attachments, pdfSources, valid);
+        }
         void Promise.resolve(this.adapter.send(learnerMessageId === undefined ? prompt : {
           ...prompt,
           learnerMessageId,
@@ -440,7 +479,7 @@ export class TurnService {
           }),
           completed: (text, model) => {
             const source = excerpt(text);
-            finish({ status: "completed", text, model, glossary: [...glossary.values()].filter(({ term, definition, example }) =>
+            finish({ status: "completed", text, model, pdfSources: [...pdfSources], glossary: [...glossary.values()].filter(({ term, definition, example }) =>
               source.toLowerCase().includes(term.toLowerCase()) && source.includes(excerpt(definition)) && source.includes(excerpt(example))) });
           },
           error: fail,
@@ -598,10 +637,14 @@ export class TurnService {
       if (events.length && result.ok) live.checkpoint.push({ tool: call.name, result: result.value });
       this.bus.publish(events);
       live.idleTimer?.refresh();
-      if (call.name === "read_photo" && result.ok && this.assets && this.adapter.name !== "demo") {
+      if (call.name === "read_photo" && result.ok && this.assets) {
+        if (this.adapter.name === "demo") {
+          const index = Number(call.args.attachment ?? 1) - 1;
+          if (this.store.learnerMessage(turnId).attachments?.[index]?.page === undefined) return result;
+        }
         const asset = this.assets.get((result.value as { assetHash: string }).assetHash);
         const image = this.assets.preview(asset);
-        return { ok: true, value: "Selected photo", image };
+        return { ok: true, value: this.adapter.name === "demo" ? result.value : "Selected photo", image };
       }
       return result;
     } catch (error) {

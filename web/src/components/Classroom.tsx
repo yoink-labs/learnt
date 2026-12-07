@@ -19,6 +19,7 @@ import { CanvasPane } from "../canvas/CanvasPane.tsx";
 import { hasFileDrop, pastedPhotos } from "../canvas/photoImport.ts";
 import { AttachButton, type AttachPicker } from "../attachments/AttachButton.tsx";
 import { AssetsPanel, attachmentTitle } from "../attachments/AssetsPanel.tsx";
+import { PdfCitations } from "../attachments/PdfCitations.tsx";
 import type { PickedFile } from "../attachments/files.ts";
 import { useAttachmentOutbox } from "../attachments/useAttachmentOutbox.ts";
 import { pausedComposer } from "../attachments/outbox.ts";
@@ -197,6 +198,7 @@ function Item({ item, model, onAsk, onKeep, onConnect, citation, onPlace, kept, 
         {header}
         {cited}
         <div className="msg__text" ref={replyText}><Prose text={m.text} copy selectableSource /></div>
+        {!!m.pdfCitations?.length && <PdfCitations citations={m.pdfCitations} />}
         {m.relatedLesson && <div className="msg__related-lesson">
           <a className="link-btn" href={`#${searchLink({ kind: "message", ...m.relatedLesson })}`} target={embeddedMac ? undefined : "_blank"} rel="noopener">
             Earlier material · {m.relatedLesson.lessonTitle}

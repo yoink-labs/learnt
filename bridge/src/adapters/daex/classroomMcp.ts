@@ -78,6 +78,11 @@ const tools = [
     }, ["pageId"]),
   },
   { name: "read_photo", description: "See the actual image attached to this turn, or the source photo of the selected transcription line.", inputSchema: shape({ attachment }) },
+  {
+    name: "cite_pdf_page",
+    description: "Add a source to your reply for an attached PDF page that you read with read_photo and actually used. Supply the same 1-based attachment number, which may differ from the PDF page number. Call once per page you used. Never guess a citation.",
+    inputSchema: shape({ attachment }, ["attachment"]),
+  },
   { name: "place_photo", description: "Place an image from the current chat message on the canvas. Attachment numbers start at 1.", inputSchema: shape({ attachment }) },
   {
     name: "write_transcription",

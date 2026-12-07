@@ -9,7 +9,7 @@
 import type { Exploration } from "./exploration.ts";
 import type { GlossaryTerm } from "./glossary.ts";
 import type { CoachingChangedEvent, CoachingCommand, CoachingState } from "./coaching.ts";
-import type { Attachment } from "./assets.ts";
+import type { Attachment, PdfCitation } from "./assets.ts";
 import type { BridgeErrorBody, TutorRoute } from "./tutor.ts";
 import type { CanvasObject, HistoryCommand, ObjectCommand, ObjectEvent } from "./canvas.ts";
 import type { Attempt, PhotoAnswerTarget, QuestionCommand, QuestionEvent, QuestionVersionRef } from "./questions.ts";
@@ -74,6 +74,7 @@ export interface Message {
   selection?: SelectionAttachment;
   attachments?: Attachment[];
   relatedLesson?: RelatedLesson;
+  pdfCitations?: PdfCitation[];
   createdAt: string;
 }
 
