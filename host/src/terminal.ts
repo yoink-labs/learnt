@@ -167,7 +167,9 @@ export async function runTerminal(
       if (view.draft.draftAt === command.draftAt) view.draft.draft = "";
       write("Message sent.");
     } else if (command.kind === "question.submit") {
-      write(proseBlock("Answer checked", (result as SubmitAnswerResult).attempt.result.feedback));
+      codeLines = undefined;
+      const { result: grade } = (result as SubmitAnswerResult).attempt;
+      write(proseBlock(grade.status === "ungraded" ? "Answer submitted" : "Answer checked", grade.feedback));
     } else {
       write(command.kind === "object.create" ? "Candidate mark added." : "Candidate mark removed.");
       current = await review(lessonId, view.draft);
@@ -183,7 +185,7 @@ export async function runTerminal(
       codeLines = undefined;
       return true;
     }
-    if (codeLines && line !== ":check") {
+    if (codeLines && line !== ":check" && !(pending && line === ":retry")) {
       codeLines.push(line);
       return true;
     }
@@ -253,7 +255,6 @@ export async function runTerminal(
             expectedRevisions: Object.fromEntries(objects.map((object) => [object.id, object.revision])),
           }),
         });
-        codeLines = undefined;
         break;
       }
       case ":mark": {

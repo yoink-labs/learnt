@@ -374,7 +374,8 @@ export class ObservationStore {
       const help = a.assistance.flatMap((x) => (x.kind === "hint" ? [`hint ${x.level}`] : x.kind === "reveal" ? ["seeing the answer"] : x.kind === "coaching" ? ["Watch along coaching"] : []));
       const how = help.length ? `after ${help.join(" and ")}` : a.number === 1 ? "on your own" : "no hints";
       const what = "attachments" in a.result ? " · photo submission" :
-        a.answer !== null ? ` “${a.answer}”` : ` · ${a.selected.length} mark${a.selected.length === 1 ? "" : "s"}`;
+        "labels" in a.result ? ` “${a.result.labels.join(", ")}”` :
+        a.answer !== null ? ` “${excerpt(a.answer, 100)}”` : ` · ${a.selected.length} mark${a.selected.length === 1 ? "" : "s"}`;
       const result = a.result.status === "ungraded" ? "ungraded" :
         a.result.status === "correct" ? "correct" : a.result.status === "partial" ? "partly right" : "not yet right";
       return {

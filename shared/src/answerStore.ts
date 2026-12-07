@@ -176,7 +176,8 @@ export class AnswerStore {
     const lastAttempt = this.lastAttempt(state);
     this.set({ questions: this.view.questions.map((q) => q === state ? { ...q, answerDraft: input } : q) });
     if (!this.transport.saveAnswerDraft) return;
-    clearTimeout(this.answerDrafts.get(questionId)?.timer);
+    const previous = this.answerDrafts.get(questionId);
+    if (previous) clearTimeout(previous.timer);
     const timer = setTimeout(() => void this.savePendingAnswerDraft(questionId), 350);
     this.answerDrafts.set(questionId, { input, version, lastAttempt, timer });
   }
