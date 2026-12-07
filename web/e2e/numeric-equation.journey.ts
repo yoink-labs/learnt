@@ -1,0 +1,68 @@
+import { expect } from "@playwright/test";
+import type { LessonQuestions } from "@learnt/protocol";
+import { test } from "./fixtures.ts";
+
+const viewport = { width: 393, height: 852 };
+const proof = process.env.LEARNT_E2E_PROOF === "1";
+test.use({ viewport, isMobile: true, hasTouch: true, video: proof ? { mode: "on", size: viewport } : "off" });
+
+test("a phone-width question grades and preserves one fraction entered with math keys", async ({ page, host }, testInfo) => {
+  await page.goto(host.signIn);
+  await page.getByRole("textbox", { name: "Your question", exact: true }).fill("How do I add fractions?");
+  await page.getByRole("button", { name: "Start lesson", exact: true }).tap();
+  const card = page.getByRole("region", { name: "Question", exact: true });
+  await card.getByTestId("question-step").nth(1).tap();
+  await expect(card.getByText(/Step 2 —/)).toBeVisible();
+
+  const answer = card.getByRole("textbox", { name: "Your answer", exact: true });
+  const check = card.getByRole("button", { name: "Check my answer", exact: true });
+  const openEditor = card.getByRole("button", { name: "Equation editor", exact: true });
+  const editor = page.getByRole("dialog", { name: "Equation editor", exact: true });
+  const source = editor.getByRole("textbox", { name: "LaTeX", exact: true });
+  await openEditor.tap();
+  await expect(source).toBeFocused();
+  await expect(source).toHaveAttribute("inputmode", "none");
+  const keys = editor.getByRole("group", { name: "On-screen math keyboard" });
+  const key = (name: string) => keys.getByRole("button", { name, exact: true }).tap();
+  await key("Fraction");
+  await key("1");
+  await key("1");
+  for (let i = 0; i < 3; i++) await key("Move cursor right");
+  await key("Backspace");
+  await key("1");
+  await key("2");
+
+  const latex = "\\frac{11}{12}";
+  await expect(source).toHaveValue(latex);
+  await expect(editor.locator("mfrac")).toBeVisible();
+  if (proof) {
+    await page.screenshot({ path: testInfo.outputPath("fraction-editor-393px.png") });
+    await page.waitForTimeout(1000);
+  }
+  await editor.getByRole("button", { name: "Use equation", exact: true }).tap();
+  await expect(editor).toHaveCount(0);
+  await expect(answer).toHaveValue(latex);
+  await expect(card.getByTestId("answer-result")).toHaveCount(0);
+
+  const submission = page.waitForResponse((response) =>
+    response.url().endsWith("/commands") && response.request().postDataJSON()?.kind === "question.submit");
+  await check.tap();
+  const receipt = await submission;
+  expect(receipt.ok()).toBe(true);
+  expect(receipt.request().postDataJSON()).toMatchObject({ answer: latex });
+  await expect(card.getByTestId("answer-result")).toContainText("Correct");
+  const openAttempt = card.getByRole("button", { name: "Open attempt 1 as submitted" });
+  await expect(openAttempt).toBeVisible();
+  const lessonPath = new URL(page.url()).hash.slice(1).split("?")[0];
+  const response = await page.request.get(`${host.origin}/api/v1${lessonPath}/questions`);
+  expect(response.ok()).toBe(true);
+  const { questions } = await response.json() as LessonQuestions;
+  expect(questions.flatMap(({ attempts }) => attempts)).toEqual([
+    expect.objectContaining({
+      answer: latex,
+      number: 1,
+      result: expect.objectContaining({ kind: "numeric", status: "correct", given: latex, value: 11 / 12 }),
+    }),
+  ]);
+  if (proof) await page.waitForTimeout(1200);
+});
