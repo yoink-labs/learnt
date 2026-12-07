@@ -1,3 +1,4 @@
+import type { UninstallCapabilityCommand } from "@learnt/protocol";
 import { useEffect, useRef, useState } from "react";
 import {
   API_PREFIX,
@@ -207,11 +208,17 @@ export function Catalog({ installed }: { installed: boolean }) {
   const [failure, setFailure] = useState<{ message: string; uncertain: boolean } | null>(null);
   const [pending, setPending] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [removal, setRemoval] = useState<UninstallCapabilityCommand | null>(null);
+  const [notice, setNotice] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
+  const installedSequence = useRef(0);
 
   useEffect(() => {
     let active = true;
-    const list = installed ? api.installedPackages().then((data) => data.packages.map(({ manifest }) => ({ summary: manifest, manifest })))
+    const list = installed ? api.installedPackages().then((data) => {
+      installedSequence.current = data.latestSequence;
+      return data.packages.map(({ manifest }) => ({ summary: manifest, manifest }));
+    })
       : api.catalog().then((data) => data.packages.map((summary) => ({ summary })));
     void list.then((packages) => {
       if (active) setItems(packages);
@@ -293,6 +300,23 @@ export function Catalog({ installed }: { installed: boolean }) {
     }
   }
 
+  async function uninstall() {
+    if (!removal || !opened || busy) return;
+    setBusy(true);
+    setPreviewError(null);
+    try {
+      await api.uninstallCapability(removal);
+      setItems((current) => current?.filter(({ summary }) => packageKey(summary) !== packageKey(opened)) ?? null);
+      setNotice(`${opened.title} was uninstalled. Your saved work is still in your library.`);
+      setRemoval(null);
+      setOpened(null);
+    } catch (error) {
+      setPreviewError(errorText(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const manifest = installed ? opened : selection?.preview.manifest;
   const download = manifest?.kind === "lesson-pack" && selection?.source.type === "catalog"
     ? `${API_PREFIX}/catalog/packs/${encodeURIComponent(manifest.id)}/${encodeURIComponent(manifest.version)}/download`
@@ -347,6 +371,8 @@ export function Catalog({ installed }: { installed: boolean }) {
                     disabled={busy || pending} onClick={() => {
                       if (saved) {
                         setOpened(saved);
+                        setRemoval(null);
+                        setNotice("");
                         setSelection(null);
                         setPreviewError(null);
                         if (saved.kind === "lesson-pack") void openPreview(() => ({ type: "file", manifest: saved }));
@@ -360,6 +386,7 @@ export function Catalog({ installed }: { installed: boolean }) {
                 ))}
               </div>
               <div className="catalog-detail" aria-busy={pending}>
+                {notice && <p className="catalog-notice" role="status">{notice}</p>}
                 {previewError && <div className="catalog-notice catalog-notice--error" role="alert"><p>{previewError}</p></div>}
                 {manifest ? (
                   <PackagePreviewCard manifest={manifest} preview={selection && packageKey(selection.preview.manifest) === packageKey(manifest) ? selection.preview : undefined}
@@ -368,6 +395,25 @@ export function Catalog({ installed }: { installed: boolean }) {
                     install={installed || pending ? undefined : () => { void install(); }} />
                 ) : (
                   <p className="catalog-empty">{pending ? "Loading preview…" : installed ? "Select an installed package to view its contents." : "Select a package to preview."}</p>
+                )}
+                {installed && opened?.kind === "capability" && (
+                  <section className="catalog-card catalog-section" aria-label="Manage installed tool">
+                    {removal ? <>
+                      <h3>Uninstall {opened.title}?</h3>
+                      <p>Saved positions, attempts, and previews stay in your library. Reinstall a compatible release to use the tool again.</p>
+                      <div className="catalog-uninstall-actions">
+                        <button className="btn btn--secondary" type="button" disabled={busy} onClick={() => {
+                          setRemoval(null);
+                          setPreviewError(null);
+                        }}>Cancel</button>
+                        <button className="btn btn--primary" type="button" disabled={busy} onClick={() => void uninstall()}>
+                          {busy ? "Uninstalling…" : "Confirm uninstall"}
+                        </button>
+                      </div>
+                    </> : <button className="btn btn--secondary" type="button" onClick={() => setRemoval({
+                      kind: "capability.uninstall", commandId: newCommandId(), id: opened.id, version: opened.version, after: installedSequence.current,
+                    })}>Uninstall tool</button>}
+                  </section>
                 )}
               </div>
             </div>

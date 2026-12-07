@@ -41,6 +41,7 @@ export function App() {
     if (route.name === "settings") document.title = `${SECTIONS[route.section].label} · Settings · learnt`;
   }, [route]);
   const [session, setSession] = useState<SessionState>({ kind: "loading" });
+  const [openClassroom, setOpenClassroom] = useState<{ lessonId: string; navigation: number; session: SessionInfo }>();
   const [stagedFiles, setStagedFiles] = useState(() => new Map<string, PickedFile[]>());
 
   const lessonRoute = route.name === "lesson" ? route.lessonId : null;
@@ -50,7 +51,11 @@ export function App() {
   const previousLibrary = useRef<string | undefined>(undefined);
   useEffect(() => {
     return onRecentLessonsChanged(({ data }) => {
+      if (data?.removedLesson) {
+        setOpenClassroom((visit) => visit?.lessonId === data.removedLesson ? undefined : visit);
+      }
       if (!data?.rebound) return;
+      setOpenClassroom(undefined);
       checkedLibrary.current = null;
       setStagedFiles(new Map());
       denied.current = true;
@@ -108,6 +113,15 @@ export function App() {
   }, [lessonRoute, retry]);
 
   const signedIn = session.kind === "ok";
+  // The open classroom owns in-flight commands, drafts and its event cursor.
+  // A fresh visit during an outage uses the saved copy instead.
+  useEffect(() => {
+    if (session.kind === "ok" && lessonRoute) {
+      setOpenClassroom({ lessonId: lessonRoute, navigation, session: session.session });
+    } else if (session.kind !== "offline") {
+      setOpenClassroom(undefined);
+    }
+  }, [session, lessonRoute, navigation]);
   const viewingPractice = route.name === "practice";
   useEffect(() => {
     if (!signedIn || viewingPractice) return;
@@ -144,8 +158,6 @@ export function App() {
         <a className="btn btn--secondary" href="#/practice">Offline practice</a>
       </div>
     );
-  if (session.kind === "offline") return <OfflineLessons lessonId={lessonRoute} target={route.name === "lesson" ? route.target : undefined}
-    retry={() => setRetry((value) => value + 1)} />;
   if (session.kind === "unavailable") return <div className="center-note">
     <h1>Can't open learnt</h1>
     <p>{session.message}</p>
@@ -153,24 +165,33 @@ export function App() {
     <button className="btn btn--secondary" onClick={() => setRetry((value) => value + 1)}>Retry</button>
   </div>;
 
+  const offline = session.kind === "offline";
+  const offlineView = offline && <OfflineLessons lessonId={lessonRoute} target={route.name === "lesson" ? route.target : undefined}
+    retry={() => setRetry((value) => value + 1)} />;
+  if (route.name === "lesson") {
+    const { lessonId, target } = route;
+    const classroomSession = session.kind === "ok" ? session.session
+      : openClassroom?.lessonId === lessonId && openClassroom.navigation === navigation ? openClassroom.session : undefined;
+    if (!classroomSession) return offlineView;
+    return <Classroom key={`${classroomSession.fingerprint ?? "legacy"}:${lessonId}`} lessonId={lessonId} target={target}
+          library={classroomSession.fingerprint} connections={route.connections} demo={classroomSession.demo} appearance={appearance}
+          files={stagedFiles.get(lessonId) ?? []}
+          setFiles={(update) => setStagedFiles((current) => {
+            const files = update(current.get(lessonId) ?? []);
+            const next = new Map(current);
+            if (files.length) next.set(lessonId, files);
+            else next.delete(lessonId);
+            return next;
+          })} />;
+  }
+  if (offline) return offlineView;
+
   const demo = session.session.demo;
   if (route.name === "concepts") return <ConceptPage demo={demo} />;
   if (route.name === "assessments") return <AssessmentsPage key={route.runId ?? "library"} runId={route.runId} demo={demo} />;
   if (route.name === "catalog") return <Catalog key={String(route.installed)} installed={route.installed} />;
   if (route.name === "bank") return <QuestionBank cardId={route.cardId} demo={demo} />;
   if (route.name === "library") return <LibraryPage key={navigation} query={route.query} filter={route.filter} demo={demo} />;
-  if (route.name === "lesson") {
-    const { lessonId, target } = route;
-    return <Classroom library={session.session.fingerprint} key={`${session.session.fingerprint ?? "legacy"}:${lessonId}`} lessonId={lessonId} target={target} connections={route.connections} demo={demo} appearance={appearance}
-      files={stagedFiles.get(lessonId) ?? []}
-      setFiles={(update) => setStagedFiles((current) => {
-        const files = update(current.get(lessonId) ?? []);
-        const next = new Map(current);
-        if (files.length) next.set(lessonId, files);
-        else next.delete(lessonId);
-        return next;
-      })} />;
-  }
   if (route.name === "study") return <StudyPage key={route.goalId ?? (route.creating ? "new" : "active")} {...route} demo={demo} />;
   return <Home key={session.session.fingerprint} library={session.session.fingerprint} demo={demo} searchShortcut={appearance.shortcuts.search} />;
 }

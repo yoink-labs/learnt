@@ -63,7 +63,7 @@ async function transact(change?: Parameters<RecentLessonStorage["update"]>[0]): 
             }
           } catch { /* Local draft storage may be unavailable. */ }
         }
-        if (changed) updates.postMessage({ rebound });
+        if (changed) updates.postMessage({ rebound, removedLesson });
         resolve(data);
       };
       transaction.onabort = () => reject(transaction.error);

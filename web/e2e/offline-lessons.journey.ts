@@ -86,6 +86,7 @@ test("reopens a saved lesson and its actual image with the host stopped", async 
 
   // Keep the first tab offline while the reconnected tab learns the lesson was deleted.
   await page.route("**/api/v1/**", (route) => route.abort());
+  await page.reload();
   await expect(page.getByText("Offline · Saved lesson")).toBeVisible({ timeout: 10000 });
   await host.stop();
   host.removeLessonWhileStopped(lessonId);
@@ -149,6 +150,7 @@ test("an offline tab drops its open lesson when a second tab detects a revoked s
   await other.goto(host.origin);
   await expect(other.getByRole("textbox", { name: "Your question" })).toBeVisible();
   await page.route("**/api/v1/session", route => route.abort());
+  await page.reload();
   await expect(page.getByText("Offline · Saved lesson")).toBeVisible({ timeout: 10000 });
   const denied = await other.request.post(`${host.origin}/api/v1/session/sign-out`, { headers: { Origin: host.origin } });
   expect(denied.ok()).toBe(true);

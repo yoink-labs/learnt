@@ -19,11 +19,27 @@ if (!dataDir || !webDist || port === undefined || !process.send) {
 }
 
 const MARKDOWN_PROMPT = "Can you format the steps for checking my work?";
+const VISUAL_PROMPT = "What does the arrow point to in this diagram?";
 class JourneyTutor extends DemoAdapter {
   private nextAttempt = 1;
   private research = new Map<string, { params: TutorPrompt; sink: TurnSink }>();
 
   override send(params: TutorPrompt, sink: TurnSink): void {
+    if (params.text === "How can two distance rings locate a receiver?") {
+      sink.completed("Each ring shows the possible receiver positions at a measured distance from a satellite.", DEMO_MODEL);
+      return;
+    }
+    if (params.text === VISUAL_PROMPT) {
+      const { visualRegionPng, visualRegion } = params.context ?? {};
+      const pngSignature = Buffer.from(visualRegionPng ?? []).subarray(0, 8).toString("hex");
+      const objects = visualRegion?.objects.map(({ objectId }) => objectId) ?? [];
+      if (pngSignature !== "89504e470d0a1a0a" || !["north-ring", "east-ring", "candidate-arrow", "candidate-label", "candidate-mark", "learner-stroke"].every((id) => objects.includes(id))) {
+        sink.error(new AdapterError("missing_crop", "The diagram and its annotations did not reach the tutor.", false).toBody());
+        return;
+      }
+      sink.completed("The arrow points to the candidate mark where the two distance rings cross.", DEMO_MODEL);
+      return;
+    }
     if (params.study?.kind === "research") {
       this.research.set(params.turnId, { params, sink });
       send({ kind: "research-ready", attempt: this.nextAttempt++, turnId: params.turnId });
@@ -50,6 +66,16 @@ class JourneyTutor extends DemoAdapter {
       const reply = "**Check the units** before you submit.\n\n- Compare both sides.\n- Try `check()`.";
       sink.delta(0, reply);
       sink.completed(reply, DEMO_MODEL);
+      return;
+    }
+    if (params.text === "Quiz me on the starting position.") {
+      const question = sink.question!({
+        questionId: `endgame-${params.lessonId}`,
+        prompt: "How many moves does White need to deliver mate from the starting position?",
+        criteria: { kind: "numeric", value: 1, tolerance: 0 },
+      });
+      if (!question.ok) throw new Error(question.message);
+      sink.completed("Look for a queen move that leaves the black king with no legal reply.", DEMO_MODEL);
       return;
     }
     super.send(params, sink);
