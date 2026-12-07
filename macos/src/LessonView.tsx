@@ -90,7 +90,7 @@ function KeepReply({ conn, lessonId, messageId, objects, savedId, sequence, open
           };
         }
         const result = await conn.api.command<ObjectCommandResult>(lessonId, {
-          kind: 'canvas.keep_reply', commandId, messageId, ...position.current,
+          kind: 'canvas.keep_reply', commandId, messageId, ...position.current, reuseExisting: true,
         });
         position.current = null;
         setReceipt(result);

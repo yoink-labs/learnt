@@ -460,7 +460,7 @@ test('a committed Home start reuses its IDs after a sibling starts another quest
     }
   });
 
-test('Mac transcript replays a lost pin receipt and clears a rejection after another client pins',
+test('Mac transcript recovers pins across lost requests, lost receipts and another client saving',
   { timeout: 30_000 }, async () => {
     const fixture = await mkdtemp(resolve('build', 'keep-reply-'));
     const realFetch = globalThis.fetch;
@@ -588,6 +588,33 @@ test('Mac transcript replays a lost pin receipt and clears a rejection after ano
       await until(() => action('Keep this on the canvas'), 'fresh keep action after removing the remote note');
       assert.equal(alerts().length, 0);
       console.log('A definitive rejection cleared when a separate client saved the reply. The Mac reopened the remote note and the old error stayed cleared when that note was removed.');
+
+      const keepAfterDelete = action('Keep this on the canvas');
+      assert.ok(keepAfterDelete);
+      const lostRequests: KeepReplyCommand[] = [];
+      globalThis.fetch = async (...args: Parameters<typeof fetch>) => {
+        const command = JSON.parse(String(args[1]?.body ?? '{}'));
+        if (command.kind === 'canvas.keep_reply') {
+          lostRequests.push(command);
+          if (lostRequests.length === 1) throw new TypeError('Request lost before reaching the host');
+        }
+        return realFetch(...args);
+      };
+      await act(async () => { await keepAfterDelete.props.onPress(); });
+      const retryLostRequest = await until(() => action('Retry keeping on canvas'), 'retry before any pin committed');
+      assert.equal(lostRequests.length, 1);
+      assert.equal((await api.snapshot(lesson.id)).objects?.filter((object) => object.sourceMessageId === reply.id).length, 0);
+      const { result: otherNote } = await remote.command<ObjectCommandResult>(lesson.id, {
+        kind: 'canvas.keep_reply', commandId: newCommandId(), messageId: reply.id, x: 60, y: 70,
+      });
+      await until(() => tree?.root.findAll((node) => Array.isArray(node.props.objects) &&
+        node.props.objects.some((object: CanvasObject) => object.id === otherNote.objectId)).length, 'other client pin delivered to Mac');
+      await act(async () => { await retryLostRequest.props.onPress(); });
+      assert.deepEqual(lostRequests, [lostRequests[0], lostRequests[0]], 'retry preserves its original command');
+      const liveNotes = (await api.snapshot(lesson.id)).objects?.filter((object) => object.sourceMessageId === reply.id);
+      assert.deepEqual(liveNotes?.map((object) => object.id), [otherNote.objectId], 'retry reuses the note from the other device');
+      assert.equal(embedded()?.props.request.objectId, otherNote.objectId);
+      console.log('The first Mac request never reached the host. After another client pinned, the identical retry focused its note without creating a copy.');
     } finally {
       globalThis.fetch = realFetch;
       if (tree) await act(async () => tree?.unmount());
