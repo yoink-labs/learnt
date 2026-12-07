@@ -170,7 +170,7 @@ const tools = [
   },
   {
     name: "ask_question",
-    description: "Open a structured question. For fresh practice use a new questionId and link the observation and unresolved step in target. When the learner chose Practice on a saved card, set practiceOf to that card.",
+    description: "Open a structured question. For an adaptive follow-up, use a new questionId and the exact skill ID. Set target if you know the supporting observation and its unresolved step, or set followUpTo to the specific attempt or help record the recommendation uses. When the learner chose Practice on a saved card, set practiceOf to that card.",
     inputSchema: shape({
       questionId: id, prompt: { type: "string" }, topic: { type: "string" },
       skill: shape({ id, label: { type: "string" } }, ["id", "label"]),
@@ -180,6 +180,10 @@ const tools = [
       ] },
       hints: { type: "array", items: { type: "string" } }, solution: { type: "string" },
       target: shape({ observationId: id, step: { type: "string" }, freshFor: id }, ["observationId", "step"]),
+      followUpTo: {
+        ...shape({ kind: { enum: ["attempt", "evidence"] }, id }, ["kind", "id"]),
+        description: "When target is omitted, cite an exact attempt or question evidence ID from read_learner_context or read_questions. Omit for ordinary questions.",
+      },
       practiceOf: { ...id, description: "On a Practice turn: the saved card ID from the classroom notes. Use a new questionId; skill and topic default to the card's." },
     }, ["questionId", "prompt", "criteria"]),
   },
