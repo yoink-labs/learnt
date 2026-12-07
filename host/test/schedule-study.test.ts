@@ -60,7 +60,8 @@ describe("study capacity", () => {
     const due = { activityId: "a", title: "Review A", step: 0, due: today, lessonId: null,
       needsFresh: false, attemptId: null, status: "due" as const };
     const next = { ...due, activityId: "b", title: "Review B" };
-    const reviews = [due, next];
+    const overdue = { ...due, due: "2026-01-02", status: "overdue" as const };
+    const reviews = [overdue, next];
     const projected = reserveStudyReviews([
       { ...calendar, id: "owner", fixed: false, reviews, practices: [
         { id: "completed", date: "2026-01-07", minutes: 10, completed: true },
@@ -72,7 +73,7 @@ describe("study capacity", () => {
     expect(projected.dates.get("fixed")?.get("booked")).toBe("2026-01-06");
     expect(projected.dates.get("owner")?.get("completed")).toBe("2026-01-07");
     expect(reviews).toMatchObject([
-      { due: today, reservation: { date: deadline, minutes: 10 } },
+      { due: "2026-01-02", status: "overdue", reservation: { date: deadline, minutes: 10 } },
       { due: today, reservation: { date: null, minutes: 10 } },
     ]);
   });

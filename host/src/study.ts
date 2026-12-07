@@ -73,11 +73,10 @@ export class StudyStore {
     return goalFromRow(row);
   }
 
-  private calendar(goalId: string, timing?: StudyTiming) {
+  private calendar(goalId: string) {
     const goals = this.db.all(`SELECT * FROM study_goals WHERE archived_at IS NULL
       AND deleted_at IS NULL AND proposal_json IS NOT NULL ORDER BY rowid`).map((row) => {
       const goal = goalFromRow(row);
-      if (timing && goal.id === goalId) goal.target = { ...goal.target, ...timing };
       const today = studyDate(goal.target.timezone);
       const activities = goal.proposal!.activities;
       const assessment = assessmentGoalEvidence(this.db, goal.id);
@@ -95,7 +94,7 @@ export class StudyStore {
       return { ...goal.target, id: goal.id, today, fixed: goal.sharedSchedule === "fixed",
         ordered: goal.sharedSchedule === "flexible", practices, reviews, assessment };
     });
-    return { ...reserveStudyReviews(goals, timing?.deadline), current: goals.find(({ id }) => id === goalId) };
+    return { ...reserveStudyReviews(goals), current: goals.find(({ id }) => id === goalId) };
   }
 
   private otherBookings(goalId: string, dates?: ReadonlyMap<string, ReadonlyMap<string, string | null>>): GoalBooking[] {
@@ -491,9 +490,8 @@ export class StudyStore {
 
   private fit(goalId: string, timing: StudyTiming, activities: readonly StudyActivity[], flexible: boolean, existing: readonly StudyItem[] = []) {
     const today = studyDate(timing.timezone);
-    const calendar = this.calendar(goalId, timing);
-    const bookings = this.otherBookings(goalId, calendar.dates);
-    const ownerBookings = calendar.reservations.length ? this.otherBookings(goalId) : bookings;
+    // Persist the underlying practice calendar so completing a review releases its slot.
+    const bookings = this.otherBookings(goalId);
     const previous = new Map(existing.map((item) => [item.id, item]));
     const completed = existing.filter((item) => item.completed);
     const dates: Goal["dates"] = {};
@@ -502,11 +500,11 @@ export class StudyStore {
       if (item?.completed) return false;
       if (item?.lessonId) {
         const shared = item.sharedWith;
-        const owner = shared && ownerBookings.find(({ goalId, activityId }) =>
+        const owner = shared && bookings.find(({ goalId, activityId }) =>
           goalId === shared.goalId && activityId === shared.activityId);
         if (!owner || owner.date > timing.deadline) return true;
       } else {
-        const booking = sharedBooking(activity, activities, ownerBookings, timing.deadline);
+        const booking = sharedBooking(activity, activities, bookings, timing.deadline);
         this.db.run("DELETE FROM study_objective_links WHERE goal_id = ? AND activity_id = ?", goalId, activity.id);
         if (!booking) return true;
         this.db.run(`INSERT INTO study_objective_links (goal_id, activity_id, owner_id, owner_activity_id, lesson_id)
@@ -520,7 +518,7 @@ export class StudyStore {
       return false;
     });
     const fit = flexible ? fitSharedStudy : fitStudy;
-    return { ...dates, ...fit(pending, today, timing.deadline, timing.availability, [...bookings, ...completed, ...calendar.reservations]) };
+    return { ...dates, ...fit(pending, today, timing.deadline, timing.availability, [...bookings, ...completed]) };
   }
 
   private changed(lessonId: string, commandId: string, revision: number, change: StudyChangedEvent["result"]["change"]) {

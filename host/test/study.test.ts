@@ -212,6 +212,12 @@ describe("study plans", () => {
         goalId: owner.id, goalTitle: owner.title, activityId: paging.id, date: deadline,
       });
       expect(borrower).toMatchObject({ availableMinutes: 25, reviewReservedMinutes: 10 });
+      const refit = await h.post(commands, {
+        kind: "study.edit", commandId: cid(), goalId: owner.id, expectedRevision: projected.revision,
+        timing: { deadline, timezone: "UTC", availability },
+      });
+      expect(refit.status, refit.text).toBe(200);
+      expect((await plan(h, owner.id)).items[1]?.date).toBe(deadline);
       const narrowed = await h.post(commands, {
         kind: "study.edit", commandId: cid(), goalId: borrowerId, expectedRevision: borrower.revision,
         timing: { deadline: tomorrow, timezone: "UTC", availability },

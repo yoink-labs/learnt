@@ -27,7 +27,7 @@ type CalendarGoal = StudyTiming & {
 };
 
 /** Project reviews and displaced practice over stored bookings, keeping their owners intact. */
-export function reserveStudyReviews(goals: readonly CalendarGoal[], planningDeadline = "") {
+export function reserveStudyReviews(goals: readonly CalendarGoal[]) {
   const reservations: StudyBooking[] = [];
   const dates = new Map(goals.map((goal) => [goal.id, new Map<string, string | null>(
     goal.practices.map(({ id, date }) => [id, date]),
@@ -37,7 +37,7 @@ export function reserveStudyReviews(goals: readonly CalendarGoal[], planningDead
   const commitments = goals.flatMap((goal) => goal.practices.filter((item) => !movable(goal, item)));
   const pending = goals.flatMap((goal) => goal.reviews.filter(({ status }) => status !== "completed").map((review) => ({ goal, review })))
     .sort((a, b) => a.review.due.localeCompare(b.review.due));
-  const lastDeadline = goals.reduce((latest, { deadline }) => deadline > latest ? deadline : latest, planningDeadline);
+  const lastDeadline = goals.reduce((latest, { deadline }) => deadline > latest ? deadline : latest, "");
   const used = bookedMinutes(commitments);
   for (const { goal, review } of pending) {
     if (goal.fixed) continue;
