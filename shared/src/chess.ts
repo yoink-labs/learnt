@@ -5,6 +5,13 @@ export type ChessSource =
   | { format: "standard" }
   | { format: "fen" | "pgn"; value: string; citation: string };
 
+export interface ChessVariation {
+  moves: string[];
+  lastMove: string;
+}
+
+export type ChessNavigation = { kind: "undo" } | { kind: "variation"; index: number };
+
 export interface ChessPosition {
   startingFen: string;
   fen: string;
@@ -13,6 +20,8 @@ export interface ChessPosition {
   moves: string[];
   lastMove: string | null;
   outcome: string | null;
+  /** Saved line tips. The active position can also be at their start or an earlier ply. */
+  variations?: ChessVariation[];
 }
 
 export interface ChessLine {

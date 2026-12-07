@@ -1,6 +1,6 @@
 import { Readable, Writable } from "node:stream";
 import { describe, expect, it } from "vitest";
-import { type ChessAnalysis, type ChessSource, type ObjectCommandResult, type PackagePreview } from "@learnt/protocol";
+import { type ChessAnalysis, type ChessSource, type ObjectCommandResult, type PackagePreview, type UpdateObjectCommand } from "@learnt/protocol";
 import { CanvasStore, LEARNER } from "../src/canvas.ts";
 import { Database, MIGRATIONS } from "../src/db.ts";
 import { Store } from "../src/store.ts";
@@ -86,9 +86,10 @@ describe("verified chess on the canvas", () => {
     expect(added.status, added.text).toBe(200);
     const { object } = added.json().result as ObjectCommandResult;
     expectValid(canvasObject, object);
-    const move = (chessMove: string | null, expectedRevision: number) => ({
-      kind: "object.update", commandId: cid(), objectId: object.id, expectedRevision, patch: { chessMove },
+    const update = (patch: UpdateObjectCommand["patch"], expectedRevision: number) => ({
+      kind: "object.update", commandId: cid(), objectId: object.id, expectedRevision, patch,
     });
+    const move = (chessMove: string | null, expectedRevision: number) => update({ chessMove }, expectedRevision);
     expect((await host.post(commands, move("f7f1", 0))).status).toBe(400);
     expect((await host.post(commands, move("f7a8", 1))).status).toBe(400);
     const legal = move("f7g7", 1);
@@ -98,12 +99,40 @@ describe("verified chess on the canvas", () => {
     expect((await host.post(commands, legal)).json()).toEqual(played.json());
     expect((await host.post(commands, move(null, 1))).json().error.code).toBe("stale_revision");
     const reset = await host.post(commands, move(null, 2));
-    expect(reset.json().result.object.chess).toEqual(object.chess);
+    expect(reset.json().result.object.chess).toEqual({
+      ...object.chess, variations: [{ moves: ["f7g7"], lastMove: "Qg7#" }],
+    });
     const undo = await host.post(commands, { kind: "canvas.undo", commandId: cid() });
     expect(undo.json().result.objects[0].chess).toEqual(played.json().result.object.chess);
+    const navigate = (index: number, revision: number) => update({ chessNavigate: { kind: "variation", index } }, revision);
+    expect((await host.post(commands, navigate(1, 4))).status).toBe(400);
+    expect((await host.post(commands, navigate(0, 3))).json().error.code).toBe("stale_revision");
+    expect((await host.post(commands, update({ chessMove: null, chessNavigate: { kind: "undo" } }, 4))).status).toBe(400);
     await host.stop();
     const reopened = await startHost(directory);
     expect((await reopened.snapshot(lessonId)).objects[0]?.chess).toEqual(played.json().result.object.chess);
+  });
+
+  it("keeps the legacy line and branches from a shared intermediate position", () => {
+    const start = verifyChess({ format: "standard" });
+    const { variations: _, ...legacy } = changeChess(changeChess(start, "e2e4"), "e7e5");
+    const earlier = changeChess(legacy, { kind: "undo" });
+    expect(earlier).toMatchObject({ moves: ["e2e4"], lastMove: "e4" });
+    expect(() => changeChess(earlier, "e4e5")).toThrow("illegal");
+    const branch = changeChess(earlier, "c7c5");
+    expect(branch.variations).toEqual([
+      { moves: ["e2e4", "e7e5"], lastMove: "e5" },
+      { moves: ["e2e4", "c7c5"], lastMove: "c5" },
+    ]);
+    const original = changeChess(branch, { kind: "variation", index: 0 });
+    expect(original).toEqual({ ...legacy, variations: branch.variations });
+    const reset = changeChess(original, null);
+    expect(reset).toEqual({ ...start, variations: branch.variations });
+    const replayed = changeChess(changeChess(reset, "e2e4"), "e7e5");
+    expect(replayed).toEqual(original);
+    expect(changeChess(replayed, "g1f3").variations).toEqual([
+      { moves: ["e2e4", "e7e5", "g1f3"], lastMove: "Nf3" }, branch.variations?.[1],
+    ]);
   });
 
   it("describes saved chess positions in the terminal with piece names, squares and the side to move", async () => {

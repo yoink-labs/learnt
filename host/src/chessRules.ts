@@ -1,5 +1,5 @@
 import { Chess, DEFAULT_POSITION, type Move, type Square } from "chess.js";
-import { CHESS_MAX_PLIES, type ChessPosition, type ChessSource } from "@learnt/protocol";
+import { CHESS_MAX_PLIES, type ChessNavigation, type ChessPosition, type ChessSource } from "@learnt/protocol";
 import { InvalidPayload } from "./protocol.ts";
 
 export function checkedBoard(fen: string): Chess {
@@ -84,16 +84,32 @@ export function verifyChess(source: ChessSource): ChessPosition {
   }
 }
 
-export function changeChess(position: ChessPosition, move: string | null): ChessPosition {
-  if (move !== null && position.moves.length >= CHESS_MAX_PLIES) {
+export function changeChess(position: ChessPosition, action: string | null | ChessNavigation): ChessPosition {
+  const variations = position.variations ?? (position.lastMove ? [{ moves: position.moves, lastMove: position.lastMove }] : []);
+  if (typeof action !== "string") {
+    const moves = action === null ? [] : action.kind === "undo" ? position.moves.slice(0, -1) : variations[action.index]?.moves;
+    if (!moves) throw new InvalidPayload("That saved variation does not exist.");
+    const board = replayChess(position.startingFen, moves);
+    return { ...position, moves, fen: board.fen(), lastMove: board.history().at(-1) ?? null, outcome: outcome(board), variations };
+  }
+  if (position.moves.length >= CHESS_MAX_PLIES) {
     throw new InvalidPayload("This variation is full. Return to the starting position to try another line.");
   }
-  const moves = move === null ? [] : position.moves;
-  const board = replayChess(position.startingFen, moves);
+  const board = replayChess(position.startingFen, position.moves);
+  let played: Move;
   try {
-    const played = move === null ? null : playChessMove(board, move);
-    return { ...position, moves: played ? [...moves, played.lan] : [], fen: board.fen(), lastMove: played?.san ?? null, outcome: outcome(board) };
+    played = playChessMove(board, action);
   } catch {
     throw new InvalidPayload("That move is illegal in this position.");
   }
+  const moves = [...position.moves, played.lan];
+  const saved = variations.some((line) => moves.every((move, ply) => line.moves[ply] === move));
+  const next = [...variations];
+  if (!saved) {
+    // Extend a tip in place. Playing from earlier in a saved line creates a new tip.
+    const tip = next.findIndex((line) => line.moves.length === position.moves.length
+      && position.moves.every((move, ply) => line.moves[ply] === move));
+    next[tip < 0 ? next.length : tip] = { moves, lastMove: played.san };
+  }
+  return { ...position, moves, fen: board.fen(), lastMove: played.san, outcome: outcome(board), variations: next };
 }
