@@ -5,7 +5,7 @@
   "description": "learnt native Mac client (React Native for macOS). Not an npm workspace: it pins its own React, so it installs separately (make mac-install).",
   "scripts": {
     "start": "react-native start",
-    "test": "node test/run-notebook-tests.mjs",
+    "test": "node test/run-interaction-tests.mjs",
     "typecheck": "tsc -p tsconfig.json",
     "pods": "pod install --project-directory=macos",
     "build": "../scripts/build-mac.sh"

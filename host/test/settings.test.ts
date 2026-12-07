@@ -84,19 +84,29 @@ describe("library Settings", () => {
     expect((await read(host)).tutor.routing).toEqual(routing);
   });
 
-  it("validates timezone and weekly availability and applies the learner profile to the next turn", async () => {
+  it("persists the learner profile across restart and applies it to the next turn", async () => {
     const tutor = new RoutingFake((model, _prompt, sink) => sink.completed("Ready", model));
-    const host = await startHost(tempDir(), { tutor });
+    const dir = tempDir();
+    const host = await startHost(dir, { tutor });
     expect((await send(host, { kind: "profile.set", key: "timezone", value: "wrong/time" }, 0)).status).toBe(400);
     expect((await send(host, { kind: "profile.set", key: "availability", value: [40, 40] }, 0)).status).toBe(400);
     expect((await send(host, { kind: "profile.set", key: "timezone", value: "Europe/London" }, 0)).status).toBe(200);
     const availability = [60, 0, 45, 0, 60, 30, 0];
     expect((await send(host, { kind: "profile.set", key: "availability", value: availability }, 1)).status).toBe(200);
     expect((await send(host, { kind: "profile.set", key: "description", value: "I learn from geometry." }, 2)).status).toBe(200);
-    expect(await read(host)).toMatchObject({ profile: { timezone: "Europe/London", availability, description: "I learn from geometry." } });
-    const lesson = await host.createLesson();
-    await host.send(lesson, "Start");
-    await host.waitSettled(lesson);
+    expect((await send(host, { kind: "profile.set", key: "displayName", value: "Alex" }, 3)).status).toBe(200);
+    await host.stop();
+    const reopened = await startHost(dir, { cookie: host.cookie, tutor });
+    expect(await read(reopened)).toMatchObject({
+      profile: { displayName: "Alex", timezone: "Europe/London", availability, description: "I learn from geometry." },
+      profileSetBy: { displayName: "learner", timezone: "learner", availability: "learner", description: "learner" },
+    });
+    const lesson = await reopened.createLesson();
+    await reopened.send(lesson, "Start");
+    await reopened.waitSettled(lesson);
+    expect(tutor.sends[0]?.prompt.instructions).toContainEqual({
+      source: "learner profile", title: "Display name", text: "Alex", setBy: "learner",
+    });
     expect(tutor.sends[0]?.prompt.instructions).toContainEqual({
       source: "learner profile", title: "About the learner", text: "I learn from geometry.", setBy: "learner",
     });

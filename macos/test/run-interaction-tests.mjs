@@ -4,12 +4,13 @@ import { join, resolve } from 'node:path';
 import { build } from 'esbuild';
 
 await mkdir('build', { recursive: true });
-const directory = await mkdtemp('build/notebook-tests-');
-const output = join(directory, 'notebook.test.mjs');
+const directory = await mkdtemp('build/interaction-tests-');
+const suites = ['notebook', 'profile-settings'];
 try {
   await build({
-    entryPoints: ['test/notebook.test.tsx'],
-    outfile: output,
+    entryPoints: suites.map((suite) => `test/${suite}.test.tsx`),
+    outdir: directory,
+    outExtension: { '.js': '.mjs' },
     bundle: true,
     platform: 'node',
     format: 'esm',
@@ -21,7 +22,7 @@ try {
       '@learnt/protocol': '../shared/src/index.ts',
     },
   });
-  const result = spawnSync(process.execPath, ['--test', output], { stdio: 'inherit' });
+  const result = spawnSync(process.execPath, ['--test', ...suites.map((suite) => join(directory, `${suite}.test.mjs`))], { stdio: 'inherit' });
   if (result.error) throw result.error;
   process.exitCode = result.status ?? 1;
 } finally {
