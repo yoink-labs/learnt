@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
-import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import {
   ANNOTATION_INKS, chooseDefaultTutor, consultantChoices, DEFAULT_APPEARANCE, editableRouting, handoffLabel, HttpError, moveFallback,
   newCommandId, withConsultants, SET_BY_LABEL, TEXT_SIZES, type DeviceAppearance, type SettingsSnapshot, type SetBy, type TutorRouting, type SettingsEdit,
 } from '@learnt/protocol';
 import { LearningSettingsView } from './LearningSettings';
 import { PromptSettings } from './PromptSettings';
+import { ProfileSettings } from './ProfileSettings';
 import { LibraryBackup } from './LibraryBackup';
 import type { HostConnection } from './host';
 import type { colors } from './theme';
@@ -23,6 +24,7 @@ interface Props {
 const lastSeenByHost = new Map<string, { snapshot: SettingsSnapshot; at: string }>();
 
 const headings = {
+  profile: 'Profile',
   models: 'Models & routing',
   prompts: 'Prompts',
   appearance: 'Appearance & accessibility',
@@ -36,6 +38,7 @@ export function Settings({ conn, appearance, change, colors: palette, open, back
   const [search, setSearch] = useState('');
   const [cache, setCache] = useState(() => conn ? lastSeenByHost.get(conn.hostUrl) : undefined);
   const [offline, setOffline] = useState(!conn);
+  const [checkingHost, setCheckingHost] = useState(!!conn);
   const [signedOut, setSignedOut] = useState(false);
   const [saving, setSaving] = useState(false);
   const pending = useRef(false);
@@ -63,6 +66,8 @@ export function Settings({ conn, appearance, change, colors: palette, open, back
         setSignedOut(true);
         setOffline(false);
       } else setOffline(true);
+    } finally {
+      if (current === revision.current) setCheckingHost(false);
     }
   }, [conn]);
 
@@ -74,7 +79,7 @@ export function Settings({ conn, appearance, change, colors: palette, open, back
 
   const snapshot = cache?.snapshot;
   const locked = offline || saving || signedOut;
-  const updateHost = async (action: () => Promise<unknown>): Promise<boolean> => {
+  const updateHost = async (action: () => Promise<unknown>, reportError: (message: string) => void = setError): Promise<boolean> => {
     if (!conn || locked || pending.current) return false;
     pending.current = true;
     setSaving(true);
@@ -85,7 +90,7 @@ export function Settings({ conn, appearance, change, colors: palette, open, back
       return true;
     } catch (failure) {
       if (failure instanceof HttpError && [0, 401, 409].includes(failure.status)) await refresh();
-      setError(failure instanceof Error ? failure.message : 'Could not save settings.');
+      reportError(failure instanceof Error ? failure.message : 'Could not save settings.');
       return false;
     } finally {
       pending.current = false;
@@ -93,9 +98,9 @@ export function Settings({ conn, appearance, change, colors: palette, open, back
     }
   };
 
-  const save = (edit: SettingsEdit, expectedSequence = snapshot?.sequence) => {
+  const save = (edit: SettingsEdit, expectedSequence = snapshot?.sequence, reportError?: (message: string) => void) => {
     if (!conn || expectedSequence === undefined) return Promise.resolve(false);
-    return updateHost(() => conn.api.settingsCommand({ ...edit, commandId: newCommandId(), expectedSequence }));
+    return updateHost(() => conn.api.settingsCommand({ ...edit, commandId: newCommandId(), expectedSequence }), reportError);
   };
   const correct = (id: string, expectedRevision: number, minutes: number) => conn ?
     updateHost(() => conn.api.updateStudyTime(id, { kind: 'correct', client: newCommandId(), expectedRevision, minutes })) : Promise.resolve(false);
@@ -118,6 +123,9 @@ export function Settings({ conn, appearance, change, colors: palette, open, back
   const modelName = (id: string) => catalog.find((model) => model.id === id)?.label ?? id;
   const active = route?.tutors[0]?.modelId;
   const query = search.trim().toLowerCase();
+  const profileAvailable = Platform.OS === 'macos';
+  const showProfile = profileAvailable && query.split(/\s+/).every((word) =>
+    'profile learner display name timezone time zone about you description weekly availability study days minutes'.includes(word));
   const showModels = 'models default tutor auto routing reasoning effort fallback triggers consultant provider background connections recent routes'.includes(query);
   const showPrompts = 'prompts teaching focus import export'.includes(query);
   const showLearning = query.split(/\s+/).every((word) => 'learning tutoring topic pace observation evidence coaching preferences goals'.includes(word));
@@ -134,6 +142,8 @@ export function Settings({ conn, appearance, change, colors: palette, open, back
     <View style={styles.nav}>
       <TextInput accessibilityLabel="Search settings" placeholder="Search settings…" placeholderTextColor={palette.tertiary}
         style={styles.search} value={search} onChangeText={setSearch} />
+      {showProfile && <Button label={offline ? 'Profile · Locked' : 'Profile'} active={section === 'profile'}
+        act={() => { setSection('profile'); setSearch(''); }} />}
       {showModels && <Button label={offline ? 'Models · Locked' : 'Models'} active={section === 'models'}
         act={() => { setSection('models'); setSearch(''); }} />}
       {showAppearance && <Button label="Appearance" active={section === 'appearance'} act={() => { setSection('appearance'); setSearch(''); }} />}
@@ -144,12 +154,16 @@ export function Settings({ conn, appearance, change, colors: palette, open, back
       {showTime && <Button label={offline ? 'Study time · Locked' : 'Study time'} active={section === 'study-time'}
         act={() => { setSection('study-time'); setSearch(''); }} />}
       {showLibrary && <Button label="Library and data" active={section === 'library'} act={() => { setSection('library'); setSearch(''); }} />}
-      {!showModels && !showAppearance && !showPrompts && !showLearning && !showTime && !showLibrary
+      {!showProfile && !showModels && !showAppearance && !showPrompts && !showLearning && !showTime && !showLibrary
         && <Text style={styles.meta}>No settings match.</Text>}
     </View>
     <ScrollView contentContainerStyle={styles.content}>
       <Text style={styles.heading}>{headings[section]}</Text>
-      {section === 'library' && backup ? <LibraryBackup {...backup}
+      {profileAvailable && section === 'profile' ? (
+        snapshot ? <ProfileSettings snapshot={snapshot} save={save} locked={locked || checkingHost}
+          readOnly={offline || signedOut} palette={palette} scale={TEXT_SIZES[appearance.textSize]} />
+        : <Text style={styles.meta}>{offline ? 'No host settings were cached.' : signedOut ? 'Sign in to view host settings.' : 'Loading settings…'}</Text>
+      ) : section === 'library' && backup ? <LibraryBackup {...backup}
         conn={conn} locked={locked} palette={palette} scale={TEXT_SIZES[appearance.textSize]} />
       : section === 'learning' || section === 'study-time' ? <>
         {error !== '' && <Text style={styles.error} accessibilityRole="alert">{error}</Text>}

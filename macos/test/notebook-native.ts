@@ -1,11 +1,13 @@
-// Host components for the notebook's headless React tests. Native layout, scroll
+// Host components for the Mac client's headless React tests. Native layout, scroll
 // and focus events are supplied by each test in the order AppKit can deliver them.
 export const View = 'NativeView';
 export const ScrollView = 'NativeScrollView';
 export const Text = 'NativeText';
 export const TextInput = 'NativeTextInput';
 export const Pressable = 'NativePressable';
+export const Switch = 'NativeSwitch';
 export const Image = 'NativeImage';
+export const NativeModules = {};
 export const StyleSheet = {
   create: <T>(styles: T) => styles,
   flatten: <T>(style: T) => style,
