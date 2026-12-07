@@ -248,6 +248,12 @@ export class StudyStore {
     };
   }
 
+  private exportTimeline(goal: Goal, schedule: StudySchedule, activities: StudyActivity[]): SharedStudyPlan["timeline"] {
+    if (schedule === "flexible") return { kind: "flexible" };
+    const dates = new Map(this.planIn(goal).items.map(({ id, date, sharedWith }) => [id, date ?? sharedWith?.date ?? null]));
+    return { kind: "fixed", dates: Object.fromEntries(activities.map(({ id }) => [id, dates.get(id) ?? null])) };
+  }
+
   export(goalId: string, schedule: StudySchedule, includePrompt: boolean, includeGuidance: boolean): SharedStudyPlan {
     return this.db.read(() => {
       const goal = this.goal(goalId);
@@ -258,9 +264,7 @@ export class StudyStore {
       return {
         format: "learnt.study-plan", version: 1, target: { title, description, deadline, timezone },
         proposal: goal.proposal,
-        timeline: schedule === "fixed"
-          ? { kind: "fixed", dates: Object.fromEntries(goal.proposal.activities.map(({ id }) => [id, goal.dates[id] ?? null])) }
-          : { kind: "flexible" },
+        timeline: this.exportTimeline(goal, schedule, goal.proposal.activities),
         ...(includePrompt && active ? { prompt: { title: active.title, text: active.text } } : {}),
         ...(includeGuidance && guidance ? { guidance } : {}),
       };
@@ -295,14 +299,10 @@ export class StudyStore {
       const activities = selected.map(({ id, title, description, minutes, skillId, sourceIndexes: indexes }) =>
         ({ id, title, description, minutes, skillId, sourceIndexes: indexes.map((index) => sourceIndexes.indexOf(index)) }));
       const activePrompt = selectedPrompts.findIndex(({ id }) => id === library.activePromptId);
-      let timeline: SharedFocusBundle["timeline"] = { kind: "flexible" };
-      if (selection.schedule === "fixed") {
-        const dates = new Map(this.planIn(goal).items.map(({ id, date, sharedWith }) => [id, date ?? sharedWith?.date ?? null]));
-        timeline = { kind: "fixed", dates: Object.fromEntries(activities.map(({ id }) => [id, dates.get(id) ?? null])) };
-      }
       const bundle: SharedFocusBundle = {
         format: "learnt.study-plan", version: 2, target: { title, description, deadline, timezone },
-        proposal: { summary: goal.proposal.summary, sources, activities }, timeline,
+        proposal: { summary: goal.proposal.summary, sources, activities },
+        timeline: this.exportTimeline(goal, selection.schedule, selected),
         prompts: selectedPrompts.map(({ title, text }) => ({ title, text })),
         ...(activePrompt === -1 ? {} : { activePrompt }),
         ...(selection.guidance && library.guidance ? { guidance: library.guidance } : {}),

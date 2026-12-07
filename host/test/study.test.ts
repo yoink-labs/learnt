@@ -219,6 +219,9 @@ describe("study plans", () => {
       });
       expect(borrower).toMatchObject({ availableMinutes: 25, reviewReservedMinutes: 10 });
       const exportMilestone = async (date: string | null) => {
+        const legacy = await h.get(`${study}/${borrowerId}/export?schedule=fixed`);
+        expect(legacy.status, legacy.text).toBe(200);
+        expect(legacy.json()).toMatchObject({ version: 1, timeline: { kind: "fixed", dates: { "shared-paging": date } } });
         const exported = await h.post(`${study}/${borrowerId}/export`, {
           schedule: "fixed", activityIds: ["shared-paging"], milestoneIds: ["shared-paging"], promptIds: [], guidance: false,
         });
