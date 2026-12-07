@@ -535,7 +535,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     }
     if (route === "/catalog" && get) {
       await catalog.refresh();
-      return sendJson(res, 200, packages.catalog(), { "cache-control": "no-store" });
+      return sendJson(res, 200, catalog.summaries(), { "cache-control": "no-store" });
     }
     const packDownload = /^\/catalog\/packs\/([^/]+)\/([^/]+)\/download$/.exec(route);
     if (packDownload && get) {
@@ -549,6 +549,9 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     }
     if (route === "/catalog/preview" && method === "POST") {
       const source = parsePackageSource(await readJson(req));
+      if (source.type === "catalog" && source.kind === "prompt-collection") {
+        return sendJson(res, 200, await catalog.previewCollection(source.id, source.version));
+      }
       await catalog.refresh();
       return sendJson(res, 200, packages.preview(source));
     }
