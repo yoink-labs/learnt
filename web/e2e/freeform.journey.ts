@@ -196,7 +196,7 @@ test("keeps a staged photo answer and diagram marks through freeform chat and tr
   expect(placed.ok(), await placed.text()).toBe(true);
   await page.locator("[data-object-id='photo-for-transcription']").click();
   await page.getByRole("button", { name: "Transcribe", exact: true }).click();
-  await expect(page.getByTestId("tutor-message").last()).toContainText("I added three editable lines");
+  await expect(page.getByTestId("tutor-message").last()).toContainText("I added four editable lines");
   const snapshot = await page.request.get(`${host.origin}/api/v1${lessonPath}/snapshot`);
   const { messages } = await snapshot.json() as LessonSnapshot;
   expect(messages.filter(({ author }) => author === "learner").slice(1)).toEqual([

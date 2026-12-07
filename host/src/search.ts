@@ -78,6 +78,7 @@ interface Entry {
   title: string;
   body: string;
   context: string;
+  literalBody?: boolean;
 }
 
 const clip = (text: string, max = 80) => {
@@ -101,7 +102,7 @@ function put(db: Database, entry: Entry): void {
   )!;
   const id = Number(row.id);
   db.run("INSERT INTO search_text (rowid, title, body, context) VALUES (?, ?, ?, ?)", id, entry.title, entry.body, entry.context);
-  const latex = equationsOf(entry.body);
+  const latex = entry.literalBody ? "" : equationsOf(entry.body);
   if (latex) db.run("INSERT INTO search_latex (rowid, latex) VALUES (?, ?)", id, latex);
 }
 
@@ -166,6 +167,7 @@ function indexObject(db: Database, objectId: string): void {
     kind: "diagram", refId: o.id, lessonId: o.lessonId, revision: o.revision,
     label: named ? `${SHAPE_NAME[o.kind]} · ${clip(named, 60)}` : SHAPE_NAME[o.kind],
     title: "", body: o.text, context: [...labels.map((l) => l.text!), ...words].join("\n"),
+    literalBody: o.transcription?.format === "text",
   });
 }
 
@@ -194,10 +196,12 @@ function placedObjects(db: Database, lessonId: string, objectIds: string[]): Can
 
 function indexNotebookBlock(db: Database, lessonId: string, page: NotebookPage, block: NotebookBlock): void {
   const refId = notebookRef(lessonId, page.id, block.id);
+  const objects = block.kind === "diagram" ? placedObjects(db, lessonId, block.objectIds).filter((object) => object.text) : [];
   const body = block.kind === "passage" ? block.text
-    : placedObjects(db, lessonId, block.objectIds).map((object) => object.text).filter(Boolean).join("\n");
-  if (!body.trim()) return drop(db, "notebook", refId);
-  put(db, { kind: "notebook", refId, lessonId, revision: page.revision, label: page.title, title: "", body, context: "" });
+    : objects.filter((object) => object.transcription?.format !== "text").map((object) => object.text).join("\n");
+  const context = objects.filter((object) => object.transcription?.format === "text").map((object) => object.text).join("\n");
+  if (!body.trim() && !context.trim()) return drop(db, "notebook", refId);
+  put(db, { kind: "notebook", refId, lessonId, revision: page.revision, label: page.title, title: "", body, context });
 }
 
 const CURRENT_NOTEBOOK_PAGES = `FROM notebook_pages p JOIN notebook_revisions r

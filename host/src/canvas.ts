@@ -535,9 +535,13 @@ export class CanvasStore {
         kind: "object", objectId: st.anchorId!, revision: st.transcription.photoRevision,
       }).selectedObject;
       if (photo?.kind !== "image") bad("A transcription must reference a photo revision.");
-      const tokens = tokenizeMath(st.text);
-      if (tokens.length !== 1 || tokens[0]?.kind !== "math" || !tokens[0].display || !tokens[0].latex.trim()) {
-        bad("Enter one non-empty LaTeX expression for this line.");
+      if (st.transcription.format === "text") {
+        if (!st.text.trim()) bad("Enter non-empty text for this line.");
+      } else {
+        const tokens = tokenizeMath(st.text);
+        if (tokens.length !== 1 || tokens[0]?.kind !== "math" || !tokens[0].display || !tokens[0].latex.trim()) {
+          bad("Enter one non-empty LaTeX expression for this line.");
+        }
       }
     }
     const path = st.kind === "arrow" || st.kind === "pen";

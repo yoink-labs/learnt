@@ -342,7 +342,9 @@ const ref = nullable(objectIdCheck);
 const optionalProps = { text: optional(label), points: optional(points), anchorId: optional(ref), fromId: optional(ref), toId: optional(ref) };
 
 const assetHash = optional(pattern(/^[a-f0-9]{64}$/, "a SHA-256 hash"));
-const transcription = optional(obj({ photoRevision: revisionNo, line: int({ min: 1 }), uncertainty: optional(str({ max: 200 })) }));
+const transcription = optional(obj({
+  photoRevision: revisionNo, line: int({ min: 1 }), uncertainty: optional(str({ max: 200 })), format: optional(lit("text")),
+}));
 const fen = str({ min: 1, max: 120 });
 const chessMove = pattern(/^[a-h][1-8][a-h][1-8][qrbn]?$(?![\s\S])/, "a chess move in UCI notation");
 const chessNavigate = optional(union("kind", {

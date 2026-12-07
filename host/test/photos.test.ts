@@ -132,14 +132,23 @@ it("keeps learner corrections searchable after restart and backs up the same sou
   expect(host.host.db.get("SELECT kind FROM command_receipts WHERE lesson_id = ? AND kind = 'tool.write_transcription'", lesson))
     .toBeDefined();
   const lines = transcribed.objects.filter((o) => o.transcription).sort((a, b) => a.transcription!.line - b.transcription!.line);
-  expect(lines.map((line) => line.text)).toEqual(["$$2x+5=17$$", "$$2x=13$$", "$$x=6$$"]);
+  expect(lines.map((line) => line.text)).toEqual(["$$2x+5=17$$", "$$2x=13$$", "Divide by two.", "$$x=6$$"]);
   const line = lines[1]!;
   expect(line).toMatchObject({ anchorId: "photo", revision: 1, author: "tutor",
     transcription: { photoRevision: 1, line: 2, uncertainty: expect.any(String) } });
   expect((await host.post(commands, { kind: "object.update", commandId: cid(), objectId: line.id, expectedRevision: 1,
     patch: { text: "$$2x=12$$" } })).status).toBe(200);
+  const prose = lines[2]!;
+  const corrected = "Divide both sides by two, leaving $$sample$$ as written.";
+  expect(prose).toMatchObject({ anchorId: "photo", transcription: {
+    photoRevision: 1, line: 3, format: "text", uncertainty: "The first word is faint.",
+  } });
+  expect((await host.post(commands, { kind: "object.update", commandId: cid(), objectId: prose.id, expectedRevision: 1,
+    patch: { text: " " } })).status).toBe(400);
+  expect((await host.post(commands, { kind: "object.update", commandId: cid(), objectId: prose.id, expectedRevision: 1,
+    patch: { text: corrected } })).status).toBe(200);
   expect((await host.post(commands, { ...request, commandId: cid() })).status).toBe(200);
-  expect((await host.waitSettled(lesson)).objects.filter((o) => o.transcription)).toHaveLength(3);
+  expect((await host.waitSettled(lesson)).objects.filter((o) => o.transcription)).toHaveLength(4);
 
   expect((await host.post(commands, { kind: "message.send", commandId: cid(), text: "Why does this follow?",
     selection: { kind: "object", objectId: line.id, revision: 2 } })).status).toBe(200);
@@ -154,6 +163,15 @@ it("keeps learner corrections searchable after restart and backs up the same sou
   expect(libraryMatches.json().matches).toContainEqual({
     kind: "canvas", id: line.id, latex: "2x=12", display: true, lessonId: lesson, lessonTitle: "Handwritten algebra",
   });
+  expect((await host.get("/api/v1/equations?q=sample")).json().matches).toEqual([]);
+  expect((await host.get("/api/v1/search?q=%24%24sample%24%24")).json().results).toEqual([]);
+  expect((await host.get("/api/v1/search?q=divide%20both%20sides")).json().results).toEqual(expect.arrayContaining([
+    expect.objectContaining({ location: expect.objectContaining({ objectId: prose.id }) }),
+    expect.objectContaining({ location: expect.objectContaining({ objectId: "photo" }) }),
+  ]));
+  expect((await host.get("/api/v1/search?q=2x%3D12")).json().results).toContainEqual(
+    expect.objectContaining({ equation: { latex: "2x=12", display: true } }),
+  );
   const revisions = (await host.get("/api/v1/lessons/" + lesson + "/objects/" + line.id + "/revisions")).json().revisions;
   expect(revisions.map((rev: { state: { text: string } }) => rev.state.text)).toEqual(["$$2x=13$$", "$$2x=12$$"]);
 
@@ -176,6 +194,9 @@ it("keeps learner corrections searchable after restart and backs up the same sou
   expect(!!restored.host.db.get("SELECT hash FROM assets WHERE hash = ?", orphan.hash)).toBe(includesConcurrent);
   expect(existsSync(join(destination, "assets", orphan.hash))).toBe(includesConcurrent);
   expect((await restored.snapshot(lesson)).objects.find((o) => o.id === line.id)).toMatchObject({ revision: 2, text: "$$2x=12$$" });
+  expect((await restored.snapshot(lesson)).objects.find((o) => o.id === prose.id)).toMatchObject({
+    revision: 2, text: corrected, anchorId: "photo", transcription: { photoRevision: 1, line: 3, format: "text" },
+  });
   expect(restored.host.canvas.objectsAt(lesson, placed.json().sequence)).toMatchObject([{ id: "photo", assetHash: asset.hash }]);
 });
 

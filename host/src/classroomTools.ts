@@ -310,32 +310,39 @@ function transcribePhoto(
   );
   if (existing) throw new CommandRejected("already_transcribed", "This photo already has editable transcription lines.", 409);
   const lines = parseTranscription(linesInput);
-  return lines.map(({ latex, uncertainty }, index) => {
+  return lines.map(({ text, format, uncertainty }, index) => {
     const edit = canvas.applyObject(lessonId, {
       commandId, kind: "object.create",
       object: { kind: "text", x: photo.width + 26, y: index * 79, width: 316, height: 70,
-        anchorId: photo.id, text: "$$" + latex + "$$",
-        transcription: { photoRevision: photo.revision, line: index + 1, ...(uncertainty ? { uncertainty } : {}) } },
+        anchorId: photo.id, text,
+        transcription: { photoRevision: photo.revision, line: index + 1,
+          ...(format ? { format } : {}), ...(uncertainty ? { uncertainty } : {}) } },
     }, { author: "tutor", turnId });
     events.push(edit.event);
     return edit.object;
   });
 }
 
-function parseTranscription(lines: unknown): { latex: string; uncertainty?: string }[] {
+function parseTranscription(lines: unknown): { text: string; format?: "text"; uncertainty?: string }[] {
   if (!Array.isArray(lines) || !lines.length || lines.length > 24) {
     throw new InvalidPayload("Supply between 1 and 24 transcription lines.");
   }
   return lines.map((line: unknown) => {
     if (!line || typeof line !== "object" || Array.isArray(line)
-      || Object.keys(line).some((key) => key !== "latex" && key !== "uncertainty")) {
-      throw new InvalidPayload("Each line needs LaTeX and may include an uncertainty note.");
+      || Object.keys(line).some((key) => key !== "latex" && key !== "text" && key !== "uncertainty")) {
+      throw new InvalidPayload("Each line needs either literal text or LaTeX and may include an uncertainty note.");
     }
-    const { latex, uncertainty } = line as Record<string, unknown>;
-    if (typeof latex !== "string" || !latex.trim() || latex.length > LABEL_MAX - 4 || latex.includes("$$")
-      || (uncertainty !== undefined && (typeof uncertainty !== "string" || uncertainty.length > 200))) {
-      throw new InvalidPayload("Use non-empty LaTeX without delimiters and an uncertainty note up to 200 characters.");
+    const { latex, text, uncertainty } = line as Record<string, unknown>;
+    if (uncertainty !== undefined && (typeof uncertainty !== "string" || uncertainty.length > 200)) {
+      throw new InvalidPayload("Use an uncertainty note up to 200 characters.");
     }
-    return { latex: latex.trim(), uncertainty: uncertainty?.trim() };
+    if ("text" in line && !("latex" in line) && typeof text === "string" && text.length <= LABEL_MAX && text.trim()) {
+      return { text, format: "text", uncertainty: uncertainty?.trim() };
+    }
+    if ("latex" in line && !("text" in line) && typeof latex === "string" && latex.trim()
+      && latex.length <= LABEL_MAX - 4 && !latex.includes("$$")) {
+      return { text: "$$" + latex.trim() + "$$", uncertainty: uncertainty?.trim() };
+    }
+    throw new InvalidPayload("Use either non-empty literal text or non-empty LaTeX without delimiters for each line.");
   });
 }

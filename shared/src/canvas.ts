@@ -64,8 +64,8 @@ export interface ObjectProps extends ObjectGeometry {
   sourceMessageId?: string;
   /** Content hash of an image object. Fixed for the lifetime of the object. */
   assetHash?: string;
-  /** An editable note anchored to a specific photo revision. */
-  transcription?: { photoRevision: number; line: number; uncertainty?: string };
+  /** An editable line anchored to a specific photo revision. Omitted format means display LaTeX. */
+  transcription?: { photoRevision: number; line: number; uncertainty?: string; format?: "text" };
   /** Host-verified position and variation for a chessboard. */
   chess?: ChessPosition;
 }

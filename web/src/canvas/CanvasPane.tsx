@@ -302,8 +302,13 @@ export function CanvasPane({
   const placed = layoutObjects(
     readOnly ? source : source.map((o) => (offsets[o.id] ? { ...o, x: o.x + offsets[o.id]!.x, y: o.y + offsets[o.id]!.y } : o)),
   );
-  // Labels draw over what they label.
-  const ordered = [...placed.filter((o) => !o.anchorId), ...placed.filter((o) => o.anchorId)];
+  // Labels draw over their anchors. Read each photo's lines in transcription order.
+  const ordered = [
+    ...placed.filter((o) => !o.anchorId),
+    ...placed.filter((o) => o.anchorId && !o.transcription),
+    ...placed.filter((o) => o.transcription).sort((a, b) =>
+      (a.anchorId ?? "").localeCompare(b.anchorId ?? "") || a.transcription!.line - b.transcription!.line),
+  ];
   const byId = new Map(placed.map((o) => [o.id, o]));
   useEffect(() => {
     if (!citationPreview || citationView.viewport || !searchTarget || !size.width || !svg.current?.clientWidth) return;
@@ -578,7 +583,7 @@ export function CanvasPane({
     setEditing(null);
     let id = ed.id;
     const line = id ? rawById.get(id)?.transcription : undefined;
-    if (line) {
+    if (line && line.format !== "text") {
       const value = ed.text.trim();
       const tokens = tokenizeMath(value);
       const token = tokens.length === 1 && tokens[0]?.kind === "math" ? tokens[0] : null;
@@ -843,6 +848,7 @@ export function CanvasPane({
 
   const z = viewport.zoom;
   const editingObject = editing?.id ? byId.get(editing.id) : undefined;
+  const editingProseLine = editingObject?.transcription?.format === "text";
   const editorWorld = editingObject ? placedBounds(editingObject) : (editing?.box ?? null);
   const editorBox = editorWorld ? worldToScreen(viewport, editorWorld) : null;
   const changeText = (text: string) => {
@@ -937,7 +943,9 @@ export function CanvasPane({
             <div className="cobj__transcription">
               <span className="cobj__line-number">{o.transcription.line}</span>
               <div className="cobj__line-content">
-                <MathText text={o.text} />
+                {o.transcription.format === "text"
+                  ? <div className="cobj__line-text">{o.text}</div>
+                  : <MathText text={o.text} />}
                 {o.transcription.uncertainty && <span className="cobj__uncertain">Check this reading</span>}
               </div>
             </div>
@@ -1111,7 +1119,7 @@ export function CanvasPane({
           <textarea
             ref={textField}
             className={`canvas__editor canvas__editor--${editing.kind}`}
-            aria-label={editing.id && rawById.get(editing.id)?.transcription ? "Transcription LaTeX" : editing.id ? `Label for ${KIND_NAME[editing.kind].toLowerCase()}` : editing.anchorId ? "New label" : "New note"}
+            aria-label={editingProseLine ? "Transcription text" : editingObject?.transcription ? "Transcription LaTeX" : editing.id ? `Label for ${KIND_NAME[editing.kind].toLowerCase()}` : editing.anchorId ? "New label" : "New note"}
             placeholder={editing.id ? "" : editing.anchorId ? "Label…" : "Type a note…"}
             maxLength={LABEL_MAX}
             autoFocus
@@ -1119,7 +1127,7 @@ export function CanvasPane({
             style={{ height: Math.max(32, editorWorld.height * z), fontSize: `${14 * z}px` }}
             onChange={(e) => changeText(e.target.value)}
             onKeyDown={(e) => {
-              if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "e") {
+              if (!editingProseLine && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "e") {
                 e.preventDefault();
                 openEquation();
               } else if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -1133,13 +1141,13 @@ export function CanvasPane({
               }
             }}
           />
-          <div className="canvas__equation-entry">
+          {!editingProseLine && <div className="canvas__equation-entry">
             <button type="button" className="btn btn--secondary btn--small" onClick={openEquation}>Equation</button>
             {tokenizeMath(editing.text, true).some((token) => token.kind === "math") &&
               <div className="math-preview">{editingObject && (editingObject.createdBy === "tutor" || editingObject.author === "tutor" || editingObject.sourceMessageId) && !editingObject.transcription
                 ? <Prose text={editing.text} provisional onEditEquation={editing.kind === "text" ? setEquation : undefined} />
                 : <MathText text={editing.text} provisional onEditEquation={editing.kind === "text" && !editingObject?.transcription ? setEquation : undefined} />}</div>}
-          </div>
+          </div>}
           {equation && <EquationEditor latex={equation.latex} display={equation.display}
             quotePrefixes={equation.quotePrefixes}
             maxLength={LABEL_MAX - editing.text.length + equation.end - equation.start}
