@@ -163,8 +163,10 @@ export class Store {
     return this.db.read(() => this.listLessonsIn());
   }
 
-  listLessonsIn(): Lesson[] {
-    return this.db.all("SELECT * FROM lessons l WHERE NOT EXISTS (SELECT 1 FROM events e WHERE e.lesson_id = l.id AND e.sequence = 2 AND e.type = 'exploration.origin') ORDER BY updated_at DESC, id").map(toLesson);
+  listLessonsIn({ includeArchived = false } = {}): Lesson[] {
+    return this.db.all(`SELECT * FROM lessons l WHERE (archived_at IS NULL OR ?)
+      AND NOT EXISTS (SELECT 1 FROM events e WHERE e.lesson_id = l.id AND e.sequence = 2 AND e.type = 'exploration.origin')
+      ORDER BY updated_at DESC, id`, Number(includeArchived)).map(toLesson);
   }
 
   snapshot(lessonId: string): LessonSnapshot {

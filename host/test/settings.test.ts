@@ -253,6 +253,87 @@ describe("library Settings", () => {
     expect((await host.get(previewPath)).json().parts[0].text).toBe(prompt.text);
   });
 
+  it("restores archived lesson material and focus instructions across a host restart", async () => {
+    const tutor = new RoutingFake((model, _prompt, sink) => {
+      sink.question?.({ ...question, topic: "fractions" });
+      sink.completed("Try a common denominator.", model);
+    });
+    const dir = tempDir();
+    const host = await startHost(dir, { tutor });
+    const lesson = await host.createLesson("Fraction practice");
+    const lessonPath = `/api/v1/lessons/${lesson}`;
+    const instructions = `${base}/instructions?lesson=${lesson}`;
+    const focusId = "topic:fractions";
+    const override = "Ask for a sketch of each fraction.";
+    await host.send(lesson, "Help me add fractions");
+    await host.waitSettled(lesson);
+    const attempt = await host.post(`${lessonPath}/commands`, {
+      kind: "question.submit", commandId: cid(), questionId: question.questionId, questionVersion: 1, answer: "2/5",
+    });
+    expect(attempt.status, attempt.text).toBe(200);
+    const notebook = await host.post(`${lessonPath}/commands`, {
+      kind: "notebook.compose", commandId: cid(), pageId: "notes", title: "Fraction notes",
+      blocks: [{ kind: "passage", id: "p1", text: "Equivalent fractions have the same value." }],
+    });
+    expect(notebook.status, notebook.text).toBe(200);
+    expect((await send(host, { kind: "focus.set", id: focusId, promptId: DEFAULT_PROMPT_ID, override }, 0)).status).toBe(200);
+    const before = await host.snapshot(lesson);
+    const questions = (await host.get(`${lessonPath}/questions`)).json();
+    const prompts = (await read(host)).prompts;
+    const active = (await host.get(instructions)).json();
+    expect(active.parts).toContainEqual({ source: "focus override", title: "Focus override", text: override, setBy: "learner" });
+
+    expect((await send(host, { kind: "learning.lesson_archive", id: lesson, archived: true }, 1)).status).toBe(200);
+    expect((await send(host, { kind: "learning.focus_archive", topic: "fractions", archived: true }, 2)).status).toBe(200);
+    expect((await host.get("/api/v1/lessons")).json().lessons).toEqual([]);
+    expect((await host.get(instructions)).json().focus).toBe(`lesson:${lesson}`);
+    expect(await host.snapshot(lesson)).toEqual(before);
+    await host.stop();
+
+    const reopened = await startHost(dir, { tutor, cookie: host.cookie });
+    expect((await read(reopened)).learning).toMatchObject({
+      lessons: [{ id: lesson, archived: true }], focuses: [{ id: "fractions", archived: true }],
+    });
+    expect((await send(reopened, { kind: "learning.lesson_archive", id: lesson, archived: false }, 3)).status).toBe(200);
+    expect((await send(reopened, { kind: "learning.focus_archive", topic: "fractions", archived: false }, 4)).status).toBe(200);
+    expect((await reopened.get("/api/v1/lessons")).json().lessons).toMatchObject([{ id: lesson }]);
+    expect((await reopened.get(instructions)).json()).toEqual(active);
+    expect(await reopened.snapshot(lesson)).toEqual(before);
+    expect((await reopened.get(`${lessonPath}/questions`)).json()).toEqual(questions);
+
+    expect((await send(reopened, { kind: "learning.focus_delete", topic: "fractions" }, 5)).status).toBe(200);
+    const after = await read(reopened);
+    expect(after.learning?.focuses).toEqual([]);
+    expect(after.focusInstructions[focusId]).toBeUndefined();
+    expect(after.focuses.some(({ id }) => id === focusId)).toBe(false);
+    expect(after.prompts).toEqual(prompts);
+    expect(await reopened.snapshot(lesson)).toEqual(before);
+    expect((await reopened.get(`${lessonPath}/questions`)).json()).toEqual(questions);
+  });
+
+  it("requires a current impact preview before deleting a lesson and preserves other work", async () => {
+    const tutor = new RoutingFake((model, _prompt, sink) => sink.completed("Ready", model));
+    const host = await startHost(tempDir(), { tutor });
+    const lesson = await host.createLesson("Temporary lesson");
+    const keep = await host.createLesson("Keep this lesson");
+    const path = `/api/v1/library/data/lessons/${lesson}`;
+    const remove = (confirmation?: string) => host.request("DELETE", path, {
+      headers: { origin: host.origin, ...(confirmation && { "if-match": `"${confirmation}"` }) },
+    });
+    const original = (await host.get(path)).json();
+    expect(original).toMatchObject({ id: lesson, messages: 0, blocked: null });
+    expect((await remove()).status).toBe(409);
+    await host.send(lesson, "One last message");
+    await host.waitSettled(lesson);
+    expect((await remove(original.confirmation)).json().error.code).toBe("lesson_changed");
+    const current = (await host.get(path)).json();
+    expect(current).toMatchObject({ messages: 2, blocked: null });
+
+    expect((await remove(current.confirmation)).status).toBe(200);
+    expect((await host.get(`/api/v1/lessons/${lesson}/snapshot`)).status).toBe(404);
+    expect((await read(host)).learning?.lessons).toMatchObject([{ id: keep }]);
+  });
+
   it("restores the original prompt title and instruction bytes for the next focus turn", async () => {
     const tutor = new RoutingFake((model, _prompt, sink) => sink.completed("Ready", model));
     const host = await startHost(tempDir(), { tutor });

@@ -128,7 +128,7 @@ export function Settings({ conn, appearance, change, colors: palette, open, back
     'profile learner display name timezone time zone about you description weekly availability study days minutes'.includes(word));
   const showModels = 'models default tutor auto routing reasoning effort fallback triggers consultant provider background connections recent routes'.includes(query);
   const showPrompts = 'prompts teaching focus import export'.includes(query);
-  const showLearning = query.split(/\s+/).every((word) => 'learning tutoring topic pace observation evidence coaching preferences goals'.includes(word));
+  const showLearning = query.split(/\s+/).every((word) => 'learning tutoring topic pace observation evidence coaching preferences goals focuses lessons archive restore delete'.includes(word));
   const showTime = query.split(/\s+/).every((word) => 'study time tracking idle focus targets reminders minutes correction review intervals'.includes(word));
   const showAppearance = 'appearance accessibility text size theme dark light annotation reduced motion keyboard'.includes(query);
   const showLibrary = !!backup && 'library and data personal backups save open restore'.includes(query);
@@ -168,6 +168,10 @@ export function Settings({ conn, appearance, change, colors: palette, open, back
       : section === 'learning' || section === 'study-time' ? <>
         {error !== '' && <Text style={styles.error} accessibilityRole="alert">{error}</Text>}
         {snapshot ? <LearningSettingsView key={section} snapshot={snapshot} section={section} save={save} correct={correct}
+          deletion={conn && Platform.OS === 'macos' ? {
+            preview: conn.api.lessonDeletionPreview,
+            remove: (id, confirmation) => updateHost(() => conn.api.deleteLibraryLesson(id, confirmation)),
+          } : undefined}
           locked={locked} open={open} palette={palette} scale={TEXT_SIZES[appearance.textSize]} /> :
           <Text style={styles.meta}>{offline ? 'No host settings were cached.' : 'Loading settings…'}</Text>}
       </> : section === 'prompts' ? <>

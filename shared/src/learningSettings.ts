@@ -55,11 +55,52 @@ export function studyTargetLabel({ activeMs, targetMinutes }: StudyTargetProgres
   return targetMinutes > 0 ? `${label} target · ${Math.floor(activeMs / 60_000)} / ${targetMinutes} min` : null;
 }
 
+export interface LearningItem {
+  id: string;
+  title: string;
+  archived: boolean;
+}
+
+export interface LessonDeletionPreview {
+  id: string;
+  title: string;
+  messages: number;
+  canvasObjects: number;
+  notebookPages: number;
+  attempts: number;
+  cards: number;
+  evidence: number;
+  conceptLinks: number;
+  blocked: string | null;
+  confirmation: string;
+}
+
+export function lessonDeletionImpact(preview: LessonDeletionPreview) {
+  const count = (amount: number, label: string) => `${amount} ${label}${amount === 1 ? "" : "s"}`;
+  const affected = [
+    [preview.messages, "message"],
+    [preview.canvasObjects, "canvas object"],
+    [preview.notebookPages, "notebook page"],
+    [preview.attempts, "attempt"],
+    [preview.evidence, "evidence record"],
+    [preview.conceptLinks, "concept link"],
+  ] as const;
+  const material = affected.filter(([amount]) => amount > 0).map(([amount, label]) => count(amount, label));
+  const last = material.pop();
+  if (!last) return "Permanently delete this lesson?";
+  const list = material.length ? `${material.join(", ")} and ${last}` : last;
+  return `Permanently delete this lesson and its saved material? This removes ${list}.`;
+}
+
+export const DELETE_FOCUS_MESSAGE = "Delete this focus and its teaching instructions? Its lessons, prompts, and evidence stay in the library.";
+
 export interface LearningSettings {
   preferences: LearningPreferences;
   preferenceSetBy: Partial<Record<keyof LearningPreferences, SetBy>>;
   topics: TopicLearning[];
   goals: { id: string; title: string; archived: boolean; revision: number; intervals: ReviewInterval[] }[];
+  lessons?: LearningItem[];
+  focuses?: LearningItem[];
   time: StudyTimeEntry[];
   targetProgress: StudyTargetProgress;
 }
@@ -70,6 +111,9 @@ export type LearningEdit = LearningPreferenceEdit
   | { kind: "learning.observation_edit"; id: string; interpretation: string }
   | { kind: "learning.observation_revert"; id: string }
   | { kind: "learning.topic_reset"; topic: string }
+  | { kind: "learning.lesson_archive"; id: string; archived: boolean }
+  | { kind: "learning.focus_archive"; topic: string; archived: boolean }
+  | { kind: "learning.focus_delete"; topic: string }
   | { kind: "learning.goal_archive"; id: string; archived: boolean; revision: number }
   | { kind: "learning.goal_delete"; id: string; revision: number }
   | { kind: "learning.review_intervals"; id: string; revision: number; intervals: ReviewInterval[] };
