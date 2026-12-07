@@ -64,6 +64,14 @@ export class ConceptStore {
 
   private get db() { return this.store.db; }
 
+  studyCandidates(): Pick<ConceptGraph["concepts"][number], "id" | "name">[] {
+    return this.db.all(
+      `SELECT id, name FROM concepts WHERE id IN (
+        SELECT from_concept FROM concept_connections UNION SELECT to_concept FROM concept_connections
+      ) ORDER BY id`,
+    ).map(({ id, name }) => ({ id: String(id), name: String(name) }));
+  }
+
   private resolve(source: ConceptSource): ResolvedSource {
     if (source.kind === "object") {
       if (!this.objectAvailable(source.lessonId, source.objectId)) {

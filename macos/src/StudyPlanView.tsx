@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
-  assessmentReadiness, errorText, formatReviewIntervals, Intents, parseReviewIntervals, REVIEW_INTERVAL_HELP,
+  assessmentReadiness, conceptPath, errorText, formatReviewIntervals, Intents, parseReviewIntervals, REVIEW_INTERVAL_HELP,
   SKILL_STATUS_TEXT, STUDY_SOURCE_LABEL, studyDuration, studyReviewLabel, studySourceDates, type StudyCommand, type StudyPlan, type StudySource,
 } from '@learnt/protocol';
 import { StudySharing } from './StudySharing';
@@ -127,6 +127,12 @@ export function StudyPlanView({ conn, plan, onOpen, onImport, onAssessment, onSe
               })}
               {item.evidence.assessment && <Pressable accessibilityRole="link" onPress={() => onAssessment(item.evidence.assessment!)}>
                 <Text style={styles.link}>View assessment submission</Text>
+              </Pressable>}
+              {item.conceptId && <Pressable accessibilityRole="link" onPress={() => {
+                void Linking.openURL(`${conn.hostUrl}/#${conceptPath(item.conceptId!)}`)
+                  .catch(() => setFailure({ message: 'The concept evidence could not be opened.' }));
+              }}>
+                <Text style={styles.link}>View concept evidence in browser</Text>
               </Pressable>}
               <Pressable accessibilityRole="button" disabled={busy} onPress={() => start(item.lessonId, item.id)}>
                 <Text style={styles.link}>{item.lessonId ? 'Open lesson' : 'Practice'}</Text>

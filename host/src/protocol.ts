@@ -1260,22 +1260,23 @@ const publicLink: Check = (value, path) => {
   return `${path}: enter an HTTP or HTTPS link without credentials`;
 };
 
-const studyProposal = obj({
+const studyActivity = {
+  id: activityId, title: studyText(120), description: studyText(800),
+  minutes: boundedInt(1, 1440), skillId: objectIdCheck,
+  sourceIndexes: listOf(boundedInt(0, 11), 1, 12),
+  prerequisiteIds: optional(listOf(activityId, 0, 15)),
+};
+const studyProposal = (activity: Check) => obj({
   summary: studyText(1800),
   sources: listOf(obj({
     title: studyText(200), url: publicLink, kind: lit(...STUDY_SOURCE_KINDS),
     publishedOn: optional(calendarDate), updatedOn: optional(calendarDate), accessedOn: optional(calendarDate),
   }), 1, 12),
-  activities: listOf(obj({
-    id: activityId, title: studyText(120), description: studyText(800),
-    minutes: boundedInt(1, 1440), skillId: objectIdCheck,
-    sourceIndexes: listOf(boundedInt(0, 11), 1, 12),
-    prerequisiteIds: optional(listOf(activityId, 0, 15)),
-  }), 1, 16),
+  activities: listOf(activity, 1, 16),
 });
 
 export function parseStudyProposal(value: unknown): StudyProposal {
-  const proposal = parse<StudyProposal>(studyProposal, value, "args");
+  const proposal = parse<StudyProposal>(studyProposal(obj({ ...studyActivity, conceptId: optional(objectIdCheck) })), value, "args");
   const ids = new Set(["diagnostic"]);
   for (const activity of proposal.activities) {
     if (ids.has(activity.id)) throw new InvalidPayload("Use a distinct activity ID other than diagnostic.");
@@ -1313,7 +1314,7 @@ const sharedTimeline = union("kind", {
 const sharedStudyFields = {
   format: lit("learnt.study-plan"),
   target: obj({ title: studyText(120), description: studyText(2400), deadline: calendarDate, timezone }),
-  proposal: studyProposal, timeline: sharedTimeline,
+  proposal: studyProposal(obj(studyActivity)), timeline: sharedTimeline,
   guidance: optional(str({ max: 12000, nonBlank: "enter guidance" })),
 };
 const sharedPrompt = obj({ title: promptFields.title, text: promptFields.text });

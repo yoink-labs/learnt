@@ -59,6 +59,10 @@ export function conceptSourceLink(source: ConceptSource): string {
   return `${lesson}?message=${encodeURIComponent(source.messageId)}${range}`;
 }
 
+export function conceptPath(id: string): string {
+  return `/concepts/${encodeURIComponent(id)}`;
+}
+
 /** Only the two locations chosen by the learner are sent to the connection model. */
 export interface ConceptComparison {
   source: string;

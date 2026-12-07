@@ -11,7 +11,7 @@ export type HostEvent =
 
 export type ResearchResolution = {
   turnId: string;
-  outcome: "fail" | "succeed" | "dated";
+  outcome: "fail" | "succeed" | "dated" | "concept-match";
 };
 
 const datedResearch: StudyProposal = {
@@ -263,6 +263,32 @@ class JourneyTutor extends DemoAdapter {
       const result = research.sink.tool!({ name: "propose_study_plan", actionId: "dated-proposal", args: { ...datedResearch } });
       if (!result.ok) throw new Error(result.message);
       research.sink.completed("Your plan is ready. Each activity links to its research sources.", DEMO_MODEL);
+    } else if (outcome === "concept-match") {
+      const { study } = research.params;
+      const match = study?.kind === "research" && study.libraryConcepts.find(({ name }) => name === "Clock drift");
+      if (!match) throw new Error("The saved clock drift concept was missing from research.");
+      const proposal: StudyProposal = {
+        summary: "Revisit clock drift in the library and practice sharing a request budget. The interview format is unconfirmed.",
+        sources: [
+          { title: "Clock synchronization reference", url: "https://example.com/clocks", kind: "reference" },
+          { title: "Request limits reference", url: "https://example.com/limits", kind: "reference" },
+        ],
+        activities: [
+          { id: "clocks", title: "Diagnose clock drift", description: "Revisit how clock drift makes timestamps disagree across machines.",
+            skillId: "backend.clock-drift", conceptId: match.id, minutes: 15, sourceIndexes: [0] },
+          { id: "limits", title: "Rate-limit budgeting", description: "Practice sharing a request budget across workers.",
+            skillId: "backend.rate-limits", minutes: 25, sourceIndexes: [1] },
+        ],
+      };
+      const call = { name: "propose_study_plan", args: proposal };
+      const invalid = research.sink.tool!({
+        ...call, actionId: "unknown-concept",
+        args: { ...proposal, activities: [proposal.activities[0], { ...proposal.activities[1], conceptId: "999999" }] },
+      });
+      if (invalid.ok || invalid.code !== "bad_request") throw new Error("An unknown concept ID was accepted.");
+      const saved = research.sink.tool!({ ...call, actionId: "matched-proposal" });
+      if (!saved.ok) throw new Error(saved.message);
+      research.sink.completed("Your plan is ready. Revisit your clock drift lesson, then practice request budgeting.", DEMO_MODEL);
     } else {
       super.send(research.params, research.sink);
     }

@@ -142,6 +142,7 @@ const tools = [
         description: { type: "string", minLength: 1, maxLength: 800 },
         minutes: { type: "integer", minimum: 1, maximum: 1440 },
         skillId: id,
+        conceptId: { ...id, description: "Exact ID of a matching concept from libraryConcepts in the research context. Omit for a gap." },
         sourceIndexes: { type: "array", minItems: 1, maxItems: 12, items: { type: "integer", minimum: 0, maximum: 11 } },
         prerequisiteIds: { type: "array", maxItems: 15, uniqueItems: true, items: { type: "string", pattern: "^[a-z0-9][a-z0-9-]{0,63}$" } },
       }, ["id", "title", "description", "minutes", "skillId", "sourceIndexes"]) },
