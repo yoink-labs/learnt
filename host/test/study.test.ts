@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { DemoAdapter } from "@learnt/bridge";
-import { createHostApi, dueStudyItems, studyDate, type StudyPlan, type StudyTarget } from "@learnt/protocol";
+import { assessmentReadiness, createHostApi, dueStudyItems, studyDate, type StudyPlan, type StudyTarget } from "@learnt/protocol";
 import { describe, expect, it, vi } from "vitest";
 import sharp from "sharp";
 import { AssetStore } from "../src/assets.ts";
@@ -167,6 +167,84 @@ describe("study plans", () => {
     expect((await plan(h, existing.id)).items).toEqual(existing.items);
     const activity = existing.items[0]!.id;
     expect(await start(h, existing.id, activity)).not.toBe(await start(h, booked.id, activity));
+  });
+
+  it("reserves review time across goals and moves the shared owner's practice until the review is completed", async () => {
+    const now = new Date("2026-01-05T12:00:00Z");
+    const tomorrow = nextStudyDay(studyDate("UTC", now));
+    const deadline = nextStudyDay(tomorrow);
+    const availability = Array(7).fill(30);
+    vi.setSystemTime(now);
+    try {
+      const h = await startHost(tempDir(), { tutor: new DemoAdapter(0) });
+      const owner = await ready(h, target({ deadline, availability }));
+      const paging = owner.proposal!.activities[1]!;
+      const response = await h.post(commands, {
+        kind: "study.import", commandId: cid(), timing: { deadline, timezone: "UTC", availability },
+        share: {
+          format: "learnt.study-plan", version: 1, timeline: { kind: "flexible" },
+          target: { title: "Second interview", description: "Practice cursor pagination", deadline, timezone: "UTC" },
+          proposal: { ...owner.proposal!, activities: [{ ...paging, id: "shared-paging" }] },
+        },
+      });
+      expect(response.status, response.text).toBe(200);
+      const borrowerId = response.json().result.goalId;
+      expect((await plan(h, borrowerId)).items[0]?.sharedWith?.date).toBe(tomorrow);
+
+      const lesson = await start(h, owner.id);
+      await h.waitSettled(lesson);
+      const answer = async (lessonId: string, value: string) => {
+        const { questions } = (await h.get(`/api/v1/lessons/${lessonId}/questions`)).json();
+        const { id, version } = questions[0].question;
+        const submitted = await h.post(`/api/v1/lessons/${lessonId}/commands`, {
+          kind: "question.submit", commandId: cid(), questionId: id, questionVersion: version, answer: value,
+        });
+        expect(submitted.status, submitted.text).toBe(200);
+        expect(submitted.json().result.attempt.result.correct).toBe(true);
+      };
+      await answer(lesson, "1");
+      const projected = await plan(h, owner.id);
+      expect(projected.reviews[0]).toMatchObject({ due: tomorrow, status: "upcoming", reservation: { date: tomorrow, minutes: 10 } });
+      expect(projected.availableMinutes).toBe(80);
+      expect(projected.items[1]?.date).toBe(deadline);
+      const borrower = await plan(h, borrowerId);
+      expect(borrower.items[0]?.sharedWith).toEqual({
+        goalId: owner.id, goalTitle: owner.title, activityId: paging.id, date: deadline,
+      });
+      expect(borrower).toMatchObject({ availableMinutes: 25, reviewReservedMinutes: 10 });
+      const refit = await h.post(commands, {
+        kind: "study.edit", commandId: cid(), goalId: owner.id, expectedRevision: projected.revision,
+        timing: { deadline, timezone: "UTC", availability },
+      });
+      expect(refit.status, refit.text).toBe(200);
+      expect((await plan(h, owner.id)).items[1]?.date).toBe(deadline);
+      const narrowed = await h.post(commands, {
+        kind: "study.edit", commandId: cid(), goalId: borrowerId, expectedRevision: borrower.revision,
+        timing: { deadline: tomorrow, timezone: "UTC", availability },
+      });
+      expect(narrowed.status, narrowed.text).toBe(200);
+      const shortPlan = await plan(h, borrowerId);
+      expect(shortPlan.items[0]?.sharedWith).toMatchObject({ goalId: owner.id, activityId: paging.id, date: null });
+      expect(assessmentReadiness(shortPlan)).toMatchObject({ judgment: "Beyond capacity", remainingMinutes: 0 });
+      expect(await start(h, borrowerId, "shared-paging")).toBe(await start(h, owner.id, paging.id));
+
+      vi.setSystemTime(new Date(`${tomorrow}T12:00:00Z`));
+      await h.signIn();
+      const review = await h.post(commands, {
+        kind: "study.review", commandId: cid(), goalId: owner.id, activityId: "retries", step: 0,
+      });
+      expect(review.status, review.text).toBe(200);
+      const reviewId = review.json().result.sessionLessonId;
+      await h.waitSettled(reviewId);
+      await answer(reviewId, "7");
+      const released = await plan(h, owner.id);
+      expect(released.reviews.find(({ step }) => step === 0)).toMatchObject({ status: "completed" });
+      expect(released.reviewReservedMinutes).toBeUndefined();
+      expect(released.items[1]?.date).toBe(tomorrow);
+      expect((await plan(h, borrowerId)).items[0]?.sharedWith?.date).toBe(tomorrow);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("starts a single diagnostic and uses versioned attempts, hints, and corrections as skill evidence", async () => {

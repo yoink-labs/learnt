@@ -105,14 +105,15 @@ export function StudyPlanView({ conn, plan, onOpen, onAssessment, onSettings, re
           <Text accessibilityRole="header" style={styles.heading}>{plan.sharedSchedule === 'fixed' ? 'Shared calendar' : 'Study capacity'}</Text>
           <Text style={styles.body}>{readiness.judgment}</Text>
           <Text style={styles.meta}>{studyDuration(plan.activeStudyMs)} active study (min:sec)</Text>
-          {plan.sharedSchedule !== 'fixed' && <Text style={styles.meta}>{readiness.remainingMinutes} min planned · {plan.availableMinutes} min available before the deadline</Text>}
+          {plan.sharedSchedule !== 'fixed' && <Text style={styles.meta}>{readiness.remainingMinutes} min planned · {plan.availableMinutes} min available for practice before the deadline</Text>}
+          {!!plan.reviewReservedMinutes && <Text style={styles.meta}>{plan.reviewReservedMinutes} min reserved for reviews</Text>}
           {!!readiness.missing.length && <Text style={styles.meta}>Still untested: {readiness.missing.join(', ')}</Text>}
           {plan.items.map((item) => (
             <View key={item.id} style={styles.item}>
               <Prose style={styles.body} text={item.title} />
               <Prose style={styles.meta} text={item.description} />
               <Text style={styles.meta}>
-                {item.sharedWith ? `Shared with ${item.sharedWith.goalTitle} · ${item.sharedWith.date}`
+                {item.sharedWith ? `Shared with ${item.sharedWith.goalTitle} · ${item.sharedWith.date ?? 'Beyond capacity'}`
                   : `${item.completed ? 'Completed' : item.date ?? 'Beyond capacity'} · ${item.minutes} min`} · {SKILL_STATUS_TEXT[item.evidence.status]}
               </Text>
               {item.evidence.assessment && <Pressable accessibilityRole="link" onPress={() => onAssessment(item.evidence.assessment!)}>
@@ -145,6 +146,9 @@ export function StudyPlanView({ conn, plan, onOpen, onAssessment, onSettings, re
           {plan.reviews.map((review) => <View style={styles.item} key={`${review.activityId}:${review.step}`}>
             <Prose style={styles.body} text={review.title} />
             <Text style={styles.meta}>{studyReviewLabel(review)} · {review.due}</Text>
+            {review.reservation && <Text style={styles.meta}>{review.reservation.date
+              ? `${review.reservation.minutes} min reserved on ${review.reservation.date}`
+              : 'No review time reserved'}</Text>}
             {review.lessonId && <Pressable accessibilityRole="link" onPress={() => {
               if (review.attemptId) {
                 void Linking.openURL(`${conn.hostUrl}/#/lessons/${encodeURIComponent(review.lessonId!)}?attempt=${encodeURIComponent(review.attemptId)}`)
