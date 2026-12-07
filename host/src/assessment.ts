@@ -379,6 +379,7 @@ export class AssessmentStore {
       question.options = input.options.map((option) => option.trim());
       criteria = { kind: "choice", key: input.key };
     } else {
+      if (input.publicCriteria) question.publicCriteria = input.publicCriteria.trim();
       criteria = { kind: "rubric", rubric: input.rubric.trim() };
     }
     return { question, criteria, hints, solution: input.solution?.trim() ?? null };
