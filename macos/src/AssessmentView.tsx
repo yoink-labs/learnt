@@ -198,10 +198,17 @@ function Pending({ item, response, index, last, pair, busy, act }: {
 }) {
   const [local, setLocal] = useState<AssessmentAnswer | undefined>();
   const [support, setSupport] = useState('');
+  const [asking, setAsking] = useState(false);
   const [open, setOpen] = useState(false);
   const [finish, setFinish] = useState(false);
   const answer = local ?? response.draft ?? (item.options || item.diagram ? [] : '');
   const submission = response.state === 'submitted' ? response.attempts.at(-1) : undefined;
+  function ask(kind: 'clarification' | 'collaboration') {
+    setAsking(true);
+    void act({ kind, index, text: support }).then((saved) => {
+      if (saved) setSupport('');
+    }).finally(() => setAsking(false));
+  }
   return <View style={styles.card}>
     <Text style={styles.meta}>Question {index + 1} · {item.skill.label}</Text>
     <Prose style={styles.heading} text={item.prompt} />
@@ -231,15 +238,18 @@ function Pending({ item, response, index, last, pair, busy, act }: {
       <Button label={finish ? 'Cancel finish' : 'Finish early'} disabled={busy} onPress={() => setFinish(!finish)} />
     </View>
     {finish && <Button label="Finish round and open debrief" disabled={busy} onPress={() => act({ kind: 'finish' })} />}
-    <Button label={open ? 'Hide clarification and help' : 'Clarification and help'} onPress={() => setOpen(!open)} />
+    <Button label={open ? 'Hide interviewer' : 'Ask the interviewer'} onPress={() => setOpen(!open)} />
     {open && <View style={styles.item}>
       <Text style={styles.meta}>{ASSESSMENT_FORMATS[pair ? 'pair' : 'independent'].rules}</Text>
       <Support response={response} />
-      <TextInput style={styles.input} maxLength={8000} accessibilityLabel="Clarification or collaboration notes" value={support} onChangeText={setSupport} multiline />
+      <TextInput style={styles.input} maxLength={8000} editable={!asking} accessibilityLabel="Question for the interviewer"
+        placeholder={pair ? 'Ask about the requirements or share your approach' : 'Ask about the requirements'}
+        value={support} onChangeText={setSupport} multiline />
+      {asking && <Text accessibilityLiveRegion="polite" style={styles.meta}>Waiting for the interviewer…</Text>}
       <View style={styles.actions}>
-        <Button label="Record clarification" disabled={busy || !support.trim()} onPress={() => void act({ kind: 'clarification', text: support }).then((saved) => { if (saved) setSupport(''); })} />
+        <Button label="Ask for clarification" disabled={busy || !support.trim()} onPress={() => ask('clarification')} />
         {pair && <>
-          <Button label="Record collaboration" disabled={busy || !support.trim()} onPress={() => void act({ kind: 'collaboration', text: support }).then((saved) => { if (saved) setSupport(''); })} />
+          <Button label="Ask to collaborate" disabled={busy || !support.trim()} onPress={() => ask('collaboration')} />
           <Button label="Show hint" disabled={busy || response.support.filter(({ kind }) => kind === 'hint').length >= item.hintCount} onPress={() => act({ kind: 'hint', index })} />
           {item.canReveal && <Button label="Reveal solution" disabled={busy || response.support.some(({ kind }) => kind === 'reveal')}
             onPress={() => act({ kind: 'reveal', index })} />}
@@ -254,8 +264,9 @@ const supportLabel = { clarification: 'Requirements clarification', collaboratio
   reveal: 'Revealed solution', feedback: 'Earlier feedback' };
 
 function Support({ response }: { response: AssessmentResponse }) {
-  return <>{response.support.map(({ kind, text }, index) => <View key={index} style={styles.item}>
+  return <>{response.support.map(({ kind, text, reply }, index) => <View key={index} style={styles.item}>
     <Text style={styles.heading}>{supportLabel[kind]}</Text><Prose style={styles.body} text={text} />
+    {reply && <View><Text style={styles.heading}>Interviewer</Text><Prose style={styles.body} text={reply} /></View>}
   </View>)}</>;
 }
 
