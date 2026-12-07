@@ -952,7 +952,7 @@ export class QuestionStore {
   /** The reveal for a ring question without an authored solution: where its rings meet on the canvas now. */
   private revealText(lessonId: string, qrow: Row): string {
     const criteria = criteriaOf(qrow);
-    if (criteria.kind !== "ring_intersection" || qrow.solution) return this.practiceExplanation(qrow, []);
+    if (criteria.kind !== "ring_intersection") return this.practiceExplanation(qrow, []);
     const rings = criteria.ringIds
       .map((id) => this.db.get("SELECT * FROM canvas_objects WHERE id = ? AND lesson_id = ? AND deleted = 0", id, lessonId))
       .filter((r): r is Row => !!r)
