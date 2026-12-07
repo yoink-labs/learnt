@@ -9,12 +9,14 @@ import {
 import { Diagram } from './QuestionBankView';
 import type { HostConnection } from './host';
 import { colors } from './theme';
+import { GlossaryEntries } from './Glossary';
 
 type WithoutId<T> = T extends unknown ? Omit<T, 'commandId'> : never;
 type Act = (action: AssessmentAction, draft?: AssessmentAnswer) => Promise<boolean>;
+type OpenLesson = (id: string, messageId?: string) => void;
 
 export function AssessmentView({ conn, target, onOpenLesson }: {
-  conn: HostConnection; target: { runId: string; index: number } | null; onOpenLesson: (id: string) => void;
+  conn: HostConnection; target: { runId: string; index: number } | null; onOpenLesson: OpenLesson;
 }) {
   const [runId, setRunId] = useState(target?.runId ?? null);
   const [selected, setSelected] = useState(target?.index ?? 0);
@@ -112,7 +114,8 @@ export function AssessmentView({ conn, target, onOpenLesson }: {
         </View> : run.state === 'finished' ? <Debrief run={run} selected={selected} select={setSelected}
           act={act} busy={busy} onOpenLesson={onOpenLesson} /> : current && response && <Pending
           key={`${run.id}/${run.index}/${response.state}`} item={current} response={response} index={run.index}
-          last={run.index === run.responses.length - 1} pair={run.questionnaire.format === 'pair'} busy={busy} act={act} />}
+          last={run.index === run.responses.length - 1} pair={run.questionnaire.format === 'pair'} busy={busy} act={act}
+          onOpenLesson={onOpenLesson} />}
       </> : <Text style={styles.meta}>Opening round…</Text>}
     </> : <>
       <Text accessibilityRole="header" style={styles.title}>Assessments</Text>
@@ -193,8 +196,8 @@ function Attempt({ item, attempt, deferred }: { item: AssessmentItem; attempt: A
   </View>;
 }
 
-function Pending({ item, response, index, last, pair, busy, act }: {
-  item: AssessmentItem; response: AssessmentResponse; index: number; last: boolean; pair: boolean; busy: boolean; act: Act;
+function Pending({ item, response, index, last, pair, busy, act, onOpenLesson }: {
+  item: AssessmentItem; response: AssessmentResponse; index: number; last: boolean; pair: boolean; busy: boolean; act: Act; onOpenLesson: OpenLesson;
 }) {
   const [local, setLocal] = useState<AssessmentAnswer | undefined>();
   const [support, setSupport] = useState('');
@@ -256,6 +259,7 @@ function Pending({ item, response, index, last, pair, busy, act }: {
         </>}
       </View>
     </View>}
+    <AssessmentGlossary response={response} onOpenLesson={onOpenLesson} />
     <Notes response={response} index={index} busy={busy} act={act} />
   </View>;
 }
@@ -309,8 +313,15 @@ function Notes({ response, index, busy, act, debrief = false }: { response: Asse
   </View>;
 }
 
+function AssessmentGlossary({ response, onOpenLesson }: { response: AssessmentResponse; onOpenLesson: OpenLesson }) {
+  return response.glossary && <View style={styles.item}>
+    <Text style={styles.heading}>Source glossary</Text>
+    <GlossaryEntries exchanges={[response.glossary]} onSource={onOpenLesson} />
+  </View>;
+}
+
 function Debrief({ run, selected, select, act, busy, onOpenLesson }: {
-  run: AssessmentRun; selected: number; select: (index: number) => void; act: Act; busy: boolean; onOpenLesson: (id: string) => void;
+  run: AssessmentRun; selected: number; select: (index: number) => void; act: Act; busy: boolean; onOpenLesson: OpenLesson;
 }) {
   const item = run.questionnaire.items[selected]!;
   const response = run.responses[selected]!;
@@ -341,6 +352,7 @@ function Debrief({ run, selected, select, act, busy, onOpenLesson }: {
       {item.canReveal && !response.support.some(({ kind }) => kind === 'reveal') &&
         <Button label="Reveal solution" disabled={busy} onPress={() => act({ kind: 'reveal', index: selected })} />}
       {item.source && <Button label="Open source lesson" onPress={() => onOpenLesson(item.source!.lessonId)} />}
+      <AssessmentGlossary response={response} onOpenLesson={onOpenLesson} />
       <Notes key={selected} response={response} index={selected} act={act} busy={busy} debrief />
     </View>
   </>;

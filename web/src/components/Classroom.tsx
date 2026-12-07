@@ -1,6 +1,8 @@
 import { Prose } from "../markdown/Prose.tsx";
 import { StudyTimer } from "./StudyTimer.tsx";
 import { Explorations, useExplorations } from "./Explorations.tsx";
+import { GlossaryDialog } from "./Glossary.tsx";
+import { glossaryExchanges } from "@learnt/protocol";
 import { navigate, type LessonTarget } from "../router.ts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import type { DraftSelection } from "@learnt/protocol";
@@ -280,6 +282,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
     (target?.isConnected ? target : connectionsButton.current)?.focus({ preventScroll: true });
   };
   const [messageTarget, setMessageTarget] = useState<string | null>(null);
+  const [glossaryOpen, setGlossaryOpen] = useState(false);
   const [answer, setAnswer] = useState(false);
   // The canvas renders its pending question card here, above the composer (as in the classroom mockup).
   const [attemptPreview, setAttemptPreview] = useState(false);
@@ -861,6 +864,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
 
   const previewText = answer && draft.trim() ? (mathAnswer(draft) || draft) : draft;
   const showPreview = tokenizeMath(previewText, true).some((token) => token.kind === "math");
+  const glossary = glossaryExchanges(state?.messages ?? []);
   const chat = (
     <section className="chat" aria-label="Conversation">
       {connection === "reconnecting" && (
@@ -869,6 +873,10 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
         </div>
       )}
       <Explorations explorations={explorations} />
+      {glossary.length > 0 && <div className="glossary-toolbar">
+        <button type="button" className="btn btn--secondary btn--small" aria-haspopup="dialog"
+          onClick={() => setGlossaryOpen(true)}>Glossary</button>
+      </div>}
       <div
         className="chat__scroll"
         ref={scroller}
@@ -1048,6 +1056,16 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
     </section>
   );
 
+  const showCanvas = () => {
+    setNotebook(false);
+    setWorkOpen(false);
+    setPane("canvas");
+  };
+  const showNotebook = () => {
+    setNotebook(true);
+    setWorkOpen(false);
+    setPane("canvas");
+  };
   const showWork = () => {
     setNotebook(false);
     setWorkVisited(true);
@@ -1173,9 +1191,9 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
           <div className="segmented" role="tablist" aria-label="Lesson view">
             <button type="button" className={`segmented__item${notebook || workOpen ? "" : " segmented__item--active"}`}
               role="tab" aria-selected={!notebook && !workOpen}
-              onClick={() => { setNotebook(false); setWorkOpen(false); setPane("canvas"); }}>Canvas</button>
+              onClick={showCanvas}>Canvas</button>
             <button type="button" className={`segmented__item${notebook ? " segmented__item--active" : ""}`}
-              role="tab" aria-selected={notebook} onClick={() => { setNotebook(true); setWorkOpen(false); }}>
+              role="tab" aria-selected={notebook} onClick={showNotebook}>
               <NotebookIcon /> Notebook
               {tutorEdit && <span className="notebook-tab__dot" title="Tutor edit available" aria-hidden="true" />}
             </button>
@@ -1185,17 +1203,19 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
               Independent work{state?.coaching?.note && <span className="work__dot" aria-hidden="true" />}
             </button>
           </div>
+          <div className="classroom__mobile-views" role="group" aria-label="Lesson view">
+            <button type="button" className="btn btn--secondary btn--small" aria-pressed={pane === "chat"}
+              onClick={() => setPane("chat")}>Chat</button>
+            <button type="button" className="btn btn--secondary btn--small" aria-pressed={pane === "canvas" && !notebook && !workOpen}
+              onClick={showCanvas}>Canvas</button>
+            <button type="button" className="btn btn--secondary btn--small" aria-pressed={pane === "canvas" && notebook}
+              onClick={showNotebook}>Notebook{tutorEdit && <span className="notebook-tab__dot" title="Tutor edit available" aria-hidden="true" />}</button>
+            <button type="button" className="btn btn--secondary btn--small" aria-pressed={pane === "canvas" && workOpen}
+              aria-label={state?.coaching?.note ? "Independent work, tutor comment" : "Independent work"}
+              onClick={showWork}>Work{state?.coaching?.note && <span className="work__dot" aria-hidden="true" />}</button>
+          </div>
           <button type="button" className="btn btn--secondary btn--small classroom__assets" onClick={() => setAssetsOpen(true)}>Assets</button>
-          <button type="button" className="btn btn--secondary btn--small classroom__mobile-work"
-            aria-label={state?.coaching?.note ? "Independent work, tutor comment" : "Independent work"}
-            aria-pressed={workOpen && pane === "canvas"}
-            onClick={() => {
-              if (workOpen && pane === "canvas") setWorkOpen(false);
-              else showWork();
-            }}>{workOpen && pane === "canvas" ? "Canvas" : "Work"}{state?.coaching?.note && <span className="work__dot" aria-hidden="true" />}</button>
-          <button type="button" className="classroom__pane-switch btn btn--secondary btn--small"
-            onClick={() => setPane(pane === "chat" ? "canvas" : "chat")}>{pane === "chat" ? workOpen ? "Work" : notebook ? "Notebook" : "Canvas" : "Chat"}</button>
-          <button type="button" className="btn btn--secondary btn--small classroom__find"
+          <button type="button" className="btn btn--secondary btn--small"
             onClick={() => setSearching(true)}>Find equation</button>
           <a className="btn btn--secondary btn--small" href="#/bank" data-testid="open-bank" title="Saved cards: Revisit and Practice">
             Question bank{savedCards.size ? ` · ${savedCards.size}` : ""}
@@ -1232,6 +1252,10 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
         }} />}
       {assetsOpen && <AssetsPanel lessonId={lessonId} title={state?.title ?? ""} sequence={sequence}
         onClose={() => setAssetsOpen(false)} onReference={(ref) => void openAssetReference(ref)} onPlace={placeAsset} />}
+      {glossaryOpen && <GlossaryDialog exchanges={glossary} onClose={() => setGlossaryOpen(false)} onSource={(messageId) => {
+        setGlossaryOpen(false);
+        openReply(messageId);
+      }} />}
       {editor && <EquationEditor latex={editor.latex} display={editor.display} mathKeyboard={appearance.mathKeyboard}
         maxLength={MESSAGE_LIMIT - draft.length + editor.end - editor.start}
         onClose={() => setEditor(null)}

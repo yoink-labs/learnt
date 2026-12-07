@@ -4,6 +4,7 @@ import { commonIntersections, ringCircle, studyDate, type AssessmentAction, type
 import { describe, expect, it } from "vitest";
 import { Database, MIGRATIONS } from "../src/db.ts";
 import { cid, rawRequest, startHost, tempDir, type Running } from "./harness.ts";
+import { FakeAdapter } from "./fakes.ts";
 
 const root = "/api/v1/assessments";
 
@@ -207,6 +208,53 @@ describe("assessment rounds", () => {
     expect(done.responses[0]?.attempts.map(({ support }) => support.map(({ kind }) => kind))).toEqual([
       ["collaboration", "hint"], ["collaboration", "hint", "feedback"],
     ]);
+  });
+
+  it("holds the exact source glossary until debrief or deliberate pair reveal", async () => {
+    const tutor = new FakeAdapter({ auto: false });
+    const host = await startHost(tempDir(), { tutor });
+    const lessonId = await host.createLesson("Fractions");
+    const { turnId } = (await host.send(lessonId, "Explain a denominator.")).json().result;
+    await expect.poll(() => tutor.sinks.has(turnId)).toBe(true);
+    const sink = tutor.sinks.get(turnId)!;
+    const term = { term: "Denominator", definition: "A denominator counts the equal parts in a whole.",
+      example: "In one third, the denominator is three." };
+    expect(sink.tool!({ name: "save_glossary_term", actionId: "denominator", args: term }).ok).toBe(true);
+    const questionId = "fraction-denominator";
+    expect(sink.question!({
+      questionId, prompt: "What is the denominator of two fifths?", criteria: { kind: "numeric", value: 5, tolerance: 0 },
+      skill: { id: "denominators", label: "Denominators" }, hints: ["Look at the number of equal parts."], solution: "Five.",
+    }).ok).toBe(true);
+    const card = await host.post(`/api/v1/lessons/${lessonId}/commands`, { commandId: cid(), kind: "card.save", questionId });
+    expect(card.status, card.text).toBe(200);
+    const items = [{ kind: "bank", cardId: card.json().result.card.id }] satisfies AssessmentDraft["items"];
+    // Older questionnaires may have frozen the question before its source reply landed.
+    const independent = await start(host, { ...draft, items });
+    expect((await run(host, independent.id)).questionnaire.items[0]?.source?.messageId).toBeNull();
+    sink.completed(`${term.definition} ${term.example}`, "fake");
+    const source = (await host.waitSettled(lessonId)).messages.at(-1)!;
+    const expected = { lessonId, messageId: source.id, terms: [term] };
+
+    expect((await run(host, independent.id)).responses[0]?.glossary).toBeUndefined();
+    tutor.auto = true;
+    tutor.opts.reply = term.definition;
+    const clarified = await act(host, independent.id, independent.revision, { kind: "clarification", text: "Define denominator." });
+    const afterClarification = (await run(host, independent.id)).responses[0]!;
+    expect(afterClarification.glossary).toBeUndefined();
+    expect(afterClarification.support[0]?.reply).toContain("in the debrief");
+    expect(JSON.stringify(afterClarification)).not.toContain(term.definition);
+    const submitted = await act(host, independent.id, clarified.revision, { kind: "submit", answer: "5" });
+    expect((await run(host, independent.id)).responses[0]?.glossary).toBeUndefined();
+    await act(host, independent.id, submitted.revision, { kind: "advance" });
+    expect((await run(host, independent.id)).responses[0]?.glossary).toEqual(expected);
+
+    const pair = await start(host, { ...draft, format: "pair", items });
+    const hint = await act(host, pair.id, pair.revision, { kind: "hint", index: 0 });
+    expect((await run(host, pair.id)).responses[0]?.glossary).toBeUndefined();
+    const revealed = await act(host, pair.id, hint.revision, { kind: "reveal", index: 0 });
+    expect((await run(host, pair.id)).responses[0]?.glossary).toEqual(expected);
+    await act(host, pair.id, revealed.revision, { kind: "submit", answer: "5" });
+    expect((await run(host, pair.id)).responses[0]?.attempts[0]?.support.map(({ kind }) => kind)).toEqual(["hint", "reveal"]);
   });
 
   it("grades points against the saved diagram even after the live rings move", async () => {

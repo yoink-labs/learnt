@@ -250,6 +250,9 @@ ${JSON.stringify(canvasContext)}`
         : params.text;
       const notes = [
         params.interview?.kind === "clarification" ? "" : PROSE_INSTRUCTIONS,
+        !params.interview && !params.coaching && this.classroomThreads.has(params.threadId)
+          ? "When you explicitly teach a term in this chat reply with both a definition and a concrete example, use save_glossary_term. Copy both passages exactly into the final reply so the glossary can link back to the explanation."
+          : "",
         ...(params.instructions ?? []).map((part) => part.source === "learner profile"
           ? `Learner profile (background information), ${part.title}: ${JSON.stringify(part.text)}`
           : `Teaching instructions from the ${part.source}:
