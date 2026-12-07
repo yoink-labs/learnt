@@ -473,3 +473,91 @@ describe("migration 0015", () => {
     }
   });
 });
+
+describe("study goal titles on bank cards", () => {
+  it("resolves current goal titles across direct, review, and shared-objective relationships, updates on rename, and excludes unrelated cards", async () => {
+    const host = await startHost(tempDir(), { tutor: null, adapter: "demo" });
+    const deadline = new Date(Date.now() + 21 * 86_400_000).toISOString().slice(0, 10);
+    const timing = {
+      deadline,
+      timezone: "UTC",
+      availability: [90, 90, 90, 90, 90, 90, 90],
+    };
+    const retries = {
+      id: "retries", title: "Safe retries", skillId: "backend.idempotency",
+      description: "Trace a retry.", minutes: 30, sourceIndexes: [0],
+    };
+    const paging = {
+      id: "paging", title: "Cursor pagination", skillId: "backend.pagination",
+      description: "Walk through page boundaries.", minutes: 25, sourceIndexes: [0],
+    };
+    const studyCmd = async (body: Record<string, unknown>) => {
+      const r = await host.post("/api/v1/study/commands", { commandId: cid(), ...body });
+      expect(r.status, r.text).toBe(200);
+      return r.json().result as { goalId: string; sessionLessonId?: string };
+    };
+    const importGoal = (title: string, activities: Array<typeof retries>) =>
+      studyCmd({
+        kind: "study.import",
+        timing,
+        share: {
+          format: "learnt.study-plan", version: 1, timeline: { kind: "flexible" },
+          target: { title, description: "Practice.", deadline, timezone: "UTC" },
+          proposal: {
+            summary: "Practice.",
+            sources: [{ kind: "official", title: "Docs", url: "https://example.com" }],
+            activities,
+          },
+        },
+      });
+    const saveFirstQuestion = async (lessonId: string) => {
+      await host.waitSettled(lessonId);
+      const list = (await questions(host, lessonId)).questions;
+      expect(list.length).toBeGreaterThan(0);
+      const q = list[0]!.question;
+      return (await ok(host, lessonId, { kind: "card.save", questionId: q.id })).result.card.id as string;
+    };
+
+    const owner = (await importGoal("Platform interview", [retries, paging])).goalId;
+    const linked = (await importGoal("Payments cert", [{ ...retries, id: "charge-retries" }])).goalId;
+    const sharedLesson = (await studyCmd({ kind: "study.start", goalId: linked, activityId: "charge-retries" })).sessionLessonId!;
+    const pagingLesson = (await studyCmd({ kind: "study.start", goalId: owner, activityId: "paging" })).sessionLessonId!;
+    const unrelatedLesson = await host.createLesson("Unrelated");
+    await host.send(unrelatedLesson, "How does GPS work?");
+    const reviewLesson = await host.createLesson("Review");
+    await host.send(reviewLesson, "How does GPS work?");
+    host.host.db.write(() => {
+      host.host.db.run(
+        "INSERT INTO study_reviews (goal_id, skill_id, step, lesson_id, due_date) VALUES (?, ?, 0, ?, ?)",
+        owner, "backend.pagination", reviewLesson, deadline,
+      );
+    });
+    await host.send(owner, "How does GPS work?");
+
+    const sharedCard = await saveFirstQuestion(sharedLesson);
+    const pagingCard = await saveFirstQuestion(pagingLesson);
+    const unrelatedCard = await saveFirstQuestion(unrelatedLesson);
+    const reviewCard = await saveFirstQuestion(reviewLesson);
+    const goalLessonCard = await saveFirstQuestion(owner);
+
+    const titlesByCard = async () =>
+      Object.fromEntries((await bank(host)).cards.map((c) => [c.card.id, c.goalTitles]));
+
+    expect(await titlesByCard()).toEqual({
+      [sharedCard]: ["Payments cert", "Platform interview"],
+      [pagingCard]: ["Platform interview"],
+      [unrelatedCard]: [],
+      [reviewCard]: ["Platform interview"],
+      [goalLessonCard]: ["Platform interview"],
+    });
+
+    // Renaming a goal updates goalTitles immediately; the old title no longer appears.
+    host.host.db.write(() => {
+      host.host.db.run(
+        "UPDATE study_goals SET target_json = json_set(target_json, '$.title', ?) WHERE lesson_id = ?",
+        "Payments systems exam", linked,
+      );
+    });
+    expect((await titlesByCard())[sharedCard]).toEqual(["Payments systems exam", "Platform interview"]);
+  });
+});

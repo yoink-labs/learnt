@@ -245,15 +245,19 @@ export class BankStore {
     const goalTitles = this.db.all(
       `SELECT DISTINCT json_extract(goal.target_json, '$.title') AS title
        FROM study_goals goal
-       WHERE goal.deleted_at IS NULL AND goal.lesson_id IN (
-         SELECT goal_id FROM study_sessions WHERE lesson_id = ?
-         UNION ALL
-         SELECT link.goal_id FROM study_objective_links link
-         JOIN study_goals owner ON owner.lesson_id = link.owner_id AND owner.deleted_at IS NULL
-         WHERE link.lesson_id = ?
+       WHERE goal.deleted_at IS NULL AND (
+         goal.lesson_id = ? OR goal.lesson_id IN (
+           SELECT goal_id FROM study_sessions WHERE lesson_id = ?
+           UNION ALL
+           SELECT goal_id FROM study_reviews WHERE lesson_id = ?
+           UNION ALL
+           SELECT link.goal_id FROM study_objective_links link
+           JOIN study_goals owner ON owner.lesson_id = link.owner_id AND owner.deleted_at IS NULL
+           WHERE link.lesson_id = ?
+         )
        )
        ORDER BY title`,
-      card.lessonId, card.lessonId,
+      card.lessonId, card.lessonId, card.lessonId, card.lessonId,
     ).map((goal) => s(goal.title));
     const asking = question.turnId ? this.db.get("SELECT id FROM messages WHERE turn_id = ? AND author = 'tutor' ORDER BY position LIMIT 1", question.turnId) : undefined;
     const practice: CardPractice[] = this.db
