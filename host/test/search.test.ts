@@ -10,6 +10,7 @@ import { CanvasStore, LEARNER, type Actor } from "../src/canvas.ts";
 import { Database, MIGRATIONS } from "../src/db.ts";
 import { searchResponse } from "../src/protocol.ts";
 import { equationNeedle, LibrarySearch, rebuildSearchIndex } from "../src/search.ts";
+import { lessonAssets, removeLessonAsset, updateLessonAsset } from "../src/lessonAssets.ts";
 import { Store } from "../src/store.ts";
 import { QuestionStore } from "../src/questions.ts";
 import { BankStore } from "../src/bank.ts";
@@ -284,6 +285,81 @@ describe("GET /search", () => {
   });
 });
 
+describe("lesson asset captions", () => {
+  it("keeps identical PDF page images distinct through placement, deletion, restoration and reindexing", () => {
+    const l = library();
+    const lessonId = l.lesson("Worksheet");
+    l.db.write(() => l.db.run("INSERT INTO assets (hash, mime, size, width, height, created_at) VALUES (?, 'image/png', 10, 80, 120, 'now')", HASH));
+    const attachment = { hash: HASH, name: "Worksheet", source: "web" as const };
+    const sent = l.store.sendMessage(lessonId, {
+      commandId: cid(), kind: "message.send", text: "",
+      attachments: [{ ...attachment, page: 1 }, { ...attachment, page: 2 }],
+    });
+    const messageId = sent.receipt.result.messageId as string;
+    const placed = l.canvas.apply(lessonId, {
+      commandId: cid(), kind: "asset.place", hash: HASH, page: 2, x: 0, y: 0,
+    }, LEARNER);
+    const objectId = (placed.receipt.result.object as { id: string }).id;
+    updateLessonAsset(l.store, lessonId, HASH, 1, { caption: "Basalt" });
+    updateLessonAsset(l.store, lessonId, HASH, 2, { caption: "Quartz" });
+    const first = { kind: "message", lessonId, messageId, attachment: { hash: HASH, page: 1 } };
+    const second = { kind: "object", lessonId, objectId };
+    expect(l.find("basalt").results[0]?.location).toEqual(first);
+    expect(l.find("quartz", "diagrams").results[0]?.location).toEqual(second);
+
+    const asset = lessonAssets(l.store, lessonId).find(({ page }) => page === 2)!;
+    removeLessonAsset(l.store, lessonId, HASH, 2, asset.confirmation);
+    expect(l.find("quartz").results).toEqual([]);
+    expect(l.find("basalt").results[0]?.location).toEqual(first);
+
+    l.remove(lessonId, objectId, 1);
+    l.store.completeTurn(sent.receipt.result.turnId as string, "Let's look at the worksheet.", null);
+    l.store.sendMessage(lessonId, { commandId: cid(), kind: "message.send", text: "", attachments: [{ ...attachment, page: 2 }] });
+    expect(l.find("quartz").results[0]?.location).toEqual({ ...first, attachment: { hash: HASH, page: 2 } });
+    l.restore(lessonId, objectId, 2);
+    expect(l.find("quartz").results[0]?.location).toEqual(second);
+    l.db.write(() => rebuildSearchIndex(l.db));
+    expect(l.find("quartz").results[0]?.location).toEqual(second);
+    updateLessonAsset(l.store, lessonId, HASH, 2, { caption: "" });
+    expect(l.find("quartz").results).toEqual([]);
+  });
+
+  it.each([
+    { version: "0053", pending: ["0058_selected_question.sql", "0059_asset_captions.sql", "0060_bank_objective_lesson.sql"] },
+    { version: "0058", pending: ["0059_asset_captions.sql", "0060_bank_objective_lesson.sql"] },
+  ])("upgrades a populated $version library with its asset names, search entries and view state intact", ({ version, pending }) => {
+    const db = new Database(":memory:");
+    try {
+      db.migrate(MIGRATIONS.filter(([name]) => name.slice(0, 4) <= version));
+      const store = new Store(db);
+      const canvas = new CanvasStore(store);
+      const lessonId = store.createLesson(cid(), "Archimedes").receipt.lessonId;
+      const clientId = "web_lever";
+      const view = { viewport: { x: 10, y: 20, zoom: 1.5 }, selectedObjectId: null, split: 0.4 };
+      db.write(() => {
+        db.run("INSERT INTO assets (hash, mime, size, width, height, created_at) VALUES (?, 'image/png', 10, 80, 120, 'now')", HASH);
+        db.run("INSERT INTO lesson_assets (lesson_id, asset_hash, name, source, added_at) VALUES (?, ?, 'Lever drawing', 'web', 'now')", lessonId, HASH);
+        db.run(`INSERT INTO view_states (client_id, lesson_id, viewport_x, viewport_y, viewport_zoom, split, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, 'now')`, clientId, lessonId, view.viewport.x, view.viewport.y, view.viewport.zoom, view.split);
+      });
+      if (version === "0058") canvas.saveView(lessonId, clientId, { ...view, selectedQuestionId: "lever-step" });
+
+      expect(db.migrate()).toEqual(pending);
+      expect(db.migrate()).toEqual([]);
+      expect(canvas.view(lessonId, clientId)).toMatchObject({
+        ...view, selectedQuestionId: version === "0058" ? "lever-step" : null,
+      });
+      expect(lessonAssets(store, lessonId)[0]).toMatchObject({ name: "Lever drawing", caption: "" });
+      const search = new LibrarySearch(db);
+      expect(search.search("archimedes").results[0]?.key).toBe(`lesson:${lessonId}`);
+      updateLessonAsset(store, lessonId, HASH, 0, { caption: "Counterweight" });
+      expect(search.search("counterweight").results[0]?.title).toBe("Lever drawing");
+    } finally {
+      db.close();
+    }
+  });
+});
+
 describe("migration 0018", () => {
   it("rebuilds the index for a library made before search", async () => {
     const dir = tempDir();
@@ -298,10 +374,10 @@ describe("migration 0018", () => {
     const db = new Database(`${dir}/library.sqlite3`);
     try {
       db.write(() => {
-        db.conn.exec("DROP TRIGGER search_entries_forget; DROP TABLE search_text; DROP TABLE search_latex; DROP TABLE search_entries;");
-        db.run("DELETE FROM schema_migrations WHERE version IN (18, 29)");
+        db.conn.exec("DROP TRIGGER search_entries_forget; DROP TABLE search_text; DROP TABLE search_latex; DROP TABLE search_entries; ALTER TABLE lesson_assets DROP COLUMN caption;");
+        db.run("DELETE FROM schema_migrations WHERE version IN (18, 29, 59)");
       });
-      expect(db.migrate()).toEqual(["0018_library_search.sql", "0029_notebook_search.sql"]);
+      expect(db.migrate()).toEqual(["0018_library_search.sql", "0029_notebook_search.sql", "0059_asset_captions.sql"]);
       const search = new LibrarySearch(db);
       expect(search.search("pendulums").results.map((x) => x.key)).toEqual(expect.arrayContaining([`lesson:${lesson}`, "diagram:bob"]));
       expect(search.search("\\sqrt{L/g}").results[0]).toMatchObject({ key: "diagram:bob", equation: { latex: "T=2\\pi\\sqrt{L/g}" } });
@@ -314,8 +390,8 @@ describe("migration 0018", () => {
   it("applies over the question bank migration with the foreign keys intact", () => {
     const db = new Database(":memory:");
     try {
-      db.migrate(MIGRATIONS.filter(([name]) => !["0018_library_search.sql", "0029_notebook_search.sql"].includes(name)));
-      expect(db.migrate()).toEqual(["0018_library_search.sql", "0029_notebook_search.sql"]);
+      db.migrate(MIGRATIONS.filter(([name]) => !["0018_library_search.sql", "0029_notebook_search.sql", "0059_asset_captions.sql"].includes(name)));
+      expect(db.migrate()).toEqual(["0018_library_search.sql", "0029_notebook_search.sql", "0059_asset_captions.sql"]);
       expect(db.get("SELECT COUNT(*) AS n FROM search_entries")?.n).toBe(0);
     } finally {
       db.close();

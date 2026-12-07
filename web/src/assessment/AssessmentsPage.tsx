@@ -2,7 +2,7 @@ import { Prose } from "../markdown/Prose.tsx";
 import { useEffect, useRef, useState } from "react";
 import {
   ASSESSMENT_FORMATS, Intents, SKILL_STATUS_TEXT, errorText, type AssessmentAction, type AssessmentAnswer, type AssessmentAttempt,
-  type AssessmentCommand, type AssessmentDraft, type AssessmentItem, type AssessmentLibrary, type AssessmentNote,
+  type AssessmentCommand, type AssessmentDraft, type AssessmentFormat, type AssessmentItem, type AssessmentLibrary, type AssessmentNote,
   type AssessmentResponse, type AssessmentResult, type AssessmentRun, type AssessmentVersion, type BankEntry, type Point,
   type StudyGoalSummary,
 } from "@learnt/protocol";
@@ -107,12 +107,13 @@ function Library() {
           <h3>{preview.title}</h3>
           <Prose text={preview.objective} />
           <p className="meta">{ASSESSMENT_FORMATS[preview.format].rules}</p>
-          <ol>{preview.items.map((item, index) => <li key={index}>
+          <ol className="assessment-preview-items">{preview.items.map((item, index) => <li key={index}>
             <details><summary><Prose compact text={item.prompt} /></summary>
               <p className="meta">{item.skill.label} · {item.kind}{item.diagram ? ` · Canvas revision ${item.diagram.sequence}` : ""}</p>
               {item.diagram && <FrozenDiagram objects={item.diagram.objects} attempt={null} label="Frozen assessment diagram" />}
               {item.options && <ul>{item.options.map((option, index) => <li key={index}><Prose compact text={option} /></li>)}</ul>}
             </details>
+            <QuestionHelpPolicy item={item} format={preview.format} />
           </li>)}</ol>
           <button className="btn btn--primary" disabled={!preview.items.length || action.busy} onClick={() => void action.run(async (send) => {
             const result = await send({ kind: "start", id: preview.id, version: preview.version });
@@ -131,6 +132,14 @@ function Library() {
       </section>
     </>}
   </>;
+}
+
+function QuestionHelpPolicy({ item, format }: { item: AssessmentItem; format: AssessmentFormat }) {
+  const timing = format === "pair" ? "during the question or in the debrief" : "in the debrief";
+  return <p className="meta assessment-help-policy">
+    <span>{item.hintCount ? `${item.hintCount} ${item.hintCount === 1 ? "hint" : "hints"} ${timing}` : "No hints"}</span>
+    <span>{item.canReveal ? `Solution reveal ${timing}` : "No solution to reveal"}</span>
+  </p>;
 }
 
 function RunPage({ id }: { id: string }) {
@@ -284,16 +293,25 @@ function Pending({ item, response, index, total, pair, act, busy }: {
       <p className="meta">{ASSESSMENT_FORMATS[pair ? "pair" : "independent"].rules}</p>
       <SupportLog response={response} />
       <SupportForm index={index} pair={pair} act={act} busy={busy} />
-      {pair && <div className="assessment-actions">
-        <button className="btn btn--secondary btn--small" disabled={busy || response.support.filter(({ kind }) => kind === "hint").length >= item.hintCount}
-          onClick={() => void act({ kind: "hint", index })}>Show hint</button>
-        {item.canReveal && <button className="btn btn--secondary btn--small" disabled={busy || response.support.some(({ kind }) => kind === "reveal")}
-          onClick={() => void act({ kind: "reveal", index })}>Reveal solution</button>}
-      </div>}
+      {pair && <QuestionHelpActions item={item} response={response} index={index} act={act} busy={busy} />}
     </details>
     <AssessmentGlossary exchange={response.glossary} />
     <Notes response={response} index={index} act={act} busy={busy} />
   </section>;
+}
+
+function QuestionHelpActions({ item, response, index, act, busy }: {
+  item: AssessmentItem; response: AssessmentResponse; index: number; act: Act; busy: boolean;
+}) {
+  const hasHint = response.support.filter(({ kind }) => kind === "hint").length < item.hintCount;
+  const hasSolution = item.canReveal && !response.support.some(({ kind }) => kind === "reveal");
+  if (!hasHint && !hasSolution) return null;
+  return <div className="assessment-actions">
+    {hasHint && <button className="btn btn--secondary btn--small" disabled={busy}
+      onClick={() => void act({ kind: "hint", index })}>Show hint</button>}
+    {hasSolution && <button className="btn btn--secondary btn--small" disabled={busy}
+      onClick={() => void act({ kind: "reveal", index })}>Reveal solution</button>}
+  </div>;
 }
 
 function SupportForm({ index, pair, act, busy }: { index: number; pair: boolean; act: Act; busy: boolean }) {
@@ -417,8 +435,7 @@ function Debrief({ run, act, busy }: { run: AssessmentRun; act: Act; busy: boole
         {!response.attempts.length && item.diagram && <FrozenDiagram objects={item.diagram.objects} attempt={null} label="Frozen assessment diagram" />}
         {response.rubric && <div className="assessment-preview"><strong>Evaluation criteria</strong><Prose text={response.rubric} /></div>}
         <SupportLog response={response} />
-        {item.canReveal && !response.support.some(({ kind }) => kind === "reveal") &&
-          <div><button className="btn btn--secondary btn--small" disabled={busy} onClick={() => void act({ kind: "reveal", index })}>Reveal solution</button></div>}
+        <QuestionHelpActions item={item} response={response} index={index} act={act} busy={busy} />
         {item.source && <a className="study-link" href={`#/lessons/${encodeURIComponent(item.source.lessonId)}${item.source.messageId ? `?message=${encodeURIComponent(item.source.messageId)}` : ""}`}>
           Open source exchange
         </a>}

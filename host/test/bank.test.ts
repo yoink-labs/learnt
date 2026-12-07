@@ -576,18 +576,10 @@ describe("study goal titles on bank cards", () => {
     });
   });
 
-  it("upgrades cleanly from 0058 alongside a 0059 migration to 0060 and uses study_objective_links_lesson index", () => {
+  it("uses the study_objective_links_lesson index for bank lookups", () => {
     const db = new Database(join(tempDir(), "upgrade-0060.sqlite3"));
     try {
-      const idx0060 = MIGRATIONS.findIndex(([name]) => name === "0060_bank_objective_lesson.sql");
-      expect(idx0060).toBeGreaterThan(0);
-      db.migrate(MIGRATIONS.slice(0, idx0060));
-      const simulated0059: [string, string] = ["0059_photo_captions.sql", "SELECT 1;"];
-      expect(db.migrate([...MIGRATIONS.slice(0, idx0060), simulated0059, MIGRATIONS[idx0060]!])).toEqual([
-        "0059_photo_captions.sql",
-        "0060_bank_objective_lesson.sql",
-      ]);
-      expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
+      db.migrate();
       const plan = db.all(
         `EXPLAIN QUERY PLAN
          SELECT DISTINCT json_extract(goal.target_json, '$.title') AS title

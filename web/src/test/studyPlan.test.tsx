@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { StudyPage } from "../components/StudyPlan.tsx";
 
 const api = vi.hoisted(() => ({
-  studyLibrary: vi.fn(), studyPlan: vi.fn(), studyCommand: vi.fn(), command: vi.fn(),
+  studyLibrary: vi.fn(), studyPlan: vi.fn(), studyCommand: vi.fn(), command: vi.fn(), settings: vi.fn(),
 }));
 vi.mock("../api.ts", () => ({ api }));
 
@@ -53,6 +53,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   api.studyLibrary.mockResolvedValue({ active: null, goals: [] });
+  api.settings.mockResolvedValue(undefined);
   history.replaceState(null, "", "#/study");
   mount = document.createElement("div");
   document.body.append(mount);
