@@ -7,13 +7,13 @@ if (process.env.LEARNT_E2E_PROOF === "1") {
   test.use({ video: { mode: "on", size: phoneViewport } });
 }
 
-for (const width of [393, 1440]) {
-  const narrow = width === 393;
+for (const width of [320, 393, 1440]) {
+  const narrow = width <= 700;
   test.describe(`Lesson views at ${width} CSS pixels`, () => {
-    test.use({ viewport: narrow ? phoneViewport : { width, height: 960 }, hasTouch: true, isMobile: narrow, deviceScaleFactor: narrow ? 2 : 1 });
+    test.use({ viewport: { width, height: narrow ? phoneViewport.height : 960 }, hasTouch: true, isMobile: narrow, deviceScaleFactor: narrow ? 2 : 1 });
 
     test("opens Notebook directly from a new lesson and returns to the other views", async ({ page, host }, testInfo) => {
-      const proof = narrow && process.env.LEARNT_E2E_PROOF === "1";
+      const proof = width === phoneViewport.width && process.env.LEARNT_E2E_PROOF === "1";
       await page.goto(host.signIn);
       const question = "How does a pulley system work?";
       await page.getByRole("textbox", { name: "Your question", exact: true }).fill(question);

@@ -225,6 +225,10 @@ h1, h2, h3 { margin: 0; }
   .classroom__mobile-views .btn[aria-pressed="true"] { background: var(--bg-active); color: var(--text-primary); border-color: var(--border-default); }
 }
 
+@media (max-width: 360px) {
+  .classroom .topbar { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
 .chat { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .chat__scroll { flex: 1; overflow-y: auto; padding: 20px 18px 8px; display: flex; flex-direction: column; gap: 18px; }
 .empty { color: var(--text-tertiary); text-align: center; margin-top: 40px; }
