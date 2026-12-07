@@ -354,6 +354,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
             {visiblePlan && (visiblePlan.plan || !visiblePlan.error)
               ? <StudyPlanView key={visiblePlan.plan?.id} conn={conn} plan={visiblePlan.plan} refresh={refresh} colors={colors} scale={scale}
                 visible={!settingsOpen} onSettings={() => setSettings('models')} onOpen={(id) => { openLesson(id); refresh(); }}
+                onImport={(id) => { setSelectedGoal(id); refresh(); }}
                 onAssessment={(target) => { setAssessmentTarget(target); setPanel('assessment'); }} />
               : !visiblePlan && <Text style={styles.muted}>Opening your study plan…</Text>}
           </>

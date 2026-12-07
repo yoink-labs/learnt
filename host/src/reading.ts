@@ -7,7 +7,7 @@
  * clock and the newest write wins, so a delayed debounce or an unload-time
  * flush can never bring back older text.
  */
-import type { ContinuePreview, ReadingState, ReadingUpdate, TranscriptAnchor, TurnStatus } from "@learnt/protocol";
+import { normalizeDraftSelection, type ContinuePreview, type ReadingState, type ReadingUpdate, type TranscriptAnchor, type TurnStatus } from "@learnt/protocol";
 import { type Database, type Row, utcnow } from "./db.ts";
 import { bool, clientId, CLIENT_ID, type Check, InvalidPayload, int, MAX_MESSAGE, nullable, obj, optional, str } from "./protocol.ts";
 import { CommandRejected } from "./store.ts";
@@ -22,6 +22,7 @@ export const readingUpdate: Check = (v, p) => {
     clientId,
     draft: optional(str({ max: MAX_MESSAGE })),
     draftAt: optional(clock),
+    draftSelection: optional(nullable(obj({ start: clock, end: clock }))),
     anchor: optional(nullable(transcriptAnchor)),
     anchorAt: optional(clock),
     opened: optional(bool),
@@ -29,6 +30,7 @@ export const readingUpdate: Check = (v, p) => {
   if (err) return err;
   const u = v as ReadingUpdate;
   if ((u.draft === undefined) !== (u.draftAt === undefined)) return `${p}: draft and draftAt go together`;
+  if (u.draftSelection !== undefined && u.draft === undefined) return `${p}: draftSelection requires a draft`;
   if ((u.anchor === undefined) !== (u.anchorAt === undefined)) return `${p}: anchor and anchorAt go together`;
   return null;
 };
@@ -74,11 +76,13 @@ export class ReadingStore {
       anchor = anchorOf(other);
       anchorFromOtherClient = anchor !== null;
     }
+    const draft = own ? String(own.draft) : "";
     return {
       lessonId,
       clientId,
-      draft: own ? String(own.draft) : "",
+      draft,
       draftAt: own ? Number(own.draft_at) : 0,
+      draftSelection: normalizeDraftSelection(draft, own?.draft_selection_json == null ? null : JSON.parse(String(own.draft_selection_json))),
       anchor,
       anchorAt: own ? Number(own.anchor_at) : 0,
       openedAt: own?.opened_at != null ? String(own.opened_at) : null,
@@ -105,10 +109,12 @@ export class ReadingStore {
         now,
       );
       if (u.draft !== undefined && u.draftAt !== undefined) {
+        const selection = normalizeDraftSelection(u.draft, u.draftSelection);
         this.db.run(
-          "UPDATE reading_state SET draft = ?, draft_at = ?, updated_at = ? WHERE client_id = ? AND lesson_id = ? AND draft_at < ?",
+          "UPDATE reading_state SET draft = ?, draft_at = ?, draft_selection_json = ?, updated_at = ? WHERE client_id = ? AND lesson_id = ? AND draft_at < ?",
           u.draft,
           u.draftAt,
+          selection ? JSON.stringify(selection) : null,
           now,
           u.clientId,
           lessonId,

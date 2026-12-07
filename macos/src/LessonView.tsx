@@ -29,7 +29,7 @@ import { useLessonFeed } from './useLessonFeed';
 import { useTranscriptPosition } from './useTranscriptPosition';
 import { StudyTimer, useStudyTimer } from './StudyTimer';
 import { NotebookView } from './NotebookView';
-import { EquationTools, type Selection } from './math/EquationTools';
+import { EquationTools } from './math/EquationTools';
 import { MathText } from './math/MathText';
 
 const MESSAGE_LIMIT = 20_000;
@@ -180,8 +180,8 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
   const styles = makeStyles(colors, scale);
   const wasLoaded = useRef(false);
   const { state, error, connection } = useLessonFeed(conn, lessonId);
-  const draftState = useLessonDraft(conn, lessonId);
-  const { draft } = draftState;
+  const draftState = useLessonDraft(conn, lessonId, connection === 'live');
+  const { draft, selection } = draftState;
   const transcript = useTranscriptPosition(conn, lessonId, windowId, positions);
   const [explorations, setExplorations] = useState<LessonExplorations | null>(null);
   const [exploreError, setExploreError] = useState<string | null>(null);
@@ -257,7 +257,7 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
     const sent = forwarded.current;
     if (sent && state?.messages.some((message) => message.text === sent.draft.trim() &&
       Date.parse(message.createdAt) >= sent.since - 1000 && message.attachments?.some(({ source }) => source === 'mac'))) {
-      draftState.sent(sent.revision);
+      draftState.sent(sent.revision, true);
       forwarded.current = null;
     }
   }, [state]);
@@ -377,7 +377,6 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
   const [guidance, setGuidance] = useState<EffectiveInstructions | null>(null);
   const [guidanceError, setGuidanceError] = useState('');
   const input = useRef<TextInput>(null);
-  const selection = useRef<Selection | null>(null);
   useEffect(() => {
     if (!guidanceOpen) return;
     let current = true;
@@ -597,13 +596,17 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
             multiline
             autoFocus
             value={draft}
+            selection={draftState.selectionOverride}
             maxLength={MESSAGE_LIMIT}
-            onSelectionChange={({ nativeEvent }) => { selection.current = nativeEvent.selection; }}
+            onSelectionChange={({ nativeEvent }) => {
+              const revision = draftState.revision();
+              draftState.select(nativeEvent.selection, ![...sendVersions.current.values()].includes(revision));
+            }}
             placeholder={answer ? 'Enter an equation…' : 'Ask a follow-up…'}
             placeholderTextColor={colors.tertiary}
             onChangeText={(value) => {
               studyTimer.activity();
-              draftState.change(value);
+              draftState.edit(value);
             }}
             onSubmitEditing={onSend}
             {...submitOnEnter}

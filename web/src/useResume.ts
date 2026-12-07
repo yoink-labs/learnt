@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { TranscriptAnchor } from "@learnt/protocol";
+import type { DraftSelection, TranscriptAnchor } from "@learnt/protocol";
 import { libraryApi } from "./api.ts";
 import { clientId, DraftKeeper, sameAnchor, type KeyValueStore } from "./resume.ts";
 
@@ -16,6 +16,7 @@ export const CLIENT_ID = clientId(localStore());
 
 export interface Restored {
   draft: string;
+  selection: DraftSelection | null;
   anchor: TranscriptAnchor | null;
 }
 
@@ -55,6 +56,9 @@ export function useResume(lessonId: string, viewClient: string, library?: string
         lessonId: `${library ?? "legacy"}:${lessonId}`,
         clientId: CLIENT_ID,
         storage: localStore(),
+        // Storage events only reach other documents. A receipt can arrive after
+        // this tab has unmounted and reopened the same lesson.
+        onSent: (key) => window.dispatchEvent(new StorageEvent("storage", { key })),
         save: (update, opts) => api.saveReading(lessonId, update, opts),
       }),
     [api, lessonId, library],
@@ -117,7 +121,7 @@ export function useResume(lessonId: string, viewClient: string, library?: string
         }
         flushAnchor(false);
       }
-      setRestored({ draft: keeper.restore(profile), anchor: a.checkpoint?.anchor ?? null });
+      setRestored({ draft: keeper.restore(profile), selection: keeper.selection, anchor: a.checkpoint?.anchor ?? null });
     });
     api.saveReading(lessonId, { clientId: CLIENT_ID, opened: true }).catch(() => {});
     return () => {

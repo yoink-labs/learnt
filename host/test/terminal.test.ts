@@ -1,15 +1,15 @@
 import { execFileSync } from "node:child_process";
-import { lstatSync, mkdirSync, symlinkSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, symlinkSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { DemoAdapter, FRACTIONS_FIXTURE, GPS_FIXTURE } from "@learnt/bridge";
-import { commonIntersections, HttpError, type LessonQuestions } from "@learnt/protocol";
+import { commonIntersections, HttpError, studyDate, type LessonQuestions } from "@learnt/protocol";
 import { describe, expect, it } from "vitest";
 import { proseBlock } from "../src/terminalView.ts";
 import { runTerminal } from "../src/terminal.ts";
 import { connectTerminal, listenForTerminal, terminalSocketPath } from "../src/terminalLaunch.ts";
-import { startHost, tempDir } from "./harness.ts";
+import { cid, startHost, tempDir } from "./harness.ts";
 
 async function classroom() {
   const dir = tempDir();
@@ -80,6 +80,34 @@ it("refuses terminal sign-in unless --terminal-access is enabled", async () => {
   const dir = tempDir();
   const browser = await startHost(dir, { adapter: "demo", tutor: new DemoAdapter(0) });
   await expect(connectTerminal(dir, browser.port)).rejects.toThrow("Start the host with --terminal-access");
+});
+
+it("exports and previews a focus bundle from the terminal before importing it", async () => {
+  const { browser, close, terminal } = await classroom();
+  try {
+    const today = studyDate("UTC");
+    const response = await browser.post("/api/v1/study/commands", {
+      kind: "study.create", commandId: cid(),
+      target: { title: "Interview practice", description: "Backend API round", deadline: today, timezone: "UTC", availability: Array(7).fill(150) },
+    });
+    await browser.waitSettled(response.json().result.goalId);
+    const file = join(tempDir(), "focus bundle.json");
+    const output = await terminal(`:study\n:study-export 1\n:study-select fixed 1,3 3 1\n:study-save ${file}\n:study-preview ${file}\n:study-import\n:quit\n`);
+    expect(output).toContain("Lessons in plan order · Interview practice");
+    expect(output).toContain("Fixed calendar");
+    expect(output).toContain("Milestone");
+    expect(output).toContain("Active prompt · Classroom tutor");
+    expect(output).toContain("Bundle saved.");
+    expect(output).toContain("Imported Interview practice.");
+    const bundle = JSON.parse(readFileSync(file, "utf8"));
+    expect(bundle).toMatchObject({ version: 2, milestoneIds: ["limits"] });
+    const { active, goals } = (await browser.get("/api/v1/study")).json();
+    expect(goals).toHaveLength(2);
+    expect(active.milestoneIds).toEqual(bundle.milestoneIds);
+    expect(active.items.map(({ id }: { id: string }) => id)).toEqual(["retries", "limits"]);
+  } finally {
+    await close();
+  }
 });
 
 it("retries a command with the same commandId after a lost receipt", async () => {

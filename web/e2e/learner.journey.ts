@@ -19,6 +19,8 @@ async function startLesson(page: Page, question: string) {
   await expect(conversation(page).getByTestId("tutor-message")).toHaveCount(1);
 }
 
+const selectionOf = (input: HTMLTextAreaElement) => [input.selectionStart, input.selectionEnd];
+
 test("discusses the selected saved code run and keeps both references on reopen", async ({ page, host }, testInfo) => {
   const title = "How do I test a JavaScript function?";
   await page.goto(host.signIn);
@@ -66,8 +68,15 @@ test("discusses the selected saved code run and keeps both references on reopen"
 
   await askAbout(1, "Revision 2 · Failed", "Why did the test fail on this run?");
   await askAbout(0, "Revision 3 · Passed", "What changed in this run?");
+  await expect(input).toHaveValue("");
+  const followUp = "What should I test next?";
+  const followUpRange = [followUp.length - 1, followUp.length];
+  await input.fill(followUp);
+  await input.press("Shift+ArrowLeft");
   await home(page).click();
   await lessonLink(page, title).click();
+  await expect(input).toHaveValue(followUp);
+  await expect.poll(() => input.evaluate(selectionOf)).toEqual(followUpRange);
   await expect(chat.getByTestId("learner-message").filter({ hasText: "Why did the test fail on this run?" }))
     .toContainText("Revision 2 · Failed");
   await expect(chat.getByTestId("learner-message").filter({ hasText: "What changed in this run?" }))
@@ -76,13 +85,17 @@ test("discusses the selected saved code run and keeps both references on reopen"
   await selection.selectOption({ index: 1 });
   await expect(history.getByLabel("Submitted code")).toHaveText("function add(a, b) { return a - b; }");
   await expect(history.getByLabel("Run output")).toContainText("FAIL · adds positives");
+  await history.getByRole("button", { name: "Discuss this run" }).click();
+  await expect(input).toBeFocused();
+  await expect(chat.locator(".composer__preview")).toContainText("Revision 2 · Failed");
+  await expect.poll(() => input.evaluate(selectionOf)).toEqual(followUpRange);
   if (process.env.LEARNT_E2E_PROOF === "1") {
     await page.waitForTimeout(1200);
     await page.close();
   }
 });
 
-test("a tutor detour stays optional and returning restores the learner's draft", async ({ page, host }) => {
+test("a tutor detour stays optional and returning restores the learner's draft selection", async ({ page, host }) => {
   await page.goto(host.signIn);
   await startLesson(page, lesson);
   const parentUrl = page.url();
@@ -97,14 +110,45 @@ test("a tutor detour stays optional and returning restores the learner's draft",
   await expect(page).toHaveURL(parentUrl);
   const draft = "Back to fractions: what if the denominators match?";
   await composer.fill(draft);
+  await composer.press("Shift+ArrowLeft");
+  const range = [draft.length - 1, draft.length];
   await detour.click();
   await expect(chat.getByText("Current exploration")).toBeVisible();
   await expect(page).not.toHaveURL(parentUrl);
   await expect(composer).toHaveValue("");
+  expect(await composer.evaluate(selectionOf)).toEqual([0, 0]);
   await chat.getByRole("button", { name: "Save tangent & return", exact: true }).click();
   await expect(page).toHaveURL(parentUrl);
   await expect(composer).toHaveValue(draft);
+  await expect.poll(() => composer.evaluate(selectionOf)).toEqual(range);
   await expect(chat.getByRole("link", { name: `${topic} Saved` })).toBeVisible();
+});
+
+test("a pending send clears its draft after the same tab reopens the lesson", async ({ page, host }) => {
+  await page.goto(host.signIn);
+  await startLesson(page, lesson);
+  const composer = conversation(page).getByRole("textbox", { name: "Message", exact: true });
+  await composer.fill("Check the units");
+  const arrived = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route("**/commands", async route => {
+    if (route.request().postDataJSON()?.text === "Check the units") {
+      arrived.resolve();
+      await release.promise;
+    }
+    await route.continue();
+  });
+  await composer.press("Enter");
+  try {
+    await arrived.promise;
+    await home(page).click();
+    await lessonLink(page, lesson).click();
+    await expect(composer).toHaveValue("Check the units");
+  } finally {
+    release.resolve();
+  }
+  await expect(composer).toHaveValue("");
+  await expect.poll(() => composer.evaluate(selectionOf)).toEqual([0, 0]);
 });
 
 test("a related opening answers from prior work and offers an explicit resume", async ({ page, context, host }, testInfo) => {
@@ -122,6 +166,8 @@ test("a related opening answers from prior work and offers an explicit resume", 
   const sourceMessage = await chat.getByTestId("learner-message").last().getAttribute("data-message-id");
   const sourceDraft = "My next step is to add the numerators.";
   await composer.fill(sourceDraft);
+  await composer.press("Shift+ArrowLeft");
+  const sourceRange = [sourceDraft.length - 1, sourceDraft.length];
 
   const sourceApi = `${host.origin}/api/v1${new URL(sourceUrl).hash.slice(1)}`;
   for (const [index, text] of ["Equal pieces", "Common denominator"].entries()) {
@@ -163,8 +209,11 @@ test("a related opening answers from prior work and offers an explicit resume", 
 
   const draft = "Can we try another example here?";
   await composer.fill(draft);
+  await composer.press("ArrowLeft");
+  const openingCaret = [draft.length - 1, draft.length - 1];
   await page.reload();
   await expect(composer).toHaveValue(draft);
+  await expect.poll(() => composer.evaluate(selectionOf)).toEqual(openingCaret);
   await expect(resume).toBeVisible();
   await expect(page).toHaveURL(openingUrl);
 
@@ -183,12 +232,14 @@ test("a related opening answers from prior work and offers an explicit resume", 
   await expect(page).toHaveURL(sourceUrl);
   await expect(chat.getByTestId("tutor-message")).toHaveCount(2);
   await expect(composer).toHaveValue(sourceDraft);
+  await expect.poll(() => composer.evaluate(selectionOf)).toEqual(sourceRange);
   await expect(selected(page)).toHaveText("Equal pieces");
   await expect(selected(sibling)).toHaveText("Common denominator");
   await sibling.close();
   await page.goBack();
   await expect(page).toHaveURL(openingUrl);
   await expect(composer).toHaveValue(draft);
+  await expect.poll(() => composer.evaluate(selectionOf)).toEqual(openingCaret);
 
   await home(page).click();
   await startLesson(page, "How does a pulley system work?");
@@ -451,8 +502,10 @@ test("phone-width chat preserves its reading position and draft through pane swi
     matches(response.request().postDataJSON() as ReadingUpdate));
 
   const draft = "Would the same balance rule work on the Moon?";
-  const savedDraft = savedReading((update) => update.draft === draft);
+  const caret = draft.length - 1;
+  const savedDraft = savedReading((update) => update.draft === draft && update.draftSelection?.start === caret && update.draftSelection.end === caret);
   await composer.fill(draft);
+  await composer.press("ArrowLeft");
   await savedDraft;
 
   const markerId = await marker.getAttribute("data-message-id");
@@ -497,7 +550,9 @@ test("phone-width chat preserves its reading position and draft through pane swi
   await expect(reopened.getByTestId("continue-draft")).toContainText(draft);
   await reopened.getByTestId("continue-button").click();
   await expect.poll(() => markerPosition(reopened)).toBeCloseTo(-12, 0);
-  await expect(conversation(reopened).getByRole("textbox", { name: "Message", exact: true })).toHaveValue(draft);
+  const restoredComposer = conversation(reopened).getByRole("textbox", { name: "Message", exact: true });
+  await expect(restoredComposer).toHaveValue(draft);
+  await expect.poll(() => restoredComposer.evaluate(selectionOf)).toEqual([caret, caret]);
 
   // Following a kept reply from a hidden transcript takes precedence over its saved anchor.
   const reply = conversation(reopened).getByTestId("tutor-message").nth(1);

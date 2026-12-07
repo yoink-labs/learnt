@@ -159,6 +159,8 @@ export function parseDeviceAppearance(value: unknown): DeviceAppearance {
   };
 }
 
+export const MAX_PROMPT_SHARE_BYTES = 250_000;
+
 export function readPromptShare(content: string): Pick<PromptVersion, "title" | "text">[] {
   const data = JSON.parse(content) as { prompts?: unknown[] } | null;
   if (!Array.isArray(data?.prompts) || !data.prompts.length || data.prompts.length > 100) {
