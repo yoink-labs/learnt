@@ -146,6 +146,9 @@ export class DemoAdapter implements TutorAdapter {
       sink.tool({ name: "move_view", actionId: "demo-view", args: { objectId: object.id, expectedRevision: revision } });
     }
 
+    if (hasAttachments && params.context?.codeRun) {
+      reply = [this.compose(thread, params, sink), reply].filter(Boolean).join("\n\n");
+    }
     if (params.coachingReply) {
       const acknowledgment = demoCoachReply(params.coachingReply, sink);
       reply = reply ? `${reply} ${acknowledgment}` : acknowledgment;
