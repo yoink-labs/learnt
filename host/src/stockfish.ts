@@ -147,7 +147,6 @@ export class ChessAnalyzer {
       return await search(engine.entry, manifest.engine.version, position, controller.signal);
     } catch (error) {
       if (error instanceof CommandRejected) throw error;
-      console.warn("[learnt] Stockfish analysis failed", error);
       throw new CommandRejected("chess_engine_unavailable", "Stockfish could not complete the search on this host. Try again.", 503);
     } finally {
       if (this.active === controller) this.active = null;
