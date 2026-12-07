@@ -225,13 +225,21 @@ export function sharedStudyPrompts(share: StudyShare): SharedFocusBundle["prompt
   return share.version === 2 ? share.prompts : share.prompt ? [share.prompt] : [];
 }
 
+export function initialStudySchedule(deviceTimezone: string,
+  settings?: Pick<SettingsSnapshot, "profile" | "profileSetBy">): Pick<StudyTiming, "timezone" | "availability"> {
+  const timezone = settings?.profileSetBy.timezone === "learner" ? settings.profile.timezone : deviceTimezone;
+  const week = settings?.profileSetBy.availability === "learner" ? settings.profile.availability : undefined;
+  // Profile starts on Monday. Study timing uses Sunday-first weekday indices.
+  const availability = week ? [week[6]!, ...week.slice(0, 6)] : [0, 30, 30, 30, 30, 30, 0];
+  return { timezone, availability };
+}
+
 export function initialSharedStudyTiming(share: StudyShare, deviceTimezone: string,
   settings?: Pick<SettingsSnapshot, "profile" | "profileSetBy">): StudyTiming {
-  const timezone = settings?.profileSetBy.timezone === "learner" ? settings.profile.timezone : deviceTimezone;
+  const schedule = initialStudySchedule(deviceTimezone, settings);
   return {
-    deadline: share.target.deadline >= studyDate(timezone) ? share.target.deadline : "",
-    timezone,
-    availability: settings?.profileSetBy.availability === "learner" ? settings.profile.availability : [0, 30, 30, 30, 30, 30, 0],
+    ...schedule,
+    deadline: share.target.deadline >= studyDate(schedule.timezone) ? share.target.deadline : "",
   };
 }
 
