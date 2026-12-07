@@ -1,5 +1,6 @@
 /** Loads the tutor adapter in-process. An adapter that can't load becomes an unavailable tutor, not a crash. */
 import { AdapterError, makeAdapter, type TurnSink, type TutorAdapter } from "@learnt/bridge";
+import { logFailure } from "./diagnostics.ts";
 
 export class UnavailableAdapter implements TutorAdapter {
   constructor(
@@ -32,16 +33,12 @@ export class UnavailableAdapter implements TutorAdapter {
  * The daex adapter keeps its SDK state (`<data dir>/daex`) and provider
  * workspace beside the library, so it gets the host's data dir.
  */
-export function loadAdapter(name: string, dataDir: string, daexRuntime?: string): TutorAdapter {
+export function loadAdapter(name: string, dataDir: string, env: NodeJS.ProcessEnv = process.env): TutorAdapter {
   try {
-    return makeAdapter(name, {
-      ...process.env,
-      LEARNT_DATA_DIR: dataDir,
-      ...(daexRuntime && { LEARNT_DAEX_RUNTIME: daexRuntime }),
-    }, (line) => console.info(`[daex] ${line}`));
+    return makeAdapter(name, { ...env, LEARNT_DATA_DIR: dataDir });
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);
-    console.warn(`[learnt] tutor adapter "${name}" unavailable: ${detail}`);
+    logFailure("provider_unavailable");
     return new UnavailableAdapter(name, detail);
   }
 }
