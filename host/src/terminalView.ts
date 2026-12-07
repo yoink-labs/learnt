@@ -1,7 +1,8 @@
 import { plainProse } from "@learnt/protocol/markdown";
 import { terminalProse } from "./terminalProse.ts";
 import { stripVTControlCharacters } from "node:util";
-import { Chess } from "chess.js";
+import type { Chess } from "chess.js";
+import { checkedBoard } from "./chessRules.ts";
 import { layoutObjects, markPoint, ringCircle, type CanvasObject, type Message, type PlacedObject, type QuestionState } from "@learnt/protocol";
 
 // Learner and tutor text can contain terminal escape codes. Preserve line breaks and LaTeX source.
@@ -49,7 +50,7 @@ function chessDescription(fen: string | undefined): string {
   if (!fen) return unavailable;
   let board: Chess;
   try {
-    board = new Chess(fen);
+    board = checkedBoard(fen);
   } catch {
     return unavailable;
   }

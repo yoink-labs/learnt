@@ -154,6 +154,16 @@ describe("verified chess on the canvas", () => {
       expect(after).toContain("Black to move.\n    White pieces");
       expect(after).toContain("Pawns on e4, a2, b2, c2, d2, f2, g2, h2.");
       expect(after).not.toContain("Pawns on a2, b2, c2, d2, e2");
+
+      // Simulate damaged saved data that the normal create command would reject.
+      for (const fen of ["", "bad FEN", "7k/5Q2/6K1/8/8/8/8/8 b", "8/8/8/8/8/6k1/7P/7K w - - 0 1"]) {
+        host.host.db.run("UPDATE canvas_objects SET state_json = json_set(state_json, '$.chess.fen', ?) WHERE id = ?",
+          fen, sparse.json().result.object.id);
+        const restored = await terminal();
+        expect(restored).toContain("Saved position unavailable.");
+        expect(restored).not.toContain("Queen on f7.");
+        expect(restored).toContain("Black to move.\n    White pieces");
+      }
     } finally {
       await close();
     }

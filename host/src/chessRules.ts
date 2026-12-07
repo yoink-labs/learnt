@@ -2,7 +2,7 @@ import { Chess, DEFAULT_POSITION, type Move, type Square } from "chess.js";
 import { CHESS_MAX_PLIES, type ChessPosition, type ChessSource } from "@learnt/protocol";
 import { InvalidPayload } from "./protocol.ts";
 
-function checkedBoard(fen: string): Chess {
+export function checkedBoard(fen: string): Chess {
   const fields = fen.trim().split(/\s+/);
   if (fields.length !== 6 || !/^\d{1,6}$/.test(fields[4]!) || !/^[1-9]\d{0,5}$/.test(fields[5]!)) {
     throw new Error("Enter all six FEN fields with valid move counters.");
