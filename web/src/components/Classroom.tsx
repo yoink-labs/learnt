@@ -367,13 +367,25 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
   useLayoutEffect(() => {
     const el = scroller.current;
     if (placed.current || !el || !state || !restored || !view.restored || !explorations.loaded) return;
-    if (target?.kind === "message") {
-      pinned.current = false;
-    } else {
-      el.scrollTop = anchorScrollTop(restored.anchor, el, messageTops());
-      pinned.current = !restored.anchor || restored.anchor.atEnd;
-    }
-    placed.current = true;
+    const place = () => {
+      // A narrow classroom can reopen on Canvas, with Chat hidden until selected.
+      if (placed.current || !el.clientHeight) return;
+      if (target?.kind === "message") {
+        pinned.current = false;
+      } else {
+        el.scrollTop = anchorScrollTop(restored.anchor, el, messageTops());
+        pinned.current = !restored.anchor || restored.anchor.atEnd;
+      }
+      placed.current = true;
+    };
+    place();
+    if (placed.current) return;
+    const resize = new ResizeObserver(() => {
+      place();
+      if (placed.current) resize.disconnect();
+    });
+    resize.observe(el);
+    return () => resize.disconnect();
   }, [state !== null, restored, view.restored, target?.kind, explorations.loaded]);
 
   useLayoutEffect(() => {
@@ -451,6 +463,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
     requestAnimationFrame(() => {
       const el = scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(message.id)}"]`);
       if (!el) return;
+      placed.current = true;
       pinned.current = false;
       el.scrollIntoView({ block: "center" });
       el.focus({ preventScroll: true });
@@ -580,6 +593,8 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
       if (!el) return;
       const top = exchangeTop(messageTops(), messageId);
       if (top === undefined) return;
+      placed.current = true;
+      pinned.current = false;
       el.scrollTop = top;
       el.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`)?.focus({ preventScroll: true });
     });
@@ -995,7 +1010,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
   };
   const handledTarget = useRef<LessonTarget>();
   useEffect(() => {
-    if (state && placed.current && handledTarget.current !== target) {
+    if (state && restored && view.restored && explorations.loaded && handledTarget.current !== target) {
       const previous = handledTarget.current;
       handledTarget.current = target;
       if (!connections) setConnectionsOpen(false);
