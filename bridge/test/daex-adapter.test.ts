@@ -1,4 +1,6 @@
 import { homedir } from "node:os";
+import { readFile, readdir, mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { DaexAdapter } from "../src/adapters/daex/index.ts";
 import { Recorder, type Recorded } from "./recorder.ts";
@@ -7,11 +9,12 @@ import { FakeClient } from "./fake-daex.ts";
 const MODEL = "anthropic/claude-haiku-5-5";
 
 /** The DAEX adapter called in-process as the host calls it, with the fake SDK underneath. */
-function harness(opts: { defaultModel?: string | null; connect?: () => Promise<FakeClient> } = {}) {
+function harness(opts: { defaultModel?: string | null; connect?: () => Promise<FakeClient>; cwd?: string; log?: (line: string) => void } = {}) {
   const client = new FakeClient();
   const adapter = new DaexAdapter({
     connect: opts.connect ?? (async () => client),
-    cwd: "/tmp/learnt-test-work",
+    cwd: opts.cwd ?? "/tmp/learnt-test-work",
+    log: opts.log,
     defaultModel: opts.defaultModel ?? null,
     cancelGraceMs: 30,
     doneGraceMs: 10,
@@ -41,6 +44,38 @@ function harness(opts: { defaultModel?: string | null; connect?: () => Promise<F
 }
 
 describe("daex adapter in-process", () => {
+  it("delivers the PNG as typed vision input through the SDK send", async () => {
+    const cwd = await mkdtemp(join(process.cwd(), "canvas-attachment-test-"));
+    const log = vi.fn();
+    const h = harness({ cwd, log });
+    try {
+      const { threadId } = await h.open();
+      const sdk = h.client.threadsByKey.get(threadId)!;
+      const originalSend = sdk.send.bind(sdk);
+      const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jKFYAAAAASUVORK5CYII=", "base64");
+      const send = vi.spyOn(sdk, "send").mockImplementation(async (text, options) => {
+        const attachment = options?.attachments?.[0];
+        expect(attachment).toMatchObject({ type: "image", mimeType: "image/png", bytes: png.byteLength });
+        expect(attachment?.path.startsWith(cwd)).toBe(true);
+        expect(await readFile(attachment!.path)).toEqual(png);
+        return originalSend(text, options);
+      });
+      await h.call("thread.send", {
+        threadId, turnId: "visual", text: "How do these rings overlap?",
+        context: { selection: null, selectedObject: null, changes: [], visualRegionPng: png,
+          visualRegion: { id: "crop", bounds: { x: 0, y: 0, width: 20, height: 20 }, objects: [] } },
+      });
+      expect(await h.terminal("visual")).toMatchObject({ type: "turn.completed" });
+      expect(send.mock.calls[0]?.[0]).toContain("Use the attached canvas crop");
+      expect(send.mock.calls[0]?.[0]).not.toContain("visualRegionPng");
+      expect(log).toHaveBeenCalledWith(`Canvas turn input: objects=0 imageBytes=${png.byteLength}`);
+      await vi.waitFor(async () => expect(await readdir(cwd)).toEqual([]));
+    } finally {
+      await h.adapter.dispose();
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
   it("reports readiness and only available models in the protocol shape", async () => {
     const h = harness();
     const ready = await h.call("readiness", {});

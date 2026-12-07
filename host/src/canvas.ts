@@ -222,6 +222,15 @@ export class CanvasStore {
     return this.db.read(() => this.objectsAtIn(lessonId, sequence));
   }
 
+  /** Rebuild the committed scene at the selected revision without changing lesson ownership. */
+  classroomObjectsAtRevision(lessonId: string, object: CanvasObject): CanvasObject[] {
+    const revision = this.db.get("SELECT sequence FROM object_revisions WHERE lesson_id = ? AND object_id = ? AND revision = ?",
+      lessonId, object.id, object.revision);
+    if (!revision) return [];
+    const session = this.db.get("SELECT object_id FROM coaching_sessions WHERE lesson_id = ?", lessonId);
+    return this.objectsAt(lessonId, Number(revision.sequence)).filter((item) => item.id !== session?.object_id);
+  }
+
   objectsAtIn(lessonId: string, sequence: number): CanvasObject[] {
     this.store.lessonRow(lessonId);
     const rows = this.db.all(
