@@ -41,13 +41,14 @@ const TONE: Record<ReturnType<typeof cardBadge>['tone'], { bg: string; fg: strin
 };
 
 /** The frozen diagram with views: rings and marks scaled into `width`. S14 search previews outline `focusId`. */
-export function Diagram({ objects, attempt, width, maxHeight = 320, focusId, testID = 'frozen-diagram', points = [], onMark, imageSource }: {
+export function Diagram({ objects, attempt, width, maxHeight = 320, focusId, testID = 'frozen-diagram', points = [], onMark, imageSource, accessibilityLabel }: {
   objects: CanvasObject[];
   attempt: Attempt | null;
   width: number;
   maxHeight?: number;
   focusId?: string;
   testID?: string;
+  accessibilityLabel?: string;
   points?: readonly import('@learnt/protocol').Point[]; onMark?: (point: import('@learnt/protocol').Point) => void;
   imageSource?: HostConnection['imageSource'];
 }) {
@@ -61,7 +62,8 @@ export function Diagram({ objects, attempt, width, maxHeight = 320, focusId, tes
   const at = (x: number, y: number) => ({ left: dx + (x - box.x) * fit, top: (y - box.y) * fit });
   let n = 0;
   return (
-    <View style={[styles.diagram, { width, height }]} testID={testID} accessibilityLabel={focusId ? 'Preview of the diagram that matched' : 'The diagram as it was when the question was asked'}>
+    <View style={[styles.diagram, { width, height }]} testID={testID}
+      accessibilityLabel={accessibilityLabel ?? (focusId ? 'Preview of the diagram that matched' : 'The diagram as it was when the question was asked')}>
       {placed.map((o) => {
         const focus = o.id === focusId ? styles.focus : null;
         const p = at(o.x, o.y);

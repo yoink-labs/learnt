@@ -6,6 +6,7 @@
   "scripts": {
     "start": "react-native start",
     "test": "node test/run-interaction-tests.mjs",
+    "test:home": "(cd .. && npm run build -w host) && node test/run-interaction-tests.mjs --home",
     "typecheck": "tsc -p tsconfig.json",
     "pods": "pod install --project-directory=macos",
     "build": "../scripts/build-mac.sh"

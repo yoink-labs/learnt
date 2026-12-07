@@ -7,11 +7,28 @@ export const TextInput = 'NativeTextInput';
 export const Pressable = 'NativePressable';
 export const Switch = 'NativeSwitch';
 export const Image = 'NativeImage';
+export const ActivityIndicator = 'NativeActivityIndicator';
+export const AccessibilityInfo = { announceForAccessibility() {} };
+export const useColorScheme = () => 'light';
 export const requireNativeComponent = (name: string) => name;
+type TestRuntime = typeof globalThis & { learntTestLaunch?: { token: string | null; session?: string } };
 let savedLessons: string | null = null;
 export const NativeModules = {
   LearntLaunch: {
-    takeToken: async () => "test-launch-token",
+    takeToken: async () => {
+      const launch = (globalThis as TestRuntime).learntTestLaunch;
+      if (!launch) return 'test-launch-token';
+      const token = launch.token;
+      launch.token = null;
+      return token;
+    },
+    setBrowserSession: async (token: string) => {
+      const launch = (globalThis as TestRuntime).learntTestLaunch;
+      if (launch) launch.session = token;
+    },
+    setShortcuts() {},
+    readAppearance: async () => null,
+    readPractice: async () => null,
     readRecentLessons: async () => savedLessons,
     writeRecentLessons: async (json: string, expected: string | null) => {
       if (savedLessons !== expected) return false;
