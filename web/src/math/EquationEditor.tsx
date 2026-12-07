@@ -3,13 +3,14 @@ import { Equation } from "./MathText.tsx";
 import { insertAt, readDerivation, structures, writeDerivation } from "@learnt/protocol";
 import { formatEquation } from "./equationEdit.ts";
 
-export function EquationEditor({ latex, display, maxLength, onSave, onClose, mathKeyboard = true, numericAnswer = false, quotePrefixes }: {
+export function EquationEditor({ latex, display, maxLength, onSave, onClose, mathKeyboard = true, numericAnswer = false, quotePrefixes, saving = false }: {
   latex: string;
   display: boolean;
   mathKeyboard?: boolean;
   numericAnswer?: boolean;
   maxLength: number;
   quotePrefixes?: string[];
+  saving?: boolean;
   onSave: (latex: string, display: boolean) => void;
   onClose: () => void;
 }) {
@@ -57,10 +58,13 @@ export function EquationEditor({ latex, display, maxLength, onSave, onClose, mat
   };
 
   return (
-    <dialog ref={dialog} className="equation-dialog" aria-labelledby={title} onCancel={onClose}>
+    <dialog ref={dialog} className="equation-dialog" aria-labelledby={title} onCancel={(event) => {
+      if (saving) event.preventDefault();
+      else onClose();
+    }}>
       <div className="equation-dialog__header">
         <h2 id={title}>Equation editor</h2>
-        <button type="button" className="btn btn--secondary btn--small" onClick={onClose}>Cancel</button>
+        <button type="button" className="btn btn--secondary btn--small" disabled={saving} onClick={onClose}>Cancel</button>
       </div>
       <div className="equation-dialog__preview" aria-label="Equation preview">
         {lines.some((line) => line.trim()) ? <Equation latex={source} display={block || requiresBlock} /> : "Preview"}
@@ -132,7 +136,7 @@ export function EquationEditor({ latex, display, maxLength, onSave, onClose, mat
             </label>
           </>
         )}
-        <button type="button" className="btn btn--primary btn--small" disabled={tooLong || !lines.some((line) => line.trim())}
+        <button type="button" className="btn btn--primary btn--small" disabled={saving || tooLong || !lines.some((line) => line.trim())}
           onClick={() => onSave(source, block || requiresBlock)}>{numericAnswer ? "Use equation" : latex ? "Save equation" : "Insert equation"}</button>
       </div>
     </dialog>

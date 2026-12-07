@@ -331,17 +331,18 @@ export function NotebookPane({ active, lessonId, pages, objects, target, busy, m
       {equation && (equation.saved || draft === equation.draft) && <EquationEditor latex={equation.target.latex} display={equation.target.display}
         mathKeyboard={mathKeyboard}
         quotePrefixes={equation.target.quotePrefixes}
+        saving={equation.saved && busy}
         maxLength={NOTEBOOK_PASSAGE_LIMIT - equation.draft.text.length + equation.target.end - equation.target.start}
         onClose={closeEquation} onSave={async (latex, display) => {
           const edit = replaceEquation(equation.draft.text, equation.target, latex, display);
           const updated = { ...equation.draft, text: edit.text };
-          closeEquation();
           if (equation.saved) {
             if (edit.text !== equation.draft.text && !await savePassage(updated)) startDraft(updated);
           } else {
             setDraft(updated);
             requestAnimationFrame(() => passageInput.current?.setSelectionRange(edit.start, edit.end));
           }
+          closeEquation();
         }} />}
     </section>
   );
