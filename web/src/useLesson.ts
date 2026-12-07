@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
-import { openLessonFeed, type LessonFeedState } from "@learnt/protocol";
-import { api, eventsUrl } from "./api.ts";
+import { captureRecentLesson, openLessonFeed, type LessonFeedState } from "@learnt/protocol";
+import { api, assetUrl, eventsUrl } from "./api.ts";
+
+import { recentLessons, WEB_LIBRARY } from "./offline/storage.ts";
+import { CLIENT_ID } from "./useResume.ts";
 
 export type { Connection } from "@learnt/protocol";
 
@@ -14,12 +17,38 @@ export function useLesson(lessonId: string): LessonFeedState {
 
   useEffect(() => {
     setFeed({ state: null, error: null, connection: "connecting" });
-    return openLessonFeed({
+    let active = true;
+    let capture: ReturnType<typeof captureRecentLesson> | undefined;
+    let sequence: number | undefined;
+    let wasLive = false;
+    void api.session().then(({ fingerprint }) => {
+      if (!active || !fingerprint) return;
+      capture = captureRecentLesson({
+        cache: recentLessons, slot: WEB_LIBRARY, library: fingerprint, api, client: CLIENT_ID, lessonId,
+        asset: (hash, signal) => fetch(assetUrl(hash), { cache: "no-store", signal }),
+        newFileReader: () => new FileReader(),
+      });
+      capture.refresh();
+    }).catch(() => {});
+    const timer = setInterval(() => capture?.refresh(), 10_000);
+    const stop = openLessonFeed({
       lessonId,
       loadSnapshot: (id) => api.snapshot(id),
       openSocket: () => new WebSocket(eventsUrl()),
-      onChange: setFeed,
+      onChange: (next) => {
+        setFeed(next);
+        const live = next.connection === "live";
+        if ((live && !wasLive) || next.state?.sequence !== sequence || next.error) capture?.refresh(live && !wasLive);
+        sequence = next.state?.sequence;
+        wasLive = live;
+      },
     });
+    return () => {
+      active = false;
+      clearInterval(timer);
+      capture?.stop();
+      stop();
+    };
   }, [lessonId]);
 
   return feed;

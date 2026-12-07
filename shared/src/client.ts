@@ -78,7 +78,7 @@ export function createHostApi(opts: HostApiOptions = {}) {
   const base = `${opts.baseUrl ?? ""}${API_PREFIX}`;
   const doFetch = opts.fetch ?? ((input: string, init?: RequestInit) => fetch(input, init));
 
-  async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  async function request(path: string, init?: RequestInit): Promise<Response> {
     let res: Response;
     try {
       res = await doFetch(`${base}${path}`, {
@@ -89,6 +89,11 @@ export function createHostApi(opts: HostApiOptions = {}) {
     } catch {
       throw new HttpError(0, "network", "Can't reach the learnt host.");
     }
+    return res;
+  }
+
+  async function call<T>(path: string, init?: RequestInit): Promise<T> {
+    const res = await request(path, init);
     if (!res.ok) {
       const body = (await res.json().catch(() => null)) as ApiError | null;
       throw new HttpError(res.status, body?.error?.code ?? "http_error", body?.error?.message ?? res.statusText, body?.error?.current);
@@ -113,7 +118,7 @@ export function createHostApi(opts: HostApiOptions = {}) {
         method: "POST", body: JSON.stringify({ path, fingerprint }),
       }),
     restoredLibraries: () => call<{ libraries: RestoredLibrary[] }>("/library/personal-backup/restored"),
-    session: () => call<SessionInfo>("/session"),
+    session: (signal?: AbortSignal) => call<SessionInfo>("/session", { signal }),
     tutor: () => call<TutorInfo>("/tutor"),
     practiceChoices: (goal: string, goalId?: string) =>
       call<{ goal: string; cards: PracticeChoice[] }>(`/practice?${new URLSearchParams({ goal, ...(goalId ? { goalId } : {}) })}`),
@@ -241,6 +246,8 @@ export function createHostApi(opts: HostApiOptions = {}) {
     objectRevisions: (lessonId: string, objectId: string) =>
       call<{ revisions: ObjectRevision[] }>(`/lessons/${encodeURIComponent(lessonId)}/objects/${encodeURIComponent(objectId)}/revisions`),
     snapshot: (lessonId: string) => call<LessonSnapshot>(`/lessons/${encodeURIComponent(lessonId)}/snapshot`),
+    lessonStatus: async (lessonId: string, signal: AbortSignal) =>
+      (await request(`/lessons/${encodeURIComponent(lessonId)}/snapshot`, { method: "HEAD", signal })).status,
     canvasHistory: (lessonId: string) => call<CanvasHistory>(`/lessons/${encodeURIComponent(lessonId)}/history`),
     canvasAt: (lessonId: string, sequence: number) =>
       call<CanvasAtSequence>(`/lessons/${encodeURIComponent(lessonId)}/canvas?atSequence=${sequence}`),

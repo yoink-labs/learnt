@@ -122,14 +122,14 @@ final class LearntLaunch: RCTEventEmitter {
     UserDefaults.standard.set(json, forKey: Self.appearanceKey)
   }
 
-  private func practiceFile() throws -> URL {
+  private func offlineFile(_ name: String) throws -> URL {
     let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
     let directory = support.appendingPathComponent(Bundle.main.bundleIdentifier ?? "dev.learnt.mac", isDirectory: true)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-    return directory.appendingPathComponent("offline-practice.json")
+    return directory.appendingPathComponent(name)
   }
 
-  private func practiceContents(_ file: URL) throws -> String? {
+  private func offlineContents(_ file: URL) throws -> String? {
     do {
       return try String(contentsOf: file, encoding: .utf8)
     } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError {
@@ -140,7 +140,7 @@ final class LearntLaunch: RCTEventEmitter {
   @objc(readPractice:rejecter:)
   func readPractice(resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
     do {
-      resolve(try practiceContents(practiceFile()))
+      resolve(try offlineContents(offlineFile("offline-practice.json")))
     } catch {
       reject("E_PRACTICE", "Could not open the practice downloads.", error)
     }
@@ -148,20 +148,39 @@ final class LearntLaunch: RCTEventEmitter {
 
   @objc(writePractice:expected:resolver:rejecter:)
   func writePractice(_ json: String, expected: String?, resolver resolve: RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
+    writeOfflineFile("offline-practice.json", json: json, expected: expected, resolve: resolve, reject: reject)
+  }
+
+  @objc(readRecentLessons:rejecter:)
+  func readRecentLessons(resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
     do {
-      let file = try practiceFile()
+      resolve(try offlineContents(offlineFile("recent-lessons.json")))
+    } catch {
+      reject("E_RECENT_LESSONS", "Could not open saved lessons.", error)
+    }
+  }
+
+  @objc(writeRecentLessons:expected:resolver:rejecter:)
+  func writeRecentLessons(_ json: String, expected: String?, resolver resolve: RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
+    writeOfflineFile("recent-lessons.json", json: json, expected: expected, resolve: resolve, reject: reject)
+  }
+
+  private func writeOfflineFile(_ name: String, json: String, expected: String?,
+                                resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
+    do {
+      let file = try offlineFile(name)
       let lock = Darwin.open(file.path + ".lock", O_CREAT | O_RDWR, 0o600)
       guard lock >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
       defer { Darwin.close(lock) }
       guard flock(lock, LOCK_EX) == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
-      guard try practiceContents(file) == expected else {
+      guard try offlineContents(file) == expected else {
         resolve(false)
         return
       }
       try Data(json.utf8).write(to: file, options: .atomic)
       resolve(true)
     } catch {
-      reject("E_PRACTICE", "Could not save the practice downloads.", error)
+      reject("E_OFFLINE_STORAGE", "Could not save offline data.", error)
     }
   }
 
@@ -411,13 +430,18 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
       if handoff.launchFileError != nil {
         _ = self?.packagedHost?.stop(completion: {})
       }
-      self?.configure(handoff)
+      // Only the packaged app's default library is an unambiguous offline launch.
+      // Explicit and restored libraries must establish their own host identity first.
+      let process = ProcessInfo.processInfo
+      let defaultLibrary = process.environment["LEARNT_DATA_DIR"] == nil && !process.arguments.contains("--data-dir")
+      self?.configure(handoff, defaultPackagedLibrary: defaultLibrary)
     }
   }
 
-  private func configure(_ launch: LaunchHandoff) {
+  private func configure(_ launch: LaunchHandoff, defaultPackagedLibrary: Bool = false) {
     LearntLaunch.configure(launch)
     var initial = launch.initialProperties
+    initial["defaultPackagedLibrary"] = defaultPackagedLibrary
     initial["personalBackupAvailable"] = Bundle.main.object(forInfoDictionaryKey: "LearntPackageRelease") != nil
     properties = initial
   }
