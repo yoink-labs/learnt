@@ -36,13 +36,12 @@ import { WorkPane } from "../coaching/WorkPane.tsx";
 import { EvidencePanel } from "../evidence/EvidencePanel.tsx";
 import { LessonConnections, type ConnectionSeed } from "../concepts/Concepts.tsx";
 import { ModelRouting, RouteNotice } from "./ModelRouting.tsx";
-import { useShortcut, type Appearance } from "../settings/appearance.ts";
+import { embeddedMac, useClassroomShortcut, useShortcut, type Appearance } from "../settings/appearance.ts";
 import { whyByTurn } from "../evidence/whyText.ts";
 import type { QuestionState, QuestionVersionRef } from "@learnt/protocol";
 
 const MESSAGE_LIMIT = 20_000;
 type MacRequest = { mode: "attach" | "canvas" | "assets"; draft: string; id: number; objectId?: string };
-const embeddedMac = new URLSearchParams(location.search).get("mac") === "1";
 const macWindow = window as Window & { learntMacRequest?: MacRequest };
 
 function time(iso: string) {
@@ -272,7 +271,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
   const [workVisited, setWorkVisited] = useState(false);
   const [editor, setEditor] = useState<ReturnType<typeof equationAt> | null>(null);
   const [searching, setSearching] = useState(false);
-  useShortcut(appearance.shortcuts.search, () => setSearching(true));
+  useShortcut(embeddedMac ? undefined : appearance.shortcuts.search, () => setSearching(true));
   const [canvasTarget, setCanvasTarget] = useState<{ id: string; sequence?: number; citation?: true; revision?: number } | null>(null);
   const [assetsOpen, setAssetsOpen] = useState(false);
   const composerPicker = useRef<AttachPicker>(null);
@@ -834,7 +833,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
     if (el) setEditor(equationAt(draft, el.selectionStart, el.selectionEnd));
   }
 
-  useShortcut(restored && !editor ? appearance.shortcuts.equation : undefined, openEditor);
+  useClassroomShortcut("equation", restored && !editor ? appearance.shortcuts.equation : undefined, openEditor);
 
   function showMatch(match: LessonTarget) {
     setSearching(false);

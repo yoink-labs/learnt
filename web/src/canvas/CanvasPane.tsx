@@ -1,6 +1,6 @@
 import { plainProse } from "@learnt/protocol/markdown";
 import { Prose } from "../markdown/Prose.tsx";
-import { useShortcut } from "../settings/appearance.ts";
+import { useClassroomShortcut } from "../settings/appearance.ts";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -308,7 +308,7 @@ export function CanvasPane({
       onAsk({ kind: "object", objectId: selected.id, revision: selected.revision, preview: objectPreview(selected) });
     }
   };
-  useShortcut(selected && selected.revision > 0 ? askShortcut : undefined, askSelected);
+  useClassroomShortcut("ask", selected && selected.revision > 0 ? askShortcut : undefined, askSelected);
   // GPS rings: crossings recomputed from the drawn (possibly mid-drag) centers and radii.
   const rings = placed.filter((o) => o.kind === "ring");
   const marks = placed.filter((o) => o.kind === "mark");
