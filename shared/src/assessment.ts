@@ -119,8 +119,9 @@ export interface AssessmentReadiness {
 
 export function assessmentReadiness(plan: StudyPlan): AssessmentReadiness {
   const missing = [...new Set(plan.items.filter((item) => item.evidence.status === "unknown").map((item) => item.title))];
-  const remainingMinutes = plan.items.filter((item) => !item.completed).reduce((sum, item) => sum + item.minutes, 0);
-  const judgment = remainingMinutes > plan.availableMinutes || plan.items.some((item) => !item.completed && !item.date)
+  const pending = plan.items.filter((item) => !item.completed && !item.sharedWith);
+  const remainingMinutes = pending.reduce((sum, item) => sum + item.minutes, 0);
+  const judgment = remainingMinutes > plan.availableMinutes || pending.some((item) => !item.date)
     ? "Beyond capacity"
     : !plan.items.some((item) => item.evidence.status !== "unknown")
       ? "Too little evidence"

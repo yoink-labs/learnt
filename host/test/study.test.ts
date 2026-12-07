@@ -104,6 +104,71 @@ describe("study plans", () => {
     expect(revised.availableMinutes).toBe(150);
   });
 
+  it("shares a booked objective across goals and fits distinct work into the remaining study time", async () => {
+    const h = await startHost(tempDir(), { tutor: new DemoAdapter(0) });
+    const first = await ready(h);
+    const shared = first.proposal!.activities[0]!;
+    const distinct = first.proposal!.activities[2]!;
+    const overflow = first.proposal!.activities[3]!;
+    const timing = { deadline: first.today, timezone: "UTC", availability: Array(7).fill(90) };
+    const response = await h.post(commands, {
+      kind: "study.import", commandId: cid(), timing,
+      share: {
+        format: "learnt.study-plan", version: 1, timeline: { kind: "flexible" },
+        target: { title: "Platform engineering interview", description: "A second backend interview", deadline: first.today, timezone: "UTC" },
+        proposal: { ...first.proposal, activities: [
+          { ...shared, id: "retry-design", title: "Practice safe retries" },
+          { ...distinct, id: shared.id, skillId: "platform.quota-policy" },
+          { ...overflow, skillId: "platform.health-checks" },
+        ] },
+      },
+    });
+    expect(response.status, response.text).toBe(200);
+    const second = await plan(h, response.json().result.goalId);
+    expect(second.availableMinutes).toBe(35);
+    expect(second.items.map(({ id, date }) => [id, date])).toEqual([
+      ["retry-design", null], [shared.id, first.today], [overflow.id, null],
+    ]);
+    expect(second.items[2]?.sharedWith).toBeUndefined();
+    expect(second.items[0]?.sharedWith).toMatchObject({ goalId: first.id, activityId: shared.id, date: first.today });
+    expect(dueStudyItems(second).map(({ id }) => id)).toEqual([shared.id]);
+    const firstAfterImport = await plan(h, first.id);
+    expect(firstAfterImport.revision).toBe(first.revision);
+    expect(firstAfterImport.items).toEqual(first.items);
+
+    const edit = await h.post(commands, {
+      kind: "study.edit", commandId: cid(), goalId: second.id, expectedRevision: second.revision, timing,
+    });
+    expect(edit.status, edit.text).toBe(200);
+    expect((await plan(h, second.id)).items).toEqual(second.items);
+
+    const [practice, ownerPractice] = await Promise.all([
+      start(h, second.id, "retry-design"), start(h, first.id, shared.id),
+    ]);
+    expect(ownerPractice).toBe(practice);
+    const owner = await plan(h, first.id);
+    expect((await h.post(commands, {
+      kind: "study.edit", commandId: cid(), goalId: owner.id, expectedRevision: owner.revision,
+      timing: { ...timing, availability: Array(7).fill(0) },
+    })).status).toBe(200);
+    expect(await start(h, second.id, "retry-design")).toBe(practice);
+    expect((await h.post(commands, {
+      kind: "study.archive", commandId: cid(), goalId: owner.id, expectedRevision: owner.revision + 1,
+    })).status).toBe(200);
+    expect(await start(h, second.id, "retry-design")).toBe(practice);
+    expect((await plan(h, second.id)).items[0]?.lessonId).toBe(practice);
+  });
+
+  it("keeps an existing unscheduled plan independent when another goal books its objective", async () => {
+    const h = await startHost(tempDir(), { tutor: new DemoAdapter(0) });
+    const existing = await ready(h, target({ availability: Array(7).fill(0) }));
+    const booked = await ready(h);
+    expect(booked.items[0]?.date).toBe(booked.today);
+    expect((await plan(h, existing.id)).items).toEqual(existing.items);
+    const activity = existing.items[0]!.id;
+    expect(await start(h, existing.id, activity)).not.toBe(await start(h, booked.id, activity));
+  });
+
   it("starts a single diagnostic and uses versioned attempts, hints, and corrections as skill evidence", async () => {
     const h = await startHost(tempDir(), { tutor: new DemoAdapter(0) });
     const goal = await ready(h);
@@ -629,10 +694,12 @@ describe("shared focuses", () => {
     expect((await recipient.post(commands, {
       kind: "study.edit", commandId: cid(), goalId: fixedId, expectedRevision: fixedPlan.revision, timing,
     })).json().error.code).toBe("fixed_schedule");
-    const newPlan = await recipient.post(commands, { kind: "study.import", commandId: cid(), share: flexible, timing });
+    const flexibleDir = tempDir();
+    const flexibleRecipient = await startHost(flexibleDir, { tutor: new DemoAdapter(0) });
+    const newPlan = await flexibleRecipient.post(commands, { kind: "study.import", commandId: cid(), share: flexible, timing });
     expect(newPlan.status, newPlan.text).toBe(200);
     const flexId = newPlan.json().result.goalId;
-    const fitted = await plan(recipient, flexId);
+    const fitted = await plan(flexibleRecipient, flexId);
     expect(fitted).toMatchObject({ sharedSchedule: "flexible", deadline, availability, diagnosticLessonId: null });
     const dates = fitted.items.flatMap(({ date }) => date ? [date] : []);
     expect(dates).toHaveLength(4);
@@ -645,7 +712,9 @@ describe("shared focuses", () => {
     await recipient.stop();
     const restarted = await startHost(dir, { tutor: new DemoAdapter(0) });
     expect(await plan(restarted, fixedId)).toEqual(fixedPlan);
-    expect(await plan(restarted, flexId)).toEqual(fitted);
+    await flexibleRecipient.stop();
+    const restartedFlexible = await startHost(flexibleDir, { tutor: new DemoAdapter(0) });
+    expect(await plan(restartedFlexible, flexId)).toEqual(fitted);
     const firstPractice = await start(restarted, fixedId, "retries");
     await restarted.waitSettled(firstPractice);
     expect((await restarted.get(`/api/v1/lessons/${firstPractice}/questions`)).json().questions[0].attempts).toEqual([]);
@@ -753,6 +822,9 @@ describe("shared focuses", () => {
     const host = await startHost(tempDir(), { tutor: new DemoAdapter(0) });
     const original = await ready(host);
     const shared = (await host.get(`${study}/${original.id}/export`)).json();
+    expect((await host.post(commands, {
+      kind: "study.archive", commandId: cid(), goalId: original.id, expectedRevision: original.revision,
+    })).status).toBe(200);
     const today = studyDate("UTC");
     const tomorrow = nextStudyDay(today);
     const deadline = nextStudyDay(tomorrow);

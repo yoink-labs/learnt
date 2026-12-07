@@ -12,13 +12,28 @@ export function nextStudyDay(date: string): string {
   return new Date((calendarDay(date) + 1) * DAY_MS).toISOString().slice(0, 10);
 }
 
+type StudyBooking = { date: string | null; minutes: number };
+
+function bookedMinutes(bookings: readonly StudyBooking[]): Map<number, number> {
+  const used = new Map<number, number>();
+  for (const { date, minutes } of bookings) {
+    if (!date) continue;
+    const day = calendarDay(date);
+    used.set(day, (used.get(day) ?? 0) + minutes);
+  }
+  return used;
+}
+
 /** Inclusive calendar-day capacity. Whole weeks need no per-day scan. */
-export function studyCapacity(start: string, deadline: string, availability: readonly number[]): number {
+export function studyCapacity(start: string, deadline: string, availability: readonly number[], bookings: readonly StudyBooking[] = []): number {
   const first = calendarDay(start);
   const days = Math.max(0, calendarDay(deadline) - first + 1);
   const weekly = availability.reduce((total, minutes) => total + minutes, 0);
   let total = Math.floor(days / 7) * weekly;
   for (let offset = 0; offset < days % 7; offset++) total += availability[weekday(first + offset)]!;
+  for (const [day, minutes] of bookedMinutes(bookings)) {
+    if (day >= first && day < first + days) total -= Math.min(minutes, availability[weekday(day)]!);
+  }
   return total;
 }
 
@@ -32,16 +47,11 @@ export function fitStudy(
   start: string,
   deadline: string,
   availability: readonly number[],
-  completed: readonly { date: string | null; minutes: number }[] = [],
+  bookings: readonly StudyBooking[] = [],
 ): Record<string, string | null> {
   const first = calendarDay(start);
   const last = calendarDay(deadline);
-  const used = new Map<number, number>();
-  for (const item of completed) {
-    if (!item.date) continue;
-    const day = calendarDay(item.date);
-    used.set(day, (used.get(day) ?? 0) + item.minutes);
-  }
+  const used = bookedMinutes(bookings);
   const largestDay = Math.max(...availability);
   return Object.fromEntries(activities.map(({ id, minutes }) => {
     if (minutes > largestDay) return [id, null];
@@ -61,16 +71,11 @@ export function fitSharedStudy(
   start: string,
   deadline: string,
   availability: readonly number[],
-  completed: readonly { date: string | null; minutes: number }[] = [],
+  bookings: readonly StudyBooking[] = [],
 ): Record<string, string | null> {
   const first = calendarDay(start);
   const last = calendarDay(deadline);
-  const used = new Map<number, number>();
-  for (const item of completed) {
-    if (!item.date) continue;
-    const day = calendarDay(item.date);
-    used.set(day, (used.get(day) ?? 0) + item.minutes);
-  }
+  const used = bookedMinutes(bookings);
   const dates: Record<string, string | null> = {};
   // First keep the highest priority activities that can fit in order.
   const available = new Map(used);

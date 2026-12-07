@@ -112,7 +112,8 @@ export function StudyPlanView({ conn, plan, onOpen, onAssessment, onSettings, re
               <Prose style={styles.body} text={item.title} />
               <Prose style={styles.meta} text={item.description} />
               <Text style={styles.meta}>
-                {item.completed ? 'Completed' : item.date ?? 'Beyond capacity'} · {item.minutes} min · {SKILL_STATUS_TEXT[item.evidence.status]}
+                {item.sharedWith ? `Shared with ${item.sharedWith.goalTitle} · ${item.sharedWith.date}`
+                  : `${item.completed ? 'Completed' : item.date ?? 'Beyond capacity'} · ${item.minutes} min`} · {SKILL_STATUS_TEXT[item.evidence.status]}
               </Text>
               {item.evidence.assessment && <Pressable accessibilityRole="link" onPress={() => onAssessment(item.evidence.assessment!)}>
                 <Text style={styles.link}>View assessment submission</Text>

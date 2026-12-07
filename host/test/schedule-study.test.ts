@@ -23,6 +23,14 @@ describe("study capacity", () => {
     expect(fitStudy([{ id: "one", minutes: 30 }], "2026-10-29", "2026-11-04", availability)).toEqual({ one: null });
   });
 
+  it("subtracts bookings only from the capacity of their own day", () => {
+    const availability = [0, 30, 30, 0, 0, 0, 0];
+    const bookings = [{ date: "2026-03-09", minutes: 45 }, { date: "2026-03-10", minutes: 10 }];
+    expect(studyCapacity("2026-03-09", "2026-03-10", availability, bookings)).toBe(20);
+    expect(fitStudy([{ id: "practice", minutes: 20 }], "2026-03-09", "2026-03-10", availability, bookings))
+      .toEqual({ practice: "2026-03-10" });
+  });
+
   it("handles a same-day deadline, days off, and an elapsed deadline", () => {
     const availability = [0, 65, 30, 0, 0, 0, 0];
     const activities = [{ id: "one", minutes: 65 }];

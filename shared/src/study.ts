@@ -64,6 +64,8 @@ export interface StudyGoalSummary {
 
 export interface StudyItem extends StudyActivity {
   date: string | null;
+  /** This objective uses an existing booking in another goal. */
+  sharedWith?: { goalId: string; goalTitle: string; activityId: string; date: string };
   lessonId: string | null;
   completed: boolean;
   evidence: { status: SkillStatus; lessonId: string | null; attemptId: string | null; assessment?: { runId: string; index: number } };
