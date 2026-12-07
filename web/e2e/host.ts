@@ -36,12 +36,83 @@ if (!dataDir || !webDist || port === undefined || !process.send) {
 }
 
 const MARKDOWN_PROMPT = "Can you format the steps for checking my work?";
+const FREEFORM_QUESTION = {
+  questionId: "fraction-addition",
+  prompt: "Write 1/4 and 2/3 as twelfths, then add them.",
+  criteria: { kind: "numeric" as const, value: 11 / 12, tolerance: 0.0001 },
+  skill: { id: "fractions.addition", label: "Add fractions with a common denominator" },
+};
 const VISUAL_PROMPT = "What does the arrow point to in this diagram?";
 class JourneyTutor extends DemoAdapter {
   private nextAttempt = 1;
   private research = new Map<string, { params: TutorPrompt; sink: TurnSink }>();
+  private failFreeform = true;
 
-  override send(params: TutorPrompt, sink: TurnSink): void {
+  override async send(params: TutorPrompt, sink: TurnSink): Promise<void> {
+    if (params.text === "Transcribe this handwritten work." && params.freeformQuestion) {
+      const mark = sink.canvas!({
+        kind: "object.create", object: { kind: "mark", x: 40, y: 40, width: 20, height: 20 },
+      });
+      if (mark.ok || mark.code !== "forbidden") throw new Error("The tutor could modify a diagram draft during freeform practice.");
+    }
+    if (params.text === "Revise the fraction exercise" || params.text === "Revise the fraction exercise again") {
+      const prompt = params.text.endsWith("again") ? "Use a common denominator and explain why." : "Use twelfths and show the addition.";
+      const opened = sink.question!({ ...FREEFORM_QUESTION, prompt });
+      if (!opened.ok) throw new Error(opened.message);
+      sink.completed("The next version is ready.", DEMO_MODEL);
+      return;
+    }
+    if (params.text === "Can we practice adding fractions?") {
+      for (const prompt of ["What is 1/4 plus 2/3?", FREEFORM_QUESTION.prompt]) {
+        const opened = sink.question!({ ...FREEFORM_QUESTION, prompt });
+        if (!opened.ok) throw new Error(opened.message);
+      }
+      sink.completed("Try using twelfths to add the two fractions.", DEMO_MODEL);
+      return;
+    }
+    if (params.text === "Three twelfths and eight twelfths count the same-sized pieces. What is a common denominator?") {
+      const reference = params.freeformQuestion;
+      if (!reference || reference.questionId !== FREEFORM_QUESTION.questionId || reference.questionVersion !== 2 || params.context?.exercise) {
+        throw new Error("Expected conversational practice tied to question version 2.");
+      }
+      const changed = sink.question!({ ...FREEFORM_QUESTION, prompt: "A replacement question" });
+      const opened = sink.tool!({ name: "ask_question", actionId: "freeform-open", args: FREEFORM_QUESTION });
+      const skipped = sink.tool!({
+        name: "record_evidence", actionId: "freeform-skip",
+        args: { questionId: reference.questionId, evidence: { kind: "skip" } },
+      });
+      if ([changed, opened, skipped].some((result) => result.ok || result.code !== "question_paused")) {
+        throw new Error("A freeform reply could change the paused question.");
+      }
+      const guidance = sink.tool!({
+        name: "set_teaching_guidance", actionId: "freeform-guidance",
+        args: { scope: "exercise", instruction: "Three twelfths and eight twelfths count the same-sized pieces." },
+      });
+      if (guidance.ok) throw new Error("A freeform reply could change guidance on the paused exercise.");
+      if (this.failFreeform) {
+        this.failFreeform = false;
+        sink.error(new AdapterError("fixture_timeout", "The practice reply timed out. Try again.", true, "retry").toBody());
+        return;
+      }
+      const observation = sink.tool!({
+        name: "record_observation", actionId: "freeform-observation",
+        args: {
+          topic: "fractions", skill: FREEFORM_QUESTION.skill, status: "independent",
+          interpretation: "The learner explained why the fractional pieces need the same size.",
+          evidence: [{ kind: "message", id: params.learnerMessageId }],
+        },
+      });
+      if (!observation.ok) throw new Error(observation.message);
+      const definition = "A common denominator is a shared unit.";
+      const example = "Twelfths let us count both fractions in equal-sized pieces.";
+      const glossary = sink.tool!({
+        name: "save_glossary_term", actionId: "freeform-glossary",
+        args: { term: "Common denominator", definition, example },
+      });
+      if (!glossary.ok) throw new Error(glossary.message);
+      sink.completed(`${definition} ${example}`, DEMO_MODEL);
+      return;
+    }
     if (params.text === "How can two distance rings locate a receiver?") {
       sink.completed("Each ring shows the possible receiver positions at a measured distance from a satellite.", DEMO_MODEL);
       return;
@@ -71,6 +142,17 @@ class JourneyTutor extends DemoAdapter {
     }
     if (params.text === "How does a pulley system work?") {
       sink.completed("A pulley changes the direction of a pull. A moving pulley can reduce the force needed to lift a load.", DEMO_MODEL);
+      return;
+    }
+    if (params.text === "What happens when the pulley moves with the load?") {
+      const pages = params.context?.attachments?.map(({ page }) => page);
+      if (pages?.join(",") !== "1,3") throw new Error("Expected pages 1 and 3 of the worksheet.");
+      const read = sink.tool!({ name: "read_photo", actionId: "read-moving-pulley", args: { attachment: 2 } });
+      if (!read.ok) throw new Error(read.message);
+      if (!(await read.image)?.data) throw new Error("Expected the selected PDF page image.");
+      const citation = sink.tool!({ name: "cite_pdf_page", actionId: "cite-moving-pulley", args: { attachment: 2 } });
+      if (!citation.ok) throw new Error(citation.message);
+      sink.completed("Two rope segments support the moving pulley. In this example, each carries half the load.", DEMO_MODEL);
       return;
     }
     if (params.text === "Can you draw a wider diagram?") {

@@ -32,6 +32,7 @@ import chessAnalysis0043 from "./migrations/0043_chess_analysis.sql";
 import learningLifecycle0045 from "./migrations/0045_learning_lifecycle.sql";
 import draftSelection0046 from "./migrations/0046_draft_selection.sql";
 import lessonGlossary0047 from "./migrations/0047_lesson_glossary.sql";
+import freeformPractice0051 from "./migrations/0051_freeform_practice.sql";
 import codeRunPrediction0035 from "./migrations/0035_code_run_prediction.sql";
 import { rebuildSearchIndex } from "./search.ts";
 import sharedFocus0023 from "./migrations/0023_shared_focus.sql";
@@ -96,6 +97,7 @@ export const MIGRATIONS: ReadonlyArray<Migration> = [
   ["0046_draft_selection.sql", draftSelection0046],
   ["0047_lesson_glossary.sql", lessonGlossary0047],
   ["0048_classroom_answer_formats.sql", classroomAnswerFormats0048],
+  ["0051_freeform_practice.sql", freeformPractice0051],
   ["0053_package_uninstall.sql", packageUninstall0053],
 ];
 

@@ -22,10 +22,16 @@ function references(db: Database, lessonId: string, hash: string, page: number):
       JOIN object_revisions origin ON origin.object_id = r.object_id AND origin.revision = 1
       WHERE r.lesson_id = ? AND r.asset_hash = ?
         AND COALESCE(json_extract(origin.payload_json, '$.importSource.page'), 0) = ?
+    ), citing_messages AS (
+      SELECT json_extract(e.result_json, '$.message.id') AS id
+      FROM events e JOIN json_each(e.result_json, '$.message.pdfCitations') citation
+      WHERE e.lesson_id = ? AND e.type = 'turn.completed'
+        AND json_extract(citation.value, '$.hash') = ? AND json_extract(citation.value, '$.page') = ?
     ), matching_messages AS (
       SELECT m.id, m.turn_id, m.position FROM messages m WHERE m.lesson_id = ? AND (
         EXISTS (SELECT 1 FROM json_each(m.attachments_json) a WHERE json_extract(a.value, '$.hash') = ?
           AND COALESCE(json_extract(a.value, '$.page'), 0) = ?)
+        OR m.id IN (SELECT id FROM citing_messages)
         OR EXISTS (SELECT 1 FROM revisions r WHERE r.object_id = json_extract(m.selection_json, '$.objectId')
           AND r.revision = json_extract(m.selection_json, '$.revision'))
       )
@@ -76,7 +82,7 @@ function references(db: Database, lessonId: string, hash: string, page: number):
           ))
       )
     ORDER BY section, ordering, id`,
-    lessonId, hash, page, lessonId, hash, page, lessonId, hash, page, lessonId, lessonId);
+    lessonId, hash, page, lessonId, hash, page, lessonId, hash, page, lessonId, hash, page, lessonId, lessonId);
   return rows.map(({ kind, id, label, sequence }) => ({
     kind: kind as AssetReference["kind"], id: String(id), label: String(label),
     ...(sequence === null ? {} : { sequence: Number(sequence) }),

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { pruneMissingRecentLessons, type SessionInfo } from "@learnt/protocol";
 import { api, HttpError, libraryApi } from "./api.ts";
 import { ConceptPage } from "./concepts/Concepts.tsx";
-import { Classroom } from "./components/Classroom.tsx";
+import { Classroom, type PracticeComposerDrafts } from "./components/Classroom.tsx";
 import { StudyPage } from "./components/StudyPlan.tsx";
 import { AssessmentsPage } from "./assessment/AssessmentsPage.tsx";
 import { practiceShelf, syncPracticeIfPending } from "./practice/storage.ts";
@@ -44,6 +44,7 @@ export function App() {
   const [session, setSession] = useState<SessionState>({ kind: "loading" });
   const [openClassroom, setOpenClassroom] = useState<{ lessonId: string; navigation: number; session: SessionInfo }>();
   const [stagedFiles, setStagedFiles] = useState(() => new Map<string, PickedFile[]>());
+  const practiceDrafts = useRef(new Map<string, PracticeComposerDrafts>());
 
   const lessonRoute = route.name === "lesson" ? route.lessonId : null;
   const [retry, setRetry] = useState(0);
@@ -59,6 +60,7 @@ export function App() {
       setOpenClassroom(undefined);
       checkedLibrary.current = null;
       setStagedFiles(new Map());
+      practiceDrafts.current.clear();
       denied.current = true;
       setSession({ kind: "signed-out" });
       setRetry((value) => value + 1);
@@ -76,7 +78,10 @@ export function App() {
         const current = await api.session(request.signal);
         if (!active) return;
         denied.current = false;
-        if (previousLibrary.current && previousLibrary.current !== current.fingerprint) setStagedFiles(new Map());
+        if (previousLibrary.current && previousLibrary.current !== current.fingerprint) {
+          setStagedFiles(new Map());
+          practiceDrafts.current.clear();
+        }
         previousLibrary.current = current.fingerprint;
         if (checkedLibrary.current !== current.fingerprint) {
           if (!await recentLessons.bind(WEB_LIBRARY, current.fingerprint, revision).catch(() => true)) return;
@@ -97,6 +102,7 @@ export function App() {
         if (e.status === 401 || e.status === 403) {
           denied.current = true;
           setStagedFiles(new Map());
+          practiceDrafts.current.clear();
           if (!await recentLessons.bind(WEB_LIBRARY, undefined, revision).catch(() => true)) return;
           if (active) setSession({ kind: "signed-out" });
         } else if ([0, 502, 503, 504].includes(e.status)) {
@@ -146,6 +152,7 @@ export function App() {
       denied.current = true;
       setRetry((value) => value + 1);
       setStagedFiles(new Map());
+      practiceDrafts.current.clear();
       checkedLibrary.current = null;
       void recentLessons.bind(WEB_LIBRARY, undefined).catch(() => {});
       setSession({ kind: "signed-out" });
@@ -174,14 +181,16 @@ export function App() {
     const classroomSession = session.kind === "ok" ? session.session
       : openClassroom?.lessonId === lessonId && openClassroom.navigation === navigation ? openClassroom.session : undefined;
     if (!classroomSession) return offlineView;
-    return <Classroom key={`${classroomSession.fingerprint ?? "legacy"}:${lessonId}`} lessonId={lessonId} target={target}
+    const draftScope = `${classroomSession.fingerprint ?? "legacy"}:${lessonId}`;
+    return <Classroom key={draftScope} lessonId={lessonId} target={target}
           library={classroomSession.fingerprint} connections={route.connections} demo={classroomSession.demo} appearance={appearance}
-          files={stagedFiles.get(lessonId) ?? []}
+          practiceDrafts={practiceDrafts.current}
+          files={stagedFiles.get(draftScope) ?? []}
           setFiles={(update) => setStagedFiles((current) => {
-            const files = update(current.get(lessonId) ?? []);
+            const files = update(current.get(draftScope) ?? []);
             const next = new Map(current);
-            if (files.length) next.set(lessonId, files);
-            else next.delete(lessonId);
+            if (files.length) next.set(draftScope, files);
+            else next.delete(draftScope);
             return next;
           })} />;
   }

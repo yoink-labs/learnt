@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { createHostApi, HttpError, type Attachment, type LessonAsset, type SendMessageResult } from "@learnt/protocol";
 import sharp from "sharp";
 import { expect, it, vi } from "vitest";
+import { RoutingFake } from "./routing-fake.ts";
+import { AssetStore } from "../src/assets.ts";
 import { backupLibrary } from "../src/backup.ts";
 import { Database, MIGRATIONS } from "../src/db.ts";
 import { lessonEvent, lessonQuestions, lessonSnapshot } from "../src/protocol.ts";
@@ -289,7 +291,9 @@ it("lets the tutor inspect only the current chat attachments, place them, or tra
   expect(host.fake.calls.find(([kind]) => kind === "thread.send")?.[1]).toMatchObject({
     text: "Transcribe page 2", context: { attachments: [{ name: "Worksheet.pdf", page: 1 }, { name: "Worksheet.pdf", page: 2 }] },
   });
-  expect(call("read_photo", { attachment: 2 })).toMatchObject({ ok: true, value: { assetHash: b.hash } });
+  const photo = call("read_photo", { attachment: 2 });
+  expect(photo).toMatchObject({ ok: true, value: { assetHash: b.hash } });
+  expect(photo.ok && await photo.image).toMatchObject({ mimeType: "image/jpeg" });
   expect(call("read_photo", { attachment: 3 })).toMatchObject({ ok: false });
   expect(call("place_photo", { hash: a.hash })).toMatchObject({ ok: false });
   expect(call("write_transcription", { attachment: 2, lines: [] })).toMatchObject({ ok: false });
@@ -308,6 +312,129 @@ it("lets the tutor inspect only the current chat attachments, place them, or tra
   await vi.waitFor(() => expect(host.fake.sinks.has(nextTurn)).toBe(true));
   expect(host.fake.sinks.get(nextTurn)!.tool!({ name: "read_photo", args: {}, actionId: cid() })).toMatchObject({ ok: false });
   host.fake.release(nextTurn);
+});
+
+it("saves only explicitly cited and read PDF pages with the completed reply and its replay", async () => {
+  const dir = tempDir();
+  let host = await startHost(dir);
+  const lesson = await host.createLesson();
+  const otherLesson = await host.createLesson();
+  const { hash } = await upload(host);
+  const foreign = await upload(host, "#116633");
+  const attachment = { hash, page: 2, name: "Worksheet.pdf", source: "web" };
+  const other = await send(host, otherLesson, { kind: "message.send", text: "Other lesson", attachments: [
+    { ...attachment, hash: foreign.hash },
+  ] });
+  const otherMessage = other.json().result.messageId;
+  await host.waitSettled(otherLesson);
+  await host.send(lesson, "An earlier reply");
+  const earlier = await host.waitSettled(lesson);
+  expect(earlier.messages.at(-1)).not.toHaveProperty("pdfCitations");
+  host.fake.auto = false;
+  const response = await send(host, lesson, { kind: "message.send", text: "What do these pages show?", attachments: [
+    attachment, { ...attachment, page: 4 }, { ...attachment, page: 7 }, { hash, name: "Photo.jpg", source: "web" },
+  ] });
+  const turnId = response.json().result.turnId;
+  await vi.waitFor(() => expect(host.fake.sinks.has(turnId)).toBe(true));
+  const tool = host.fake.sinks.get(turnId)!.tool!;
+  const call = (name: string, args: Record<string, unknown>) => tool({ name, actionId: cid(), args });
+  expect(call("cite_pdf_page", { attachment: 2 })).toMatchObject({ ok: false, code: "source_unread" });
+  expect(call("cite_pdf_page", { attachment: 1, lessonId: otherLesson, messageId: otherMessage })).toMatchObject({ ok: false });
+  expect(call("cite_pdf_page", { attachment: 1, hash: foreign.hash })).toMatchObject({ ok: false });
+  expect(call("cite_pdf_page", { attachment: 7 })).toMatchObject({ ok: false });
+  expect(call("read_photo", { attachment: 4 })).toMatchObject({ ok: true });
+  expect(call("cite_pdf_page", { attachment: 4 })).toMatchObject({ ok: false });
+  vi.spyOn(AssetStore.prototype, "preview").mockRejectedValueOnce(new Error("Preview unavailable"));
+  const unavailable = call("read_photo", { attachment: 1 });
+  expect(unavailable.ok).toBe(true);
+  if (unavailable.ok) await expect(unavailable.image).rejects.toThrow("Preview unavailable");
+  expect(call("cite_pdf_page", { attachment: 1 })).toMatchObject({ ok: false, code: "source_unread" });
+  vi.restoreAllMocks();
+  for (const index of [1, 2, 3]) {
+    const read = call("read_photo", { attachment: index });
+    expect(call("cite_pdf_page", { attachment: index })).toMatchObject({ ok: false, code: "source_unread" });
+    expect(read.ok && await read.image).toMatchObject({ mimeType: "image/jpeg" });
+  }
+  for (const index of [1, 3, 1]) expect(call("cite_pdf_page", { attachment: index })).toMatchObject({ ok: true });
+  expect((await host.snapshot(lesson)).messages.every((message) => !message.pdfCitations)).toBe(true);
+  host.fake.release(turnId);
+  const reply = (await host.waitSettled(lesson)).messages.at(-1)!;
+  expect(reply.pdfCitations).toEqual([2, 7].map((page) => ({ hash, page, name: attachment.name })));
+  const listed = (await host.get(files(lesson))).json().assets as LessonAsset[];
+  expect(listed.filter((item) => item.references.some((ref) => ref.id === reply.id)).map((item) => item.page)).toEqual([2, 7]);
+  const saved = listed.find((item) => item.page === 7)!;
+  const remove = await host.request("DELETE", files(lesson) + "/" + hash + "?page=7&confirmation=" + saved.confirmation, {
+    headers: { origin: host.origin },
+  });
+  expect(remove.status).toBe(200);
+
+  const { cookie, port } = host;
+  await host.stop();
+  host = await startHost(dir, { port, cookie });
+  const snapshot = await host.snapshot(lesson);
+  expectValid(lessonSnapshot, snapshot);
+  expect(snapshot.messages.at(-1)).toEqual(reply);
+  expect((await host.get("/api/v1/assets/" + hash)).status).toBe(200);
+  const client = await host.connect();
+  const frames = await client.subscribe(lesson, earlier.latestSequence);
+  const completed = frames.find((frame) => frame.kind === "event" && frame.event.type === "turn.completed");
+  expect(completed).toMatchObject({ event: { result: { message: reply } } });
+  if (completed?.kind === "event") expectValid(lessonEvent, completed.event);
+  await client.close();
+});
+
+it.each(["failure", "cancellation"])("discards staged citations after %s and on retry", async (reason) => {
+  const host = await startHost(tempDir());
+  host.fake.auto = false;
+  const lesson = await host.createLesson();
+  const { hash } = await upload(host);
+  const sent = await send(host, lesson, { kind: "message.send", text: "Which idea is shown?", attachments: [
+    { hash, page: 2, name: "Worksheet.pdf", source: "web" },
+  ] });
+  const turnId = sent.json().result.turnId;
+  await vi.waitFor(() => expect(host.fake.sinks.has(turnId)).toBe(true));
+  const sink = host.fake.sinks.get(turnId)!;
+  const read = sink.tool!({ name: "read_photo", actionId: cid(), args: {} });
+  expect(read.ok && await read.image).toMatchObject({ mimeType: "image/jpeg" });
+  expect(sink.tool!({ name: "cite_pdf_page", actionId: cid(), args: { attachment: 1 } })).toMatchObject({ ok: true });
+  if (reason === "failure") sink.error({ code: "provider_failure", message: "Try again", recoverable: true, recovery: "retry" });
+  else await send(host, lesson, { kind: "turn.cancel", turnId });
+  expect(sink.tool!({ name: "cite_pdf_page", actionId: cid(), args: { attachment: 1 } })).toMatchObject({ ok: false });
+  await host.waitSettled(lesson);
+  const retried = await send(host, lesson, { kind: "turn.retry", turnId });
+  expect(retried.status, retried.text).toBe(200);
+  const retryId = retried.json().result.turnId;
+  await vi.waitFor(() => expect(host.fake.sinks.has(retryId)).toBe(true));
+  expect(host.fake.sinks.get(retryId)!.tool!({ name: "cite_pdf_page", actionId: cid(), args: { attachment: 1 } }))
+    .toMatchObject({ ok: false, code: "source_unread" });
+  host.fake.release(retryId);
+  expect((await host.waitSettled(lesson)).messages.at(-1)).not.toHaveProperty("pdfCitations");
+});
+
+it("requires a fresh page read after an automatic tutor handoff", async () => {
+  const tutor = new RoutingFake(() => {});
+  const host = await startHost(tempDir(), { adapter: "daex", tutor });
+  const routing = { tutors: [{ modelId: "haiku", effort: null }, { modelId: "sonnet", effort: null }],
+    consultant: null, auto: true, fallbackOnProviderFailure: false };
+  expect((await host.request("PUT", "/api/v1/tutor/routing", { headers: { origin: host.origin }, body: routing })).status).toBe(200);
+  const lesson = await host.createLesson();
+  const { hash } = await upload(host);
+  await send(host, lesson, { kind: "message.send", text: "Explain this page", attachments: [
+    { hash, page: 3, name: "Worksheet.pdf", source: "web" },
+  ] });
+  await vi.waitFor(() => expect(tutor.sends).toHaveLength(1));
+  const first = tutor.sends[0]!.sink;
+  const cite = { name: "cite_pdf_page", actionId: cid(), args: { attachment: 1 } };
+  const image = first.tool!({ name: "read_photo", actionId: cid(), args: {} });
+  expect(image.ok && await image.image).toMatchObject({ mimeType: "image/jpeg" });
+  expect(first.tool!(cite)).toMatchObject({ ok: true });
+  first.error({ code: "rate_limited", message: "Limit", recoverable: true });
+  await vi.waitFor(() => expect(tutor.sends).toHaveLength(2));
+  const successor = tutor.sends[1]!;
+  expect(first.tool!(cite)).toMatchObject({ ok: false, code: "turn_ended" });
+  expect(successor.sink.tool!(cite)).toMatchObject({ ok: false, code: "source_unread" });
+  successor.sink.completed("Successor reply", successor.model);
+  expect((await host.waitSettled(lesson)).messages.at(-1)).not.toHaveProperty("pdfCitations");
 });
 
 it("exchanges only a valid native bearer for the loopback embedded classroom cookie", async () => {

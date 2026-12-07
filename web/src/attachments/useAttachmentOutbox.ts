@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { errorText } from "@learnt/protocol";
-import { api } from "../api.ts";
+import { libraryApi } from "../api.ts";
 import { attachmentOutbox, deliverAttachments, retryAttachment, type AttachmentIntent } from "./outbox.ts";
 
-export function useAttachmentOutbox(lessonId: string, ready: boolean, onSent: (intent: AttachmentIntent) => void) {
+export function useAttachmentOutbox(lessonId: string, ready: boolean, onSent: (intent: AttachmentIntent) => void, library?: string) {
   const [entries, setEntries] = useState<AttachmentIntent[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [working, setWorking] = useState(false);
@@ -23,14 +23,14 @@ export function useAttachmentOutbox(lessonId: string, ready: boolean, onSent: (i
     setLoaded(false);
     setError("");
     void attachmentOutbox.load(lessonId).then((saved) => {
-      if (current) setEntries(saved);
+      if (current) setEntries(saved.filter((entry) => !entry.library || entry.library === library));
     }, () => {}).finally(() => { if (current) setLoaded(true); });
     return () => {
       current = false;
       mounted.current = false;
       clearTimeout(timer.current);
     };
-  }, [lessonId]);
+  }, [lessonId, library]);
 
   useEffect(() => {
     if (!first || !ready || busy.current || error) return;
@@ -39,7 +39,7 @@ export function useAttachmentOutbox(lessonId: string, ready: boolean, onSent: (i
     setWorking(true);
     void (async () => {
       try {
-        await deliverAttachments(api, first);
+        await deliverAttachments(libraryApi(library), first);
         await attachmentOutbox.remove(first.command.commandId);
         if (mounted.current) {
           callback.current(first);
@@ -54,15 +54,16 @@ export function useAttachmentOutbox(lessonId: string, ready: boolean, onSent: (i
         if (mounted.current) setWorking(false);
       }
     })();
-  }, [first, ready, retry, error]);
+  }, [first, ready, retry, error, library]);
 
   const queue = async (intent: AttachmentIntent) => {
     if (!loaded || first || busy.current) return false;
     busy.current = true;
     setWorking(true);
     try {
-      await attachmentOutbox.save(intent);
-      setEntries((old) => [...old, intent]);
+      const bound = { ...intent, library };
+      await attachmentOutbox.save(bound);
+      setEntries((old) => [...old, bound]);
       return true;
     } finally {
       busy.current = false;

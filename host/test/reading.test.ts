@@ -3,8 +3,10 @@ import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { makeAdapter } from "@learnt/bridge";
 import { clearSentLessonDraft, type ContinuePreview, type ReadingState, type TranscriptAnchor } from "@learnt/protocol";
 import { describe, expect, it } from "vitest";
+import { CanvasStore } from "../src/canvas.ts";
 import { dbPath, makeSettings } from "../src/config.ts";
 import { Database, MIGRATIONS } from "../src/db.ts";
+import { ReadingStore } from "../src/reading.ts";
 import { Store } from "../src/store.ts";
 import { cid, type Running, startHost, tempDir } from "./harness.ts";
 
@@ -28,6 +30,58 @@ const sendFrom = (h: Running, lesson: string, text: string, clientId = A, comman
   h.post(`/api/v1/lessons/${lesson}/commands`, { commandId, kind: "message.send", text, clientId });
 
 describe("reading state", () => {
+  it("keeps saved positions, selections and drafts when populated main upgrades to freeform practice", async () => {
+    const directory = tempDir();
+    const prior = new Database(dbPath({ dataDir: directory }));
+    const draft = { draft: "What happens next?", draftAt: 30, draftSelection: { start: 5, end: 12 } };
+    const windows = [{ clientId: "web_window", offset: 8, split: 0.4, x: 10 },
+      { clientId: "macos_window", offset: 25, split: 0.6, x: 30 }];
+    let saved: {
+      snapshot: ReturnType<Store["snapshot"]>;
+      positions: { reading: ReadingState; view: ReturnType<CanvasStore["saveView"]> }[];
+    };
+    try {
+      prior.migrate(MIGRATIONS.filter(([name]) => !name.startsWith("0051_")));
+      expect(prior.get("SELECT version FROM schema_migrations WHERE version = 53")?.version).toBe(53);
+      const store = new Store(prior);
+      const read = new ReadingStore(prior);
+      const canvas = new CanvasStore(store);
+      const lesson = store.createLesson(cid(), "A lesson to resume").receipt.lessonId;
+      const turn = store.sendMessage(lesson, { commandId: cid(), kind: "message.send", text: "Why do levers balance?" });
+      store.completeTurn(String(turn.receipt.result.turnId), "Compare the torque on either side.", "demo");
+      read.update(lesson, { clientId: A, ...draft });
+      const positions = windows.map(({ clientId, offset, split, x }) => {
+        const object = canvas.apply(lesson, {
+          commandId: cid(), kind: "object.create", object: { kind: "rect", x, y: 20, width: 100, height: 60, text: clientId },
+        }, { author: "learner" });
+        return {
+          reading: read.update(lesson, { clientId, anchorAt: offset,
+            anchor: { messageId: store.snapshot(lesson).messages[0]!.id, offset, atEnd: false } }),
+          view: canvas.saveView(lesson, clientId, {
+            viewport: { x, y: -20, zoom: 1 }, selectedObjectId: String(object.receipt.result.objectId), split,
+          }),
+        };
+      });
+      saved = { snapshot: store.snapshot(lesson), positions };
+    } finally {
+      prior.close();
+    }
+
+    const host = await startHost(directory);
+    const lesson = saved.snapshot.lesson.id;
+    expect(host.host.db.all("SELECT version FROM schema_migrations WHERE version IN (49, 51, 53) ORDER BY version")
+      .map(({ version }) => version)).toEqual([51, 53]);
+    expect(host.host.db.all("PRAGMA foreign_key_check")).toEqual([]);
+    expect(await host.snapshot(lesson)).toEqual(saved.snapshot);
+    expect(await reading(host, lesson)).toMatchObject(draft);
+    for (const state of saved.positions) {
+      expect(await reading(host, lesson, state.view.clientId)).toEqual(state.reading);
+      const response = await host.get(`/api/v1/lessons/${lesson}/views/${state.view.clientId}`);
+      expect(response.status, response.text).toBe(200);
+      expect(response.json().view).toEqual(state.view);
+    }
+  });
+
   it("upgrades a populated lifecycle library and keeps draft selection through archive and restore", async () => {
     const directory = tempDir();
     const migration = "0046_draft_selection.sql";

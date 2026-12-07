@@ -274,4 +274,22 @@ describe("commands", () => {
       db.close();
     }
   });
+
+  it("upgrades a populated library for freeform practice without changing earlier messages", () => {
+    const db = new Database(join(tempDir(), "freeform-upgrade.sqlite3"));
+    try {
+      db.migrate(MIGRATIONS.filter(([name]) => !name.startsWith("0051_")));
+      db.run("INSERT INTO lessons (id, title, created_at, updated_at) VALUES ('lesson', 'Lesson', 'then', 'then')");
+      db.run("INSERT INTO turns (id, lesson_id, status, learner_message_id, adapter, created_at) VALUES ('turn', 'lesson', 'completed', 'learner', 'demo', 'then')");
+      db.run("INSERT INTO messages (id, lesson_id, turn_id, author, text, created_at, position, purpose) VALUES ('learner', 'lesson', 'turn', 'learner', '$3/4$', 'then', 0, 'math_answer')");
+      db.run("INSERT INTO messages (id, lesson_id, turn_id, author, text, created_at, position) VALUES ('tutor', 'lesson', 'turn', 'tutor', 'Correct.', 'then', 1)");
+      expect(db.migrate()).toEqual(["0051_freeform_practice.sql"]);
+      expect(db.all("SELECT text, purpose, freeform_question_json FROM messages ORDER BY position")).toEqual([
+        { text: "$3/4$", purpose: "math_answer", freeform_question_json: null },
+        { text: "Correct.", purpose: null, freeform_question_json: null },
+      ]);
+    } finally {
+      db.close();
+    }
+  });
 });

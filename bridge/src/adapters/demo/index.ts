@@ -278,6 +278,9 @@ export class DemoAdapter implements TutorAdapter {
       sink.tool?.({ name: "save_glossary_term", actionId: "demo-idempotency", args: { term, definition, example } });
       return `**${term}**\n\n${definition}\n\n**Example**\n\n${example}`;
     }
+    if (params.freeformQuestion) {
+      return demoReply(params.text, thread.learnerTurns + 1, thread.previous);
+    }
     // S13: keep exchanges worth revisiting in the question bank (first answer wrong, or solved only with help).
     const t = demoTools(sink, params.turnId);
     const saved = t ? demoAutoSave(t, t.ok<LessonQuestions>("read_questions")) : [];

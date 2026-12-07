@@ -13,6 +13,7 @@ import type {
   TutorLearnerContext,
   StudyTurn,
   Question,
+  QuestionVersionRef,
   Readiness,
   RecoveryAction,
   TutorCanvasContext,
@@ -47,6 +48,8 @@ export interface TutorPrompt {
   threadId: string;
   turnId: string;
   text: string;
+  /** This learner message is part of conversational practice alongside a paused question. */
+  freeformQuestion?: QuestionVersionRef;
   /** Immutable selection plus changes since the last acknowledged turn on this model thread. */
   context?: TutorCanvasContext & { visualRegionPng?: Uint8Array };
   /** One background Watch along review, or the learner’s explicit reply to one. */

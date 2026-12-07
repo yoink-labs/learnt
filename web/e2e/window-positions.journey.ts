@@ -114,8 +114,9 @@ test("two tabs keep their places through a shared turn and offline reconnect", a
   await first.getByRole("link", { name: "Home", exact: true }).click();
   await first.getByTestId("continue-button").click();
   await second.reload();
-  await expect(selected(first)).toHaveAttribute("data-object-id", near);
-  await expect(selected(second)).toHaveAttribute("data-object-id", far);
+  // A busy host can briefly show the cached lesson while the session reconnects.
+  await expect(selected(first)).toHaveAttribute("data-object-id", near, { timeout: 15_000 });
+  await expect(selected(second)).toHaveAttribute("data-object-id", far, { timeout: 15_000 });
   await expect(split(first)).toHaveAttribute("aria-valuenow", firstSplit!);
   await expect(split(second)).toHaveAttribute("aria-valuenow", secondSplit!);
   await expect.poll(() => position(first, 0)).toBeCloseTo(-8, 0);

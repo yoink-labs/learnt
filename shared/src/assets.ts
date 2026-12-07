@@ -24,6 +24,9 @@ export interface Attachment extends AttachmentSource {
   hash: string;
 }
 
+/** An exact page from the PDF source that informed a saved tutor reply. */
+export type PdfCitation = Pick<Attachment, "hash" | "name"> & { page: number };
+
 export interface AssetReference {
   kind: "message" | "canvas" | "history" | "attempt" | "notebook" | "card";
   id: string;

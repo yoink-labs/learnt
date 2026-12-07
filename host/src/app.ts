@@ -830,7 +830,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
             const sent = store.sendMessageIn(lessonId, cmd, noteId
               ? () => coaching.prepareReply(lessonId, noteId, cmd.commandId)
               : undefined, photoAnswer ? (message) => questions.submitPhotoIn(message, photoAnswer, cmd.commandId) : undefined);
-            if (sent.fresh && !noteId && !cmd.purpose && !cmd.selection && !photoAnswer) {
+            if (sent.fresh && !noteId && !cmd.purpose && !cmd.selection && !photoAnswer && !cmd.freeformQuestion) {
               librarySettings.changeGuidanceIn(lessonId, String(sent.receipt.result.messageId), cmd.text);
             }
             return sent;
