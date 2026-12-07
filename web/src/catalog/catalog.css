@@ -51,6 +51,8 @@
 .catalog-export label { display: flex; align-items: center; gap: 8px; }
 .catalog-export .btn { margin-top: 10px; }
 .catalog-export__preview { margin-top: 12px; padding: 12px; border: 1px solid var(--border-hairline); border-radius: var(--radius-md); }
+.pack-file { margin-bottom: 6px; }
+.pack-file img { display: block; max-width: 100%; max-height: 150px; margin-top: 6px; border-radius: var(--radius-sm); }
 .pack-lesson { background: var(--bg-surface); border: 1px solid var(--border-default); border-radius: var(--radius-md); padding: 12px; }
 .pack-lesson > summary { font-weight: 650; }
 .pack-lesson .catalog-credits { margin-bottom: 0; }
