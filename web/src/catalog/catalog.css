@@ -72,3 +72,13 @@
   .catalog-grid { grid-template-columns: 1fr; }
   .catalog-page__header { flex-wrap: wrap; }
 }
+
+.notebook-export-button { margin-top: 10px; }
+.notebook-export__body { padding: 0 20px 16px; }
+.notebook-export__body > [role="alert"] { margin-top: 12px; }
+.notebook-export__details label { display: grid; grid-template-columns: minmax(110px, 1fr) 3fr; }
+.notebook-export__details input {
+  min-width: 0; padding: 6px 8px; background: var(--bg-canvas); color: inherit;
+  border: 1px solid var(--border-default); border-radius: var(--radius-sm); font: inherit;
+}
+.notebook-export .catalog-export__preview p { margin: 5px 0; }

@@ -127,10 +127,11 @@ export function EquationEditor({ latex, display, maxLength, onSave, onClose, mat
         {!numericAnswer && (
           <>
             <button type="button" className="btn btn--secondary btn--small" onClick={() => {
-              setLines([...lines, ""]);
-              setActive(lines.length);
+              const next = active + 1;
+              setLines((previous) => [...previous.slice(0, next), "", ...previous.slice(next)]);
+              setActive(next);
               field.current?.focus();
-            }}>Add line</button>
+            }}>{multiline ? `Insert after line ${active + 1}` : "Add line"}</button>
             <label className="equation-dialog__display">
               <input type="checkbox" checked={block || requiresBlock} disabled={requiresBlock} onChange={(e) => setBlock(e.target.checked)} /> Block
             </label>

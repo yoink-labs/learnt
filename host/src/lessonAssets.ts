@@ -3,18 +3,18 @@ import { type Database, type Row, utcnow } from "./db.ts";
 import { indexAssetCaption } from "./search.ts";
 import { CommandRejected, payloadHash, type Store } from "./store.ts";
 
-export function registerAsset(db: Database, lessonId: string, attachment: Attachment, addedAt = utcnow()) {
+export function registerAsset(db: Database, lessonId: string, attachment: Attachment & { caption?: string }, addedAt = utcnow()) {
   if (!db.get("SELECT 1 FROM assets WHERE hash = ?", attachment.hash)) {
     throw new CommandRejected("not_found", "The attachment could not be found. Add it again.", 404);
   }
   const page = attachment.page ?? 0;
-  const registered = db.get(`INSERT INTO lesson_assets (lesson_id, asset_hash, name, source, page, added_at) VALUES (?, ?, ?, ?, ?, ?)
+  const registered = db.get(`INSERT INTO lesson_assets (lesson_id, asset_hash, name, source, page, added_at, caption) VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(lesson_id, asset_hash, page) DO UPDATE SET
       name = CASE WHEN excluded.source <> 'unknown' AND (lesson_assets.removed_at IS NOT NULL OR lesson_assets.source = 'unknown') THEN excluded.name ELSE lesson_assets.name END,
       source = CASE WHEN excluded.source <> 'unknown' AND (lesson_assets.removed_at IS NOT NULL OR lesson_assets.source = 'unknown') THEN excluded.source ELSE lesson_assets.source END,
       removed_at = NULL
     RETURNING caption`,
-  lessonId, attachment.hash, attachment.name, attachment.source, page, addedAt);
+  lessonId, attachment.hash, attachment.name, attachment.source, page, addedAt, attachment.caption ?? "");
   if (registered?.caption) indexAssetCaption(db, lessonId, attachment.hash, page);
 }
 

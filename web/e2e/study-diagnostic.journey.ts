@@ -1,4 +1,5 @@
 import { expect } from "@playwright/test";
+import type { LessonQuestions } from "@learnt/protocol";
 import { test } from "./fixtures.ts";
 
 test("resumes a goal diagnostic and keeps its evidence after finishing early", async ({ page, host }, testInfo) => {
@@ -66,4 +67,18 @@ test("resumes a goal diagnostic and keeps its evidence after finishing early", a
   await expect(card.getByTestId("answer-result")).toContainText("Correct");
   await expect(card.getByRole("textbox", { name: "Your answer" })).toHaveValue("1");
   await expect(page.getByRole("region", { name: "Goal diagnostic" })).toContainText("Diagnostic finished");
+
+  // An explicit question link still opens an answered question in the finished diagnostic.
+  const lessonPath = new URL(page.url()).hash.slice(1).split("?")[0]!;
+  const response = await page.request.get(`${host.origin}/api/v1${lessonPath}/questions`);
+  expect(response.ok()).toBe(true);
+  const { questions } = await response.json() as LessonQuestions;
+  const { id, version } = questions[0]!.question;
+  const link = new URLSearchParams({ question: id, version: String(version) });
+  await page.goto(`${host.origin}/#${lessonPath}?${link}`);
+  await expect(card.getByTestId("question-step").first()).toHaveAttribute("aria-current", "step");
+  await expect(card.getByTestId("answer-result")).toContainText("Correct");
+  await expect(card.getByRole("button", { name: "Check my answer" })).toHaveCount(0);
+  await card.getByTestId("question-step").last().click();
+  await expect(card).toContainText("An API has 53 records");
 });

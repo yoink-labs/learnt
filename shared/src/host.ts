@@ -11,7 +11,7 @@ import type { GlossaryTerm } from "./glossary.ts";
 import type { CoachingChangedEvent, CoachingCommand, CoachingState } from "./coaching.ts";
 import type { Attachment, PdfCitation } from "./assets.ts";
 import type { BridgeErrorBody, TutorRoute } from "./tutor.ts";
-import type { CanvasObject, HistoryCommand, ObjectCommand, ObjectEvent } from "./canvas.ts";
+import type { CanvasObject, HistoryCommand, ObjectCommand, ObjectEvent, UndoPreview } from "./canvas.ts";
 import type { Attempt, PhotoAnswerTarget, QuestionCommand, QuestionEvent, QuestionVersionRef } from "./questions.ts";
 import type { ObservationCommand, ObservationRecordedEvent } from "./observations.ts";
 import type { BankCommand, CardSavedEvent } from "./bank.ts";
@@ -227,7 +227,7 @@ export type ApiErrorCode =
 
 export interface ApiError {
   /** `current` is set for stale_revision / object_deleted / object_not_deleted conflicts. */
-  error: { code: ApiErrorCode; message: string; current?: CanvasObject };
+  error: { code: ApiErrorCode; message: string; current?: CanvasObject; undoPreview?: UndoPreview };
 }
 
 // ---------------------------------------------------------------- events

@@ -1003,7 +1003,15 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
       return;
     }
     setNotebook(false);
-    if (match.kind === "attempt") {
+    if (match.kind === "question") {
+      setWorkOpen(false);
+      setPane("chat");
+      setCanvasTarget(null);
+      setAttemptTarget(null);
+      setResumedQuestion(null);
+      work.history.returnToLive();
+      work.answers.select(match.id);
+    } else if (match.kind === "attempt") {
       setWorkOpen(false);
       void api.attempt(lessonId, match.id).then(({ attempt }) => {
         setPane("canvas");
@@ -1295,6 +1303,7 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
   const handledTarget = useRef<LessonTarget>();
   useEffect(() => {
     if (state && restored && view.restored && explorations.loaded && handledTarget.current !== target) {
+      if (target?.kind === "question" && !work.answerView.questions.some(({ question }) => question.id === target.id)) return;
       const previous = handledTarget.current;
       handledTarget.current = target;
       if (!connections) setConnectionsOpen(false);
@@ -1306,7 +1315,7 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
         showMatch(target);
       }
     }
-  }, [target, connections, state, restored, view.restored, explorations.loaded]);
+  }, [target, connections, state, restored, view.restored, explorations.loaded, work.answerView.questions]);
 
   const onAttemptPreview = useCallback((active: boolean) => {
     setAttemptPreview(active);
@@ -1341,6 +1350,7 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
       questionSlot={questionSlot}
       questionPaused={!!pausedQuestion}
       diagnosticFinished={diagnosticFinished}
+      questionTarget={target?.kind === "question" ? target : undefined}
       draftScope={draftScope}
       pausedCriteria={pausedQuestion?.question.criteria}
       onPauseQuestion={mode === "ready" && !outbox.first && !outbox.working ? (question) => void pauseQuestion(question) : undefined}
@@ -1374,7 +1384,7 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
         {!notebook && notebookError && <div className="notebook-canvas-notice turn-status turn-status--failed" role="alert">{notebookError}</div>}
       </div>
       <div className="classroom__surface" hidden={!notebook}>
-        <NotebookPane active={notebook} lessonId={lessonId} pages={pages} objects={objects} target={notebookTarget}
+        <NotebookPane active={notebook} lessonId={lessonId} lessonTitle={state?.title ?? ""} pages={pages} objects={objects} target={notebookTarget}
           busy={notebookBusy} mathKeyboard={appearance.mathKeyboard} error={notebookError} run={notebookCommand} openCanvas={openCanvasObject}
           label={(objectId, expectedRevision, text) => notebookCommand({ kind: "object.label", objectId, expectedRevision, text })} />
       </div>
@@ -1478,7 +1488,7 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
         <SplitPane initial={appearance.split / 100} left={chat} right={workspace}
           compactChat={notebook} value={view.view.split} onChange={view.setSplit}
           widerCanvasRequest={state?.widerCanvasRequest}
-          canvasActive={!notebook && !workOpen && !work.historyView.preview && !work.historyView.tutorUndo}
+          canvasActive={!notebook && !workOpen && !work.historyView.preview && !work.historyView.undoReview}
           isCanvasInteracting={isCanvasInteracting} />
       </main>
       {modelRoutingOpen && tutor && <ModelRouting tutor={tutor} onClose={() => setModelRoutingOpen(false)}
