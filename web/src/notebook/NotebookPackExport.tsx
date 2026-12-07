@@ -60,7 +60,7 @@ function ExportDialog({ lessonId, lessonTitle, pages, onClose }: {
     <header>
       <div>
         <h2 id="notebook-export-title">Export lesson pack</h2>
-        <p className="catalog-meta">Share saved passages, referenced images, and their source credit. Learning history stays in this library.</p>
+        <p className="catalog-meta">Share saved passages, referenced images with captions, and a source credit. Learning history stays in this library.</p>
       </div>
       <button type="button" className="btn btn--secondary btn--small" onClick={onClose}>Close</button>
     </header>

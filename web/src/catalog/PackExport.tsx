@@ -81,6 +81,7 @@ export function PackExportReview({ preview, omitted, busy, error, onOmit, onRetr
             </label> : <p><strong>{title}</strong> · {unavailableFile[status]} · Excluded</p>}
             <p className="catalog-meta">Used by {activityTitles.join(", ")}</p>
             {file?.data && <img alt={title} src={`data:${file.mime};base64,${file.data}`} />}
+            {file?.caption && <p className="catalog-prompt-text">{file.caption}</p>}
           </div>;
         })}
       </fieldset>}

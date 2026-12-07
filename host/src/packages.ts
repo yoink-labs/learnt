@@ -120,8 +120,12 @@ export class PackageStore {
       const objectIds = pages.flatMap((page) => page.blocks.flatMap((block) => block.kind === "diagram" ? block.objectIds : []));
       const images = new Map<string, PackAssetReference>();
       const rows = this.db.all(`
-        SELECT o.id, a.hash, a.mime, json_extract(o.state_json, '$.text') AS label
+        SELECT o.id, a.hash, a.mime, json_extract(o.state_json, '$.text') AS label, la.caption
           FROM canvas_objects o JOIN assets a ON a.hash = json_extract(o.state_json, '$.assetHash')
+          JOIN object_revisions origin ON origin.object_id = o.id AND origin.revision = 1
+          LEFT JOIN lesson_assets la ON la.lesson_id = o.lesson_id AND la.asset_hash = a.hash
+            AND la.page = COALESCE(json_extract(origin.payload_json, '$.importSource.page'), 0)
+            AND la.removed_at IS NULL
           WHERE o.lesson_id = ? AND o.deleted = 0 AND o.kind = 'image'
             AND o.id IN (SELECT value FROM json_each(?))`, lessonId, JSON.stringify(objectIds));
       const source = { ...credit, id: "teaching-material" };
@@ -129,6 +133,7 @@ export class PackageStore {
         const hash = String(row.hash);
         images.set(String(row.id), {
           id: `image-${hash}`, title: String(row.label ?? "").trim().slice(0, 200) || "Notebook image",
+          ...(row.caption && { caption: String(row.caption) }),
           hash, mime: row.mime as PackAssetReference["mime"], sourceIds: [source.id],
         });
       }
@@ -206,7 +211,7 @@ export class PackageStore {
     };
     const assets: PackAsset[] = [];
     const items: PackExportPreview["assets"] = [];
-    for (const { data: _, ...asset } of pack.assets ?? []) {
+    for (const { data: _data, ...asset } of pack.assets ?? []) {
       if (!referenced.has(asset.id)) continue;
       const activityTitles = activities.filter((activity) => activity.assetIds?.includes(asset.id)).map(({ title }) => title);
       let status: PackExportPreview["assets"][number]["status"];
@@ -228,7 +233,8 @@ export class PackageStore {
       } catch {
         status = "damaged";
       }
-      items.push({ ...asset, activityTitles, status });
+      const { caption: _, ...reference } = asset;
+      items.push({ ...reference, activityTitles, status });
     }
     return { manifest: manifestFor(assets), assets: items };
   }
@@ -264,7 +270,9 @@ export class PackageStore {
       const lessonId = receipt.lessonId;
       for (const asset of files) {
         if (this.db.get("SELECT 1 FROM assets WHERE hash = ?", asset.hash)) {
-          registerAsset(this.db, lessonId, { hash: asset.hash, name: asset.title, source: "unknown" });
+          registerAsset(this.db, lessonId, {
+            hash: asset.hash, name: asset.title, source: "unknown", caption: asset.caption,
+          });
         }
       }
       this.db.run("INSERT INTO pack_lessons VALUES (?, ?, ?, ?, ?)", id, version, activityId, lessonId, JSON.stringify(material));

@@ -1,4 +1,5 @@
 import {
+  MAX_ASSET_CAPTION,
   MAX_PACK_FILE_BYTES,
   MAX_PROMPT_SHARE_BYTES,
   PACKAGE_SCHEMA_VERSION,
@@ -93,6 +94,7 @@ const lessonPack = obj({
   assets: optional(arr(obj({
     id: materialId,
     title: name(200),
+    caption: optional(name(MAX_ASSET_CAPTION)),
     sourceIds: arr(materialId, { min: 1, max: 32 }),
     hash: sha256,
     mime: lit("image/png", "image/jpeg", "image/webp"),

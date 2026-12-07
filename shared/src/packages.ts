@@ -63,6 +63,7 @@ export interface PackActivity {
 export interface PackAssetReference {
   id: string;
   title: string;
+  caption?: string;
   sourceIds: string[];
   hash: string;
   mime: ImageAsset["mime"];

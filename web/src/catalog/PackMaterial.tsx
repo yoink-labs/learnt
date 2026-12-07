@@ -47,6 +47,7 @@ export function PackFiles({ files, sources, display, imageSource }: {
           <span className="catalog-meta"> · {file.sourceIds.map((id) => sources.find((source) => source.id === id)?.title).join(", ")}</span>
           {src ? <PackImage key={src} src={src} title={file.title} />
             : imageSource && <p className="catalog-meta">Image file unavailable offline</p>}
+          {file.caption && <p className="catalog-prompt-text">{file.caption}</p>}
         </li>;
       })}
     </ul>
