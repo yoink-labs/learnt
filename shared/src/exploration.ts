@@ -8,6 +8,7 @@ export interface Exploration {
   anchor: Message;
   canvasSequence: number;
   saved: boolean;
+  offeredByTutor?: true;
 }
 
 export interface RevisedSlot {

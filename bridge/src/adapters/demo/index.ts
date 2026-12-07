@@ -268,8 +268,8 @@ export class DemoAdapter implements TutorAdapter {
     const practiced = learner?.practice ? demoPractice(thread.lessonId, learner.practice, t?.ok<LessonQuestions>("read_questions") ?? null, sink) : null;
     if (practiced) return practiced;
     const tangent = /^\s*(?:tangent|side question):\s*(.{1,100})/i.exec(text);
-    if (tangent && sink.tool?.({ name: "suggest_exploration", actionId: "demo-exploration", args: { topic: tangent[1]!.trim() } }).ok) {
-      return "We can give that question its own space and come back to your current work. Choose Explore from here to continue there.";
+    if (tangent && sink.tool?.({ name: "create_exploration", actionId: "demo-exploration", args: { topic: tangent[1]!.trim() } }).ok) {
+      return "I made a linked lesson for that question under Explorations. We can continue here and come back to the detour whenever you like.";
     }
     const observe = () => demoObserve(t);
     const ctx = () => t?.ok<TutorLearnerContext>("read_learner_context") ?? learner;

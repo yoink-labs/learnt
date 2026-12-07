@@ -253,7 +253,7 @@ describe("daex adapter in-process", () => {
         fetch(config.url, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: 3, method, params }) });
       const listed = await (await rpc("tools/list")).json() as { result: { tools: { name: string }[] } };
       expect(listed.result.tools.map((entry) => entry.name)).toEqual([
-        "suggest_exploration", "read_notebook", "compose_notebook", "read_photo", "place_photo", "write_transcription", "read_selection", "read_current_objects", "create_object", "update_object", "add_label", "highlight", "move_view",
+        "create_exploration", "read_notebook", "compose_notebook", "read_photo", "place_photo", "write_transcription", "read_selection", "read_current_objects", "create_object", "update_object", "add_label", "highlight", "move_view",
         "set_teaching_guidance", "propose_study_plan", "read_questions", "read_skills", "record_evidence", "ask_question", "read_learner_context", "record_observation", "correct_observation", "list_saved_questions", "save_questionnaire", "save_to_bank",
       ]);
       expect(listed.result.tools.find((entry) => entry.name === "create_object")).toMatchObject({

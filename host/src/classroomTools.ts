@@ -1,9 +1,10 @@
 import type { TutorToolCall, TutorToolOutcome } from "@learnt/bridge";
 import { LABEL_MAX, type CanvasObject, type LessonEvent } from "@learnt/protocol";
 import { resolveSelection, type CanvasStore } from "./canvas.ts";
-import { InvalidPayload, parseAssessmentDefinition, parseExplorationSuggestion, parseLessonCommand, parseTutorComposition, parseTutorCorrection, parseTutorEvidence, parseTutorObservation, parseTutorSave, parseTutorTarget } from "./protocol.ts";
+import { InvalidPayload, parseAssessmentDefinition, parseExplorationTopic, parseLessonCommand, parseTutorComposition, parseTutorCorrection, parseTutorEvidence, parseTutorObservation, parseTutorSave, parseTutorTarget } from "./protocol.ts";
 import type { AssessmentStore } from "./assessment.ts";
 import type { BankStore } from "./bank.ts";
+import type { ExplorationStore } from "./explorations.ts";
 import type { NotebookStore } from "./notebook.ts";
 import type { ObservationStore } from "./observations.ts";
 import type { QuestionStore } from "./questions.ts";
@@ -54,6 +55,7 @@ export function runClassroomTool(
   notebook: NotebookStore | null = null,
   settings: LibrarySettings | null = null,
   assessments?: AssessmentStore,
+  explorations?: ExplorationStore,
 ): { result: TutorToolOutcome; events: LessonEvent[] } {
   const { store } = canvas;
   const { db } = store;
@@ -69,7 +71,8 @@ export function runClassroomTool(
     const publishesEvent = editKind || call.name === "highlight" || call.name === "move_view"
       || call.name === "record_evidence" || call.name === "write_transcription"
       || call.name === "place_photo" || call.name === "propose_study_plan" || call.name === "ask_question" || call.name === "record_observation" || call.name === "correct_observation"
-      || call.name === "save_to_bank" || call.name === "compose_notebook" || call.name === "save_questionnaire";
+      || call.name === "save_to_bank" || call.name === "compose_notebook" || call.name === "save_questionnaire"
+      || call.name === "create_exploration";
     const actionScope = publishesEvent ? String(turn.learner_message_id) : turnId;
     const digest = payloadHash(`tool:${lessonId}:${actionScope}`, { name: call.name, args });
     const commandId = `tool_${payloadHash(attemptId, { actionId: call.actionId })}`;
@@ -170,9 +173,14 @@ export function runClassroomTool(
         events.push(store.appendEvent(lessonId, call.name === "highlight" ? "canvas.highlight" : "canvas.focus", commandId, {
           objectId, revision: object.revision, turnId,
         }));
+      } else if (explorations && call.name === "create_exploration") {
+        const { topic } = parseExplorationTopic(args);
+        const started = explorations.startIn(lessonId, String(turn.learner_message_id), commandId, { topic: topic.trim() });
+        value = { lessonId: started.branch.lessonId, title: started.branch.title };
+        events.push(...started.events);
       } else if (call.name === "suggest_exploration") {
         if (store.explorationOrigin(lessonId)) throw new InvalidPayload("This lesson is already an exploration.");
-        const { topic } = parseExplorationSuggestion(args);
+        const { topic } = parseExplorationTopic(args);
         const suggestion = { messageId: String(turn.learner_message_id), topic: topic.trim() };
         value = suggestion;
         events.push(store.appendEvent(lessonId, "exploration.suggested", commandId, suggestion));
