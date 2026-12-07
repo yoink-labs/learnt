@@ -49,8 +49,8 @@ const assessmentPrompt = {
 };
 const tools = [
   {
-    name: "suggest_exploration",
-    description: "Offer a linked exploration when the learner's curiosity develops into a distinct line of study. The learner decides whether to open it. Answer brief asides in the current lesson.",
+    name: "create_exploration",
+    description: "Create an optional linked exploration from the current learner message when their curiosity develops into a distinct line of study. Answer brief asides in the current lesson. On success, tell the learner the linked lesson is available under Explorations and continue the conversation here. The learner decides whether to open it.",
     inputSchema: shape({ topic: { type: "string", minLength: 1, maxLength: 100 } }, ["topic"]),
   },
   { name: "read_notebook", description: "Read this lesson’s ordered notebook pages, their blocks and current revisions.", inputSchema: shape({}) },

@@ -82,6 +82,31 @@ test("discusses the selected saved code run and keeps both references on reopen"
   }
 });
 
+test("a tutor detour stays optional and returning restores the learner's draft", async ({ page, host }) => {
+  await page.goto(host.signIn);
+  await startLesson(page, lesson);
+  const parentUrl = page.url();
+  const chat = conversation(page);
+  const composer = chat.getByRole("textbox", { name: "Message", exact: true });
+  const topic = "How do ratios scale a recipe?";
+  await composer.fill(`Tangent: ${topic}`);
+  await composer.press("Enter");
+  await expect(chat.getByTestId("tutor-message").last()).toContainText("I made a linked lesson");
+  const detour = chat.getByRole("link", { name: `${topic} Optional detour` });
+  await expect(detour).toBeVisible();
+  await expect(page).toHaveURL(parentUrl);
+  const draft = "Back to fractions: what if the denominators match?";
+  await composer.fill(draft);
+  await detour.click();
+  await expect(chat.getByText("Current exploration")).toBeVisible();
+  await expect(page).not.toHaveURL(parentUrl);
+  await expect(composer).toHaveValue("");
+  await chat.getByRole("button", { name: "Save tangent & return", exact: true }).click();
+  await expect(page).toHaveURL(parentUrl);
+  await expect(composer).toHaveValue(draft);
+  await expect(chat.getByRole("link", { name: `${topic} Saved` })).toBeVisible();
+});
+
 test("reviews a selected tutor edit again when an affected revision changes", async ({ page, host }) => {
   await page.goto(host.signIn);
   await startLesson(page, "Why does a compass point north?");
