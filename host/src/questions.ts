@@ -510,7 +510,7 @@ export class QuestionStore {
         if (cmd.answer === undefined || !cmd.answer.trim()) throw new InvalidPayload("body.answer: type your answer first");
         const value = parseNumberAnswer(cmd.answer);
         if (value === null) throw new CommandRejected("answer_unreadable", "Enter a number or a fraction such as 3/4.", 400);
-        answer = cmd.answer.trim();
+        answer = cmd.answer;
         result = gradeNumericAnswer(criteria, answer, value);
       } else {
         if (cmd.answer !== undefined) throw new InvalidPayload("body.answer: this question is answered by marking the diagram");
