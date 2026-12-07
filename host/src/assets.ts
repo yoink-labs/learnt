@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, statSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, statSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { join } from "node:path";
 import sharp from "sharp";
@@ -91,6 +91,8 @@ export function hashImage(bytes: Buffer): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
+export type PreparedImage = Pick<ImageAsset, "mime" | "width" | "height" | "hash"> & { bytes: Buffer };
+
 export class AssetStore {
   private readonly directory: string;
   private readonly previews = new Map<string, Promise<{ data: string; mimeType: string }>>();
@@ -107,7 +109,24 @@ export class AssetStore {
   }
 
   bytes(asset: ImageAsset): Buffer {
-    return readFileSync(join(this.directory, asset.hash));
+    try {
+      return readFileSync(join(this.directory, asset.hash));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        throw new CommandRejected("not_found", "Image asset file is missing.", 404);
+      }
+      throw error;
+    }
+  }
+
+  verifiedBytes(asset: ImageAsset): Buffer | null {
+    const path = join(this.directory, asset.hash);
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    if (!stat) return null;
+    if (!stat.isFile() || stat.size !== asset.size) throw new Error("Invalid asset file size.");
+    const bytes = this.bytes(asset);
+    if (hashImage(bytes) !== asset.hash) throw new Error("Invalid asset checksum.");
+    return bytes;
   }
 
   /** Cache a bounded vision payload by the immutable source hash for this host run. */
@@ -167,6 +186,11 @@ export class AssetStore {
     const brand = bytes.subarray(8, 12).toString("ascii");
     const heif = bytes.toString("latin1", 4, 8) === "ftyp" && /^(hei[cmsx]|hev[cmsx]|mif1|msf1)$/.test(brand);
     if (heif) return this.importHeic(bytes);
+    return this.persist(await this.prepare(bytes, declaredType));
+  }
+
+  async prepare(bytes: Buffer, declaredType = ""): Promise<PreparedImage> {
+    if (bytes.length > MAX_IMAGE_BYTES) throw tooLarge();
     const png = bytes.subarray(0, 8).equals(PNG_SIGNATURE);
     const jpeg = bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
     const webp = bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP";
@@ -207,9 +231,20 @@ export class AssetStore {
     }
     if (bytes.length > MAX_IMAGE_BYTES) throw tooLarge();
 
-    const hash = hashImage(bytes);
+    return { bytes, hash: hashImage(bytes), mime, width, height };
+  }
+
+  persist({ bytes, hash, mime, width, height }: PreparedImage, repair = false): ImageAsset {
     const existing = this.db.get("SELECT hash FROM assets WHERE hash = ?", hash);
-    if (existing) return this.get(hash);
+    if (existing) {
+      const asset = this.get(hash);
+      if (!repair) return asset;
+      try {
+        if (this.verifiedBytes(asset)) return asset;
+      } catch {
+        // Prepared bytes can restore the same content-addressed file.
+      }
+    }
 
     mkdirSync(this.directory, { recursive: true, mode: 0o700 });
     const temporary = join(this.directory, `.${randomUUID()}.tmp`);
@@ -220,7 +255,7 @@ export class AssetStore {
       rmSync(temporary, { force: true });
     }
     // A crash before registration can leave an unreferenced file, which a repeat import can reuse safely.
-    this.db.run("INSERT INTO assets VALUES (?, ?, ?, ?, ?, ?)", hash, mime, bytes.length, width, height, utcnow());
+    if (!existing) this.db.run("INSERT INTO assets VALUES (?, ?, ?, ?, ?, ?)", hash, mime, bytes.length, width, height, utcnow());
     return this.get(hash);
   }
 }
