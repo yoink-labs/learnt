@@ -172,7 +172,7 @@ function Question({ pack, question, busy, perform, onFinished, styles }: {
   const picture = question.diagram;
   return <View style={styles.card}>
     <Text style={styles.muted}>{pack.download.questions.length - practiceRemaining(pack).length + 1} of {pack.download.questions.length} · {question.skill}</Text>
-    <Prose style={styles.copy} text={question.prompt} />
+    <Prose style={styles.copy} text={question.prompt} copy />
     {picture && question.kind === 'numeric' && <Button styles={styles} label={showDiagram ? 'Hide saved diagram' : 'View the saved diagram'} action={() => setShowDiagram((shown) => !shown)} />}
     {picture && (question.kind === 'diagram_selection' || showDiagram) && <Pressable style={styles.diagram} accessibilityLabel="Frozen diagram for this question" accessibilityRole="image"
       onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
@@ -213,7 +213,7 @@ function Question({ pack, question, busy, perform, onFinished, styles }: {
       </View>}
     </>}
     {progress?.revealed && <View style={styles.explanation}>
-      <Text style={styles.subheading}>Explanation</Text><Prose style={styles.copy} text={question.explanation} />
+      <Text style={styles.subheading}>Explanation</Text><Prose style={styles.copy} text={question.explanation} copy />
     </View>}
     {progress?.upload && <Text accessibilityLiveRegion="polite" style={styles.muted}>Answer saved on this device. {REVEAL_ORDER_LABEL[progress.upload.revealOrder]}.</Text>}
     <View style={styles.actions}>

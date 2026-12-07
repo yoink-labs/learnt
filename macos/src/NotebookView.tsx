@@ -247,7 +247,7 @@ export function NotebookView({ conn, lessonId, pages: loadedPages, objects, targ
         <View key={entry.id} style={[styles.passage, matched && styles.match]}>
           {(entry.createdBy === 'tutor' || entry.author === 'tutor') &&
             <Text style={styles.tutor}>{entry.author === 'learner' ? 'Tutor · Edited by you' : 'Tutor'}</Text>}
-          <Prose style={styles.body} text={entry.text} />
+          <Prose style={styles.body} text={entry.text} copy />
           <View style={styles.actions}>
             <Button disabled={busy || !!draft} onPress={() =>
               startDraft({ kind: 'passage', pageId: page.id, id: entry.id, base: entry.text, text: entry.text })}>Edit passage</Button>
@@ -334,7 +334,7 @@ export function NotebookView({ conn, lessonId, pages: loadedPages, objects, targ
               {changed && (
                 <>
                   <Text style={styles.secondary}>A newer revision is saved.</Text>
-                  <Prose style={styles.body} text={currentText ?? 'The passage was removed.'} />
+                  <Prose style={styles.body} text={currentText ?? 'The passage was removed.'} copy />
                   <Button onPress={() => setDraft(draft.kind === 'title'
                     ? { ...draft, base: currentText ?? '' } : { ...draft, base: currentText })}>Keep my draft</Button>
                 </>
@@ -410,7 +410,7 @@ function TutorEdit({ conn, lessonId, page, busy, undo }: {
           {changes && <Text style={styles.secondary}>{before ? `Undo restores revision ${before.revision} as a new revision.` : 'Undo removes this page.'}</Text>}
           {before && before.title !== page.title && <Text style={styles.secondary}>Renamed from “{before.title}”.</Text>}
           {changes?.changed.map((block) => block.kind === 'passage'
-            ? <Prose key={block.id} style={styles.body} text={block.text} />
+            ? <Prose key={block.id} style={styles.body} text={block.text} copy />
             : <Text key={block.id} style={styles.body}>Canvas placement · {block.objectIds.length} objects</Text>)}
           {changes?.reordered && <Text style={styles.secondary}>Reordered the passages or placements.</Text>}
           {!!changes?.removed.length && <Text style={styles.secondary}>Removed blocks are saved in the prior revision.</Text>}

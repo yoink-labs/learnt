@@ -1,5 +1,5 @@
-import React, { memo, useMemo } from 'react';
-import { ScrollView, StyleSheet, Text, View, type StyleProp, type TextStyle } from 'react-native';
+import React, { memo, useMemo, useState } from 'react';
+import { Clipboard, Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type TextStyle } from 'react-native';
 import { delimit, tokenizeMath } from '@learnt/protocol';
 import { colors } from '../theme';
 import { mathLayout, type MathNode } from './mathLayout';
@@ -8,10 +8,11 @@ interface Props {
   text: string;
   style?: StyleProp<TextStyle>;
   provisional?: boolean;
+  copy?: boolean;
   numberOfLines?: number;
 }
 
-export const MathText = memo(function MathText({ text, style, provisional, numberOfLines }: Props) {
+export const MathText = memo(function MathText({ text, style, provisional, copy, numberOfLines }: Props) {
   const tokens = useMemo(() => tokenizeMath(text, provisional), [text, provisional]);
   if (tokens.every((token) => token.kind === 'text')) {
     return <Text style={style} selectable numberOfLines={numberOfLines}>{tokens.map((token) => token.text).join('')}</Text>;
@@ -36,7 +37,7 @@ export const MathText = memo(function MathText({ text, style, provisional, numbe
     } else {
       if (token.display && rows.at(-1)!.length) nextRow();
       add(<Expression key={index} latex={token.latex} display={token.display} unfinished={token.kind === 'unclosed'}
-        provisional={provisional} size={size} ink={ink} />);
+        provisional={provisional} size={size} ink={ink} copy={copy} />);
       if (token.display) nextRow();
     }
   }
@@ -47,7 +48,7 @@ export const MathText = memo(function MathText({ text, style, provisional, numbe
   </View>)}</View>;
 });
 
-export const Expression = memo(function Expression({ latex, display, size, ink, unfinished, provisional }: {
+export const Expression = memo(function Expression({ latex, display, size, ink, copy, unfinished, provisional }: {
   latex: string; display: boolean; size: number; ink: string; copy?: boolean; unfinished: boolean; provisional?: boolean;
 }) {
   const root = useMemo(() => unfinished ? null : mathLayout(latex, display), [latex, display, unfinished]);
@@ -62,8 +63,28 @@ export const Expression = memo(function Expression({ latex, display, size, ink, 
       {source}{provisional ? '' : unfinished ? ' · Unclosed equation' : ' · Invalid equation'}
     </Text>
   );
-  return display ? <ScrollView horizontal style={styles.display}>{formula}</ScrollView> : formula;
+  const rendered = display ? <ScrollView horizontal style={styles.display}>{formula}</ScrollView> : formula;
+  if (!root || !copy || provisional) return rendered;
+  return (
+    <View style={[styles.copyable, !display && styles.inlineCopy]}>
+      {rendered}
+      <CopyLatex key={latex} latex={latex} display={display} size={size} ink={ink} />
+    </View>
+  );
 });
+
+function CopyLatex({ latex, display, size, ink }: { latex: string; display: boolean; size: number; ink: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel="Copy LaTeX" accessibilityValue={copied ? { text: 'Copied' } : undefined}
+      style={[styles.copyButton, display && styles.blockCopyButton]} onPress={() => {
+        Clipboard.setString(latex);
+        setCopied(true);
+      }}>
+      <Text style={[styles.copyLabel, { fontSize: Math.max(11, size * .75), color: ink }]}>{copied ? 'Copied' : 'Copy LaTeX'}</Text>
+    </Pressable>
+  );
+}
 
 function Formula({ node, size, ink }: { node: MathNode; size: number; ink: string }) {
   if (node.kind === 'annotation' || node.kind === 'annotation-xml') return null;
@@ -163,6 +184,11 @@ const styles = StyleSheet.create({
   paragraph: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' },
   expression: { flexShrink: 0, maxWidth: '100%', paddingHorizontal: 1 },
   display: { flexGrow: 0, maxWidth: '100%', marginVertical: 5 },
+  copyable: { maxWidth: '100%' },
+  inlineCopy: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 4 },
+  copyButton: { paddingHorizontal: 4, paddingVertical: 2 },
+  blockCopyButton: { alignSelf: 'flex-start' },
+  copyLabel: { textDecorationLine: 'underline' },
   row: { flexDirection: 'row', alignItems: 'center' },
   glyph: { fontFamily: 'Times New Roman', includeFontPadding: false },
   fraction: { alignItems: 'stretch', marginHorizontal: 1.5 },
