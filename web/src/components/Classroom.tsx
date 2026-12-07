@@ -974,7 +974,15 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
       return;
     }
     setNotebook(false);
-    if (match.kind === "attempt") {
+    if (match.kind === "question") {
+      setWorkOpen(false);
+      setPane("chat");
+      setCanvasTarget(null);
+      setAttemptTarget(null);
+      setResumedQuestion(null);
+      work.history.returnToLive();
+      work.answers.select(match.id);
+    } else if (match.kind === "attempt") {
       setWorkOpen(false);
       void api.attempt(lessonId, match.id).then(({ attempt }) => {
         setPane("canvas");
@@ -1266,6 +1274,7 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
   const handledTarget = useRef<LessonTarget>();
   useEffect(() => {
     if (state && restored && view.restored && explorations.loaded && handledTarget.current !== target) {
+      if (target?.kind === "question" && !work.answerView.questions.some(({ question }) => question.id === target.id)) return;
       const previous = handledTarget.current;
       handledTarget.current = target;
       if (!connections) setConnectionsOpen(false);
@@ -1277,7 +1286,7 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
         showMatch(target);
       }
     }
-  }, [target, connections, state, restored, view.restored, explorations.loaded]);
+  }, [target, connections, state, restored, view.restored, explorations.loaded, work.answerView.questions]);
 
   const onAttemptPreview = useCallback((active: boolean) => {
     setAttemptPreview(active);
@@ -1311,6 +1320,7 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
       savingQuestion={savingQuestion}
       questionSlot={questionSlot}
       questionPaused={!!pausedQuestion}
+      questionTarget={target?.kind === "question" ? target : undefined}
       draftScope={draftScope}
       pausedCriteria={pausedQuestion?.question.criteria}
       onPauseQuestion={mode === "ready" && !outbox.first && !outbox.working ? (question) => void pauseQuestion(question) : undefined}
