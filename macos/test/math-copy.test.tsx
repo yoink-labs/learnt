@@ -113,7 +113,7 @@ test('a Mac opening reply offers equation copy alongside both earlier-lesson act
     openSocket: () => ({ onopen: null, onmessage: null, onclose: null, send() {}, close() {} }),
     imageSource: () => { throw new Error('Unexpected image'); },
   };
-  const { tree, clipboard } = await mount(t, <LessonView conn={conn} lessonId={lessonId}
+  const { tree, clipboard } = await mount(t, <LessonView conn={conn} lessonId={lessonId} windowId="test-window" positions={new Map()}
     onOpen={(id, messageId) => opened.push([id, messageId])} onStudy={() => {}}
     colors={colors} scale={1} appearance={DEFAULT_APPEARANCE} settingsOpen />);
   const reply = tree.root.findByProps({ testID: 'tutor-message' });
