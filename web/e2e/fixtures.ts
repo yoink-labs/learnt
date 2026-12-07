@@ -19,8 +19,9 @@ interface JourneyHost extends Endpoints {
   finishResearch(attempt: number, outcome: ResearchResolution["outcome"]): Promise<void>;
 }
 
-export const test = base.extend<{ host: JourneyHost }>({
-  host: async ({}, use, testInfo) => {
+export const test = base.extend<{ host: JourneyHost; catalogUrl: string }>({
+  catalogUrl: "",
+  host: async ({ catalogUrl }, use, testInfo) => {
     await mkdir(testInfo.outputDir, { recursive: true });
     const dataDir = await mkdtemp(join(testInfo.outputDir, "library-"));
     const entry = testInfo.outputPath("journey-host.mjs");
@@ -42,7 +43,7 @@ export const test = base.extend<{ host: JourneyHost }>({
     async function start(port: string): Promise<Endpoints> {
       researchTurns.clear();
       const launched = spawn(process.execPath, [entry, dataDir, join(webRoot, "dist"), port], {
-        env: { TZ: "UTC" },
+        env: { TZ: "UTC", LEARNT_CATALOG_URL: catalogUrl },
         stdio: ["ignore", "ignore", "inherit", "ipc"],
       });
       child = launched;

@@ -125,6 +125,34 @@ describe("daex adapter in-process", () => {
     }
   });
 
+  it("sends interview rules and the current requirements through a transient thread without classroom tools", async () => {
+    const h = harness();
+    try {
+      const { threadId, classroom } = await h.adapter.openThread({
+        lessonId: "interview-1", model: MODEL, history: [], role: "consultant", purpose: "interview", transient: true,
+      });
+      expect(classroom).toBe(false);
+      expect(h.client.openCalls[0]?.opts).toMatchObject({
+        instructions: { text: expect.stringContaining("the interviewer") },
+        mcpServers: {}, loadUserMcpServers: false,
+      });
+      const text = "Do network timeouts count?";
+      const requirements = ["Consider only network timeouts."];
+      await new Promise<void>((resolve, reject) => {
+        h.adapter.send({
+          threadId, turnId: "interview-1", text, interview: { kind: "clarification", requirements, history: [] },
+        }, { delta() {}, completed: () => resolve(), error: reject, cancelled: () => reject(new Error("Cancelled")) });
+      });
+      const prompt = h.client.threadsByKey.get(threadId)?.sent[0];
+      expect(prompt).toContain('Return "defer" for requests for guidance');
+      expect(prompt).toContain(JSON.stringify({ kind: "clarification", requirements, history: [], request: text }));
+      await h.adapter.releaseThread(threadId);
+      expect(h.client.threadsByKey.has(threadId)).toBe(false);
+    } finally {
+      await h.adapter.dispose();
+    }
+  });
+
   it("sends the current teaching prompt and focus override on every managed turn", async () => {
     const h = harness();
     try {

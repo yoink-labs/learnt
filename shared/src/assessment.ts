@@ -53,6 +53,8 @@ export type AssessmentSupportKind = "clarification" | "collaboration" | "hint" |
 export interface AssessmentSupport {
   kind: AssessmentSupportKind | "feedback";
   text: string;
+  /** Interviewer reply to text. Older entries may contain only a learner note. */
+  reply?: string;
 }
 
 export interface AssessmentAttempt {
@@ -121,7 +123,8 @@ export function assessmentReadiness(plan: StudyPlan): AssessmentReadiness {
   const missing = [...new Set(plan.items.filter((item) => item.evidence.status === "unknown").map((item) => item.title))];
   const pending = plan.items.filter((item) => !item.completed && !item.sharedWith);
   const remainingMinutes = pending.reduce((sum, item) => sum + item.minutes, 0);
-  const judgment = remainingMinutes > plan.availableMinutes || pending.some((item) => !item.date)
+  const missingSlot = plan.items.some((item) => !item.completed && !(item.sharedWith ? item.sharedWith.date : item.date));
+  const judgment = remainingMinutes > plan.availableMinutes || missingSlot
     ? "Beyond capacity"
     : !plan.items.some((item) => item.evidence.status !== "unknown")
       ? "Too little evidence"
@@ -136,7 +139,7 @@ export interface AssessmentLibrary {
 
 export type AssessmentAction =
   | { kind: "draft" | "submit"; answer: AssessmentAnswer }
-  | { kind: "clarification" | "collaboration"; text: string }
+  | { kind: "clarification" | "collaboration"; text: string; index?: number }
   | { kind: "reveal" | "hint"; index: number }
   | { kind: "note"; index: number; attemptId: string | null; note: AssessmentNote }
   | { kind: "advance" | "skip" | "revise" | "pause" | "resume" | "finish" };

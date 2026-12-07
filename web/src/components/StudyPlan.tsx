@@ -400,7 +400,8 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                   <strong>{readiness?.judgment}</strong>
                   <dl>
                     <div><dt>Planned work left</dt><dd>{remaining} min</dd></div>
-                    <div><dt>Available through {dateLabel(plan.deadline)}</dt><dd>{plan.availableMinutes} min</dd></div>
+                    {!!plan.reviewReservedMinutes && <div><dt>Reserved for reviews</dt><dd>{plan.reviewReservedMinutes} min</dd></div>}
+                    <div><dt>Available for practice through {dateLabel(plan.deadline)}</dt><dd>{plan.availableMinutes} min</dd></div>
                   </dl>
                   <meter min={0} max={Math.max(1, remaining, plan.availableMinutes)} value={Math.min(remaining, plan.availableMinutes)}
                     aria-label="Planned minutes against available minutes" />
@@ -464,7 +465,8 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                   </div>)}
                   {sharedItems.map((item) => <div className="study-row" key={item.id}>
                     <div>
-                      <div className="meta">Shared with {item.sharedWith!.goalTitle} · {dateLabel(item.sharedWith!.date)}</div>
+                      <div className="meta">Shared with {item.sharedWith!.goalTitle} · {item.sharedWith!.date
+                        ? dateLabel(item.sharedWith!.date) : "Beyond capacity"}</div>
                       <strong><Prose compact text={item.title} /></strong>
                     </div>
                     <StartPractice item={item} busy={action.busy} archived={!active} start={() => start(plan, item.id)} />

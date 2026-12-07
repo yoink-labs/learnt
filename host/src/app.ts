@@ -24,10 +24,13 @@ import {
 import { EventBus, type Subscriber } from "./bus.ts";
 import { CanvasStore, canvasRoute, LEARNER } from "./canvas.ts";
 import { dbPath, type Settings } from "./config.ts";
+import { ChessAnalysisStore } from "./chessAnalysis.ts";
 import { Database, lockLibrary } from "./db.ts";
 import { deviceName, DeviceStore, lanAddresses, PairingManager, type PairingCode } from "./devices.ts";
 import {
   InvalidPayload,
+  objectIdCheck,
+  parse,
   parseClientFrame,
   parseChessAnalysisRequest,
   parseCreateLesson,
@@ -49,6 +52,7 @@ import { ObservationStore, observationRoute } from "./observations.ts";
 import { BankStore, bankRoute } from "./bank.ts";
 import { parseInstallPackage, parsePackActivity, parsePackExport, parsePackageSource } from "./packageProtocol.ts";
 import { PackageStore } from "./packages.ts";
+import { CuratedCatalog } from "./packageCatalog.ts";
 import { ChessAnalyzer } from "./stockfish.ts";
 import { CodeRuns, parseCodeRunCursor, parseStartCodeRun } from "./codeRuns.ts";
 import { parseClientId, parseReadingUpdate, ReadingStore } from "./reading.ts";
@@ -193,9 +197,11 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     throw err;
   }
   const store = new Store(db, settings.adapter);
-  const packages = new PackageStore(db);
+  const catalog = new CuratedCatalog(settings.catalogUrl);
+  const packages = new PackageStore(db, () => catalog.packages());
   const canvas = new CanvasStore(store, packages);
   const chess = new ChessAnalyzer(packages);
+  const chessAnalysis = new ChessAnalysisStore(db, canvas, chess);
   const codeRuns = new CodeRuns(store, canvas, opts.codeTimeoutMs);
   const assets = new AssetStore(db, settings.dataDir);
   const questions = new QuestionStore(store, canvas);
@@ -230,7 +236,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   turns.study = study;
   const practice = new OfflinePractice(store, canvas, questions, assets, study, devices.fingerprint,
     adapter, turns.router, opts.practiceSelectionTimeoutMs);
-  const assessments = new AssessmentStore(db, canvas, study);
+  const assessments = new AssessmentStore(db, canvas, study, adapter, turns.router, opts.idleTimeoutMs);
   turns.assessments = assessments;
   const explorations = new ExplorationStore(store, canvas, study);
   turns.explorations = explorations;
@@ -522,20 +528,29 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     if (route === "/settings/instructions" && get) {
       return sendJson(res, 200, librarySettings.effective(query.get("lesson"), query.get("focus") ?? undefined), { "cache-control": "no-store" });
     }
-    if (route === "/catalog" && get) return sendJson(res, 200, packages.catalog());
+    if (route === "/catalog" && get) {
+      await catalog.refresh();
+      return sendJson(res, 200, packages.catalog(), { "cache-control": "no-store" });
+    }
     const packDownload = /^\/catalog\/packs\/([^/]+)\/([^/]+)\/download$/.exec(route);
     if (packDownload && get) {
+      await catalog.refresh();
       const pack = packages.downloadPack(packDownload[1]!, packDownload[2]!);
       return sendJson(res, 200, pack, {
+        "cache-control": "no-store",
         "content-disposition": `attachment; filename="${pack.id}-${pack.version}.json"`,
         "x-content-type-options": "nosniff",
       });
     }
     if (route === "/catalog/preview" && method === "POST") {
-      return sendJson(res, 200, packages.preview(parsePackageSource(await readJson(req))));
+      const source = parsePackageSource(await readJson(req));
+      await catalog.refresh();
+      return sendJson(res, 200, packages.preview(source));
     }
     if (route === "/catalog/install" && method === "POST") {
-      return sendJson(res, 200, packages.install(parseInstallPackage(await readJson(req))));
+      const command = parseInstallPackage(await readJson(req));
+      await catalog.refresh();
+      return sendJson(res, 200, packages.install(command));
     }
     if (route === "/library/packages" && get) return sendJson(res, 200, packages.library());
     if (route === "/library/packages/export" && method === "POST") {
@@ -608,7 +623,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       return sendJson(res, 200, assessments.library(), { "cache-control": "private, no-store" });
     }
     if (route === "/assessments/commands" && method === "POST") {
-      return sendJson(res, 200, assessments.apply(parseAssessmentCommand(await readJson(req))), { "cache-control": "private, no-store" });
+      return sendJson(res, 200, await assessments.apply(parseAssessmentCommand(await readJson(req))), { "cache-control": "private, no-store" });
     }
     const assessmentRun = /^\/assessments\/runs\/([^/]+)$/.exec(route);
     if (assessmentRun && get) {
@@ -699,11 +714,16 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
         }
       }
       if (lessonRoute[2] === "chess-analysis") {
-        if (method !== "POST") return sendError(res, 405, "bad_request", "Method not allowed");
-        const { objectId, revision } = parseChessAnalysisRequest(await readJson(req));
-        const board = canvas.atCurrentRevision(lessonId, objectId, revision);
-        if (board.deleted || !board.chess) throw new CommandRejected("not_found", "Chessboard not found in this lesson.", 404);
-        return sendJson(res, 200, await chess.analyze(board.chess));
+        const headers = { "cache-control": "private, no-store" };
+        if (get) {
+          const objectId = parse<string>(objectIdCheck, query.get("objectId"), "objectId");
+          return sendJson(res, 200, { analyses: chessAnalysis.list(lessonId, objectId) }, headers);
+        }
+        if (method === "POST") {
+          const { objectId, revision } = parseChessAnalysisRequest(await readJson(req));
+          return sendJson(res, 200, await chessAnalysis.analyze(lessonId, objectId, revision), headers);
+        }
+        return sendError(res, 405, "bad_request", "Method not allowed");
       }
       if (lessonRoute[2] === "study-time") {
         const headers = { "cache-control": "private, no-store" };
@@ -1042,6 +1062,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     },
     async close() {
       practice.close();
+      assessments.close();
       for (const client of wss.clients) client.terminate();
       wss.close();
       await new Promise<void>((done) => {

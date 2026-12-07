@@ -101,6 +101,21 @@ export class DemoAdapter implements TutorAdapter {
       sink.completed("", DEMO_MODEL);
       return;
     }
+    if (params.interview) {
+      const { interview } = params;
+      const request = params.text;
+      if (interview.kind === "clarification") {
+        const terms = new Set(request.toLowerCase().match(/[a-z]{4,}/g));
+        const match = interview.requirements.findIndex((requirement) =>
+          requirement.toLowerCase().match(/[a-z]{4,}/g)?.some((word) => terms.has(word)));
+        const reply = /\b(?:hint|solution|correct answer|solve it|answer key)\b/i.test(request)
+          ? "defer" : match === -1 ? "unspecified" : String(match);
+        sink.completed(reply, DEMO_MODEL);
+      } else {
+        sink.completed(`Let’s work through this together. For “${interview.prompt.slice(0, 240)}”, what small test case would help us check your approach?`, DEMO_MODEL);
+      }
+      return;
+    }
     const makeNotebook = !params.coachingReply && !params.context?.codeRun && !!sink.tool && /\bnotebook\b/i.test(params.text)
       && /\b(add|append|compose|create|edit|make|put|record|revise|save|update|write)\b/i.test(params.text);
     const hasAttachments = !!params.context?.attachments?.length;
