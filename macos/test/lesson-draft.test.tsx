@@ -54,15 +54,32 @@ test('restores a matching Mac selection on return and accepts a newer legacy dra
   await open();
   assert.equal(composer!.draft, 'Short');
   assert.deepEqual(composer!.selectionOverride, { start: 5, end: 5 });
-  await act(async () => composer.sent(composer.revision()));
+  await act(async () => composer.sent(composer.revision(), true));
   await saveLocalLessonDrafts(conn);
   assert.equal(reading.draft, '');
   assert.equal(reading.draftSelection, null);
 
   await act(async () => composer.change('Sent from another window'));
+  const pending = composer!;
+  const cutoff = pending.revision();
   await leave();
   reading = { ...reading, draft: '', draftSelection: null };
   await open();
   assert.equal(composer!.draft, '');
   assert.deepEqual(composer!.selectionOverride, { start: 0, end: 0 });
+  await act(async () => composer.change('Edited after remount'));
+  await act(async () => composer.select({ start: 2, end: 5 }, true));
+  await act(async () => pending.sent(cutoff));
+  await saveLocalLessonDrafts(conn);
+  assert.equal(reading.draft, 'Edited after remount');
+  assert.deepEqual(reading.draftSelection, { start: 2, end: 5 });
+
+  const sending = composer!;
+  const sentAt = sending.revision();
+  await leave();
+  await open();
+  reading = { ...reading, draft: '', draftSelection: null };
+  await act(async () => sending.sent(sentAt));
+  assert.equal(composer!.draft, '');
+  assert.equal(composer!.revision(), sentAt);
 });

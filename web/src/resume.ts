@@ -41,6 +41,7 @@ export interface DraftKeeperOptions {
   storage: KeyValueStore | null;
   now?: () => number;
   delayMs?: number;
+  onSent?: (key: string) => void;
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (handle: unknown) => void;
 }
@@ -107,6 +108,13 @@ export class DraftKeeper {
   restore(host: Pick<ReadingState, "draft" | "draftAt" | "draftSelection"> | null): string {
     const local = this.readLocal();
     const hostAt = host?.draftAt ?? 0;
+    if (local && local.at === hostAt && local.text === "" && host?.draft) {
+      // A delayed GET can predate the send that cleared this exact revision.
+      this.lastAt = hostAt;
+      this.text = "";
+      this.range = null;
+      return this.text;
+    }
     if (local && local.at > hostAt) {
       this.text = local.text;
       this.range = local.selection ?? null;
@@ -143,6 +151,9 @@ export class DraftKeeper {
 
   select(text: string, selection: DraftSelection): void {
     const range = normalizeDraftSelection(text, selection);
+    // A sibling may have replaced the draft before its storage event reaches this tab.
+    const latest = this.readLocal();
+    if (latest && (latest.at > this.lastAt || (latest.at === this.lastAt && latest.text !== text))) return;
     if (text === this.text && !sameDraftSelection(this.range, range)) this.change(text, range);
   }
 
@@ -178,7 +189,9 @@ export class DraftKeeper {
     if (this.timer !== null) this.clearTimer(this.timer);
     this.timer = null;
     this.pending = null;
+    this.lastAt = at;
     this.writeLocal({ text: "", at });
+    this.opts.onSent?.(this.key);
     return "";
   }
 

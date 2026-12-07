@@ -64,12 +64,12 @@ describe("reading state", () => {
     const first = await startHost(dir);
     const lesson = await first.createLesson();
     const native = "macos";
-    const sent = { text: "Photo of my work", at: Date.now() + 1000 };
+    const sent = { text: "Photo of my work", at: 1000 };
     await put(first, lesson, { clientId: native, draft: sent.text, draftAt: sent.at });
     expect(await reading(first, lesson, native)).toMatchObject({ draft: sent.text, draftAt: sent.at });
 
     const cleared = clearSentLessonDraft(sent, sent.at)!;
-    expect(cleared.at).toBeGreaterThan(sent.at);
+    expect(cleared.at).toBe(sent.at + 1);
     await put(first, lesson, { clientId: native, draft: cleared.text, draftAt: cleared.at });
     await put(first, lesson, { clientId: native, draft: sent.text, draftAt: sent.at });
     await first.stop();
@@ -79,6 +79,7 @@ describe("reading state", () => {
     const edited = { text: "New draft after picking the photo", at: cleared.at + 1 };
     await put(relaunched, lesson, { clientId: native, draft: edited.text, draftAt: edited.at });
     expect(clearSentLessonDraft(edited, sent.at)).toBeNull();
+    await put(relaunched, lesson, { clientId: native, draft: cleared.text, draftAt: cleared.at });
     expect(await reading(relaunched, lesson, native)).toMatchObject({ draft: edited.text, draftAt: edited.at });
   });
 

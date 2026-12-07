@@ -50,6 +50,33 @@ test("a tutor detour stays optional and returning restores the learner's draft s
   await expect(chat.getByRole("link", { name: `${topic} Saved` })).toBeVisible();
 });
 
+test("a pending send clears its draft after the same tab reopens the lesson", async ({ page, host }) => {
+  await page.goto(host.signIn);
+  await startLesson(page, lesson);
+  const composer = conversation(page).getByRole("textbox", { name: "Message", exact: true });
+  await composer.fill("Check the units");
+  const arrived = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route("**/commands", async route => {
+    if (route.request().postDataJSON()?.text === "Check the units") {
+      arrived.resolve();
+      await release.promise;
+    }
+    await route.continue();
+  });
+  await composer.press("Enter");
+  try {
+    await arrived.promise;
+    await home(page).click();
+    await lessonLink(page, lesson).click();
+    await expect(composer).toHaveValue("Check the units");
+  } finally {
+    release.resolve();
+  }
+  await expect(composer).toHaveValue("");
+  await expect.poll(() => composer.evaluate(selectionOf)).toEqual([0, 0]);
+});
+
 test("reviews a selected tutor edit again when an affected revision changes", async ({ page, host }) => {
   await page.goto(host.signIn);
   await startLesson(page, "Why does a compass point north?");

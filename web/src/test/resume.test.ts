@@ -129,6 +129,8 @@ describe("drafts", () => {
     const submitted = sender.k.revision;
     sibling.k.change("same words");
     expect(sibling.k.revision).toBeGreaterThan(submitted);
+    sender.k.select("same words", { start: 1, end: 4 });
+    expect(sender.k.revision).toBe(submitted);
     expect(sender.k.sent(submitted)).toBe("same words");
     expect(sender.k.revision).toBe(sibling.k.revision);
   });

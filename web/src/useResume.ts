@@ -35,6 +35,9 @@ export function useResume(lessonId: string) {
         lessonId,
         clientId: CLIENT_ID,
         storage: localStore(),
+        // Storage events only reach other documents. A receipt can arrive after
+        // this tab has unmounted and reopened the same lesson.
+        onSent: (key) => window.dispatchEvent(new StorageEvent("storage", { key })),
         save: (update, opts) => api.saveReading(lessonId, update, opts),
       }),
     [lessonId],

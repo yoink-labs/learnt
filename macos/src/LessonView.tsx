@@ -224,7 +224,7 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
     const sent = forwarded.current;
     if (sent && state?.messages.some((message) => message.text === sent.draft.trim() &&
       Date.parse(message.createdAt) >= sent.since - 1000 && message.attachments?.some(({ source }) => source === 'mac'))) {
-      draftState.sent(sent.revision);
+      draftState.sent(sent.revision, true);
       forwarded.current = null;
     }
   }, [state]);

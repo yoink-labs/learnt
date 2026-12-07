@@ -4,6 +4,7 @@ import type { HostConnection } from './host';
 
 export const MAC_CLIENT = 'macos';
 const drafts = new Map<string, LessonDraft>();
+const draftListeners = new Map<string, Set<(draft: LessonDraft) => void>>();
 const pendingDrafts = new Map<string, LessonDraft>();
 
 const draftUpdate = (draft: LessonDraft) => ({
@@ -40,17 +41,38 @@ export function useLessonDraft(conn: HostConnection, lessonId: string, connected
     else pendingDrafts.delete(key);
     current.current = next;
     setDraft(next);
+    draftListeners.get(key)?.forEach((receive) => receive(next));
   };
 
   useEffect(() => {
+    const listeners = draftListeners.get(key) ?? new Set<(draft: LessonDraft) => void>();
+    const receive = (next: LessonDraft) => {
+      if (current.current === next) return;
+      current.current = next;
+      selection.current = next.selection ?? null;
+      setSelectionOverride(next.selection ?? { start: next.text.length, end: next.text.length });
+      setDraft(next);
+    };
+    listeners.add(receive);
+    draftListeners.set(key, listeners);
+    return () => {
+      listeners.delete(receive);
+      if (!listeners.size) draftListeners.delete(key);
+    };
+  }, [key]);
+
+  useEffect(() => {
     let live = true;
+    const requested = current.current;
     conn.api.reading(lessonId, MAC_CLIENT).then((reading) => {
       if (!live) return;
       setInitialAnchor(reading.anchorFromOtherClient ? null : reading.anchor);
       const previous = current.current;
-      if (reading.draftAt < previous.at) return;
-      const range = normalizeDraftSelection(reading.draft, reading.draftSelection);
-      if (reading.draftAt === previous.at && reading.draft === previous.text && sameDraftSelection(previous.selection, range)) return;
+      if (reading.draftAt < previous.at || (requested !== previous && reading.draftAt === previous.at)) return;
+      const matching = reading.draftAt === previous.at && reading.draft === previous.text;
+      const range = normalizeDraftSelection(reading.draft,
+        matching && reading.draftSelection === undefined ? previous.selection : reading.draftSelection);
+      if (matching && sameDraftSelection(previous.selection, range)) return;
       selection.current = range;
       setSelectionOverride(range ?? { start: reading.draft.length, end: reading.draft.length });
       store({ text: reading.draft, at: reading.draftAt, selection: range });
@@ -98,13 +120,16 @@ export function useLessonDraft(conn: HostConnection, lessonId: string, connected
       if (save && !sameDraftSelection(current.current.selection, next)) change(current.current.text, next);
     },
     revision: () => current.current.at,
-    sent: (at: number) => {
+    sent: (at: number, forwarded = false) => {
+      if (drafts.get(key)?.at !== at) return;
       const cleared = clearSentLessonDraft(current.current, at);
       if (!cleared) return;
       selection.current = null;
       setSelectionOverride(undefined);
-      store(cleared, true);
-      void savePendingDraft(conn, lessonId, key).catch(() => {});
+      // The native send transaction already cleared this exact revision on the host.
+      // A forwarded attachment used the Web client ID, so its native copy still needs saving.
+      store(forwarded ? cleared : { text: '', at }, forwarded);
+      if (forwarded) void savePendingDraft(conn, lessonId, key).catch(() => {});
     },
   };
 }

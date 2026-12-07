@@ -649,6 +649,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
     }
   };
 
+  const queueingDraftAt = useRef<number>();
   const outbox = useAttachmentOutbox(lessonId, connection === "live" && !streaming, ({ command }) => {
     if (command.draftAt !== undefined) placeDraft(keeper.sent(command.draftAt), keeper.selection);
     if (command.purpose === "math_answer") setAnswer(false);
@@ -729,6 +730,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
         ...(!answer && photoAnswer ? { photoAnswer } : {}),
         clientId: CLIENT_ID, draftAt: keeper.revision, selection: selectionReference(attachment),
       };
+      queueingDraftAt.current = command.draftAt;
       void outbox.queue({ lessonId, command, files }).then((queued) => {
         if (queued) {
           setFiles((current) => current.filter((file) => !files.includes(file)));
@@ -736,7 +738,8 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
           setSendError(null);
           setPhotoAnswer(undefined);
         }
-      }).catch(() => setSendError("Could not save the attachment draft on this device."));
+      }).catch(() => setSendError("Could not save the attachment draft on this device."))
+        .finally(() => { queueingDraftAt.current = undefined; });
     } else void send(text, answer, attachment);
   };
 
@@ -980,7 +983,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
             onChange={({ currentTarget: el }) => updateDraft(el.value, { start: el.selectionStart, end: el.selectionEnd }, false)}
             onSelect={({ currentTarget: el }) => {
               // A selection-only change must not move the draft past a pending send's cutoff.
-              if (!restored || outbox.working || outbox.first?.command.draftAt === keeper.revision ||
+              if (!restored || queueingDraftAt.current === keeper.revision || outbox.first?.command.draftAt === keeper.revision ||
                 [...sendVersions.current.values()].includes(keeper.revision)) return;
               keeper.select(el.value, { start: el.selectionStart, end: el.selectionEnd });
             }}

@@ -81,5 +81,6 @@ export function sameDraftSelection(a?: DraftSelection | null, b?: DraftSelection
 
 export function clearSentLessonDraft(current: LessonDraft, sentAt: number): LessonDraft | null {
   if (current.at !== sentAt) return null;
-  return { text: "", at: Math.max(Date.now(), sentAt + 1) };
+  // A delayed handoff receipt must not jump past edits saved while it was pending.
+  return { text: "", at: sentAt + 1 };
 }
