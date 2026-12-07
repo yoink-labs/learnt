@@ -24,6 +24,53 @@ function command(host: Running, lesson: string, body: Record<string, unknown>) {
 }
 
 describe("configured tutor routing", () => {
+  it("sends the cached crop to a successor and retains it on a rejected send", async () => {
+    let reject = true;
+    let handoff = false;
+    const tutor = new RoutingFake((model, _prompt, sink) => {
+      if (reject) sink.error(failure);
+      else if (handoff && model === "haiku") sink.error(limit);
+      else sink.completed("I can see the two overlapping shapes.", model);
+    });
+    const host = await startHost(tempDir(), { adapter: "daex", tutor });
+    await save(host);
+    const lesson = await host.createLesson();
+    const other = await host.createLesson("Independent lesson");
+    const shape = { kind: "ellipse", x: 60, y: 80, width: 100, height: 100, text: "Receiver" };
+    const create = await command(host, lesson, { kind: "object.create", object: shape });
+    const otherShape = await command(host, other, { kind: "object.create", object: shape });
+    const objectId = create.json().result.object.id;
+    const ask = async (lessonId: string, id = objectId) => {
+      const sent = await command(host, lessonId, { kind: "message.send", text: "What does this overlap mean?",
+        selection: { kind: "object", objectId: id, revision: 1 } });
+      expect(sent.status, sent.text).toBe(200);
+      await host.waitSettled(lessonId);
+      return sent.json().result.turnId;
+    };
+    const rejected = await ask(lesson);
+    const initial = tutor.sends.at(-1)!.prompt.context!;
+    expect(initial.visualRegionPng).toBeInstanceOf(Uint8Array);
+    reject = false;
+    expect((await command(host, lesson, { kind: "turn.retry", turnId: rejected })).status).toBe(200);
+    await host.waitSettled(lesson);
+    expect(tutor.sends.at(-1)?.prompt.context?.visualRegionPng).toBe(initial.visualRegionPng);
+    handoff = true;
+    await ask(lesson);
+    const [primary, successor] = tutor.sends.slice(-2);
+    expect(primary?.model).toBe("haiku");
+    expect(primary?.prompt.context?.visualRegionPng).toBeUndefined();
+    expect(successor?.model).toBe("sonnet");
+    expect(successor?.prompt.context?.visualRegionPng).toBe(initial.visualRegionPng);
+
+    expect((await command(host, other, { kind: "message.send", text: "Describe this shape",
+      selection: { kind: "object", objectId, revision: 1 } })).status).toBe(404);
+    await ask(other, otherShape.json().result.object.id);
+    const independent = tutor.sends.at(-1)?.prompt.context;
+    expect(independent?.visualRegion?.id).not.toBe(initial.visualRegion?.id);
+    expect(independent?.visualRegion?.objects).not.toContainEqual({ objectId, revision: 1 });
+    expect(independent?.visualRegionPng).toBeDefined();
+  });
+
   it("validates catalog eligibility, effort, order, authentication and origin", async () => {
     const host = await startHost(tempDir(), { adapter: "daex", tutor: new RoutingFake(() => {}), signedIn: false });
     expect((await save(host)).status).toBe(401);

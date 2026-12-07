@@ -12,6 +12,7 @@ import type {
   Attempt,
   BridgeErrorBody,
   EquationMatch,
+  GlossaryTerm,
   LibraryEquationMatch,
   CancelTurnCommand,
   HistoryEntry,
@@ -131,6 +132,7 @@ export function toMessage(row: Row): Message {
     ...(row.selection_json ? { selection: JSON.parse(s(row.selection_json)) as SelectionAttachment } : {}),
     ...(row.attachments_json ? { attachments: JSON.parse(s(row.attachments_json)) as Message["attachments"] } : {}),
     text: s(row.text),
+    ...(row.glossary_json ? { glossary: JSON.parse(s(row.glossary_json)) as GlossaryTerm[] } : {}),
     ...(row.purpose === "math_answer" ? { purpose: row.purpose } : {}),
     createdAt: s(row.created_at),
   };
@@ -164,8 +166,10 @@ export class Store {
     return this.db.read(() => this.listLessonsIn());
   }
 
-  listLessonsIn(): Lesson[] {
-    return this.db.all("SELECT * FROM lessons l WHERE NOT EXISTS (SELECT 1 FROM events e WHERE e.lesson_id = l.id AND e.sequence = 2 AND e.type = 'exploration.origin') ORDER BY updated_at DESC, id").map(toLesson);
+  listLessonsIn({ includeArchived = false } = {}): Lesson[] {
+    return this.db.all(`SELECT * FROM lessons l WHERE (archived_at IS NULL OR ?)
+      AND NOT EXISTS (SELECT 1 FROM events e WHERE e.lesson_id = l.id AND e.sequence = 2 AND e.type = 'exploration.origin')
+      ORDER BY updated_at DESC, id`, Number(includeArchived)).map(toLesson);
   }
 
   snapshot(lessonId: string): LessonSnapshot {
@@ -648,7 +652,9 @@ export class Store {
   }
 
   /** Commit the tutor reply. No-op (returns []) when the turn already settled. */
-  completeTurn(turnId: string, text: string, model: string | null, relatedLesson?: RelatedLesson): LessonEvent[] {
+  completeTurn(turnId: string, text: string, model: string | null, {
+    glossary = [], relatedLesson,
+  }: { glossary?: GlossaryTerm[]; relatedLesson?: RelatedLesson } = {}): LessonEvent[] {
     return this.db.write(() => {
       const row = this.streamingTurn(turnId);
       if (!row) return [];
@@ -665,6 +671,7 @@ export class Store {
         now,
         position,
       );
+      if (glossary.length) this.db.run("UPDATE messages SET glossary_json = ? WHERE id = ?", JSON.stringify(glossary), messageId);
       this.db.run("UPDATE turns SET status = 'completed', model = ?, completed_at = ? WHERE id = ?", model, now, turnId);
       const turn = this.turnRow(turnId);
       const message = { ...this.messageRow(messageId), ...(this.hasRelatedSource(lessonId, relatedLesson) && { relatedLesson }) };

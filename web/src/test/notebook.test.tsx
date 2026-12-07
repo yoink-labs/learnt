@@ -19,7 +19,7 @@ const mocks = vi.hoisted(() => ({
   resume: {
     restored: { draft: "", selection: null, anchor: null },
     keeper: { revision: 0, change() {}, select() {}, flush() {} },
-    noteAnchor() {},
+    noteAnchor() {}, flushAnchor() {},
   },
 }));
 vi.mock("../useLesson.ts", () => ({ useLesson: () => mocks.feed }));

@@ -124,6 +124,49 @@ test("a tutor detour stays optional and returning restores the learner's draft s
   await expect(chat.getByRole("link", { name: `${topic} Saved` })).toBeVisible();
 });
 
+test("asks the tutor about an annotated diagram crop", async ({ page, host }, testInfo) => {
+  const recording = process.env.LEARNT_E2E_PROOF === "1";
+  await page.goto(host.signIn);
+  await startLesson(page, "How can two distance rings locate a receiver?");
+  const path = `${host.origin}/api/v1${new URL(page.url()).hash.slice(1)}/commands`;
+  const add = async (objectId: string, object: Record<string, unknown>) => {
+    const response = await page.request.post(path, {
+      headers: { Origin: host.origin }, data: { commandId: crypto.randomUUID(), kind: "object.create", objectId, object },
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+  };
+  await add("north-ring", { kind: "ring", x: 45, y: 215, width: 240, height: 240, text: "Satellite A" });
+  await add("east-ring", { kind: "ring", x: 195, y: 215, width: 240, height: 240, text: "Satellite B" });
+  await add("candidate-mark", { kind: "mark", x: 228, y: 417, width: 24, height: 24 });
+  await add("candidate-label", { kind: "text", anchorId: "east-ring", x: 105, y: 245, width: 120, height: 32, text: "Candidate fix" });
+  await add("candidate-arrow", { kind: "arrow", x: 252, y: 429, width: 65, height: 35,
+    points: [{ x: 65, y: 35 }, { x: 0, y: 0 }], toId: "candidate-mark" });
+  await add("learner-stroke", { kind: "pen", x: 214, y: 406, width: 50, height: 50,
+    points: [{ x: 3, y: 17 }, { x: 13, y: 4 }, { x: 28, y: 0 }, { x: 44, y: 11 }, { x: 49, y: 27 }, { x: 39, y: 43 }, { x: 22, y: 49 }, { x: 7, y: 38 }, { x: 3, y: 17 }] });
+  const canvas = page.getByRole("region", { name: "Canvas", exact: true });
+  await expect(canvas.locator('[data-object-id="candidate-arrow"]')).toBeVisible();
+  if (recording) await page.waitForTimeout(900); // Hold the starting diagram for playback.
+  const composer = conversation(page).getByRole("textbox", { name: "Message", exact: true });
+  const question = "What does the arrow point to in this diagram?";
+  await composer.fill(question);
+  await composer.press("Shift+ArrowLeft");
+  const range = [question.length - 1, question.length];
+  await canvas.locator('[data-object-id="candidate-arrow"]').focus();
+  await canvas.getByRole("button", { name: "Ask about this" }).click();
+  await expect(composer).toBeFocused();
+  await expect.poll(() => composer.evaluate(selectionOf)).toEqual(range);
+  if (recording) await page.waitForTimeout(1600);
+  await composer.press("Enter");
+  await expect(conversation(page).getByTestId("tutor-message").last()).toContainText(
+    "The arrow points to the candidate mark where the two distance rings cross.",
+  );
+  if (recording) {
+    await page.screenshot({ path: testInfo.outputPath("annotated-diagram.png") });
+    await page.waitForTimeout(2200);
+    await page.close();
+  }
+});
+
 test("a pending send clears its draft after the same tab reopens the lesson", async ({ page, host }) => {
   await page.goto(host.signIn);
   await startLesson(page, lesson);
@@ -540,8 +583,10 @@ test("phone-width chat preserves its reading position and draft through pane swi
 
   // A fresh tab has no session anchor. Remove the local draft mirror too so
   // both restored values must come from the restarted host.
-  const { fingerprint } = await (await page.request.get(`${host.origin}/api/v1/session`)).json();
-  await page.evaluate((library) => localStorage.removeItem(`learnt:draft:${library}:${location.hash.split("/").at(-1)}`), fingerprint);
+  await page.evaluate(async () => {
+    const { fingerprint } = await (await fetch("/api/v1/session")).json();
+    localStorage.removeItem(`learnt:draft:${fingerprint}:${location.hash.split("/").at(-1)}`);
+  });
   await page.close();
   await host.restart();
   const reopened = await context.newPage();

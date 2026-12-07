@@ -8,6 +8,7 @@ import {
 } from "@learnt/protocol";
 import { api } from "../api.ts";
 import { AppSidebar } from "../components/AppSidebar.tsx";
+import { AssessmentGlossary } from "../components/Glossary.tsx";
 import { FrozenDiagram } from "../bank/FrozenDiagram.tsx";
 import { navigate } from "../router.ts";
 import { AssessmentEditor } from "./AssessmentEditor.tsx";
@@ -290,6 +291,7 @@ function Pending({ item, response, index, total, pair, act, busy }: {
           onClick={() => void act({ kind: "reveal", index })}>Reveal solution</button>}
       </div>}
     </details>
+    <AssessmentGlossary exchange={response.glossary} />
     <Notes response={response} index={index} act={act} busy={busy} />
   </section>;
 }
@@ -420,6 +422,7 @@ function Debrief({ run, act, busy }: { run: AssessmentRun; act: Act; busy: boole
         {item.source && <a className="study-link" href={`#/lessons/${encodeURIComponent(item.source.lessonId)}${item.source.messageId ? `?message=${encodeURIComponent(item.source.messageId)}` : ""}`}>
           Open source exchange
         </a>}
+        <AssessmentGlossary exchange={response.glossary} />
         <Notes response={response} index={index} act={act} busy={busy} debrief />
       </section>;
     })}

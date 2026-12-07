@@ -271,6 +271,13 @@ export class DemoAdapter implements TutorAdapter {
     }
     if (params.conceptComparison) return JSON.stringify(demoConceptConnection(params.conceptComparison));
     if (params.study) return demoStudy(thread.lessonId, params.study, sink);
+    if (/^what is idempotency\??$/i.test(params.text.trim())) {
+      const term = "Idempotency";
+      const definition = "Repeating an operation has the same effect as doing it once.";
+      const example = "Setting a light switch to off twice leaves the light off.";
+      sink.tool?.({ name: "save_glossary_term", actionId: "demo-idempotency", args: { term, definition, example } });
+      return `**${term}**\n\n${definition}\n\n**Example**\n\n${example}`;
+    }
     // S13: keep exchanges worth revisiting in the question bank (first answer wrong, or solved only with help).
     const t = demoTools(sink, params.turnId);
     const saved = t ? demoAutoSave(t, t.ok<LessonQuestions>("read_questions")) : [];

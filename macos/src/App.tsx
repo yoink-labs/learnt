@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Linking, Appearance, NativeEventEmitter, NativeModules, useColorScheme, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { ANNOTATION_INKS, DEFAULT_APPEARANCE, parseDeviceAppearance, TEXT_SIZES, type DeviceAppearance, type Lesson, type LessonPackManifest, type SearchResult, type StudyPlan } from '@learnt/protocol';
+import { ActivityIndicator, Linking, NativeModules, useColorScheme, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ANNOTATION_INKS, pruneMissingRecentLessons, TEXT_SIZES, type Lesson, type LessonPackManifest, type SearchResult, type StudyPlan } from '@learnt/protocol';
 import { connect, connectRestoredLibrary, type MacHostConnection, type RestoredLibraryLaunch } from './host';
 import { LessonView } from './LessonView';
 import { StudyPlanView } from './StudyPlanView';
@@ -11,8 +11,12 @@ import { QuestionBankView } from './QuestionBankView';
 import { SearchView } from './SearchView';
 import { palette } from './theme';
 import { Settings } from './Settings';
+import { OfflineLessons } from './OfflineLessons';
+import { PACKAGED_LIBRARY, recentLessons } from './recentLessonStorage';
 import { saveLocalLessonDrafts } from './useLessonDraft';
 import type { TranscriptAnchor } from '@learnt/protocol';
+import { useMacAppearance } from './useMacAppearance';
+import type { MacShortcut } from './appearance';
 
 interface Props {
   /** From the launcher, via the app's initial properties (see AppDelegate.swift). */
@@ -23,42 +27,20 @@ interface Props {
   /** Why the launch file was refused (see AppDelegate.swift). */
   launchError?: string;
   personalBackupAvailable?: boolean;
+  defaultPackagedLibrary?: boolean;
 }
 
-export default function App({ hostUrl, windowId, lessonId, launchError, personalBackupAvailable = false }: Props) {
-  const [appearance, setAppearance] = useState(DEFAULT_APPEARANCE);
+export default function App({ hostUrl, windowId, lessonId, launchError, personalBackupAvailable = false, defaultPackagedLibrary = false }: Props) {
   const [settings, setSettings] = useState<'default' | 'models' | null>(null);
   const settingsOpen = settings !== null;
-  const scheme = useColorScheme();
-  const dark = appearance.theme === 'dark' || (appearance.theme === 'system' && scheme === 'dark');
-  const colors = palette(dark, ANNOTATION_INKS[appearance.annotation][dark ? 'dark' : 'light']);
-  const scale = TEXT_SIZES[appearance.textSize];
-  const styles = makeStyles(colors, scale);
-
-  useEffect(() => {
-    const native = NativeModules.LearntLaunch;
-    const menu = new NativeEventEmitter(native).addListener('LearntOpenSettings', () => setSettings('default'));
-    let live = true;
-    void native.readAppearance().then((json: string | null) => {
-      if (!live || !json) return;
-      try { setAppearance(parseDeviceAppearance(JSON.parse(json))); } catch { /* Keep the default. */ }
-    });
-    return () => { live = false; menu.remove(); };
-  }, []);
-  useEffect(() => {
-    Appearance.setColorScheme(appearance.theme === 'system' ? 'unspecified' : appearance.theme);
-  }, [appearance.theme]);
-  const change = (patch: Partial<DeviceAppearance>) => {
-    const next = { ...appearance, ...patch };
-    setAppearance(next);
-    NativeModules.LearntLaunch.writeAppearance(JSON.stringify(next));
-  };
-
   const transcriptPositions = useRef(new WeakMap<MacHostConnection, Map<string, TranscriptAnchor | null>>());
   const [conn, setConn] = useState<MacHostConnection | null>(null);
   const activeConnection = useRef<MacHostConnection | null>(null);
   const originalConnection = useRef<MacHostConnection | null>(null);
   const [restoredTitle, setRestoredTitle] = useState<string | null>(null);
+  const [reachability, setReachability] = useState<'checking' | 'online' | 'offline' | 'denied'>('checking');
+  const [networkRetry, setNetworkRetry] = useState(0);
+  const checkedConnection = useRef<MacHostConnection | null>(null);
   const [fatal, setFatal] = useState<string | null>(null);
   const [lessons, setLessons] = useState<Lesson[]>([]);
   const [conceptError, setConceptError] = useState<string | null>(null);
@@ -68,6 +50,36 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
   const [selected, setSelected] = useState<string | null>(lessonId ?? null);
   /** The active sidebar destination. */
   const [panel, setPanel] = useState<'lesson' | 'bank' | 'search' | 'plan' | 'assessment' | 'practice'>('lesson');
+  const [classroomShortcut, setClassroomShortcut] = useState<{ action: 'equation' | 'ask' | 'workspace'; id: number }>();
+  const canSearch = !!conn && !settingsOpen && (panel === 'lesson' || panel === 'search');
+  const canUseClassroomShortcuts = !!conn && !settingsOpen && panel === 'lesson' && !!selected;
+  const openSettings = () => {
+    if (panel === 'practice') setPanel('lesson');
+    setSettings('default');
+  };
+  const onShortcut = (action: MacShortcut) => {
+    if (action === 'settings') openSettings();
+    else if (action === 'search') {
+      if (canSearch) setPanel('search');
+    } else if (canUseClassroomShortcuts) {
+      setClassroomShortcut((previous) => ({ action, id: (previous?.id ?? 0) + 1 }));
+    }
+  };
+  const { appearance, change, capture } = useMacAppearance(openSettings, onShortcut);
+  const { shortcuts, ...deviceAppearance } = appearance;
+  useEffect(() => {
+    const { settings, search, equation, ask, workspace } = shortcuts;
+    NativeModules.LearntLaunch.setShortcuts({
+      settings, ...(canSearch ? { search } : {}), ...(canUseClassroomShortcuts ? { equation, ask, workspace } : {}),
+    });
+  }, [shortcuts, canSearch, canUseClassroomShortcuts]);
+
+  const scheme = useColorScheme();
+  const dark = appearance.theme === 'dark' || (appearance.theme === 'system' && scheme === 'dark');
+  const colors = palette(dark, ANNOTATION_INKS[appearance.annotation][dark ? 'dark' : 'light']);
+  const scale = TEXT_SIZES[appearance.textSize];
+  const styles = makeStyles(colors, scale);
+
   const [assessmentTarget, setAssessmentTarget] = useState<{ runId: string; index: number } | null>(null);
   const [selectedGoal, setSelectedGoal] = useState<string | null>(null);
   const [planView, setPlanView] = useState<{ conn: MacHostConnection; goalId: string | null; plan: StudyPlan | null; error?: string }>();
@@ -78,21 +90,15 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
   if (conn && windowPositions) transcriptPositions.current.set(conn, windowPositions);
 
   const openLesson = (id: string, messageId?: string) => {
-    setSettings(null);
-    if (messageId) {
-      openResult({
-        key: messageId, kind: 'message', title: '', snippet: '', lessonId: id, lessonTitle: '',
-        location: { kind: 'message', lessonId: id, messageId },
-      });
-      return;
-    }
     setSelected(id);
     setPanel('lesson');
-    setSearchResult(undefined);
+    setSearchResult(messageId ? { location: { kind: 'message', lessonId: id, messageId } } : undefined);
+    if (messageId) setJump((n) => n + 1);
+    setSettings(null);
   };
 
   /** Where a search result landed: a message or diagram in the selected lesson, or a saved card. */
-  const [searchResult, setSearchResult] = useState<SearchResult>();
+  const [searchResult, setSearchResult] = useState<Pick<SearchResult, 'location' | 'preview'>>();
   const target = searchResult?.location;
   /** Bumped per jump, so opening the same lesson again re-lands on the new target. */
   const [jump, setJump] = useState(0);
@@ -110,12 +116,62 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
 
   useEffect(() => {
     if (launchError) return setFatal(launchError);
-    connect(hostUrl).then((connection) => {
+    connect(hostUrl, defaultPackagedLibrary).then((connection) => {
       originalConnection.current = connection;
       activeConnection.current = connection;
       setConn(connection);
-    }, (err: Error) => setFatal(err.message));
-  }, [hostUrl, launchError]);
+      setReachability('online');
+    }, (err: Error & { status?: number }) => {
+      setFatal(err.message);
+      if (err.status === 0 && defaultPackagedLibrary) setReachability('offline');
+    });
+  }, [hostUrl, launchError, defaultPackagedLibrary]);
+
+  useEffect(() => {
+    if (!conn?.recentLibrary) return;
+    const { slot, fingerprint } = conn.recentLibrary;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let request: AbortController;
+    const check = async () => {
+      request = new AbortController();
+      const timeout = setTimeout(() => request.abort(), 4000);
+      try {
+        const current = await conn.api.session(request.signal);
+        if (!active) return;
+        if (current.fingerprint === fingerprint) {
+          if (checkedConnection.current !== conn) {
+            await recentLessons.bind(slot, fingerprint).catch(() => {});
+            await pruneMissingRecentLessons(recentLessons, slot, fingerprint, conn.api, request.signal).catch(() => {});
+            if (!active) return;
+            checkedConnection.current = conn;
+          }
+          setReachability('online');
+        } else {
+          checkedConnection.current = null;
+          await recentLessons.bind(slot, undefined).catch(() => {});
+          if (active) setReachability('denied');
+        }
+      } catch (error) {
+        if (!active) return;
+        const status = (error as { status?: number }).status;
+        checkedConnection.current = null;
+        if (status === 401 || status === 403) {
+          await recentLessons.bind(slot, undefined).catch(() => {});
+          if (active) setReachability('denied');
+        } else if (status === 0 || status === 502 || status === 503 || status === 504) {
+          setReachability((previous) => previous === 'denied' ? previous : 'offline');
+        } else {
+          setReachability('denied');
+        }
+      } finally {
+        clearTimeout(timeout);
+        if (active) timer = setTimeout(check, 3000);
+      }
+    };
+    void check();
+    return () => { active = false; request?.abort(); if (timer !== undefined) clearTimeout(timer); };
+  }, [conn, selected, networkRetry]);
 
   const switchLibrary = (connection: MacHostConnection, title: string | null) => {
     activeConnection.current = connection;
@@ -132,6 +188,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
     setPanel('lesson');
     setRestoredTitle(title);
     setSettings(null);
+    setReachability('online');
     setConn(connection);
   };
 
@@ -228,11 +285,20 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
     </View>;
   }
 
-  if (fatal && !settingsOpen) {
+  const offlineLaunch = !conn && defaultPackagedLibrary && !!fatal && (reachability === 'offline' || !!launchError);
+  const offline = reachability === 'offline' || offlineLaunch;
+  const recentScope = conn?.recentLibrary;
+  if (offline && !settingsOpen && (recentScope || offlineLaunch)) {
+    return <OfflineLessons key={recentScope?.slot ?? PACKAGED_LIBRARY} slot={recentScope?.slot ?? PACKAGED_LIBRARY}
+      fingerprint={recentScope?.fingerprint} lessonId={selected} colors={colors} scale={scale}
+      openLesson={(id) => { if (id) openLesson(id); else { setSelected(null); setPanel('lesson'); } }} openPractice={() => setPanel('practice')} openSettings={() => setSettings('default')}
+      retry={conn ? () => setNetworkRetry((value) => value + 1) : undefined} />;
+  }
+  if ((fatal || reachability === 'denied') && !settingsOpen) {
     return (
       <View style={[styles.root, styles.center]}>
         <Text style={styles.heading}>learnt</Text>
-        <Text style={styles.muted} testID="fatal">{fatal}</Text>
+        <Text style={styles.muted} testID="fatal">{fatal ?? 'This library connection has expired. Open learnt from its launcher again.'}</Text>
         <Pressable accessibilityRole="button" onPress={() => setPanel('practice')}><Text style={styles.link}>Offline practice</Text></Pressable>
         <Pressable accessibilityRole="button" onPress={() => setSettings('default')}><Text style={styles.link}>Settings</Text></Pressable>
       </View>
@@ -335,6 +401,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
           </Pressable>}
         </View>}
         {settingsOpen && <Settings key={conn?.hostUrl} initialSection={settings === 'models' ? 'models' : undefined} conn={conn} appearance={appearance} change={change} colors={colors}
+          macShortcuts={shortcuts} captureShortcut={capture}
           backup={{ available: personalBackupAvailable, restoredTitle, onOpen: openRestored, onReturn: returnToOriginal,
             onReturnToLesson: panel === 'lesson' && selected ? () => setSettings(null) : undefined }}
           open={(id, message, goal) => {
@@ -344,7 +411,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
               setPanel('plan');
             } else openLesson(id, message);
           }} />}
-        {conn && <View key={conn.hostUrl} style={[styles.main, settingsOpen && styles.hidden]}>
+        {conn && reachability !== 'denied' && <View key={conn.hostUrl} style={[styles.main, settingsOpen && styles.hidden]}>
           {panel === 'plan' ? (
           <>
             {visiblePlan?.error && <>
@@ -385,7 +452,8 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
             positions={windowPositions!}
             colors={colors}
             scale={scale}
-            reducedMotion={appearance.reducedMotion}
+            appearance={deviceAppearance}
+            shortcut={classroomShortcut}
             settingsOpen={settingsOpen}
             onOpen={openLesson}
             onStudy={() => { setPanel('plan'); refresh(); }}

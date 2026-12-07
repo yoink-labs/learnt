@@ -41,11 +41,13 @@ import { cid, expectValid, rawRequest, startHost, tempDir, type Running } from "
 /** The demo tutor, recording the learner context the host hands each turn. */
 class SpyDemo extends DemoAdapter {
   contexts: Array<TutorLearnerContext | null> = [];
+  lastCanvasContext?: Parameters<DemoAdapter["send"]>[0]["context"];
   constructor() {
     super(0);
   }
   override send(params: Parameters<DemoAdapter["send"]>[0], sink: TurnSink): void {
     this.contexts.push(params.learner ?? null);
+    this.lastCanvasContext = params.context;
     super.send(params, sink);
   }
 }
@@ -321,7 +323,12 @@ describe("pilot acceptance in demo: solve part, hint on the next step, fresh exe
     expect((await observations(host, source)).observations).toEqual([]);
 
     const next = await host.createLesson("New question");
-    const reply = await say(host, next, "How can I add fractions with different denominators?");
+    const { objectId } = (await ok(host, next, {
+      kind: "object.create", object: { kind: "rect", x: 8, y: 10, width: 160, height: 80, text: "One third" },
+    })).result;
+    const reply = await say(host, next, "How can I add fractions with different denominators in this diagram?");
+    expect(tutor.lastCanvasContext?.visualRegion?.objects).toEqual([{ objectId, revision: 1 }]);
+    expect(tutor.lastCanvasContext?.visualRegionPng?.byteLength).toBeGreaterThan(0);
     expect(tutor.contexts.at(-1)).toMatchObject({
       lessonId: next, observations: [], priorAttempt: {
         topic: "fractions", summary: expect.stringContaining("correct, on your own"),
@@ -612,9 +619,19 @@ describe("pilot acceptance in demo: solve part, hint on the next step, fresh exe
     await host.waitSettled(lessonB);
 
     // Neither the new title nor the lesson that filed the correction supplies the source identity.
-    host.fake.auto = true;
     const opening = await host.createLesson("Untitled");
-    const related = await say(host, opening, "How do I add a fraction with a different denominator?");
+    const openingTurn = await heldTurn(host, opening, "How do I add a fraction with a different denominator?");
+    const term = {
+      term: "Common denominator",
+      definition: "A common denominator is a shared denominator for two or more fractions.",
+      example: "One half and one third can both be written in sixths.",
+    };
+    expect(openingTurn.sink.tool!({ name: "save_glossary_term", actionId: "common-denominator", args: term }).ok).toBe(true);
+    host.fake.opts.reply = `${term.definition} ${term.example}`;
+    openingTurn.finish();
+    host.fake.opts.reply = undefined;
+    host.fake.auto = true;
+    const related = await host.waitSettled(opening);
     const params = () => host.fake.calls.filter(([method]) => method === "thread.send").at(-1)![1] as { learner: TutorLearnerContext };
     const offer = { lessonId: lessonA, lessonTitle: "Fractions A", messageId: turnA.messageId };
     expect(params().learner).toMatchObject({
@@ -622,10 +639,11 @@ describe("pilot acceptance in demo: solve part, hint on the next step, fresh exe
       observations: [{ id: correctedId, lessonId: lessonB, refs: expect.arrayContaining([{ kind: "attempt", id: attemptA.id }]) }],
     });
     expect(recall(params().learner)).toContain("From your earlier work:");
-    expect(related.snap.messages.at(-1)).toMatchObject({ lessonId: opening, relatedLesson: offer });
+    const replyWithResume = { lessonId: opening, relatedLesson: offer, glossary: [term] };
+    expect(related.messages.at(-1)).toMatchObject(replyWithResume);
     const completed = host.host.store.eventsAfter(opening, 0).find((event) => event.type === "turn.completed")!;
     expectValid(lessonEvent, completed);
-    expect(completed.result).toMatchObject({ message: { relatedLesson: offer } });
+    expect(completed.result).toMatchObject({ message: replyWithResume });
     const next = await say(host, opening, "Can you show another fraction?");
     expect(next.snap.messages.at(-1)?.relatedLesson).toBeUndefined();
 
@@ -675,10 +693,19 @@ describe("pilot acceptance in demo: solve part, hint on the next step, fresh exe
     const opened = u.sink.tool!(ask);
     expect(opened).toMatchObject({ ok: true, value: { id: "q-plain", version: 1 } });
     expect(u.sink.tool!(ask)).toEqual(opened);
+    const deletionPath = `/api/v1/library/data/lessons/${a}`;
+    const earlierPreview = (await host.get(deletionPath)).json();
+    expect(earlierPreview.blocked).toBeNull();
     expect(u.sink.question!({ ...q, topic: "algebra", questionId: "q-fresh-3", target: { observationId: o.id, step: "x" } })).toMatchObject({
       ok: true,
       question: { target: { observationId: o.id, step: "x", freshFor: null }, kind: "numeric" },
     });
+    expect((await host.get(deletionPath)).json().blocked).toMatch(/another lesson/i);
+    const deletion = await host.request("DELETE", deletionPath, {
+      headers: { origin: host.origin, "if-match": `"${earlierPreview.confirmation}"` },
+    });
+    expect(deletion.status).toBe(409);
+    expect(deletion.json().error.code).toBe("lesson_in_use");
     expect(u.sink.question!({ ...q, topic: "algebra", questionId: "q-fresh-bad", target: { observationId: o.id, step: "x", freshFor: "q-missing" } })).toMatchObject({
       ok: false,
       code: "question_not_found",

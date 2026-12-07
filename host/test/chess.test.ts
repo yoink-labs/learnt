@@ -1,6 +1,6 @@
 import { Readable, Writable } from "node:stream";
 import { describe, expect, it } from "vitest";
-import { type ChessAnalysis, type ChessSource, type ObjectCommandResult, type PackagePreview } from "@learnt/protocol";
+import { CHESS_MAX_VARIATIONS, type ChessAnalysis, type ChessSource, type ObjectCommandResult, type PackagePreview, type UpdateObjectCommand } from "@learnt/protocol";
 import { CanvasStore, LEARNER } from "../src/canvas.ts";
 import { Database, MIGRATIONS } from "../src/db.ts";
 import { Store } from "../src/store.ts";
@@ -86,9 +86,10 @@ describe("verified chess on the canvas", () => {
     expect(added.status, added.text).toBe(200);
     const { object } = added.json().result as ObjectCommandResult;
     expectValid(canvasObject, object);
-    const move = (chessMove: string | null, expectedRevision: number) => ({
-      kind: "object.update", commandId: cid(), objectId: object.id, expectedRevision, patch: { chessMove },
+    const update = (patch: UpdateObjectCommand["patch"], expectedRevision: number) => ({
+      kind: "object.update", commandId: cid(), objectId: object.id, expectedRevision, patch,
     });
+    const move = (chessMove: string | null, expectedRevision: number) => update({ chessMove }, expectedRevision);
     expect((await host.post(commands, move("f7f1", 0))).status).toBe(400);
     expect((await host.post(commands, move("f7a8", 1))).status).toBe(400);
     const legal = move("f7g7", 1);
@@ -98,12 +99,63 @@ describe("verified chess on the canvas", () => {
     expect((await host.post(commands, legal)).json()).toEqual(played.json());
     expect((await host.post(commands, move(null, 1))).json().error.code).toBe("stale_revision");
     const reset = await host.post(commands, move(null, 2));
-    expect(reset.json().result.object.chess).toEqual(object.chess);
+    expect(reset.json().result.object.chess).toEqual({
+      ...object.chess, variations: [{ moves: ["f7g7"], lastMove: "Qg7#" }],
+    });
     const undo = await host.post(commands, { kind: "canvas.undo", commandId: cid() });
     expect(undo.json().result.objects[0].chess).toEqual(played.json().result.object.chess);
+    const navigate = (index: number, revision: number) => update({ chessNavigate: { kind: "variation", index } }, revision);
+    expect((await host.post(commands, navigate(1, 4))).status).toBe(400);
+    expect((await host.post(commands, navigate(0, 3))).json().error.code).toBe("stale_revision");
+    expect((await host.post(commands, update({ chessMove: null, chessNavigate: { kind: "undo" } }, 4))).status).toBe(400);
     await host.stop();
     const reopened = await startHost(directory);
     expect((await reopened.snapshot(lessonId)).objects[0]?.chess).toEqual(played.json().result.object.chess);
+  });
+
+  it("keeps the legacy line and branches from a shared intermediate position", () => {
+    const start = verifyChess({ format: "standard" });
+    const { variations: _, ...legacy } = changeChess(changeChess(start, "e2e4"), "e7e5");
+    const earlier = changeChess(legacy, { kind: "undo" });
+    expect(earlier).toMatchObject({ moves: ["e2e4"], lastMove: "e4" });
+    expect(() => changeChess(earlier, "e4e5")).toThrow("illegal");
+    const branch = changeChess(earlier, "c7c5");
+    expect(branch.variations).toEqual([
+      { moves: ["e2e4", "e7e5"], lastMove: "e5" },
+      { moves: ["e2e4", "c7c5"], lastMove: "c5" },
+    ]);
+    const original = changeChess(branch, { kind: "variation", index: 0 });
+    expect(original).toEqual({ ...legacy, variations: branch.variations });
+    const reset = changeChess(original, null);
+    expect(reset).toEqual({ ...start, variations: branch.variations });
+    const replayed = changeChess(changeChess(reset, "e2e4"), "e7e5");
+    expect(replayed).toEqual(original);
+    expect(changeChess(replayed, "g1f3").variations).toEqual([
+      { moves: ["e2e4", "e7e5", "g1f3"], lastMove: "Nf3" }, branch.variations?.[1],
+    ]);
+
+    // Bound saved variations while still allowing extending a tip or replaying a saved prefix.
+    const openingMoves = [
+      "a2a3", "a2a4", "b2b3", "b2b4", "c2c3", "c2c4", "d2d3", "d2d4",
+      "e2e3", "e2e4", "f2f3", "f2f4", "g2g3", "g2g4", "h2h3", "h2h4",
+      "b1a3", "b1c3", "g1f3", "g1h3",
+    ];
+    let bounded = verifyChess({ format: "standard" });
+    for (const move of openingMoves) {
+      bounded = changeChess(changeChess(bounded, move), null);
+    }
+    const blackReplies = ["a7a6", "a7a5", "b7b6", "b7b5", "c7c6"];
+    let afterE4 = changeChess(bounded, "e2e4");
+    afterE4 = changeChess(afterE4, blackReplies[0]!); // extends the existing e2e4 tip in place
+    for (let i = 1; i < CHESS_MAX_VARIATIONS - openingMoves.length + 1; i++) {
+      afterE4 = changeChess(changeChess(afterE4, { kind: "undo" }), blackReplies[i]!);
+    }
+    expect(afterE4.variations).toHaveLength(CHESS_MAX_VARIATIONS);
+    const shared = changeChess(afterE4, { kind: "undo" });
+    expect(() => changeChess(shared, "d7d5")).toThrow("maximum number of saved variations");
+    // Replaying an already-saved line and extending its tip in place still works at the cap.
+    const tip = changeChess(shared, blackReplies[0]!);
+    expect(changeChess(tip, "g1f3").variations).toHaveLength(CHESS_MAX_VARIATIONS);
   });
 
   it("describes saved chess positions in the terminal with piece names, squares and the side to move", async () => {

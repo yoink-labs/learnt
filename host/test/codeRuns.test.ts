@@ -117,6 +117,22 @@ describe("code practice attempts", () => {
     expect((await reopened.snapshot(id)).messages.filter((message) => message.author === "learner")
       .map((message) => message.selection?.kind === "code_run" && message.selection.runId)).toEqual([failed.id, passed.id]);
     await discuss(reopened, reopenedTutor, failed);
+
+    const diagram = await reopened.post(`${lesson(id)}/commands`, {
+      commandId: cid(), kind: "object.create",
+      object: { kind: "rect", x: 25, y: 35, width: 180, height: 80, text: "Addition step" },
+    });
+    expect(diagram.status, diagram.text).toBe(200);
+    const { objectId } = diagram.json().result;
+    const combined = await ask(reopened, id, failed, { text: "Where does this run go wrong in this diagram?" });
+    expect(combined.status, combined.text).toBe(200);
+    await reopened.waitSettled(id);
+    const input = reopenedTutor.calls.filter(([method]) => method === "thread.send").at(-1)?.[1];
+    expect(input).toMatchObject({ context: {
+      codeRun: failed, selection: selection(failed.id),
+      visualRegion: { objects: [{ objectId, revision: 1 }] },
+      visualRegionPng: expect.any(Uint8Array),
+    } });
   });
 
   it("requires a fresh prediction for each attempt and restores it with that revision's output", async () => {

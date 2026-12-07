@@ -21,13 +21,13 @@ async function savePendingDraft(conn: HostConnection, lessonId: string, key: str
 
 /** Wait for the Mac's debounced composer drafts to commit before a snapshot or switch. */
 export async function saveLocalLessonDrafts(conn: HostConnection) {
-  const prefix = `${conn.hostUrl}/`;
+  const prefix = `${conn.recentLibrary?.fingerprint ?? conn.hostUrl}/`;
   await Promise.all([...pendingDrafts.keys()].filter((key) => key.startsWith(prefix)).map((key) =>
     savePendingDraft(conn, key.slice(prefix.length), key)));
 }
 
 export function useLessonDraft(conn: HostConnection, lessonId: string, connected: boolean) {
-  const key = `${conn.hostUrl}/${lessonId}`;
+  const key = `${conn.recentLibrary?.fingerprint ?? conn.hostUrl}/${lessonId}`;
   const current = useRef(drafts.get(key) ?? { text: '', at: 0 });
   const [draft, setDraft] = useState(current.current);
   const [selectionOverride, setSelectionOverride] = useState(() => current.current.selection ?? undefined);

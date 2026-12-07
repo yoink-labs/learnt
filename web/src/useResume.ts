@@ -158,5 +158,5 @@ export function useResume(lessonId: string, viewClient: string, library?: string
     a.timer = setTimeout(() => flushAnchor(false), ANCHOR_DELAY_MS);
   };
 
-  return { restored, keeper, noteAnchor };
+  return { restored, keeper, noteAnchor, flushAnchor };
 }

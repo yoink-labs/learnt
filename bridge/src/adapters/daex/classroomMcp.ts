@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { McpServerConfig } from "@daex-dev/sdk";
 import { LABEL_MAX, NOTEBOOK_BLOCK_LIMIT, NOTEBOOK_PASSAGE_LIMIT, NOTEBOOK_TITLE_LIMIT, OBJECT_KINDS, POINTS_MAX, SIZE_MAX, STUDY_SOURCE_KINDS, WORLD_LIMIT } from "@learnt/protocol";
 import type { TutorToolCall, TutorToolOutcome } from "../types.ts";
+import { GLOSSARY_EXCERPT_LENGTH, GLOSSARY_TERM_LENGTH } from "@learnt/protocol";
 
 const coord = { type: "number", minimum: -WORLD_LIMIT, maximum: WORLD_LIMIT };
 const size = { type: "number", exclusiveMinimum: 0, maximum: SIZE_MAX };
@@ -48,6 +49,15 @@ const assessmentPrompt = {
   hint: assessmentType, solution: assessmentType,
 };
 const tools = [
+  {
+    name: "save_glossary_term",
+    description: "Keep a term you explicitly define and illustrate in your current chat reply. Copy its short definition and concrete example verbatim from the reply you are about to send. The host links the entry to this reply after it completes. Skip terms merely mentioned or explained in an earlier exchange.",
+    inputSchema: shape({
+      term: { type: "string", minLength: 1, maxLength: GLOSSARY_TERM_LENGTH },
+      definition: { type: "string", minLength: 1, maxLength: GLOSSARY_EXCERPT_LENGTH },
+      example: { type: "string", minLength: 1, maxLength: GLOSSARY_EXCERPT_LENGTH },
+    }, ["term", "definition", "example"]),
+  },
   {
     name: "create_exploration",
     description: "Create an optional linked exploration from the current learner message when their curiosity develops into a distinct line of study. Answer brief asides in the current lesson. On success, tell the learner the linked lesson is available under Explorations and continue the conversation here. The learner decides whether to open it.",
@@ -110,13 +120,16 @@ const tools = [
   },
   {
     name: "propose_study_plan",
-    description: "Save the researched study proposal for the current goal research turn. Use browsed sources and a short prioritized list of concrete activities, each citing sources by zero-based index. Identify which recommendations are your inference and which details of the interview round are confirmed. learnt schedules the activities.",
+    description: "Save the researched study proposal for the current goal research turn. Use browsed sources and a short prioritized list of concrete activities, each citing sources by zero-based index. List the activity IDs that must come first in prerequisiteIds. Use only IDs from this proposal and avoid circular dependencies. Identify which recommendations are your inference and which details of the interview round are confirmed. learnt schedules the activities.",
     inputSchema: shape({
       summary: { type: "string", minLength: 1, maxLength: 1800 },
       sources: { type: "array", minItems: 1, maxItems: 12, items: shape({
         title: { type: "string", minLength: 1, maxLength: 200 },
         url: { type: "string", maxLength: 2048 },
         kind: { enum: STUDY_SOURCE_KINDS },
+        publishedOn: { type: "string", format: "date", description: "Publication date shown by the source (YYYY-MM-DD). Omit if unknown." },
+        updatedOn: { type: "string", format: "date", description: "Last update shown by the source (YYYY-MM-DD). Omit if unknown." },
+        accessedOn: { type: "string", format: "date", description: "Date you actually accessed the source (YYYY-MM-DD). Omit if unknown." },
       }, ["title", "url", "kind"]) },
       activities: { type: "array", minItems: 1, maxItems: 16, items: shape({
         id: { type: "string", pattern: "^[a-z0-9][a-z0-9-]{0,63}$" },
@@ -125,6 +138,7 @@ const tools = [
         minutes: { type: "integer", minimum: 1, maximum: 1440 },
         skillId: id,
         sourceIndexes: { type: "array", minItems: 1, maxItems: 12, items: { type: "integer", minimum: 0, maximum: 11 } },
+        prerequisiteIds: { type: "array", maxItems: 15, uniqueItems: true, items: { type: "string", pattern: "^[a-z0-9][a-z0-9-]{0,63}$" } },
       }, ["id", "title", "description", "minutes", "skillId", "sourceIndexes"]) },
     }, ["summary", "sources", "activities"]),
   },

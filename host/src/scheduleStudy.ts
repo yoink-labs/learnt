@@ -16,15 +16,58 @@ export function nextStudyDay(date: string): string {
 }
 
 type StudyBooking = { date: string | null; minutes: number };
+type Activity = { id: string; minutes: number; prerequisiteIds?: readonly string[] };
 
 type CalendarGoal = StudyTiming & {
   id: string;
   today: string;
   fixed: boolean;
   ordered: boolean;
-  practices: { id: string; date: string; minutes: number; completed: boolean }[];
+  practices: (Activity & { date: string | null; completed: boolean })[];
   reviews: StudyReview[];
 };
+
+/** Visit prerequisites before their dependents while following tutor priority. */
+export function studyActivityOrder<T extends Activity>(activities: readonly T[]): T[] {
+  const byId = new Map(activities.map((item) => [item.id, item]));
+  const visited = new Set<string>();
+  const ordered: T[] = [];
+  function visit(item: T) {
+    if (visited.has(item.id)) return;
+    visited.add(item.id);
+    for (const id of item.prerequisiteIds ?? []) {
+      const prerequisite = byId.get(id);
+      if (prerequisite) visit(prerequisite);
+    }
+    ordered.push(item);
+  }
+  activities.forEach(visit);
+  return ordered;
+}
+
+/** Dates have day precision, so pending prerequisites must use an earlier day. */
+export function prerequisiteStart(
+  activity: Activity, first: string, dates: ReadonlyMap<string, string | null>, completed?: ReadonlySet<string>,
+): string | null {
+  let start = first;
+  for (const id of activity.prerequisiteIds ?? []) {
+    if (completed?.has(id)) continue;
+    const date = dates.get(id);
+    if (!date || date === "9999-12-31") return null;
+    if (date >= start) start = nextStudyDay(date);
+  }
+  return start;
+}
+
+/** A fixed share carries dates but starts with fresh learner history. */
+export function fixedStudyDates(activities: readonly Activity[], dates: Readonly<Record<string, string | null>>) {
+  const valid = new Map<string, string | null>();
+  for (const item of studyActivityOrder(activities)) {
+    const date = dates[item.id] ?? null;
+    valid.set(item.id, date && prerequisiteStart(item, date, valid) === date ? date : null);
+  }
+  return Object.fromEntries(valid);
+}
 
 /** Project reviews and displaced practice over stored bookings, keeping their owners intact. */
 export function reserveStudyReviews(goals: readonly CalendarGoal[]) {
@@ -33,7 +76,7 @@ export function reserveStudyReviews(goals: readonly CalendarGoal[]) {
     goal.practices.map(({ id, date }) => [id, date]),
   )]));
   const movable = (goal: CalendarGoal, item: CalendarGoal["practices"][number]) =>
-    !goal.fixed && !item.completed && item.date >= goal.today;
+    !goal.fixed && !item.completed && item.date !== null && item.date >= goal.today;
   const commitments = goals.flatMap((goal) => goal.practices.filter((item) => !movable(goal, item)));
   const pending = goals.flatMap((goal) => goal.reviews.filter(({ status }) => status !== "completed").map((review) => ({ goal, review })))
     .sort((a, b) => a.review.due.localeCompare(b.review.due));
@@ -52,10 +95,16 @@ export function reserveStudyReviews(goals: readonly CalendarGoal[]) {
 
   const affected = new Set(reservations.map(({ date }) => date));
   for (const goal of goals) {
+    const goalDates = dates.get(goal.id)!;
+    const completed = new Set(goal.practices.filter((item) => item.completed).map(({ id }) => id));
     let earliest = goal.today;
-    for (const item of goal.practices) {
-      if (!movable(goal, item)) continue;
-      const start = goal.ordered && earliest > item.date ? earliest : item.date;
+    for (const item of studyActivityOrder(goal.practices)) {
+      if (!item.date || !movable(goal, item)) continue;
+      const start = prerequisiteStart(item, goal.ordered && earliest > item.date ? earliest : item.date, goalDates, completed);
+      if (!start) {
+        goalDates.set(item.id, null);
+        continue;
+      }
       if (start === item.date && !affected.has(start)) {
         const day = calendarDay(start);
         used.set(day, (used.get(day) ?? 0) + item.minutes);
@@ -64,7 +113,7 @@ export function reserveStudyReviews(goals: readonly CalendarGoal[]) {
       }
       const date = item.minutes > Math.max(...goal.availability) ? null
         : findStudySlot(item.minutes, calendarDay(start), calendarDay(goal.deadline), goal.availability, used);
-      dates.get(goal.id)!.set(item.id, date);
+      goalDates.set(item.id, date);
       if (date) {
         affected.add(date);
         earliest = date;
@@ -103,20 +152,23 @@ export function studyCapacity(start: string, deadline: string, availability: rea
  * Date arithmetic uses UTC only as a calendar, so DST never adds or loses a day.
  */
 export function fitStudy(
-  activities: readonly { id: string; minutes: number }[],
+  activities: readonly Activity[],
   start: string,
   deadline: string,
   availability: readonly number[],
   bookings: readonly StudyBooking[] = [],
+  completed?: ReadonlySet<string>,
 ): Record<string, string | null> {
-  const first = calendarDay(start);
   const last = calendarDay(deadline);
   const used = bookedMinutes(bookings);
   const largestDay = Math.max(...availability);
-  return Object.fromEntries(activities.map(({ id, minutes }) => {
-    if (minutes > largestDay) return [id, null];
-    return [id, findStudySlot(minutes, first, last, availability, used)];
-  }));
+  const dates = new Map<string, string | null>();
+  for (const activity of studyActivityOrder(activities)) {
+    const first = prerequisiteStart(activity, start, dates, completed);
+    dates.set(activity.id, first && activity.minutes <= largestDay
+      ? findStudySlot(activity.minutes, calendarDay(first), last, availability, used) : null);
+  }
+  return Object.fromEntries(dates);
 }
 
 function findStudySlot(minutes: number, first: number, last: number, availability: readonly number[], used: Map<number, number>): string | null {
@@ -131,44 +183,45 @@ function findStudySlot(minutes: number, first: number, last: number, availabilit
 
 /** Keep activity order while working back from the recipient's deadline. */
 export function fitSharedStudy(
-  activities: readonly { id: string; minutes: number }[],
+  activities: readonly Activity[],
   start: string,
   deadline: string,
   availability: readonly number[],
   bookings: readonly StudyBooking[] = [],
+  completed?: ReadonlySet<string>,
 ): Record<string, string | null> {
   const first = calendarDay(start);
   const last = calendarDay(deadline);
   const used = bookedMinutes(bookings);
-  const dates: Record<string, string | null> = {};
+  const dates = new Map<string, string | null>();
   // First keep the highest priority activities that can fit in order.
   const available = new Map(used);
   const largestDay = Math.max(...availability);
-  let earliest = first;
-  const selected = activities.filter(({ id, minutes }) => {
-    dates[id] = null;
-    if (minutes > largestDay) return false;
-    for (let day = earliest; day <= last; day++) {
-      const booked = available.get(day) ?? 0;
-      if (booked + minutes > availability[weekday(day)]!) continue;
-      available.set(day, booked + minutes);
-      earliest = day;
-      return true;
-    }
-    return false;
+  let earliest = start;
+  const selected = studyActivityOrder(activities).filter((activity) => {
+    const from = prerequisiteStart(activity, earliest, dates, completed);
+    const date = from && activity.minutes <= largestDay
+      ? findStudySlot(activity.minutes, calendarDay(from), last, availability, available) : null;
+    dates.set(activity.id, date);
+    if (date) earliest = date;
+    return date !== null;
   });
+  const latestPrerequisiteDay = new Map<string, number>();
   let latest = last;
-  for (const { id, minutes } of selected.reverse()) {
-    for (let day = latest; day >= first; day--) {
+  for (const { id, minutes, prerequisiteIds } of selected.reverse()) {
+    for (let day = Math.min(latest, latestPrerequisiteDay.get(id) ?? last); day >= first; day--) {
       const booked = used.get(day) ?? 0;
       if (booked + minutes > availability[weekday(day)]!) continue;
       used.set(day, booked + minutes);
-      dates[id] = new Date(day * DAY_MS).toISOString().slice(0, 10);
+      dates.set(id, new Date(day * DAY_MS).toISOString().slice(0, 10));
+      for (const prerequisite of prerequisiteIds ?? []) {
+        latestPrerequisiteDay.set(prerequisite, Math.min(day - 1, latestPrerequisiteDay.get(prerequisite) ?? last));
+      }
       latest = day;
       break;
     }
   }
-  return dates;
+  return Object.fromEntries(dates);
 }
 
 /** Add calendar days/weeks, or clamp to the last day of the destination month. */

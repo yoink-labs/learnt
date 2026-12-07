@@ -1,5 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 import { test } from "./fixtures.ts";
+import { cachedLessonSummary } from "./recent-lesson-cache.ts";
 
 const title = "How does a seesaw balance?";
 const chat = (page: Page) => page.getByRole("region", { name: "Conversation" });
@@ -28,7 +29,7 @@ async function scrollToTurn(page: Page, turn: number, status = 200) {
   return response.request().postDataJSON();
 }
 
-test("two tabs keep their transcript spots and canvas selections while a turn commits in both", async ({ page: first, context, host }, info) => {
+test("two tabs keep their places through a shared turn and offline reconnect", async ({ page: first, context, host }, info) => {
   const started = Date.now();
   const second = await context.newPage();
   await first.goto(host.signIn);
@@ -120,12 +121,6 @@ test("two tabs keep their transcript spots and canvas selections while a turn co
   await expect.poll(() => position(first, 0)).toBeCloseTo(-8, 0);
   await expect.poll(() => position(second, 2)).toBeCloseTo(-8, 0);
 
-  if (process.env.LEARNT_E2E_PROOF === "1") {
-    await first.screenshot({ path: info.outputPath("first-tab.png") });
-    await second.screenshot({ path: info.outputPath("second-tab.png") });
-    console.log("First tab video", await first.video()?.path());
-    console.log("Second tab video", await second.video()?.path());
-  }
 
   const reading = `${lessonPath}/reading`;
   await first.route(reading, async (route) => {
@@ -147,6 +142,39 @@ test("two tabs keep their transcript spots and canvas selections while a turn co
   await expect.poll(() => position(first, 1)).toBeCloseTo(-8, 0);
   const latest = await first.request.get(`${reading}?client=fresh_window`);
   expect((await latest.json()).anchor).toEqual(later.anchor);
+
+  const lessonId = new URL(url).hash.split("/").at(-1)!;
+  for (const page of [first, second]) await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+  await expect.poll(() => cachedLessonSummary(second, lessonId)).toEqual({ messages: 2 * (prompts.length + 2), images: 0 });
+  const offlineDraft = "Would that apply to a longer seesaw?";
+  const savedSelection = first.waitForResponse((response) => response.ok() && response.url() === reading &&
+    response.request().method() === "PUT" && response.request().postDataJSON()?.draftSelection?.start === offlineDraft.length - 1);
+  await composer(first).fill(offlineDraft);
+  await composer(first).press("Shift+ArrowLeft");
+  await savedSelection;
+  await host.stop();
+  await Promise.all([first.reload(), second.reload()]);
+  for (const page of [first, second]) await expect(page.getByText("Offline · Saved lesson")).toBeVisible();
+  await host.restart();
+  await Promise.all([first, second].map((page) => page.getByRole("button", { name: "Retry connection" }).click()));
+  await expect(selected(first)).toHaveAttribute("data-object-id", near);
+  await expect(selected(second)).toHaveAttribute("data-object-id", far);
+  await expect(split(first)).toHaveAttribute("aria-valuenow", firstSplit!);
+  await expect(split(second)).toHaveAttribute("aria-valuenow", secondSplit!);
+  await expect.poll(() => position(first, 1)).toBeCloseTo(-8, 0);
+  await expect.poll(() => position(second, 3)).toBeCloseTo(-8, 0);
+  for (const page of [first, second]) {
+    await expect(composer(page)).toHaveValue(offlineDraft);
+    await expect.poll(() => composer(page).evaluate((input: HTMLTextAreaElement) => [input.selectionStart, input.selectionEnd]))
+      .toEqual([offlineDraft.length - 1, offlineDraft.length]);
+  }
+
+  if (process.env.LEARNT_E2E_PROOF === "1") {
+    await first.screenshot({ path: info.outputPath("first-tab.png") });
+    await second.screenshot({ path: info.outputPath("second-tab.png") });
+    console.log("First tab video", await first.video()?.path());
+    console.log("Second tab video", await second.video()?.path());
+  }
 });
 
 test("composer reading and draft writes require the verified library", async ({ page, host }) => {
@@ -165,24 +193,31 @@ test("composer reading and draft writes require the verified library", async ({ 
   await composer(page).fill(draft);
   expect((await saved).request().headers()["x-learnt-library"]).toBe(fingerprint);
 
-  const staleFingerprint = "previous-library";
-  await page.route(`${host.origin}/api/v1/session`, async (route) => {
-    const response = await route.fetch();
-    await route.fulfill({ response, json: { ...(await response.json()), fingerprint: staleFingerprint } });
+  // Model a library change at the reading boundary while the current lesson stays mounted.
+  // Every originating request carries the document's binding, which the replacement host rejects.
+  const bound = new Map<string, string | undefined>();
+  await page.route((url) => `${url.origin}${url.pathname}` === reading, async (route) => {
+    const request = route.request();
+    const update = request.method() === "PUT" ? request.postDataJSON() : null;
+    const kind = update?.draft ? "draft" : update?.opened ? "opened" :
+      request.url() === `${reading}?client=${profile}` ? "profile" : null;
+    if (kind) bound.set(kind, request.headers()["x-learnt-library"]);
+    await route.continue({ headers: { ...request.headers(), "x-learnt-library": "previous-library" } });
   });
   const deniedRead = page.waitForResponse((response) => response.url() === `${reading}?client=${profile}` &&
     response.request().method() === "GET" && response.status() === 409);
   const deniedOpened = page.waitForResponse((response) => response.url() === reading && response.status() === 409 &&
     response.request().method() === "PUT" && response.request().postDataJSON()?.opened);
   await page.reload();
-  for (const rejected of await Promise.all([deniedRead, deniedOpened])) {
-    expect(rejected.request().headers()["x-learnt-library"]).toBe(staleFingerprint);
-  }
-  await expect(composer(page)).toHaveValue("");
+  await Promise.all([deniedRead, deniedOpened]);
+  expect(bound.get("profile")).toBe(fingerprint);
+  expect(bound.get("opened")).toBe(fingerprint);
+  await expect(composer(page)).toHaveValue(draft);
   const staleDraft = "Must stay with the previous library";
   const deniedDraft = saveDraft(staleDraft, 409);
   await composer(page).fill(staleDraft);
-  expect((await deniedDraft).request().headers()["x-learnt-library"]).toBe(staleFingerprint);
+  await deniedDraft;
+  expect(bound.get("draft")).toBe(fingerprint);
   const current = await page.request.get(`${reading}?client=${profile}`);
   expect((await current.json()).draft).toBe(draft);
 });

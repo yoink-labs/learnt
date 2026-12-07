@@ -3,6 +3,7 @@ import { AdapterError, type TutorPrompt, type TurnSink } from "@learnt/bridge";
 import { DemoAdapter, DEMO_MODEL } from "../../bridge/src/adapters/demo/index.ts";
 import { createHost } from "../../host/src/app.ts";
 import { makeSettings } from "../../host/src/config.ts";
+import type { StudyProposal } from "@learnt/protocol";
 
 export type HostEvent =
   | { kind: "listening"; origin: string; signIn: string }
@@ -10,7 +11,23 @@ export type HostEvent =
 
 export type ResearchResolution = {
   turnId: string;
-  outcome: "fail" | "succeed";
+  outcome: "fail" | "succeed" | "dated";
+};
+
+const datedResearch: StudyProposal = {
+  summary: "Practice safe retries and pagination for a backend interview. The interview format is unconfirmed.",
+  sources: [
+    { title: "Pagination reference", url: "https://example.com/pagination", kind: "reference", accessedOn: "2025-03-12" },
+    { title: "Safe retry guide", url: "https://example.com/retries", kind: "official",
+      publishedOn: "2024-02-29", updatedOn: "2025-03-04", accessedOn: "2025-03-12" },
+    { title: "Idempotency example", url: "https://example.com/idempotency", kind: "reference" },
+  ],
+  activities: [
+    { id: "paging", title: "Cursor pagination", description: "Walk through page boundaries.",
+      skillId: "backend.pagination", minutes: 25, sourceIndexes: [0] },
+    { id: "retries", title: "Safe retries and idempotency", description: "Trace a retry after a lost response.",
+      skillId: "backend.idempotency", minutes: 30, sourceIndexes: [1, 2] },
+  ],
 };
 
 const [dataDir, webDist, port] = process.argv.slice(2);
@@ -19,15 +36,38 @@ if (!dataDir || !webDist || port === undefined || !process.send) {
 }
 
 const MARKDOWN_PROMPT = "Can you format the steps for checking my work?";
+const VISUAL_PROMPT = "What does the arrow point to in this diagram?";
 class JourneyTutor extends DemoAdapter {
   private nextAttempt = 1;
   private research = new Map<string, { params: TutorPrompt; sink: TurnSink }>();
 
   override send(params: TutorPrompt, sink: TurnSink): void {
+    if (params.text === "How can two distance rings locate a receiver?") {
+      sink.completed("Each ring shows the possible receiver positions at a measured distance from a satellite.", DEMO_MODEL);
+      return;
+    }
+    if (params.text === VISUAL_PROMPT) {
+      const { visualRegionPng, visualRegion } = params.context ?? {};
+      const pngSignature = Buffer.from(visualRegionPng ?? []).subarray(0, 8).toString("hex");
+      const objects = visualRegion?.objects.map(({ objectId }) => objectId) ?? [];
+      if (pngSignature !== "89504e470d0a1a0a" || !["north-ring", "east-ring", "candidate-arrow", "candidate-label", "candidate-mark", "learner-stroke"].every((id) => objects.includes(id))) {
+        sink.error(new AdapterError("missing_crop", "The diagram and its annotations did not reach the tutor.", false).toBody());
+        return;
+      }
+      sink.completed("The arrow points to the candidate mark where the two distance rings cross.", DEMO_MODEL);
+      return;
+    }
     if (params.study?.kind === "research") {
       this.research.set(params.turnId, { params, sink });
       send({ kind: "research-ready", attempt: this.nextAttempt++, turnId: params.turnId });
       return;
+    }
+    if (params.text === "What is idempotency?") {
+      sink.question?.({
+        questionId: "retry-charge-count", prompt: "Two requests use the same idempotency key. How many charges should result?",
+        criteria: { kind: "numeric", value: 1, tolerance: 0 }, skill: { id: "safe-retry", label: "Safe retries" },
+        solution: "One charge. Reusing the key tells the service these requests are the same operation.",
+      });
     }
     if (params.text === "How does a pulley system work?") {
       sink.completed("A pulley changes the direction of a pull. A moving pulley can reduce the force needed to lift a load.", DEMO_MODEL);
@@ -52,6 +92,16 @@ class JourneyTutor extends DemoAdapter {
       sink.completed(reply, DEMO_MODEL);
       return;
     }
+    if (params.text === "Quiz me on the starting position.") {
+      const question = sink.question!({
+        questionId: `endgame-${params.lessonId}`,
+        prompt: "How many moves does White need to deliver mate from the starting position?",
+        criteria: { kind: "numeric", value: 1, tolerance: 0 },
+      });
+      if (!question.ok) throw new Error(question.message);
+      sink.completed("Look for a queen move that leaves the black king with no legal reply.", DEMO_MODEL);
+      return;
+    }
     super.send(params, sink);
   }
 
@@ -61,6 +111,10 @@ class JourneyTutor extends DemoAdapter {
     this.research.delete(turnId);
     if (outcome === "fail") {
       research.sink.error(new AdapterError("fixture_timeout", "The research timed out. Try again.", true, "retry").toBody());
+    } else if (outcome === "dated") {
+      const result = research.sink.tool!({ name: "propose_study_plan", actionId: "dated-proposal", args: { ...datedResearch } });
+      if (!result.ok) throw new Error(result.message);
+      research.sink.completed("Your plan is ready. Each activity links to its research sources.", DEMO_MODEL);
     } else {
       super.send(research.params, research.sink);
     }

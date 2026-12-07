@@ -1,4 +1,5 @@
 import type { SavedChessAnalysis } from "./chess.ts";
+import type { LessonDeletionPreview } from "./learningSettings.ts";
 /**
  * Client-side host access shared by web and the native Mac client: the versioned HTTP API, the
  * snapshot + event-stream loop for one lesson, and retry-safe command IDs. Framework-free: no React,
@@ -30,9 +31,10 @@ import type { CardRevisit, QuestionBank } from "./bank.ts";
 import type { ConceptGraph, ConnectConcepts } from "./concepts.ts";
 import type { SearchFilter, SearchResponse } from "./search.ts";
 import type {
-  InstallPackageCommand, LessonPackManifest, PackageEvents, PackageLibrary, PackagePreview, PackageReceipt, PackageSource,
-  PackageSummary, PackActivitySelection, PackExportSelection,
+  InstallPackageCommand, PackageEvents, PackageLibrary, PackagePreview, PackageReceipt, PackageSource,
+  PackageSummary, PackActivitySelection, PackExportPreview, PackExportSelection,
 } from "./packages.ts";
+import type { PackageUninstalledEvent, UninstallCapabilityCommand } from "./packages.ts";
 import type { ContinuePreview, ReadingState, ReadingUpdate } from "./reading.ts";
 import type { LessonViewState } from "./reconcile.ts";
 import type { FocusBundleOptions, FocusBundleSelection, SharedFocusBundle, SharedStudyPlan, StudyShare, StudySchedule, StudyCommand, StudyCommandResult, StudyLibrary, StudyPlan } from "./study.ts";
@@ -78,7 +80,7 @@ export function createHostApi(opts: HostApiOptions = {}) {
   const base = `${opts.baseUrl ?? ""}${API_PREFIX}`;
   const doFetch = opts.fetch ?? ((input: string, init?: RequestInit) => fetch(input, init));
 
-  async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  async function request(path: string, init?: RequestInit): Promise<Response> {
     let res: Response;
     try {
       res = await doFetch(`${base}${path}`, {
@@ -89,6 +91,11 @@ export function createHostApi(opts: HostApiOptions = {}) {
     } catch {
       throw new HttpError(0, "network", "Can't reach the learnt host.");
     }
+    return res;
+  }
+
+  async function call<T>(path: string, init?: RequestInit): Promise<T> {
+    const res = await request(path, init);
     if (!res.ok) {
       const body = (await res.json().catch(() => null)) as ApiError | null;
       throw new HttpError(res.status, body?.error?.code ?? "http_error", body?.error?.message ?? res.statusText, body?.error?.current);
@@ -113,7 +120,7 @@ export function createHostApi(opts: HostApiOptions = {}) {
         method: "POST", body: JSON.stringify({ path, fingerprint }),
       }),
     restoredLibraries: () => call<{ libraries: RestoredLibrary[] }>("/library/personal-backup/restored"),
-    session: () => call<SessionInfo>("/session"),
+    session: (signal?: AbortSignal) => call<SessionInfo>("/session", { signal }),
     tutor: () => call<TutorInfo>("/tutor"),
     practiceChoices: (goal: string, goalId?: string) =>
       call<{ goal: string; cards: PracticeChoice[] }>(`/practice?${new URLSearchParams({ goal, ...(goalId ? { goalId } : {}) })}`),
@@ -144,6 +151,10 @@ export function createHostApi(opts: HostApiOptions = {}) {
     studyCommand: (command: StudyCommand) => call<CommandReceipt<StudyCommandResult>>("/study/commands", {
       method: "POST",
       body: JSON.stringify(command),
+    }),
+    lessonDeletionPreview: (id: string) => call<LessonDeletionPreview>(`/library/data/lessons/${encodeURIComponent(id)}`),
+    deleteLibraryLesson: (id: string, confirmation: string) => call<{ deleted: true }>(`/library/data/lessons/${encodeURIComponent(id)}`, {
+      method: "DELETE", headers: { "if-match": `"${confirmation}"` },
     }),
     settings: () => call<SettingsSnapshot>("/settings"),
     settingsEvents: (after: number) => call<{ events: SettingsEvent[]; latestSequence: number }>(`/settings/events?after=${after}`),
@@ -178,14 +189,16 @@ export function createHostApi(opts: HostApiOptions = {}) {
     installPackage: (command: InstallPackageCommand) =>
       call<PackageReceipt>("/catalog/install", { method: "POST", body: JSON.stringify(command) }),
     chessAnalyses: (lessonId: string, objectId: string) =>
-      call<{ analyses: SavedChessAnalysis[] }>(`/lessons/${encodeURIComponent(lessonId)}/chess-analysis?objectId=${encodeURIComponent(objectId)}`),
+      call<{ analyses: SavedChessAnalysis[]; capabilityAvailable: boolean }>(`/lessons/${encodeURIComponent(lessonId)}/chess-analysis?objectId=${encodeURIComponent(objectId)}`),
     analyzeChess: (lessonId: string, objectId: string, revision: number) =>
       call<SavedChessAnalysis>(`/lessons/${encodeURIComponent(lessonId)}/chess-analysis`, {
         method: "POST", body: JSON.stringify({ objectId, revision }),
       }),
     installedPackages: () => call<PackageLibrary>("/library/packages"),
+    uninstallCapability: (command: UninstallCapabilityCommand) =>
+      call<PackageUninstalledEvent>("/library/packages/uninstall", { method: "POST", body: JSON.stringify(command) }),
     previewPackExport: (selection: PackExportSelection) =>
-      call<LessonPackManifest>("/library/packages/export", { method: "POST", body: JSON.stringify(selection) }),
+      call<PackExportPreview>("/library/packages/export-preview", { method: "POST", body: JSON.stringify(selection) }),
     openPackActivity: (selection: PackActivitySelection) =>
       call<{ lessonId: string }>("/library/packages/open-activity", { method: "POST", body: JSON.stringify(selection) }),
     packageEvents: (after: number) => call<PackageEvents>(`/library/package-events?after=${after}`),
@@ -255,6 +268,8 @@ export function createHostApi(opts: HostApiOptions = {}) {
     objectRevisions: (lessonId: string, objectId: string) =>
       call<{ revisions: ObjectRevision[] }>(`/lessons/${encodeURIComponent(lessonId)}/objects/${encodeURIComponent(objectId)}/revisions`),
     snapshot: (lessonId: string) => call<LessonSnapshot>(`/lessons/${encodeURIComponent(lessonId)}/snapshot`),
+    lessonStatus: async (lessonId: string, signal: AbortSignal) =>
+      (await request(`/lessons/${encodeURIComponent(lessonId)}/snapshot`, { method: "HEAD", signal })).status,
     canvasHistory: (lessonId: string) => call<CanvasHistory>(`/lessons/${encodeURIComponent(lessonId)}/history`),
     canvasAt: (lessonId: string, sequence: number) =>
       call<CanvasAtSequence>(`/lessons/${encodeURIComponent(lessonId)}/canvas?atSequence=${sequence}`),

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import React from 'react';
+import React, { createRef } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { createHostApi, type ReadingState, type ReadingUpdate, type TranscriptAnchor } from '@learnt/protocol';
 import type { HostConnection } from '../src/host';
+import { EquationTools, type EquationEditorHandle } from '../src/math/EquationTools';
 import { saveLocalLessonDrafts, useLessonDraft } from '../src/useLessonDraft';
 import { useTranscriptPosition } from '../src/useTranscriptPosition';
 
@@ -32,12 +33,14 @@ test('restores a matching Mac selection on return and accepts a newer legacy dra
     hostUrl, api, openSocket: () => { throw new Error('Unexpected socket'); },
     imageSource: () => { throw new Error('Unexpected image'); },
   };
+  const editor = createRef<EquationEditorHandle>();
   let composer: ReturnType<typeof useLessonDraft>;
   let transcript: ReturnType<typeof useTranscriptPosition>;
   function Composer() {
     composer = useLessonDraft(conn, lessonId, true);
     transcript = useTranscriptPosition(conn, lessonId, 'window', positions);
-    return null;
+    return <EquationTools ref={editor} text={composer.draft} selection={composer.selection} limit={200}
+      onChange={composer.change} onClose={() => {}} />;
   }
   let tree: ReactTestRenderer;
   const open = async () => { await act(async () => { tree = create(<Composer />); }); };
@@ -47,6 +50,9 @@ test('restores a matching Mac selection on return and accepts a newer legacy dra
   await open();
   assert.equal(composer!.draft, 'Check these units');
   assert.deepEqual(composer!.selectionOverride, { start: 6, end: 11 });
+  await act(async () => editor.current!.open());
+  assert.equal(tree.root.findByProps({ accessibilityLabel: 'LaTeX' }).props.value, 'these');
+  await act(async () => tree.root.findByProps({ accessibilityLabel: 'Cancel equation' }).props.onPress());
   await act(async () => composer.select({ start: 12, end: 17 }, true));
   assert.equal(composer!.selectionOverride, undefined);
   const anchor = { messageId: null, offset: 20, atEnd: false };

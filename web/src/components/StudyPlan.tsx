@@ -1,12 +1,13 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import {
-  assessmentReadiness, dueStudyItems, errorText, Intents, studyDuration, SKILL_STATUS_TEXT, STUDY_DAYS, STUDY_SOURCE_LABEL, studyDate,
+  assessmentReadiness, dueStudyItems, errorText, Intents, studyDuration, SKILL_STATUS_TEXT, STUDY_DAYS, STUDY_SOURCE_LABEL, studyDate, studySourceDates,
   type StudyCommand, type StudyCommandResult, type StudyItem, type StudyLibrary, type StudyPlan, type StudyTarget, type StudyTiming,
 } from "@learnt/protocol";
 import { api } from "../api.ts";
 import { Prose } from "../markdown/Prose.tsx";
 import { navigate } from "../router.ts";
 import { BankIcon, HomeIcon, SettingsIcon, StudyIcon } from "./icons.tsx";
+import { StudyCitations } from "./StudyCitations.tsx";
 import { ExportStudy, ImportStudy } from "./StudySharing.tsx";
 import { StudyReviews } from "./StudyReviews.tsx";
 import "./study.css";
@@ -27,6 +28,13 @@ function itemDate(item: StudyItem, today: string): string {
   if (!item.date) return "Unscheduled";
   if (item.date === today) return "Due today";
   return item.date < today ? `Overdue · ${dateLabel(item.date)}` : dateLabel(item.date);
+}
+
+function StudyPrerequisites({ item, titles }: { item: StudyItem; titles: ReadonlyMap<string, string> }) {
+  if (!item.completed && item.prerequisiteIds?.length) {
+    return <div className="meta">Schedule after {item.prerequisiteIds.map((id) => titles.get(id)).join(", ")}</div>;
+  }
+  return null;
 }
 
 function useStudy(goalId?: string) {
@@ -242,6 +250,7 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
       && plan.research === "retry" && plan.revision === failedCommand.expectedRevision))
     && (failedCommand.kind !== "turn.cancel" || plan?.researchTurnId === failedCommand.turnId);
   const overflow = plan?.items.filter((item) => !item.date && !item.completed && !item.sharedWith) ?? [];
+  const activityTitles = new Map(plan?.items.map(({ id, title }) => [id, title]));
   const readiness = plan ? assessmentReadiness(plan) : null;
   const remaining = readiness?.remainingMinutes ?? 0;
   const sharedItems = plan?.items.filter((item) => item.sharedWith) ?? [];
@@ -387,7 +396,7 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                   <ul className="study-sources">
                     {ready.sources.map((source, index) => <li key={index}>
                       <a className="study-link" href={source.url} target="_blank" rel="noreferrer">{source.title} ↗</a>
-                      <span className="meta">{STUDY_SOURCE_LABEL[source.kind]}</span>
+                      <span className="meta">{[STUDY_SOURCE_LABEL[source.kind], studySourceDates(source)].filter(Boolean).join(" · ")}</span>
                     </li>)}
                   </ul>
                 </div>
@@ -426,7 +435,12 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                   {active && <button className="btn btn--secondary btn--small" onClick={() => setEditing(plan)}>Change deadline or study time</button>}
                 </div>
                 {overflow.map((item) => <div className="study-row" key={item.id}>
-                  <div><strong><Prose compact text={item.title} /></strong><div className="meta">{item.minutes} min{plan.milestoneIds?.includes(item.id) && " · Milestone"}</div></div>
+                  <div>
+                    <strong><Prose compact text={item.title} /></strong>
+                    <div className="meta">{item.minutes} min{plan.milestoneIds?.includes(item.id) && " · Milestone"}</div>
+                    <StudyPrerequisites item={item} titles={activityTitles} />
+                    <StudyCitations item={item} sources={ready.sources} />
+                  </div>
                   <StartPractice item={item} busy={action.busy} archived={!active} start={() => start(plan, item.id)} />
                 </div>)}
               </section>}
@@ -455,11 +469,9 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                     <div>
                       <div className="meta">{itemDate(item, plan.today)} · {item.minutes} min{plan.milestoneIds?.includes(item.id) && " · Milestone"}</div>
                       <strong><Prose compact text={item.title} /></strong>
+                      <StudyPrerequisites item={item} titles={activityTitles} />
                       <div className="study-item-description"><Prose text={item.description} /></div>
-                      <div className="study-item-sources">
-                        {item.sourceIndexes.map((index) => <a key={index} className="study-link"
-                          href={ready.sources[index]!.url} target="_blank" rel="noreferrer">{ready.sources[index]!.title}</a>)}
-                      </div>
+                      <StudyCitations item={item} sources={ready.sources} />
                     </div>
                     <StartPractice item={item} busy={action.busy} archived={!active} start={() => start(plan, item.id)} />
                   </div>)}
@@ -468,6 +480,7 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                       <div className="meta">Shared with {item.sharedWith!.goalTitle} · {item.sharedWith!.date
                         ? dateLabel(item.sharedWith!.date) : "Beyond capacity"}{plan.milestoneIds?.includes(item.id) && " · Milestone"}</div>
                       <strong><Prose compact text={item.title} /></strong>
+                      <StudyCitations item={item} sources={ready.sources} />
                     </div>
                     <StartPractice item={item} busy={action.busy} archived={!active} start={() => start(plan, item.id)} />
                   </div>)}

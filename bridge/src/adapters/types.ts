@@ -48,7 +48,7 @@ export interface TutorPrompt {
   turnId: string;
   text: string;
   /** Immutable selection plus changes since the last acknowledged turn on this model thread. */
-  context?: TutorCanvasContext;
+  context?: TutorCanvasContext & { visualRegionPng?: Uint8Array };
   /** One background Watch along review, or the learner’s explicit reply to one. */
   coaching?: CoachingReview;
   coachingReply?: CoachingReply;

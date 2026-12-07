@@ -10,9 +10,11 @@ import {
   type PackageSource,
   type PackActivitySelection,
   type PackExportSelection,
+  type UninstallCapabilityCommand,
 } from "@learnt/protocol";
 import { arr, InvalidPayload, lit, obj, optional, parse, pattern, promptContent, str, union, type Check } from "./protocol.ts";
 import { compareVersions } from "./packageRelease.ts";
+import { int } from "./protocol.ts";
 
 const name = (max: number) => str({ min: 1, max, nonBlank: "must not be blank" });
 const id = pattern(/^[a-z][a-z0-9]*(?:[-.][a-z0-9]+)*$(?![\s\S])/, "a lowercase package or material ID");
@@ -24,6 +26,7 @@ const permission = lit("read_activity", "run_engine");
 const bounded = (check: Check, max: number): Check => (v, p) => str({ max })(v, p) ?? check(v, p);
 const materialId = bounded(id, 96);
 const idList = arr(materialId, { max: 32 });
+const sha256 = pattern(/^[a-f0-9]{64}$(?![\s\S])/, "a SHA-256 checksum");
 const httpsUrl: Check = (v, p) => {
   const error = str({ max: 2048 })(v, p);
   if (error) return error;
@@ -77,7 +80,16 @@ const lessonPack = obj({
     diagram: optional(obj({ description: name(500), rows: arr(name(140), { min: 1, max: 32 }) })),
     capabilities: idList,
     sourceIds: arr(materialId, { min: 1, max: 32 }),
+    assetIds: optional(arr(materialId, { min: 1, max: 32 })),
   }), { min: 1, max: 64 }),
+  assets: optional(arr(obj({
+    id: materialId,
+    title: name(200),
+    sourceIds: arr(materialId, { min: 1, max: 32 }),
+    hash: sha256,
+    mime: lit("image/png", "image/jpeg", "image/webp"),
+    data: optional(str({ max: MAX_PACK_FILE_BYTES })),
+  }), { min: 1, max: 64 })),
   sources: arr(obj({
     id: materialId,
     title: name(200),
@@ -134,6 +146,9 @@ function checkPack(manifest: LessonPackManifest): void {
   }
   const requirements = unique(manifest.requires.map((r) => r.id), "manifest.requires");
   const credits = unique(manifest.sources.map((credit) => credit.id), "manifest.sources");
+  const assets = unique((manifest.assets ?? []).map((asset) => asset.id), "manifest.assets");
+  unique((manifest.assets ?? []).map((asset) => asset.hash), "manifest.assets checksums");
+  const referenced = new Set<string>();
   unique(manifest.activities.map((activity) => activity.id), "manifest.activities");
   for (const activity of manifest.activities) {
     for (const id of unique(activity.capabilities, `${activity.title} capabilities`)) {
@@ -141,6 +156,16 @@ function checkPack(manifest: LessonPackManifest): void {
     }
     for (const id of unique(activity.sourceIds, `${activity.title} credits`)) {
       if (!credits.has(id)) throw new InvalidPayload(`${activity.title}: unknown source credit "${id}"`);
+    }
+    for (const id of unique(activity.assetIds ?? [], `${activity.title} assets`)) {
+      if (!assets.has(id)) throw new InvalidPayload(`${activity.title}: unknown asset "${id}"`);
+      referenced.add(id);
+    }
+  }
+  for (const asset of manifest.assets ?? []) {
+    if (!referenced.has(asset.id)) throw new InvalidPayload(`${asset.title}: asset is not referenced by an activity`);
+    for (const id of unique(asset.sourceIds, `${asset.title} credits`)) {
+      if (!credits.has(id)) throw new InvalidPayload(`${asset.title}: unknown source credit "${id}"`);
     }
   }
 }
@@ -174,10 +199,18 @@ export function parsePackActivity(value: unknown): PackActivitySelection {
   return parse<PackActivitySelection>(obj({ id: materialId, version, activityId: materialId }), value, "body");
 }
 
+export function parseUninstallCapability(value: unknown): UninstallCapabilityCommand {
+  return parse<UninstallCapabilityCommand>(obj({
+    kind: lit("capability.uninstall"), commandId: name(128), id: materialId, version, after: int({ min: 1 }),
+  }), value, "body");
+}
+
 export function parsePackExport(value: unknown): PackExportSelection {
   const selection = parse<PackExportSelection>(obj({
     id: materialId, version, activityIds: arr(materialId, { min: 1, max: 64 }),
+    omitAssetIds: optional(arr(materialId, { max: 64 })),
   }), value, "body");
   unique(selection.activityIds, "body.activityIds");
+  unique(selection.omitAssetIds ?? [], "body.omitAssetIds");
   return selection;
 }

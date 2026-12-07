@@ -15,7 +15,7 @@ import "./settings.css";
 export function Settings({ section, appearance, changeAppearance, signOut }: {
   section: Section; appearance: Preferences; changeAppearance: (patch: Partial<Preferences>) => void; signOut: () => void;
 }) {
-  const { correctTime, snapshot, lastSeen, connection, refreshing, refresh, saving, save, clearSession } = useSettings();
+  const { correctTime, deleteLesson, snapshot, lastSeen, connection, refreshing, refresh, saving, save, clearSession } = useSettings();
   const [query, setQuery] = useState("");
   const matched = findSections(query);
   const offline = connection === "offline";
@@ -58,7 +58,7 @@ export function Settings({ section, appearance, changeAppearance, signOut }: {
               section === "prompts" ? <Prompts snapshot={snapshot} save={save} offline={locked} saving={saving} /> :
                 <fieldset className="settings-host-fields" disabled={locked || saving}>
                   {section === "profile" && <Profile snapshot={snapshot} save={save} signOut={() => { clearSession(); signOut(); }} />}
-                  {section === "learning" && <Learning data={snapshot.learning} save={save} sequence={snapshot.sequence} />}
+                  {section === "learning" && <Learning data={snapshot.learning} save={save} sequence={snapshot.sequence} deleteLesson={deleteLesson} />}
                   {section === "study-time" && <StudyTimeSettings data={snapshot.learning} save={save} sequence={snapshot.sequence} correctTime={correctTime} />}
                   {section === "models" && <Models snapshot={snapshot} save={save} offline={locked || saving} retry={() => void refresh()} />}
                 </fieldset>
