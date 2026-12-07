@@ -5,6 +5,9 @@ import sharp from "sharp";
 import { expect, it } from "vitest";
 import { DemoAdapter, gpsIds } from "@learnt/bridge";
 import { commonIntersections, createHostApi, markBox, ringCircle, type LessonQuestions } from "@learnt/protocol";
+import { dbPath } from "../src/config.ts";
+import { Database, MIGRATIONS } from "../src/db.ts";
+import { Store } from "../src/store.ts";
 import { cid, startHost, tempDir, type Running } from "./harness.ts";
 
 function native(host: Running) {
@@ -111,6 +114,32 @@ it("restores the original card diagram, saved notebook and historical image in a
   });
   expect(restoredBytes.status).toBe(200);
   expect(readFileSync(join(dataDir, "assets", hash))).toEqual(readFileSync(join(source, "assets", hash)));
+});
+
+it("restores glossary entries and draft selection when 0047 was applied before 0046", async () => {
+  const dataDir = tempDir();
+  const db = new Database(dbPath({ dataDir }));
+  db.migrate(MIGRATIONS.filter(([name]) => name < "0046" || name === "0047_lesson_glossary.sql"));
+  const store = new Store(db);
+  const { lessonId } = store.createLesson(cid(), "Reliable retries").receipt;
+  const { result } = store.sendMessage(lessonId, {
+    commandId: cid(), kind: "message.send", text: "What is a retry?",
+  }).receipt;
+  const entry = { term: "Retry", definition: "A retry repeats an operation.", example: "Send the request again." };
+  store.completeTurn(String(result.turnId), `${entry.definition} ${entry.example}`, "demo", { glossary: [entry] });
+  db.close();
+
+  const live = await startHost(dataDir);
+  const api = native(live);
+  const draft = "Try again";
+  const draftSelection = { start: 4, end: 9 };
+  await api.saveReading(lessonId, { clientId: "macos", draft, draftSelection, draftAt: Date.now() });
+  const path = join(tempDir(), "Retries.learntbackup");
+  const saved = await api.savePersonalBackup(path);
+  const restored = await api.restorePersonalBackup(path, saved.fingerprint);
+  const restoredApi = native(await startHost(restored.dataDir, { signedIn: false }));
+  expect((await restoredApi.snapshot(lessonId)).messages.at(-1)?.glossary).toEqual([entry]);
+  expect(await restoredApi.reading(lessonId, "macos")).toMatchObject({ draft, draftSelection });
 });
 
 it("rejects blank backup names before creating an archive and opens a valid name", async () => {

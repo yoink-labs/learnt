@@ -4,12 +4,13 @@
  */
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, SafeAreaView, StyleSheet, Text, View } from 'react-native';
-import { DEFAULT_APPEARANCE, parseDeviceAppearance, parsePairingLink, type PairedHost, type PairingLink, type TutorInfo } from '@learnt/protocol';
+import { DEFAULT_APPEARANCE, parseDeviceAppearance, parsePairingLink, TEXT_SIZES, type PairedHost, type PairingLink, type TutorInfo } from '@learnt/protocol';
 import type { HostConnection } from './host';
 import { check, clearPaired, connection, loadPaired, phoneClientId } from './phone/connection';
 import { PairScreen } from './phone/PairScreen';
 import { HomeScreen } from './phone/HomeScreen';
 import { LessonScreen } from './phone/LessonScreen';
+import { StudySharingScreen } from './phone/StudySharingScreen';
 import { syncPracticeInBackground } from './practiceStorage';
 import { PracticeView } from './PracticeView';
 import { Settings } from './Settings';
@@ -34,6 +35,7 @@ export default function App() {
   const [phase, setPhase] = useState<Phase>({ kind: 'starting' });
   const [link, setLink] = useState<PairingLink | null>(null);
   const [practice, setPractice] = useState(false);
+  const [study, setStudy] = useState(false);
   const [lessonId, setLessonId] = useState<string | null>(null);
   const [messageId, setMessageId] = useState<string>();
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -77,6 +79,7 @@ export default function App() {
   const revoked = useCallback(() => {
     void clearPaired();
     setLessonId(null);
+    setStudy(false);
     setSettingsOpen(false);
     setPhase({ kind: 'unpaired', message: "This phone's pairing was revoked on the Mac. Pair it again to continue." });
   }, []);
@@ -84,6 +87,7 @@ export default function App() {
   const unpair = useCallback((message: string | null) => {
     void clearPaired();
     setLessonId(null);
+    setStudy(false);
     setSettingsOpen(false);
     setPhase({ kind: 'unpaired', message });
   }, []);
@@ -118,6 +122,7 @@ export default function App() {
         onPaired={(paired) => {
           setLink(null);
           setLessonId(null);
+          setStudy(false);
           setSettingsOpen(false);
           setPhase({ kind: 'starting' });
           void connect(paired);
@@ -139,8 +144,11 @@ export default function App() {
   } else if (lessonId) {
     body = <LessonScreen key={lessonId + (messageId ?? '')} session={phase.session} lessonId={lessonId} messageId={messageId}
       onBack={() => setLessonId(null)} onOpenLesson={openLesson} onRevoked={revoked} />;
+  } else if (study) {
+    body = <StudySharingScreen conn={phase.session.conn} scale={TEXT_SIZES[appearance.textSize]} onBack={() => setStudy(false)} onRevoked={revoked} />;
   } else {
-    body = <>{practiceEntry}<HomeScreen session={phase.session} onOpen={openLesson} onSettings={() => setSettingsOpen(true)} onRevoked={revoked} onUnpair={unpair} /></>;
+    body = <>{practiceEntry}<HomeScreen session={phase.session} onOpen={openLesson} onSettings={() => setSettingsOpen(true)}
+      onStudy={() => setStudy(true)} onRevoked={revoked} onUnpair={unpair} /></>;
   }
   return <SafeAreaView style={styles.root}>{body}</SafeAreaView>;
 }

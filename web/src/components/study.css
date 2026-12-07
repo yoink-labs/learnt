@@ -78,6 +78,10 @@
 .study-share h2, .study-share h3, .study-share p { margin: 0; }
 .study-share__options { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
 .study-share__options label { display: inline-flex; align-items: center; gap: 6px; }
+.study-share__choices { display: grid; gap: 8px; min-width: 0; }
+.study-share__choices label { display: flex; align-items: baseline; gap: 6px; overflow-wrap: anywhere; }
+.study-share__lesson { display: flex; justify-content: space-between; gap: 12px; }
+.study-share__lesson label:last-child { flex-shrink: 0; }
 .study-share__options select { font: inherit; color: inherit; background: var(--bg-surface); padding: 5px; }
 .study-share__contents { display: grid; gap: 8px; }
 .study-share__contents details { overflow-wrap: anywhere; }

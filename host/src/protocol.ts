@@ -1,4 +1,7 @@
-import { STUDY_SOURCE_KINDS, type SharedStudyPlan, type StudyCommand, type StudyProposal } from "@learnt/protocol";
+import {
+  FOCUS_BUNDLE_PROMPT_LIMIT, STUDY_SHARE_MAX_BYTES, STUDY_SOURCE_KINDS,
+  type FocusBundleSelection, type StudyCommand, type StudyProposal, type StudyShare,
+} from "@learnt/protocol";
 import { MAX_ATTACHMENT_PAGES } from "@learnt/protocol";
 import { GLOSSARY_EXCERPT_LENGTH, GLOSSARY_TERM_LENGTH, GLOSSARY_TERMS_PER_REPLY, type GlossaryTerm } from "@learnt/protocol";
 /**
@@ -280,6 +283,9 @@ export const sendMessageCommand: Check = (v, p) => {
   const error = sendMessageShape(v, p);
   if (error) return error;
   const message = v as SendMessageCommand;
+  if (message.selection?.kind === "code_run" && (message.coachingNoteId || message.photoAnswer || message.purpose)) {
+    return `${p}.selection: discuss a code run in a chat message`;
+  }
   if (message.photoAnswer && (!message.attachments?.length || message.purpose || message.coachingNoteId)) {
     return `${p}.photoAnswer: a photo answer requires attachments and its own message`;
   }
@@ -305,6 +311,7 @@ const passageReference = { messageId: objectIdCheck, start: int({ min: 0 }), end
 const selectionShape = (extra: Record<string, Check>) => union("kind", {
   object: obj({ kind: lit("object"), ...objectReference, intent: optional(lit("transcribe")), ...extra }),
   passage: obj({ kind: lit("passage"), ...passageReference, ...extra }),
+  code_run: obj({ kind: lit("code_run"), runId: objectIdCheck, ...extra }),
 });
 const selectionReference = selectionShape({});
 const selectionAttachment = selectionShape({ preview: str({ max: 180 }) });
@@ -1008,7 +1015,17 @@ export function parseTutorRouting(value: unknown): TutorRouting {
 
 const settingsFields = { commandId, expectedSequence: int({ min: 0 }) };
 const promptId = pattern(/^[a-zA-Z0-9_-]{1,128}$/, "a prompt ID");
-const promptFields = { id: promptId, title: str({ max: 120, nonBlank: "Enter a prompt name" }), text: str({ max: 12000, nonBlank: "Enter instructions" }) };
+function promptString(max: number, nonBlank: string): Check {
+  const validate = str({ max, nonBlank });
+  return (value, path) => validate(value, path) ??
+    (/[\uD800-\uDFFF]/u.test(value as string) ? `${path}: expected valid Unicode text` : null);
+}
+
+export const promptContent = {
+  title: promptString(120, "Enter a prompt name"),
+  text: promptString(12000, "Enter instructions"),
+};
+const promptFields = { id: promptId, ...promptContent };
 const preferenceChecks = {
   explanation: lit("concise", "balanced", "detailed"),
   examples: lit("early", "when-useful", "after-explanation"),
@@ -1196,24 +1213,58 @@ const sharedTimeline = union("kind", {
     return null;
   } }),
 });
-const sharedStudy = obj({
-  format: lit("learnt.study-plan"), version: lit(1),
+const sharedStudyFields = {
+  format: lit("learnt.study-plan"),
   target: obj({ title: studyText(120), description: studyText(2400), deadline: calendarDate, timezone }),
   proposal: studyProposal, timeline: sharedTimeline,
-  prompt: optional(obj({ title: promptFields.title, text: promptFields.text })),
   guidance: optional(str({ max: 12000, nonBlank: "enter guidance" })),
+};
+const sharedPrompt = obj({ title: promptFields.title, text: promptFields.text });
+const milestoneIds = listOf(activityId, 0, 16);
+const sharedStudyV1 = obj({ ...sharedStudyFields, version: lit(1), prompt: optional(sharedPrompt) });
+const sharedStudyV2 = obj({
+  ...sharedStudyFields, version: lit(2),
+  prompts: listOf(sharedPrompt, 0, FOCUS_BUNDLE_PROMPT_LIMIT),
+  activePrompt: optional(boundedInt(0, FOCUS_BUNDLE_PROMPT_LIMIT - 1)),
+  milestoneIds,
 });
+const sharedStudy: Check = (value, path) => isObject(value) && value.version === 2
+  ? sharedStudyV2(value, path) : sharedStudyV1(value, path);
 
-export function parseSharedStudy(value: unknown): SharedStudyPlan {
-  const share = parse<SharedStudyPlan>(sharedStudy, value, "share");
+export function parseFocusBundleSelection(value: unknown): FocusBundleSelection {
+  const selection = parse<FocusBundleSelection>(obj({
+    schedule: lit("flexible", "fixed"), activityIds: listOf(activityId, 1, 16), milestoneIds,
+    promptIds: listOf(promptId, 0, FOCUS_BUNDLE_PROMPT_LIMIT), guidance: bool,
+  }), value, "body");
+  for (const ids of [selection.activityIds, selection.milestoneIds, selection.promptIds]) {
+    if (new Set(ids).size !== ids.length) throw new InvalidPayload("Select each item only once.");
+  }
+  if (selection.milestoneIds.some((id) => !selection.activityIds.includes(id))) {
+    throw new InvalidPayload("Each milestone must mark a selected lesson.");
+  }
+  return selection;
+}
+
+export function parseSharedStudy(value: unknown): StudyShare {
+  const share = parse<StudyShare>(sharedStudy, value, "share");
+  if (Buffer.byteLength(JSON.stringify(share)) > STUDY_SHARE_MAX_BYTES) {
+    throw new InvalidPayload("The focus bundle exceeds 512 KB. Select fewer prompts or lessons.");
+  }
   parseStudyProposal(share.proposal);
+  const ids = share.proposal.activities.map(({ id }) => id);
   if (share.timeline.kind === "fixed") {
     const { dates } = share.timeline;
-    const ids = share.proposal.activities.map(({ id }) => id);
     if (Object.keys(dates).length !== ids.length || ids.some((id) => !Object.hasOwn(dates, id))) {
       throw new InvalidPayload("A fixed timeline needs a date or an unscheduled entry for each activity.");
     }
-
+  }
+  if (share.version === 2) {
+    if (new Set(share.milestoneIds).size !== share.milestoneIds.length || share.milestoneIds.some((id) => !ids.includes(id))) {
+      throw new InvalidPayload("Each milestone must mark a different lesson in the bundle.");
+    }
+    if (share.activePrompt !== undefined && share.activePrompt >= share.prompts.length) {
+      throw new InvalidPayload("The active prompt must be one of the prompts in the bundle.");
+    }
   }
   return share;
 }

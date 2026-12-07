@@ -11,10 +11,11 @@ import type { HostConnection } from './host';
 type WithoutId<T> = T extends unknown ? Omit<T, 'commandId'> : never;
 type PlanAction = WithoutId<StudyCommand> | { kind: 'turn.cancel'; goalId: string; turnId: string };
 
-export function StudyPlanView({ conn, plan, onOpen, onAssessment, onSettings, refresh, colors, scale, visible }: {
+export function StudyPlanView({ conn, plan, onOpen, onImport, onAssessment, onSettings, refresh, colors, scale, visible }: {
   conn: HostConnection;
   plan: StudyPlan | null;
   onOpen: (lessonId: string) => void;
+  onImport: (goalId: string) => void;
   refresh(): void;
   colors: typeof import('./theme').colors;
   scale: number;
@@ -41,7 +42,7 @@ export function StudyPlanView({ conn, plan, onOpen, onAssessment, onSettings, re
     if (visible && status) AccessibilityInfo.announceForAccessibility(status);
   }, [status, visible]);
 
-  const sharing = <StudySharing key={plan?.id ?? 'empty'} conn={conn} plan={plan} colors={colors} scale={scale} onImport={refresh} />;
+  const sharing = <StudySharing key={plan?.id ?? 'empty'} conn={conn} plan={plan} colors={colors} scale={scale} onImport={onImport} />;
   if (!plan) return <ScrollView contentContainerStyle={styles.page}>
     {sharing}<Text style={styles.meta}>Create a study goal in the browser to see it here.</Text>
   </ScrollView>;
@@ -115,6 +116,7 @@ export function StudyPlanView({ conn, plan, onOpen, onAssessment, onSettings, re
               <Text style={styles.meta}>
                 {item.sharedWith ? `Shared with ${item.sharedWith.goalTitle} · ${item.sharedWith.date ?? 'Beyond capacity'}`
                   : `${item.completed ? 'Completed' : item.date ?? 'Beyond capacity'} · ${item.minutes} min`} · {SKILL_STATUS_TEXT[item.evidence.status]}
+                {plan.milestoneIds?.includes(item.id) && ' · Milestone'}
               </Text>
               {item.evidence.assessment && <Pressable accessibilityRole="link" onPress={() => onAssessment(item.evidence.assessment!)}>
                 <Text style={styles.link}>View assessment submission</Text>

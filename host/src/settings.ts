@@ -1,9 +1,9 @@
 import { hostname } from "node:os";
 import {
-  activeQuestion, DEFAULT_REVIEW_INTERVALS, DEFAULT_PROMPT_ID, DEFAULT_PROMPT_TEXT, renderLearnerContext,
+  activeQuestion, DEFAULT_REVIEW_INTERVALS, DEFAULT_PROMPT_ID, DEFAULT_PROMPT_TEXT, renderLearnerContext, sharedStudyPrompts,
   type CatalogModel, type EffectiveInstructions, type FocusInstructions, type InstructionPart,
   type LibraryPrompt, type Profile, type ProfileKey, type PromptVersion, type SetBy,
-  type Message, type SettingsCommand, type SharedStudyPlan, type SettingsEvent, type SettingsReceipt, type SettingsSnapshot,
+  type Message, type SettingsCommand, type StudyShare, type SettingsEvent, type SettingsReceipt, type SettingsSnapshot,
   type LearningEdit, type LearningSettings, type ReviewInterval, type TutorInfo, type TutorLearnerContext, type TutorRoute,
 } from "@learnt/protocol";
 import { learningPreferences, studyTargetProgress, teachingPreferences } from "./learningPreferences.ts";
@@ -284,23 +284,24 @@ export class LibrarySettings {
     return { scope, text };
   }
 
-  shareableGuidance(goalId: string): Pick<SharedStudyPlan, "prompt" | "guidance"> {
+  focusSharing(goalId: string) {
     const settings = this.focusRows()[`study:${goalId}`];
-    const id = settings?.promptId ?? this.defaultPromptId();
-    const current = this.prompts().find((prompt) => prompt.id === id)?.current;
     return {
-      ...(current ? { prompt: { title: current.title, text: current.text } } : {}),
-      ...(settings?.override.trim() ? { guidance: settings.override } : {}),
+      activePromptId: settings?.promptId ?? this.defaultPromptId(),
+      guidance: settings?.override.trim() ? settings.override : undefined,
+      prompts: this.prompts().map(({ id, current: { title, text } }) => ({ id, title, text })),
     };
   }
 
-  importGuidanceIn(goalId: string, { prompt, guidance }: Pick<SharedStudyPlan, "prompt" | "guidance">): void {
-    const promptId = prompt ? newId("prompt") : null;
-    if (prompt && promptId) this.applyIn({
+  importGuidanceIn(goalId: string, share: StudyShare): void {
+    const prompts = sharedStudyPrompts(share).map((prompt) => ({ ...prompt, id: newId("prompt") }));
+    const active = share.version === 2 ? share.activePrompt : 0;
+    const promptId = active === undefined ? null : prompts[active]?.id ?? null;
+    if (prompts.length) this.applyIn({
       kind: "prompt.import", commandId: newId("settings"), expectedSequence: this.sequence,
-      prompts: [{ ...prompt, id: promptId }],
+      prompts,
     }, []);
-    if (promptId || guidance) this.setFocusIn(`study:${goalId}`, promptId, guidance ?? "");
+    if (promptId || share.guidance) this.setFocusIn(`study:${goalId}`, promptId, share.guidance ?? "");
   }
 
   private setFocusIn(id: string, promptId: string | null, override: string): void {
