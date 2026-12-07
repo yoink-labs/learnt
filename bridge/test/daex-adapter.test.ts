@@ -44,7 +44,7 @@ function harness(opts: { defaultModel?: string | null; connect?: () => Promise<F
 }
 
 describe("daex adapter in-process", () => {
-  it("delivers the PNG as typed vision input through the SDK send", async () => {
+  it("delivers the PNG as typed vision input alongside saved-run context", async () => {
     const cwd = await mkdtemp(join(process.cwd(), "canvas-attachment-test-"));
     const log = vi.fn();
     const h = harness({ cwd, log });
@@ -60,13 +60,23 @@ describe("daex adapter in-process", () => {
         expect(await readFile(attachment!.path)).toEqual(png);
         return originalSend(text, options);
       });
+      const codeRun = {
+        id: "run", revision: { objectId: "draft", revision: 2 }, status: "failed",
+        source: "const sum = -1;", tests: "", prediction: null, updates: [],
+        startedAt: "2026-01-01T00:00:00Z", finishedAt: "2026-01-01T00:00:01Z",
+      };
       await h.call("thread.send", {
-        threadId, turnId: "visual", text: "How do these rings overlap?",
-        context: { selection: null, selectedObject: null, changes: [], visualRegionPng: png,
-          visualRegion: { id: "crop", bounds: { x: 0, y: 0, width: 20, height: 20 }, objects: [] } },
+        threadId, turnId: "visual", text: "Where does the saved run fail in this diagram?",
+        context: {
+          selection: { kind: "code_run", runId: codeRun.id, preview: "Failed run" },
+          selectedObject: null, changes: [], codeRun, visualRegionPng: png,
+          visualRegion: { id: "crop", bounds: { x: 0, y: 0, width: 20, height: 20 }, objects: [] },
+        },
       });
       expect(await h.terminal("visual")).toMatchObject({ type: "turn.completed" });
       expect(send.mock.calls[0]?.[0]).toContain("Use the attached canvas crop");
+      expect(send.mock.calls[0]?.[0]).toContain("Ground your answer in its recorded code revision");
+      expect(send.mock.calls[0]?.[0]).toContain(`"codeRun":${JSON.stringify(codeRun)}`);
       expect(send.mock.calls[0]?.[0]).not.toContain("visualRegionPng");
       expect(log).toHaveBeenCalledWith(`Canvas turn input: objects=0 imageBytes=${png.byteLength}`);
       await vi.waitFor(async () => expect(await readdir(cwd)).toEqual([]));
