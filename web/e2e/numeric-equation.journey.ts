@@ -32,7 +32,15 @@ test("a phone-width question grades and preserves one fraction entered with math
   await key("1");
   await key("2");
 
-  const latex = "\\frac{11}{12}";
+  const fraction = "\\frac{11}{12}";
+  await expect(source).toHaveValue(fraction);
+  await key("System keyboard");
+  await expect(source).toHaveAttribute("inputmode", "text");
+  await source.press("Home");
+  await source.press("Space");
+  await source.press("End");
+  await source.press("Space");
+  const latex = ` ${fraction} `;
   await expect(source).toHaveValue(latex);
   await expect(editor.locator("mfrac")).toBeVisible();
   if (proof) {

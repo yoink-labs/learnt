@@ -452,7 +452,7 @@ export function gradeNumericAnswer(criteria: NumericCriteria, given: string, val
     kind: "numeric",
     status: correct ? "correct" : "incorrect",
     correct,
-    given: given.trim(),
+    given,
     value,
     feedback: correct ? `Right — ${given.trim()} is correct.` : `Not yet — ${given.trim()} isn't it. Check each step and try again.`,
   };

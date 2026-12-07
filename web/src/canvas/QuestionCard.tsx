@@ -55,7 +55,7 @@ export interface QuestionCardProps {
 
 export function QuestionCard({ view, answers, markCount, marking, viewing, submittedQuestion, onMarkTool, onCheck, onWhy, savedCards, onSave, saving }: QuestionCardProps) {
   const [confirmReveal, setConfirmReveal] = useState<string | null>(null);
-  /** Typed answers being written, per question (S12). */
+  /** Typed answers being written, per question version. */
   const [typed, setTyped] = useState<Record<string, string>>({});
   const state = viewing ? view.questions.find((q) => q.question.id === viewing.questionId) : currentQuestion(view);
   if (!state) return null;
@@ -75,11 +75,12 @@ export function QuestionCard({ view, answers, markCount, marking, viewing, submi
   const steps = view.questions.length > 1 && !viewing;
   const stepIndex = view.questions.findIndex((q) => q.question.id === question.id);
   const numeric = question.kind === "numeric";
-  const typedAnswer = typed[question.id] ?? "";
-  const changeTyped = (value: string) => setTyped((t) => ({ ...t, [question.id]: value }));
+  const draftKey = `${question.id}:${question.version}`;
+  const typedAnswer = typed[draftKey] ?? "";
+  const changeTyped = (value: string) => setTyped((t) => ({ ...t, [draftKey]: value }));
   const checkTyped = () => {
     void answers.submitTyped?.(question.id, question.version, typedAnswer).then((a) => {
-      if (a) setTyped((t) => t[question.id] === typedAnswer ? { ...t, [question.id]: "" } : t);
+      if (a) setTyped((t) => t[draftKey] === typedAnswer ? { ...t, [draftKey]: "" } : t);
     });
   };
 
@@ -191,7 +192,7 @@ export function QuestionCard({ view, answers, markCount, marking, viewing, submi
             data-testid="typed-answer"
           />
           {question.criteria.kind === "numeric" && question.criteria.unit && <span className="meta">{question.criteria.unit}</span>}
-          {!viewing && <NumericEquation key={`${question.id}:${question.version}`} answer={typedAnswer} disabled={busy} onChange={changeTyped} />}
+          {!viewing && <NumericEquation key={draftKey} answer={typedAnswer} disabled={busy} onChange={changeTyped} />}
           <button type="submit" className="btn btn--primary btn--small" disabled={!!view.submitting || !!viewing || !typedAnswer.trim()} data-testid="check-answer">
             {view.submitting ? "Checking…" : "Check my answer"}
           </button>
