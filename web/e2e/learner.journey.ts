@@ -616,6 +616,89 @@ test("phone-width chat preserves its reading position and draft through pane swi
     message.getBoundingClientRect().top - message.closest(".chat__scroll")!.getBoundingClientRect().top)).toBeCloseTo(12, 0);
 });
 
+test("Return to latest follows new replies without disturbing an older turn or draft", async ({ page, browser, host }, testInfo) => {
+  await page.goto(host.signIn);
+  await startLesson(page, "How does a seesaw balance?");
+  const chat = conversation(page);
+  const scroller = chat.getByRole("region", { name: "Transcript" });
+  const input = chat.getByRole("textbox", { name: "Message", exact: true });
+  const replies = chat.getByTestId("tutor-message");
+  const action = chat.getByRole("button", { name: "Return to latest", exact: true });
+  const proof = process.env.LEARNT_E2E_PROOF === "1";
+  const prompts = [
+    "What changes when I move closer to the pivot?",
+    "Could a lighter person balance a heavier person?",
+    "How can I predict which side will go down?",
+  ];
+  for (const [index, prompt] of prompts.entries()) {
+    await input.fill(prompt);
+    await input.press("Enter");
+    await expect(replies).toHaveCount(index + 2);
+  }
+
+  // Use the same demo library from an independent browser session so composing
+  // remotely does not replace the local draft through the shared draft mirror.
+  const remote = await browser.newContext({ storageState: await page.context().storageState() });
+  try {
+    const second = await remote.newPage();
+    await second.goto(page.url());
+    const remoteInput = conversation(second).getByRole("textbox", { name: "Message", exact: true });
+    const incoming = "What happens if the pivot moves?";
+    await remoteInput.fill(incoming);
+
+    const draft = "Would the same balance rule work on the Moon?";
+    await input.fill(draft);
+    await input.press("ArrowLeft");
+    const caret = draft.length - 1;
+    const earlier = replies.first();
+    await earlier.evaluate((message) => message.scrollIntoView({ block: "start" }));
+    const earlierTop = () => earlier.evaluate((message) =>
+      message.getBoundingClientRect().top - message.closest(".chat__scroll")!.getBoundingClientRect().top);
+    const readingPosition = await earlierTop();
+    await expect(earlier).toBeInViewport();
+    await expect(action).toBeHidden();
+    if (proof) await page.waitForTimeout(900);
+
+    await remoteInput.press("Enter");
+    await expect(chat.getByTestId("learner-message").last()).toContainText(incoming);
+    await expect(replies).toHaveCount(5);
+    await expect(action).toBeVisible();
+    await expect(replies.last()).not.toBeInViewport();
+    await expect.poll(earlierTop).toBeCloseTo(readingPosition, 0);
+    await expect(input).toHaveValue(draft);
+    await expect.poll(() => input.evaluate(selectionOf)).toEqual([caret, caret]);
+    if (proof) {
+      await page.screenshot({ path: testInfo.outputPath("return-to-latest.png") });
+      await page.waitForTimeout(1100);
+    }
+
+    // The action precedes the draft in the tab order.
+    await input.press("Shift+Tab");
+    await expect(action).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(scroller).toBeFocused();
+    await expect(action).toBeHidden();
+    await expect(replies.last()).toBeInViewport();
+    if (proof) await page.waitForTimeout(1000);
+
+    const next = "Can I use the same rule on a longer seesaw?";
+    await remoteInput.fill(next);
+    await remoteInput.press("Enter");
+    await expect(chat.getByTestId("learner-message").last()).toContainText(next);
+    await expect(replies).toHaveCount(6);
+    await expect(replies.last()).toBeInViewport();
+    await expect.poll(() => scroller.evaluate((el) =>
+      el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(2);
+    await expect(action).toBeHidden();
+    await expect(input).toHaveValue(draft);
+    await expect.poll(() => input.evaluate(selectionOf)).toEqual([caret, caret]);
+    if (proof) await page.waitForTimeout(1000);
+  } finally {
+    await remote.close();
+  }
+  if (proof) await page.close();
+});
+
 test("tutor Markdown renders as formatted content and survives reopening", async ({ page, host }) => {
   const prompt = "Can you format the steps for checking my work?";
   await page.goto(host.signIn);

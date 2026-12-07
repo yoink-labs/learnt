@@ -10,7 +10,7 @@ import { MAX_ATTACHMENT_PAGES, WORLD_LIMIT, screenToWorld, type AssetReference, 
 import { api, assetUrl, libraryApi, newCommandId, type HttpError, type TutorInfo } from "../api.ts";
 import { composerHint, composerMode, errorText, Intents, isSendKey, turnNotice, tutorLabel } from "../chat.ts";
 import { useLesson } from "../useLesson.ts";
-import { anchorScrollTop, captureAnchor, type MessageTop } from "../resume.ts";
+import { anchorScrollTop, atEnd, captureAnchor, type MessageTop } from "../resume.ts";
 import { CLIENT_ID, useResume } from "../useResume.ts";
 import { BankIcon, ClassroomIcon, HomeIcon, MoreIcon, NotebookIcon, SettingsIcon, StudyIcon } from "./icons.tsx";
 import { useActionDisclosure } from "./useActionDisclosure.ts";
@@ -370,6 +370,7 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
     el.setSelectionRange(start, end);
   }, [placement]);
   const pinned = useRef(true);
+  const [hasUnseenActivity, setHasUnseenActivity] = useState(false);
   const { restored, keeper, noteAnchor, flushAnchor } = useResume(lessonId, viewClient, library);
   useLayoutEffect(() => {
     if (!focusPracticeComposer.current || focusPracticeComposer.current !== activeClassroom.current
@@ -449,7 +450,17 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
   const retryable = state ? retryableTurn(state) : null;
   const mode = composerMode({ sending: sending || practiceTransition, streaming: streaming !== null });
   const lastItem = items.at(-1);
-  const scrollKey = `${items.length}:${lastItem?.kind === "provisional" ? lastItem.text.length : 0}:${lastItem?.kind}`;
+  const scrollKey = `${items.length}:${state?.messages.at(-1)?.id}:${lastItem?.kind}:${lastItem?.kind === "provisional" ? lastItem.text.length : 0}`;
+  const previousScrollKey = useRef(scrollKey);
+
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    const changed = previousScrollKey.current !== scrollKey;
+    previousScrollKey.current = scrollKey;
+    if (!el || !placed.current) return;
+    if (pinned.current) el.scrollTop = el.scrollHeight;
+    else if (changed && (!el.clientHeight || !atEnd(el))) setHasUnseenActivity(true);
+  }, [scrollKey]);
 
   // Reopen at the saved reading position once the lesson, its saved position and the saved
   // pane split (which sets the chat width, and so where each message sits) are all here.
@@ -477,10 +488,12 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
     return () => resize.disconnect();
   }, [state !== null, restored, view.restored, target?.kind, explorations.loaded]);
 
-  useLayoutEffect(() => {
+  const followLatest = () => {
+    pinned.current = true;
+    setHasUnseenActivity(false);
     const el = scroller.current;
-    if (el && placed.current && pinned.current) el.scrollTop = el.scrollHeight;
-  }, [scrollKey]);
+    if (el) el.scrollTop = el.scrollHeight;
+  };
 
   useLayoutEffect(() => {
     const el = scroller.current;
@@ -796,9 +809,7 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
       return;
     }
     // Asking something means following the conversation again, even from a restored earlier position.
-    pinned.current = true;
-    const el = scroller.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    followLatest();
     if (files.length) {
       const command = {
         commandId: newCommandId(), kind: "message.send" as const, text,
@@ -1043,11 +1054,16 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
       <div
         className="chat__scroll"
         ref={scroller}
+        role="region"
+        aria-label="Transcript"
         aria-live="polite"
+        tabIndex={-1}
         onScroll={(e) => {
           const el = e.currentTarget;
-          pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-          if (placed.current && el.clientHeight) noteAnchor(captureAnchor(el, messageTops()));
+          if (!placed.current || !el.clientHeight) return;
+          pinned.current = atEnd(el);
+          if (pinned.current) setHasUnseenActivity(false);
+          noteAnchor(captureAnchor(el, messageTops()));
         }}
       >
         {error && <div className="turn-status turn-status--failed">{error}</div>}
@@ -1095,6 +1111,12 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
           ),
         )}
       </div>
+      {hasUnseenActivity && <div className="chat__latest">
+        <button type="button" className="btn btn--primary btn--small action-target" onClick={() => {
+          followLatest();
+          scroller.current?.focus({ preventScroll: true });
+        }}>Return to latest</button>
+      </div>}
       <div className="question-slot" ref={setQuestionSlot} />
       {pausedQuestion && <div className="chat__banner freeform-practice">
         <span role="status"><strong>Freeform practice</strong> · Question paused</span>

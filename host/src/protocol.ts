@@ -983,7 +983,9 @@ export const lessonCommand = union("kind", {
   "turn.cancel": cancelTurnCommand,
   "turn.retry": retryTurnCommand,
   "asset.place": obj({ commandId, kind: lit("asset.place"), page: attachmentSource.page, hash: pattern(/^[a-f0-9]{64}$/, "a SHA-256 hash"), x: coord, y: coord }),
-  "canvas.keep_reply": obj({ commandId, kind: lit("canvas.keep_reply"), messageId: objectIdCheck, x: coord, y: coord }),
+  "canvas.keep_reply": obj({
+    commandId, kind: lit("canvas.keep_reply"), messageId: objectIdCheck, x: coord, y: coord, reuseExisting: optional(lit(true)),
+  }),
   ...objectCommands,
   ...historyCommands,
   ...questionCommands,
