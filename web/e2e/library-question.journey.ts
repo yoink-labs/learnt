@@ -23,6 +23,7 @@ test("opens the exact question from Library and labels an older indexed version"
 
   await page.getByRole("link", { name: "Library", exact: true }).click();
   await page.getByRole("link", { name: "Open Library search" }).click();
+  await expect(page.getByRole("navigation", { name: "Breadcrumb" })).toContainText("Search");
   const search = page.getByRole("searchbox", { name: "Search library" });
   const open = page.getByRole("link", { name: "Open question", exact: true });
   const showResult = async (query: string) => {
