@@ -59,6 +59,88 @@ test("reviews a selected tutor edit again when an affected revision changes", as
   await expect(canvas.locator(".cobj--text")).toContainText("My compass notes");
 });
 
+test("tutor edits widen the live canvas while learner interaction and the saved split take priority", async ({ page, host }) => {
+  await page.goto(host.signIn);
+  await startLesson(page, "How does a pulley system work?");
+  const handle = page.getByRole("separator", { name: "Resize chat and canvas" });
+  const canvas = page.getByRole("region", { name: "Canvas", exact: true });
+  const chat = conversation(page);
+  const diagram = page.locator(".canvas__svg .cobj").filter({ hasText: "Moving pulley lifts the load" });
+  const width = (pane: ReturnType<typeof conversation>) => pane.evaluate((el) => el.getBoundingClientRect().width);
+  const composer = chat.getByRole("textbox", { name: "Message", exact: true });
+  const prompt = "Can you draw a wider diagram?";
+  const requestDiagram = async (count: number, duringGesture = false) => {
+    if (duringGesture) {
+      const lessonPath = new URL(page.url()).hash.slice(1);
+      const response = await page.request.post(`${host.origin}/api/v1${lessonPath}/commands`, {
+        headers: { Origin: host.origin },
+        data: { kind: "message.send", commandId: crypto.randomUUID(), text: prompt },
+      });
+      expect(response.ok(), await response.text()).toBe(true);
+    } else {
+      await composer.fill(prompt);
+      await composer.press("Enter");
+    }
+    await expect(chat.getByTestId("tutor-message").filter({ hasText: "Here is the wider diagram." })).toHaveCount(count);
+    await expect(diagram).toHaveCount(count);
+  };
+  const dragSplitTo = async (share: number) => {
+    const split = (await page.locator(".split").boundingBox())!;
+    const grip = (await handle.boundingBox())!;
+    await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(split.x + split.width * share, grip.y + grip.height / 2, { steps: 5 });
+  };
+
+  const startWidth = await width(canvas);
+  await requestDiagram(1);
+  await expect.poll(() => width(canvas)).toBeGreaterThan(startWidth + 70);
+  await expect(handle).toHaveAttribute("aria-valuenow", "26");
+
+  const savedSplit = page.waitForResponse((response) =>
+    response.ok() && response.request().method() === "PUT" && response.url().includes("/views/") &&
+    Math.round(response.request().postDataJSON().split * 100) === 48);
+  await dragSplitTo(0.48);
+  await requestDiagram(2, true);
+  await expect(handle).toHaveAttribute("aria-valuenow", "48");
+  await page.mouse.up();
+  await savedSplit;
+
+  const surface = (await canvas.locator("svg.canvas__svg").boundingBox())!;
+  await page.mouse.move(surface.x + 40, surface.y + surface.height - 90);
+  await page.mouse.down();
+  await page.mouse.move(surface.x + 70, surface.y + surface.height - 90);
+  await expect(canvas.locator(".canvas__svg--panning")).toHaveCount(1);
+  await requestDiagram(3, true);
+  await expect(handle).toHaveAttribute("aria-valuenow", "48");
+  await page.mouse.up();
+  await expect(handle).toHaveAttribute("aria-valuenow", "48");
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(handle).toBeHidden();
+  await expect(chat).toBeVisible();
+  await expect(canvas).toBeHidden();
+  await requestDiagram(4);
+  await expect(chat).toBeVisible();
+  await expect(canvas).toBeHidden();
+  await page.getByRole("button", { name: "Canvas", exact: true }).click();
+  await expect.poll(() => width(canvas)).toBe(390);
+  await expect(chat).toBeHidden();
+
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await expect(handle).toHaveAttribute("aria-valuenow", "48");
+  await requestDiagram(5);
+  await expect(handle).toHaveAttribute("aria-valuenow", "26");
+  await page.getByRole("link", { name: "Library", exact: true }).click();
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith("learnt:split:") || key.startsWith("learnt:view:")) localStorage.removeItem(key);
+    }
+  });
+  await page.getByTestId("continue-button").click();
+  await expect(handle).toHaveAttribute("aria-valuenow", "48");
+});
+
 async function expectProgress(page: Page, savedHistory: string[]) {
   const result = card(page).getByTestId("answer-result");
   await expect(result).toBeVisible();

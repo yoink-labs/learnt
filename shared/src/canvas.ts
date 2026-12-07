@@ -250,7 +250,7 @@ interface ObjectEventBase<T extends string> {
   type: T;
   lessonId: string;
   commandId: string | null;
-  result: { object: CanvasObject; revision: RevisionMeta };
+  result: { object: CanvasObject; revision: RevisionMeta; requestWiderCanvas?: true };
 }
 
 export type ObjectCreatedEvent = ObjectEventBase<"object.created">;

@@ -166,12 +166,15 @@ function sameValue(a: unknown, b: unknown): boolean {
   return a === undefined || b === undefined ? a === b : canonicalJson(a) === canonicalJson(b);
 }
 
+type CanvasEdit = ObjectCommand & { requestWiderCanvas?: boolean };
+
 /** How one revision is filed in history. */
 interface RevisionInfo {
   commandId: string;
   gestureId: string | null;
   gestureKey: string;
   payload: Record<string, unknown>;
+  requestWiderCanvas?: boolean;
   history?: { action: "undo" | "redo"; target: string };
 }
 
@@ -325,13 +328,22 @@ export class CanvasStore {
 
   /** Shared write path. The caller owns the transaction and its receipt. */
   applyObject(lessonId: string, payload: unknown, actor: Actor, coachingDraft = false) {
+    let requestWiderCanvas = false;
+    if (actor.author === "tutor" && payload && typeof payload === "object" && "requestWiderCanvas" in payload) {
+      const { requestWiderCanvas: request, ...edit } = payload;
+      if (typeof request !== "boolean") throw new InvalidPayload("requestWiderCanvas: expected a boolean");
+      requestWiderCanvas = request;
+      payload = edit;
+    }
     const cmd = parseLessonCommand(payload);
     if (!isObjectCommand(cmd)) throw new InvalidPayload("Expected an object command");
     if (!coachingDraft && cmd.kind !== "object.create"
       && this.db.get("SELECT 1 FROM coaching_sessions WHERE lesson_id = ? AND object_id = ?", lessonId, cmd.objectId)) {
       throw new CommandRejected("forbidden", "Edit this draft in Independent work.", 403);
     }
-    return cmd.kind === "object.create" ? this.create(lessonId, cmd, actor) : this.edit(lessonId, cmd, actor);
+    return cmd.kind === "object.create"
+      ? this.create(lessonId, { ...cmd, requestWiderCanvas }, actor)
+      : this.edit(lessonId, { ...cmd, requestWiderCanvas }, actor);
   }
 
   private keepReply(lessonId: string, cmd: KeepReplyCommand) {
@@ -358,7 +370,7 @@ export class CanvasStore {
     }, actor, messageId, !!messageId);
   }
 
-  private create(lessonId: string, cmd: Extract<ObjectCommand, { kind: "object.create" }>, actor: Actor, sourceMessageId?: string, sharedPhoto = false) {
+  private create(lessonId: string, cmd: Extract<CanvasEdit, { kind: "object.create" }>, actor: Actor, sourceMessageId?: string, sharedPhoto = false) {
     const id = cmd.objectId ?? newId("obj");
     if (this.db.get("SELECT 1 FROM canvas_objects WHERE id = ?", id)) {
       throw new CommandRejected("object_exists", "An object with this ID already exists.", 409);
@@ -392,7 +404,7 @@ export class CanvasStore {
     return this.commit(lessonId, id, "create", null, state, this.infoFor(cmd, actor), actor, now);
   }
 
-  private edit(lessonId: string, cmd: Exclude<ObjectCommand, { kind: "object.create" }>, actor: Actor) {
+  private edit(lessonId: string, cmd: Exclude<CanvasEdit, { kind: "object.create" }>, actor: Actor) {
     const current = this.atCurrentRevision(lessonId, cmd.objectId, cmd.expectedRevision);
     const base = stateOf(current);
     let op: RevisionOp;
@@ -471,11 +483,11 @@ export class CanvasStore {
     return toCanvasObject(row);
   }
 
-  private infoFor(cmd: ObjectCommand, actor: Actor): RevisionInfo {
-    const { commandId: _c, kind: _k, gestureId: _g, ...payload } = cmd;
+  private infoFor(cmd: CanvasEdit, actor: Actor): RevisionInfo {
+    const { commandId: _c, kind: _k, gestureId: _g, requestWiderCanvas, ...payload } = cmd;
     // One history step: the client's gesture, else the tutor's turn, else this command.
     const gestureKey = actor.author === "tutor" ? `turn:${actor.turnId}` : learnerGestureKey(cmd);
-    return { commandId: cmd.commandId, gestureId: cmd.gestureId ?? null, gestureKey, payload };
+    return { commandId: cmd.commandId, gestureId: cmd.gestureId ?? null, gestureKey, payload, requestWiderCanvas };
   }
 
   /**
@@ -568,7 +580,10 @@ export class CanvasStore {
       gestureId: info.gestureId,
       ...(info.history ? { historyAction: info.history.action, targetGestureId: info.history.target } : {}),
     };
-    const event = this.store.appendEvent(lessonId, EVENT_FOR[op], info.commandId, { object, revision: meta }, now);
+    const event = this.store.appendEvent(lessonId, EVENT_FOR[op], info.commandId, {
+      object, revision: meta,
+      ...(info.requestWiderCanvas && !object.deleted && { requestWiderCanvas: true }),
+    }, now);
     this.db.run(
       `INSERT INTO object_revisions (object_id, revision, lesson_id, parent_revision, op, author, turn_id, gesture_id, gesture_key,
          history_action, target_gesture_id, command_id, sequence, payload_json, state_json, created_at)

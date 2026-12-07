@@ -21,7 +21,7 @@ import type {
 type WithoutCommandId<T> = T extends unknown ? Omit<T, "commandId"> & { commandId?: string } : never;
 
 /** A canvas edit the tutor makes during a turn. The host assigns a command ID when none is given. */
-export type TutorCanvasCommand = WithoutCommandId<ObjectCommand>;
+export type TutorCanvasCommand = WithoutCommandId<ObjectCommand> & { requestWiderCanvas?: boolean };
 
 export type TutorCanvasOutcome = { ok: true; object: CanvasObject } | { ok: false; code: string; message: string };
 

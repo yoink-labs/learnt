@@ -24,6 +24,8 @@ const props = {
   points: { type: "array", minItems: 2, maxItems: POINTS_MAX, items: shape({ x: coord, y: coord }, ["x", "y"]) },
 };
 
+const requestWiderCanvas = { type: "boolean", description: "Request more room in the web classroom for this edit when the diagram needs it." };
+
 const attachment = { type: "integer", minimum: 1 };
 
 const coachTool = {
@@ -84,16 +86,17 @@ const tools = [
     description: "Create a diagram object in world coordinates. A ring's bounding box must be square, with side length twice its radius. A mark represents the center of its box. For an attached text label, set anchorId and use offsets from the anchor. Arrow and pen points are offsets from the object origin.",
     inputSchema: shape({
       objectId: id,
+      requestWiderCanvas,
       object: shape({ kind: { enum: OBJECT_KINDS.filter((kind) => kind !== "image") }, ...props }, ["kind", "x", "y", "width", "height"]),
     }, ["object"]),
   },
   {
     name: "update_object", description: "Edit an existing object using its current revision.",
-    inputSchema: shape({ ...target, patch: shape(props) }, ["objectId", "expectedRevision", "patch"]),
+    inputSchema: shape({ ...target, patch: shape(props), requestWiderCanvas }, ["objectId", "expectedRevision", "patch"]),
   },
   {
     name: "add_label", description: "Set the visible label on an object using its current revision. To place a separate tethered label, create an anchored text object.",
-    inputSchema: shape({ ...target, text }, ["objectId", "expectedRevision", "text"]),
+    inputSchema: shape({ ...target, text, requestWiderCanvas }, ["objectId", "expectedRevision", "text"]),
   },
   { name: "highlight", description: "Highlight an object without moving the learner's view.", inputSchema: shape(target, Object.keys(target)) },
   { name: "move_view", description: "Guide the learner's canvas view to an object at its current revision.", inputSchema: shape(target, Object.keys(target)) },

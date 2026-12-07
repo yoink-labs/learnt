@@ -35,6 +35,7 @@ export interface LessonViewState {
   coachingDraft?: CanvasObject;
   tutorFocus?: TutorViewEvent;
   tutorHighlight?: TutorViewEvent;
+  widerCanvasRequest?: number;
 }
 
 export function fromSnapshot(snapshot: LessonSnapshot): LessonViewState {
@@ -77,6 +78,7 @@ export function applyEvent(state: LessonViewState, event: LessonEvent): LessonVi
   if (isObjectEvent(event)) {
     const object = event.result.object;
     next.canvasObjects = { ...state.canvasObjects, [object.id]: object };
+    if (event.result.requestWiderCanvas && event.result.revision.author === "tutor") next.widerCanvasRequest = event.sequence;
   }
   switch (event.type) {
     case "notebook.page_changed":

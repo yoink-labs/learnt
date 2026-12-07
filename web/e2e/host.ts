@@ -29,6 +29,23 @@ class JourneyTutor extends DemoAdapter {
       send({ kind: "research-ready", attempt: this.nextAttempt++, turnId: params.turnId });
       return;
     }
+    if (params.text === "How does a pulley system work?") {
+      sink.completed("A pulley changes the direction of a pull. A moving pulley can reduce the force needed to lift a load.", DEMO_MODEL);
+      return;
+    }
+    if (params.text === "Can you draw a wider diagram?") {
+      const edit = sink.tool!({
+        name: "create_object", actionId: "wide-diagram",
+        args: {
+          requestWiderCanvas: true,
+          object: { kind: "rect", x: 45, y: 120, width: 920, height: 180, text: "Pull the rope  →  Fixed pulley redirects the pull  →  Moving pulley lifts the load" },
+        },
+      });
+      if (!edit.ok) throw new Error(edit.message);
+      const reply = "Here is the wider diagram. Follow the rope from your hand to the load.";
+      sink.completed(reply, DEMO_MODEL);
+      return;
+    }
     if (params.text === MARKDOWN_PROMPT) {
       const reply = "**Check the units** before you submit.\n\n- Compare both sides.\n- Try `check()`.";
       sink.delta(0, reply);
