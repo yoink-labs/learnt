@@ -68,7 +68,7 @@ test("copies and edits the selected saved equation in a notebook passage and can
   });
   await post(commands, {
     kind: "object.create", objectId: "comparison-note",
-    object: { kind: "text", x: 110, y: 130, width: 360, height: 126, text: originalNote },
+    object: { kind: "text", x: 270, y: 130, width: 360, height: 126, text: originalNote },
   });
   await post(commands, { kind: "message.send", text: "How does $x^2$ grow?" });
 
@@ -117,6 +117,12 @@ test("copies and edits the selected saved equation in a notebook passage and can
   const reopenedPassage = passage.getByRole("button", { name: "Edit equation: x^3", exact: true });
   await expect(reopenedPassage).toBeFocused();
   await expect(passageEdits).toHaveCount(2);
+  await expect(passage.getByRole("button", { name: "Copied", exact: true })).toHaveCount(0);
+  await page.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new Error("denied")); });
+  await passage.getByRole("button", { name: "Copy LaTeX", exact: true }).nth(1).click();
+  await expect(passage.getByRole("button", { name: "Copy failed", exact: true })).toBeFocused();
+  await expect(dialog).toHaveCount(0);
+  await expect(reopenedPassage).toBeVisible();
   if (proof) await page.waitForTimeout(700);
   await page.reload();
   await reopenedPassage.click();
@@ -175,6 +181,20 @@ test("copies and edits the selected saved equation in a notebook passage and can
   const reopenedNote = note.getByRole("button", { name: "Edit equation: y^4", exact: true });
   await expect(reopenedNote).toBeFocused();
   await expect(noteEdits).toHaveCount(2);
+  await expect(note.getByRole("button", { name: "Copied", exact: true })).toHaveCount(0);
+  const noteBox = await note.boundingBox();
+  await note.getByRole("button", { name: "Copy LaTeX", exact: true }).nth(0).dblclick();
+  await expect(note.getByRole("button", { name: "Copied", exact: true })).toBeFocused();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("y^2");
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator(".canvas__edit-form")).toHaveCount(0);
+  expect(await note.boundingBox()).toEqual(noteBox);
+  await page.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new Error("denied")); });
+  await note.getByRole("button", { name: "Copy LaTeX", exact: true }).click();
+  await expect(note.getByRole("button", { name: "Copy failed", exact: true })).toBeFocused();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator(".canvas__edit-form")).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("y^2");
   await expect.poll(async () => {
     const response = await page.request.get(`${host.origin}/api/v1${lesson}/objects`);
     expect(response.ok()).toBe(true);
