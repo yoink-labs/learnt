@@ -1,5 +1,6 @@
 export const CHESS_CAPABILITY = { id: "chess", minimumVersion: "1.0.0" } as const;
 export const CHESS_MAX_PLIES = 512;
+export const CHESS_MAX_VARIATIONS = 24;
 
 export type ChessSource =
   | { format: "standard" }

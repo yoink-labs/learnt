@@ -1,6 +1,6 @@
 import { Readable, Writable } from "node:stream";
 import { describe, expect, it } from "vitest";
-import { type ChessAnalysis, type ChessSource, type ObjectCommandResult, type PackagePreview, type UpdateObjectCommand } from "@learnt/protocol";
+import { CHESS_MAX_VARIATIONS, type ChessAnalysis, type ChessSource, type ObjectCommandResult, type PackagePreview, type UpdateObjectCommand } from "@learnt/protocol";
 import { CanvasStore, LEARNER } from "../src/canvas.ts";
 import { Database, MIGRATIONS } from "../src/db.ts";
 import { Store } from "../src/store.ts";
@@ -133,6 +133,29 @@ describe("verified chess on the canvas", () => {
     expect(changeChess(replayed, "g1f3").variations).toEqual([
       { moves: ["e2e4", "e7e5", "g1f3"], lastMove: "Nf3" }, branch.variations?.[1],
     ]);
+
+    // Bound saved variations while still allowing extending a tip or replaying a saved prefix.
+    const openingMoves = [
+      "a2a3", "a2a4", "b2b3", "b2b4", "c2c3", "c2c4", "d2d3", "d2d4",
+      "e2e3", "e2e4", "f2f3", "f2f4", "g2g3", "g2g4", "h2h3", "h2h4",
+      "b1a3", "b1c3", "g1f3", "g1h3",
+    ];
+    let bounded = verifyChess({ format: "standard" });
+    for (const move of openingMoves) {
+      bounded = changeChess(changeChess(bounded, move), null);
+    }
+    const blackReplies = ["a7a6", "a7a5", "b7b6", "b7b5", "c7c6"];
+    let afterE4 = changeChess(bounded, "e2e4");
+    afterE4 = changeChess(afterE4, blackReplies[0]!); // extends the existing e2e4 tip in place
+    for (let i = 1; i < CHESS_MAX_VARIATIONS - openingMoves.length + 1; i++) {
+      afterE4 = changeChess(changeChess(afterE4, { kind: "undo" }), blackReplies[i]!);
+    }
+    expect(afterE4.variations).toHaveLength(CHESS_MAX_VARIATIONS);
+    const shared = changeChess(afterE4, { kind: "undo" });
+    expect(() => changeChess(shared, "d7d5")).toThrow("maximum number of saved variations");
+    // Replaying an already-saved line and extending its tip in place still works at the cap.
+    const tip = changeChess(shared, blackReplies[0]!);
+    expect(changeChess(tip, "g1f3").variations).toHaveLength(CHESS_MAX_VARIATIONS);
   });
 
   it("describes saved chess positions in the terminal with piece names, squares and the side to move", async () => {

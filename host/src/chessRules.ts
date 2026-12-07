@@ -1,5 +1,5 @@
 import { Chess, DEFAULT_POSITION, type Move, type Square } from "chess.js";
-import { CHESS_MAX_PLIES, type ChessNavigation, type ChessPosition, type ChessSource } from "@learnt/protocol";
+import { CHESS_MAX_PLIES, CHESS_MAX_VARIATIONS, type ChessNavigation, type ChessPosition, type ChessSource } from "@learnt/protocol";
 import { InvalidPayload } from "./protocol.ts";
 
 export function checkedBoard(fen: string): Chess {
@@ -109,6 +109,9 @@ export function changeChess(position: ChessPosition, action: string | null | Che
     // Extend a tip in place. Playing from earlier in a saved line creates a new tip.
     const tip = next.findIndex((line) => line.moves.length === position.moves.length
       && position.moves.every((move, ply) => line.moves[ply] === move));
+    if (tip < 0 && next.length >= CHESS_MAX_VARIATIONS) {
+      throw new InvalidPayload("This board already has the maximum number of saved variations.");
+    }
     next[tip < 0 ? next.length : tip] = { moves, lastMove: played.san };
   }
   return { ...position, moves, fen: board.fen(), lastMove: played.san, outcome: outcome(board), variations: next };
