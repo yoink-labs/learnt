@@ -575,4 +575,40 @@ describe("study goal titles on bank cards", () => {
       [sharedCard]: [], [pagingCard]: [], [reviewCard]: [], [goalLessonCard]: [], [unrelatedCard]: [],
     });
   });
+
+  it("upgrades cleanly from 0058 alongside a 0059 migration to 0060 and uses study_objective_links_lesson index", () => {
+    const db = new Database(join(tempDir(), "upgrade-0060.sqlite3"));
+    try {
+      const idx0060 = MIGRATIONS.findIndex(([name]) => name === "0060_bank_objective_lesson.sql");
+      expect(idx0060).toBeGreaterThan(0);
+      db.migrate(MIGRATIONS.slice(0, idx0060));
+      const simulated0059: [string, string] = ["0059_photo_captions.sql", "SELECT 1;"];
+      expect(db.migrate([...MIGRATIONS.slice(0, idx0060), simulated0059, MIGRATIONS[idx0060]!])).toEqual([
+        "0059_photo_captions.sql",
+        "0060_bank_objective_lesson.sql",
+      ]);
+      expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
+      const plan = db.all(
+        `EXPLAIN QUERY PLAN
+         SELECT DISTINCT json_extract(goal.target_json, '$.title') AS title
+         FROM study_goals goal
+         WHERE goal.deleted_at IS NULL AND (
+           goal.lesson_id = ? OR goal.lesson_id IN (
+             SELECT goal_id FROM study_sessions WHERE lesson_id = ?
+             UNION ALL
+             SELECT goal_id FROM study_reviews WHERE lesson_id = ?
+             UNION ALL
+             SELECT link.goal_id FROM study_objective_links link
+             JOIN study_goals owner ON owner.lesson_id = link.owner_id AND owner.deleted_at IS NULL
+             WHERE link.lesson_id = ?
+           )
+         )
+         ORDER BY title`,
+        "lsn_1", "lsn_1", "lsn_1", "lsn_1",
+      ).map((row) => String(row.detail));
+      expect(plan.some((line) => line.includes("USING INDEX study_objective_links_lesson"))).toBe(true);
+    } finally {
+      db.close();
+    }
+  });
 });
