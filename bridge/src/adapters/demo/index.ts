@@ -2,6 +2,7 @@ import { PACE_LABEL } from "@learnt/protocol";
 import {
   ANSWER_TOLERANCE,
   ringBox,
+  questionSentences,
   notebookBlockInput,
   NOTEBOOK_BLOCK_LIMIT,
   type CanvasObject,
@@ -307,14 +308,15 @@ export class DemoAdapter implements TutorAdapter {
       observe();
       return withHonour(assisted);
     }
-    if (isGpsTopic(text)) {
+    const subject = thread.learnerTurns === 0 ? questionSentences(text).join(" ") : text;
+    if (isGpsTopic(subject)) {
       demoGpsLesson(thread.lessonId, sink);
-      const earlier = recall(ctx());
+      const earlier = recall(thread.learnerTurns === 0 ? learner : ctx());
       return earlier ? `${earlier}\n\n${GPS_REPLY}` : GPS_REPLY;
     }
-    if (isFractionsTopic(text)) {
+    if (isFractionsTopic(subject)) {
       demoFractionsLesson(thread.lessonId, sink);
-      const earlier = recall(ctx());
+      const earlier = recall(thread.learnerTurns === 0 ? learner : ctx());
       return [earlier, FRACTIONS_REPLY, "(Demo tutor — deterministic reply, no model was called.)"].filter(Boolean).join("\n\n");
     }
     // Count only answered turns, so a stopped or failed turn that is retried reads as the same question.

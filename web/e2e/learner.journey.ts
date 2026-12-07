@@ -44,6 +44,66 @@ test("a tutor detour stays optional and returning restores the learner's draft",
   await expect(chat.getByRole("link", { name: `${topic} Saved` })).toBeVisible();
 });
 
+test("a related opening answers from prior work and offers an explicit resume", async ({ page, host }, testInfo) => {
+  await page.goto(host.signIn);
+  await startLesson(page, lesson);
+  const sourceUrl = page.url();
+  const chat = conversation(page);
+  const composer = chat.getByRole("textbox", { name: "Message", exact: true });
+  await card(page).getByRole("textbox", { name: "Your answer", exact: true }).fill("12");
+  await card(page).getByRole("button", { name: "Check my answer" }).click();
+  await expect(card(page).getByText("Question 2 of 2 · typed answer")).toBeVisible();
+  await composer.fill("I got twelve on my own.");
+  await composer.press("Enter");
+  await expect(chat.getByTestId("tutor-message")).toHaveCount(2);
+  const sourceMessage = await chat.getByTestId("learner-message").last().getAttribute("data-message-id");
+  const sourceDraft = "My next step is to add the numerators.";
+  await composer.fill(sourceDraft);
+
+  await home(page).click();
+  await startLesson(page, "How do I add fractions with different denominators?");
+  const openingUrl = page.url();
+  const reply = chat.getByTestId("tutor-message");
+  await expect(reply).toContainText(openingReply);
+  await expect(reply).toContainText("you showed “Finding a common denominator” on your own");
+  const material = reply.getByRole("link", { name: `Earlier material · ${lesson}` });
+  const resume = reply.getByRole("link", { name: "Resume lesson", exact: true });
+  await expect(material).toHaveAttribute("href", `${new URL(sourceUrl).hash}?message=${sourceMessage}`);
+  await expect(resume).toHaveAttribute("href", new URL(sourceUrl).hash);
+  await expect(page).toHaveURL(openingUrl);
+  if (process.env.LEARNT_E2E_PROOF === "1") {
+    await page.screenshot({ path: testInfo.outputPath("related-lesson-offer.png") });
+  }
+
+  const draft = "Can we try another example here?";
+  await composer.fill(draft);
+  await page.reload();
+  await expect(composer).toHaveValue(draft);
+  await expect(resume).toBeVisible();
+  await expect(page).toHaveURL(openingUrl);
+
+  const popup = page.waitForEvent("popup");
+  await material.click();
+  const reference = await popup;
+  await expect(reference).toHaveURL(`${sourceUrl}?message=${sourceMessage}`);
+  await expect(conversation(reference).getByTestId("learner-message").last()).toContainText("I got twelve on my own.");
+  await reference.close();
+  await expect(page).toHaveURL(openingUrl);
+
+  await resume.click();
+  await expect(page).toHaveURL(sourceUrl);
+  await expect(chat.getByTestId("tutor-message")).toHaveCount(2);
+  await expect(composer).toHaveValue(sourceDraft);
+  await page.goBack();
+  await expect(page).toHaveURL(openingUrl);
+  await expect(composer).toHaveValue(draft);
+
+  await home(page).click();
+  await startLesson(page, "How does a pulley system work?");
+  await expect(chat.getByTestId("tutor-message")).toContainText("A pulley changes the direction of a pull");
+  await expect(chat.getByRole("link", { name: "Resume lesson", exact: true })).toHaveCount(0);
+});
+
 test("reviews a selected tutor edit again when an affected revision changes", async ({ page, host }) => {
   await page.goto(host.signIn);
   await startLesson(page, "Why does a compass point north?");

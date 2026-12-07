@@ -138,7 +138,7 @@ export default function App() {
     </>;
   } else if (lessonId) {
     body = <LessonScreen key={lessonId + (messageId ?? '')} session={phase.session} lessonId={lessonId} messageId={messageId}
-      onBack={() => setLessonId(null)} onRevoked={revoked} />;
+      onBack={() => setLessonId(null)} onOpenLesson={openLesson} onRevoked={revoked} />;
   } else {
     body = <>{practiceEntry}<HomeScreen session={phase.session} onOpen={openLesson} onSettings={() => setSettingsOpen(true)} onRevoked={revoked} onUnpair={unpair} /></>;
   }
