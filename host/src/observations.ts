@@ -85,6 +85,23 @@ const modelSkill = (skill: Observation["skill"]) => ({ ...skill, label: modelTex
 
 const EDITED = `EXISTS (SELECT 1 FROM learning_observation_edits WHERE observation_id = o.id AND interpretation IS NOT NULL)`;
 const EFFECTIVE_TEXT = `COALESCE((SELECT interpretation FROM learning_observation_edits WHERE observation_id = o.id), o.interpretation)`;
+const topicWords = (text: string) => text.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+const genericTopics = new Set(["general", "practice", "learning", "other", "unknown", "math", "science"]);
+
+function asksAboutTopic(question: string, topic: string): boolean {
+  const phrase = topicWords(topic);
+  const normalized = phrase.join(" ");
+  if (normalized.length < 3 || genericTopics.has(normalized)) return false;
+  // The question takes precedence over topic names in separate introductory sentences.
+  return (question.match(/[^.!?]+\?/g) ?? [question]).some((part) => {
+    const words = topicWords(part);
+    return words.some((_, start) => phrase.every((word, index) => {
+      const asked = words[start + index];
+      return asked === word || (asked !== undefined && word.length >= 5 && index === phrase.length - 1 &&
+        (asked === `${word}s` || word === `${asked}s`));
+    }));
+  });
+}
 
 /** What the tutor sends to record an observation (record_observation). */
 export type ObservationInput = Omit<RecordObservationCommand, "commandId" | "kind">;
@@ -474,19 +491,64 @@ export class ObservationStore {
     return row ? { studyMinutes: Math.floor(Number(row.active_ms) / 60000) } : {};
   }
 
+  /** Match a saved topic as a whole phrase, including its regular singular/plural. */
+  private openingTopic(lessonId: string, question: string): string | undefined {
+    const topics = this.db.all(
+      `SELECT DISTINCT o.topic FROM observations o
+        WHERE o.lesson_id <> ? AND o.status <> 'unknown' AND ${CURRENT_OBSERVATION}
+        ORDER BY length(o.topic) DESC, o.topic`,
+      lessonId,
+    );
+    return topics.map((row) => s(row.topic)).find((topic) => asksAboutTopic(question, topic));
+  }
+
+  /** Earlier graded work may exist even if the tutor hasn't interpreted it yet. */
+  private openingAttempt(lessonId: string, question: string) {
+    const row = this.db.all(
+      `WITH latest AS (
+         SELECT a.id, a.lesson_id, q.topic, m.id AS message_id, a.submitted_at,
+                ROW_NUMBER() OVER (PARTITION BY q.topic ORDER BY a.submitted_at DESC, a.id) AS rank
+           FROM attempts a JOIN questions q ON q.id = a.question_id AND q.version = a.question_version
+           JOIN turns t ON t.id = q.turn_id
+           JOIN messages m ON m.id = t.learner_message_id AND m.lesson_id = a.lesson_id
+          WHERE a.lesson_id <> ? AND q.topic IS NOT NULL
+            AND COALESCE((SELECT generation FROM learning_topics WHERE topic = q.topic), 0) = 0
+            AND NOT EXISTS (SELECT 1 FROM observations o WHERE o.topic = q.topic)
+            AND json_extract(a.result_json, '$.status') IS NOT 'ungraded'
+       )
+       SELECT id, lesson_id, topic, message_id FROM latest
+        WHERE rank = 1 ORDER BY length(topic) DESC, submitted_at DESC, id`,
+      lessonId,
+    ).find((attempt) => asksAboutTopic(question, s(attempt.topic)));
+    if (!row) return;
+    const evidence = this.resolve({ kind: "attempt", id: s(row.id) });
+    if (evidence) return { row, summary: modelText(evidence.summary) };
+  }
+
   /** What the tutor gets with the next turn (bounded by CONTEXT_LIMITS). */
-  context(lessonId: string): TutorLearnerContext {
-    return this.db.read(() => this.contextIn(lessonId));
+  context(lessonId: string, openingQuestion?: string): TutorLearnerContext {
+    return this.db.read(() => this.contextIn(lessonId, openingQuestion));
   }
 
   /** `context` inside the caller's transaction (the read_learner_context tool). */
-  contextIn(lessonId: string): TutorLearnerContext {
+  contextIn(lessonId: string, openingQuestion?: string): TutorLearnerContext {
     this.store.lessonRow(lessonId);
     const { questions } = this.questions.listIn(lessonId);
     const skills = this.questions.skillsIn(lessonId).skills;
     {
       const topics = this.topics(lessonId);
+      const observedTopic = openingQuestion ? this.openingTopic(lessonId, openingQuestion) : undefined;
+      const priorAttempt = openingQuestion && !observedTopic ? this.openingAttempt(lessonId, openingQuestion) : undefined;
+      const openingTopic = observedTopic ?? (priorAttempt && s(priorAttempt.row.topic));
+      if (openingTopic && !topics.includes(openingTopic)) topics.push(openingTopic);
       const { local, cross } = this.retrieve(lessonId, topics);
+      const related = observedTopic && cross.find((row) => row.topic === observedTopic && row.status !== "unknown");
+      // A correction can be filed in a different lesson. Link to the original work.
+      const source = related ? this.chain(related)[0] ?? related : priorAttempt?.row;
+      const sourceMessage = source?.message_id && this.db.get(
+        "SELECT id FROM messages WHERE id = ? AND lesson_id = ? AND lesson_id <> ?",
+        source.message_id, s(source.lesson_id), lessonId,
+      );
       const toContext = (row: Row, isLocal: boolean): ContextObservation => {
         const o = toObservation(row);
         const replaced = o.supersedes ? toObservation(this.db.get("SELECT * FROM observations WHERE id = ?", o.supersedes)!) : null;
@@ -544,6 +606,10 @@ export class ObservationStore {
         skills: skillList,
         observations: [...local.map((r) => toContext(r, true)), ...cross.map((r) => toContext(r, false))],
         corrections,
+        ...(source && sourceMessage && { relatedLesson: {
+          lessonId: s(source.lesson_id), lessonTitle: modelText(this.lessonTitle(s(source.lesson_id))), messageId: s(sourceMessage.id),
+        } }),
+        ...(priorAttempt && { priorAttempt: { topic: s(priorAttempt.row.topic), summary: priorAttempt.summary } }),
         pace: topics.flatMap((topic) => {
           const { pace } = this.topicPace(topic);
           return pace ? [{ topic, value: pace }] : [];
