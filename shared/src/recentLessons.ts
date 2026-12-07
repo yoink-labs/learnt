@@ -43,6 +43,7 @@ export function recentLessonAssets(snapshot: LessonSnapshot): string[] {
   return [...new Set([
     ...snapshot.messages.flatMap((message) => (message.attachments ?? []).map(({ hash }) => hash)),
     ...snapshot.objects.flatMap(({ assetHash }) => assetHash ? [assetHash] : []),
+    ...(snapshot.packMaterial?.assets ?? []).map(({ hash }) => hash),
   ])].filter((hash) => ASSET.test(hash));
 }
 

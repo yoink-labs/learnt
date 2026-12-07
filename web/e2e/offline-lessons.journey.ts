@@ -1,26 +1,7 @@
-import { expect, type Page } from "@playwright/test";
+import { expect } from "@playwright/test";
 import sharp from "sharp";
-import type { RecentLessonData } from "@learnt/protocol";
 import { test } from "./fixtures.ts";
-
-async function cached(page: Page, lessonId: string) {
-  return page.evaluate((id) => new Promise<{ messages: number; images: number } | null>((resolve, reject) => {
-    const request = indexedDB.open("learnt-recent-lessons", 1);
-    request.onupgradeneeded = () => request.result.createObjectStore("cache");
-    request.onerror = () => reject(request.error);
-    request.onsuccess = () => {
-      const db = request.result;
-      const transaction = db.transaction("cache");
-      const record = transaction.objectStore("cache").get("recent");
-      record.onsuccess = () => {
-        const data = JSON.parse(record.result ?? "null") as RecentLessonData | null;
-        const entry = data?.lessons.find((item) => item.snapshot.lesson.id === id);
-        resolve(entry ? { messages: entry.snapshot.messages.length, images: Object.keys(entry.assets).length } : null);
-      };
-      transaction.oncomplete = () => db.close();
-    };
-  }), lessonId);
-}
+import { cachedLessonSummary } from "./recent-lesson-cache.ts";
 
 test("reopens a saved lesson and its actual image with the host stopped", async ({ page, context, host }, testInfo) => {
   await page.goto(host.signIn);
@@ -60,9 +41,11 @@ test("reopens a saved lesson and its actual image with the host stopped", async 
   await page.goto(lessonUrl);
   await expect(page.getByTestId("tutor-message")).toContainText("A pulley changes the direction");
   await page.waitForFunction(() => !!navigator.serviceWorker.controller);
-  await expect.poll(() => cached(page, lessonId)).toEqual({ messages: 2, images: 1 });
+  await expect.poll(() => cachedLessonSummary(page, lessonId)).toEqual({ messages: 2, images: 1 });
   const draft = "What changes with two moving pulleys?";
-  await page.getByRole("textbox", { name: "Message", exact: true }).fill(draft);
+  const composer = page.getByRole("textbox", { name: "Message", exact: true });
+  await composer.fill(draft);
+  await composer.press("Shift+ArrowLeft");
   await host.stop();
 
   // Fresh document in the same browser profile, with the actual origin down.
@@ -94,7 +77,10 @@ test("reopens a saved lesson and its actual image with the host stopped", async 
   await expect(reopened.getByText("Offline · Saved lesson")).toBeVisible();
   await host.restart();
   await reopened.getByRole("button", { name: "Retry connection" }).click();
-  await expect(reopened.getByRole("textbox", { name: "Message", exact: true })).toHaveValue(draft);
+  const restoredComposer = reopened.getByRole("textbox", { name: "Message", exact: true });
+  await expect(restoredComposer).toHaveValue(draft);
+  await expect.poll(() => restoredComposer.evaluate((input: HTMLTextAreaElement) =>
+    [input.selectionStart, input.selectionEnd])).toEqual([draft.length - 1, draft.length]);
   await expect(reopened.getByTestId("tutor-message")).toHaveCount(1);
   if (process.env.LEARNT_E2E_PROOF === "1") await reopened.waitForTimeout(1000);
 
@@ -108,7 +94,7 @@ test("reopens a saved lesson and its actual image with the host stopped", async 
   await expect(reopened.getByRole("region", { name: "Conversation" }).getByText("Lesson not found", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Lesson unavailable offline" })).toBeVisible();
   await expect(page.getByRole("img", { name: "Pulley sketch" })).toHaveCount(0);
-  await expect.poll(() => cached(reopened, lessonId)).toBeNull();
+  await expect.poll(() => cachedLessonSummary(reopened, lessonId)).toBeNull();
   await host.stop();
   await reopened.reload();
   await expect(reopened.getByRole("heading", { name: "Lesson unavailable offline" })).toBeVisible();
@@ -130,12 +116,12 @@ test("a different library at the same address cannot open the previous library's
   const { lessonId } = await response.json();
   await page.goto(`${host.origin}/#/lessons/${lessonId}`);
   await page.waitForFunction(() => !!navigator.serviceWorker.controller);
-  await expect.poll(() => cached(page, lessonId)).toEqual({ messages: 0, images: 0 });
+  await expect.poll(() => cachedLessonSummary(page, lessonId)).toEqual({ messages: 0, images: 0 });
 
   const oldFingerprint = (await (await page.request.get(`${host.origin}/api/v1/session`)).json()).fingerprint;
   await page.goto(host.origin);
   await page.getByRole("textbox", { name: "Your question" }).fill("Private unsent question");
-  const replacement = await host.replaceLibrary();
+  const replacement = await host.startFreshLibrary();
   await page.goto(replacement.signIn);
   await expect(page.getByRole("textbox", { name: "Your question" })).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Your question" })).toHaveValue("");
@@ -158,7 +144,7 @@ test("an offline tab drops its open lesson when a second tab detects a revoked s
   });
   const { lessonId } = await response.json();
   await page.goto(`${host.origin}/#/lessons/${lessonId}`);
-  await expect.poll(() => cached(page, lessonId)).toEqual({ messages: 0, images: 0 });
+  await expect.poll(() => cachedLessonSummary(page, lessonId)).toEqual({ messages: 0, images: 0 });
   const other = await context.newPage();
   await other.goto(host.origin);
   await expect(other.getByRole("textbox", { name: "Your question" })).toBeVisible();
@@ -170,5 +156,5 @@ test("an offline tab drops its open lesson when a second tab detects a revoked s
   await expect(other.getByRole("heading", { name: "Open learnt from its launcher" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Open learnt from its launcher" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Private offline lesson" })).toHaveCount(0);
-  await expect.poll(() => cached(page, lessonId)).toBeNull();
+  await expect.poll(() => cachedLessonSummary(page, lessonId)).toBeNull();
 });

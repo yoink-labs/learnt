@@ -1,3 +1,5 @@
+import type { ImageAsset } from "./assets.ts";
+
 /** Catalog packages share material and host tools. Learner history has its own library records. */
 export const PACKAGE_SCHEMA_VERSION = 1 as const;
 export const MAX_PACK_FILE_BYTES = 512 * 1024;
@@ -6,7 +8,7 @@ export type PackagePermission = "read_activity" | "run_engine";
 
 export interface PackageSummary {
   schemaVersion: typeof PACKAGE_SCHEMA_VERSION;
-  kind: "capability" | "lesson-pack";
+  kind: "capability" | "lesson-pack" | "prompt-collection";
   id: string;
   /** Stable major.minor.patch release. */
   version: string;
@@ -24,7 +26,14 @@ export interface EngineDependency {
   entry: string;
 }
 
-export interface CapabilityManifest extends PackageSummary {
+interface ReleaseManifest extends PackageSummary {
+  /** Stable host versions in the interval [minimum, before). */
+  compatibleHost?: { minimum: string; before: string };
+  /** Lowercase SHA-256 hex digest of the canonical manifest with this field omitted. */
+  contentHash?: string;
+}
+
+export interface CapabilityManifest extends ReleaseManifest {
   kind: "capability";
   permissions: PackagePermission[];
   /** An implementation registered by the host. */
@@ -48,6 +57,20 @@ export interface PackActivity {
   /** Every capability an activity uses must appear in the pack requirements. */
   capabilities: string[];
   sourceIds: string[];
+  assetIds?: string[];
+}
+
+export interface PackAssetReference {
+  id: string;
+  title: string;
+  sourceIds: string[];
+  hash: string;
+  mime: ImageAsset["mime"];
+}
+
+export interface PackAsset extends PackAssetReference {
+  /** Inline, canonical base64. An incomplete input may declare a file without providing its bytes. */
+  data?: string;
 }
 
 export interface PackSourceCredit {
@@ -58,18 +81,29 @@ export interface PackSourceCredit {
   license?: string;
 }
 
-export interface LessonPackManifest extends PackageSummary {
+export interface LessonPackManifest extends ReleaseManifest {
   kind: "lesson-pack";
   permissions: [];
   requires: CapabilityRequirement[];
   activities: PackActivity[];
   sources: PackSourceCredit[];
+  assets?: PackAsset[];
 }
 
 export type PackageManifest = CapabilityManifest | LessonPackManifest;
 
+export interface PromptCollectionManifest extends ReleaseManifest {
+  kind: "prompt-collection";
+  permissions: [];
+  prompts: { title: string; text: string }[];
+  suggestedActivities?: string[];
+  requiresPacks?: { id: string; title: string; minimumVersion: string }[];
+}
+
+export type CatalogManifest = PackageManifest | PromptCollectionManifest;
+
 export type PackageSource =
-  | { type: "catalog"; kind: PackageManifest["kind"]; id: string; version: string }
+  | { type: "catalog"; kind: CatalogManifest["kind"]; id: string; version: string }
   | { type: "file"; manifest: LessonPackManifest };
 
 export interface DependencyPreview {
@@ -86,7 +120,7 @@ export interface InstalledPackage {
 }
 
 export interface PackagePreview {
-  manifest: PackageManifest;
+  manifest: CatalogManifest;
   installedVersion: string | null;
   dependencies: DependencyPreview[];
   issues: string[];
@@ -135,6 +169,15 @@ export interface PackExportSelection {
   id: string;
   version: string;
   activityIds: string[];
+  omitAssetIds?: string[];
+}
+
+export interface PackExportPreview {
+  manifest: LessonPackManifest;
+  assets: (PackAssetReference & {
+    status: "included" | "omitted" | "missing" | "damaged";
+    activityTitles: string[];
+  })[];
 }
 
 export interface PackLessonMaterial {
@@ -142,4 +185,5 @@ export interface PackLessonMaterial {
   packAuthor: string;
   activity: PackActivity;
   sources: PackSourceCredit[];
+  assets?: PackAssetReference[];
 }

@@ -45,6 +45,12 @@ function fromRow(row: Row): CodeRun {
   };
 }
 
+export function getCodeRun(store: Store, lessonId: string, id: string): CodeRun {
+  const row = store.db.get("SELECT * FROM code_runs WHERE lesson_id = ? AND id = ?", lessonId, id);
+  if (!row) throw new CommandRejected("not_found", "Code attempt not found in this lesson.", 404);
+  return fromRow(row);
+}
+
 export class CodeRuns {
   private readonly active = new Map<string, ActiveRun>();
 
@@ -96,21 +102,15 @@ export class CodeRuns {
       return { run: fromRow(row), fresh: true };
     });
     if (attempt.fresh) this.launch(attempt.run);
-    return attempt.fresh ? this.get(lessonId, attempt.run.id) : attempt.run;
-  }
-
-  private get(lessonId: string, id: string): CodeRun {
-    const row = this.store.db.get("SELECT * FROM code_runs WHERE lesson_id = ? AND id = ?", lessonId, id);
-    if (!row) throw new CommandRejected("not_found", "Code attempt not found in this lesson.", 404);
-    return fromRow(row);
+    return attempt.fresh ? getCodeRun(this.store, lessonId, attempt.run.id) : attempt.run;
   }
 
   async cancel(lessonId: string, id: string): Promise<CodeRun> {
-    const run = this.get(lessonId, id);
+    const run = getCodeRun(this.store, lessonId, id);
     const active = this.active.get(run.id);
     if (!active) return run;
     await active.stop("cancelled");
-    return this.get(lessonId, id);
+    return getCodeRun(this.store, lessonId, id);
   }
 
   async close(): Promise<void> {

@@ -60,6 +60,9 @@ function LessonCopy({ lesson, colors, scale }: { lesson: RecentLesson; colors: t
   const placed = useRef(false);
   const body = { color: colors.text, fontSize: 15 * scale };
   const heading = { color: colors.text, fontSize: 18 * scale, fontWeight: '700' as const };
+  const savedImage = (key: string, hash: string, title: string) => assets[hash]
+    ? <Image key={key} accessibilityLabel={title} source={{ uri: assets[hash] }} style={{ width: 280, height: 180 }} resizeMode="contain" />
+    : <Text key={key} style={body}>{title} · Image unavailable offline</Text>;
   return <>
     <Text style={body}>Reconnect to send a message or edit this lesson.</Text>
     <ScrollView ref={scroll} contentContainerStyle={{ gap: 16, paddingBottom: 24 }} onContentSizeChange={() => {
@@ -74,6 +77,7 @@ function LessonCopy({ lesson, colors, scale }: { lesson: RecentLesson; colors: t
         <Prose style={body} text={snapshot.packMaterial.activity.prompt} />
         {snapshot.packMaterial.activity.diagram && <Text style={body}>{snapshot.packMaterial.activity.diagram.rows.join('\n')}</Text>}
         <Prose style={body} text={snapshot.packMaterial.activity.explanation} />
+        {snapshot.packMaterial.assets?.map((file) => savedImage(file.id, file.hash, file.title))}
       </View>}
       {snapshot.messages.length === 0 && <Text style={body}>No messages yet.</Text>}
       {snapshot.messages.map((message) => <View key={message.id} style={{ padding: 12, gap: 8, borderWidth: 1, borderColor: colors.hairline, borderRadius: 8 }}>
@@ -81,9 +85,7 @@ function LessonCopy({ lesson, colors, scale }: { lesson: RecentLesson; colors: t
         {message.author === 'tutor' ? <Prose style={body} text={message.text} /> : <MathText style={body} text={message.text} />}
         {message.attachments?.map((attachment) => {
           const name = attachment.page ? `${attachment.name}, page ${attachment.page}` : attachment.name;
-          return assets[attachment.hash]
-            ? <Image key={name} accessibilityLabel={name} source={{ uri: assets[attachment.hash] }} style={{ width: 280, height: 180 }} resizeMode="contain" />
-            : <Text key={name} style={body}>{name} · Image unavailable offline</Text>;
+          return savedImage(name, attachment.hash, name);
         })}
       </View>)}
       {snapshot.objects.length > 0 && <View>

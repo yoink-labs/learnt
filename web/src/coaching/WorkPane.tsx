@@ -2,7 +2,7 @@ import { Prose } from "../markdown/Prose.tsx";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import {
   LABEL_MAX, type CanvasObject, type CoachingCommand, type CoachingNote,
-  type CoachingResult, type CoachingState, type Question, type WorkMode,
+  type CoachingResult, type CoachingState, type Question, type SelectionAttachment, type WorkMode,
 } from "@learnt/protocol";
 import { api, type HttpError } from "../api.ts";
 import { canvasApi } from "../canvas/canvasApi.ts";
@@ -20,9 +20,10 @@ interface Props {
   draft?: CanvasObject;
   connected: boolean;
   replying: boolean;
+  onDiscuss(attachment: SelectionAttachment): void;
 }
 
-export function WorkPane({ lessonId, coaching, draft, connected, replying }: Props) {
+export function WorkPane({ lessonId, coaching, draft, connected, replying, onDiscuss }: Props) {
   const intents = useRef(new Intents());
   const [error, setError] = useState("");
   const [action, setAction] = useState<string | null>(null);
@@ -62,7 +63,7 @@ export function WorkPane({ lessonId, coaching, draft, connected, replying }: Pro
     <section className="work" aria-label="Independent work">
       {error && <p className="work__error" role="alert">{error}</p>}
       {coaching && draft ? (
-        <DraftEditor key={draft.id} {...{ lessonId, coaching, draft, connected, replying, run, reply, action }} />
+        <DraftEditor key={draft.id} {...{ lessonId, coaching, draft, connected, replying, run, reply, action, onDiscuss }} />
       ) : (
         <StartWork lessonId={lessonId} disabled={!connected || action !== null} start={(command) => void run(JSON.stringify(command), command)} />
       )}
@@ -135,12 +136,13 @@ function cachedDraft(key: string): LocalDraft | null {
   } catch { return null; }
 }
 
-function DraftEditor({ lessonId, coaching, draft, connected, replying, run, reply, action }: {
+function DraftEditor({ lessonId, coaching, draft, connected, replying, run, reply, action, onDiscuss }: {
   lessonId: string;
   coaching: CoachingState;
   draft: CanvasObject;
   connected: boolean;
   replying: boolean;
+  onDiscuss: Props["onDiscuss"];
   run(key: string, command: WorkIntent): Promise<boolean>;
   reply(note: CoachingNote, text: string): Promise<boolean>;
   action: string | null;
@@ -297,7 +299,7 @@ function DraftEditor({ lessonId, coaching, draft, connected, replying, run, repl
         </div>
       )}
       {coaching.mode === "code" && (
-        <CodeRuns lessonId={lessonId} draft={saved} display={display} connected={connected} requiresPrediction={coaching.requiresPrediction === true}
+        <CodeRuns lessonId={lessonId} draft={saved} display={display} connected={connected} requiresPrediction={coaching.requiresPrediction === true} onDiscuss={onDiscuss}
           ready={connected && !paused && !conflict && !saving && !composing && !saved.deleted
             && display === saved.text && !!display.trim()} />
       )}

@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { createHostWithPreparation, type Host } from "./app.ts";
 import { backupLibrary } from "./backup.ts";
-import { dbPath, defaultDataDir, makeSettings } from "./config.ts";
+import { dbPath, defaultDataDir, packagedSettings } from "./config.ts";
 import { LibraryInUse } from "./db.ts";
 import { ensureLaunchDir } from "./launchFile.ts";
 
@@ -160,11 +160,11 @@ export async function runPackagedHost(release: string): Promise<void> {
   process.chdir(dataDir);
   const path = "./packaged/host.sock";
   const receipt = join(privateDir, "host-release");
-  const settings = makeSettings({ dataDir, port: 0, webDist: join(resources, "web") });
   // Another app may be backing up, migrating or closing. Recheck both the socket and the lock.
   for (let attempt = 0; !process.stdin.readableEnded; attempt++) {
     const peer = await joinRunningHost(path);
     if (peer) return followHost(peer);
+    const settings = packagedSettings(dataDir, join(resources, "web"));
     let host: Host;
     try {
       host = await createHostWithPreparation(settings, () => prepareUpgrade(dataDir, receipt, release));

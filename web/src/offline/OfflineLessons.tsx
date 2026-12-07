@@ -64,7 +64,7 @@ function LessonCopy({ lesson, target }: { lesson: RecentLesson; target?: LessonT
   return <>
     <h1>{snapshot.lesson.title}</h1>
     <p>Reconnect to send a message or edit this lesson.</p>
-    {snapshot.packMaterial && <PackLesson material={snapshot.packMaterial} />}
+    {snapshot.packMaterial && <PackLesson material={snapshot.packMaterial} imageSource={(hash) => assets[hash]} />}
     <section ref={scroller} className="offline-lesson__transcript" aria-label="Saved conversation">
       {snapshot.messages.length === 0 && <p>No messages yet.</p>}
       {snapshot.messages.map((message) => <article key={message.id} data-offline-message={message.id}>
