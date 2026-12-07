@@ -4,7 +4,7 @@ import { open } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { basename, dirname, join } from "node:path";
 import type { PersonalBackupPreview, RestoredLibrary, SavedPersonalBackup } from "@learnt/protocol";
-import { backupLibrary } from "./backup.ts";
+import { backupLibrary, packAssetHashes } from "./backup.ts";
 import { dbPath, type Settings } from "./config.ts";
 import { Database, MIGRATIONS } from "./db.ts";
 
@@ -147,7 +147,9 @@ function inspectDatabase(path: string) {
         throw new PersonalBackupError("The archive contains sign-in or pairing records and cannot be opened as a personal backup.");
       }
       const lessonCount = Number(db.prepare("SELECT count(*) AS total FROM lessons").get()?.total);
-      const hashes = "SELECT asset_hash FROM object_revisions WHERE asset_hash IS NOT NULL UNION SELECT asset_hash FROM lesson_assets";
+      const packs = db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'installed_packages'").get();
+      const hashes = "SELECT asset_hash FROM object_revisions WHERE asset_hash IS NOT NULL UNION SELECT asset_hash FROM lesson_assets"
+        + (packs ? ` UNION ${packAssetHashes}` : "");
       const assets = db.prepare(`SELECT asset_hash AS hash, size FROM (${hashes}) LEFT JOIN assets ON assets.hash = asset_hash ORDER BY asset_hash`).all();
       return { lessonCount, assets };
     } finally {

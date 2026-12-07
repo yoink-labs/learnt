@@ -30,12 +30,12 @@ import type { CardRevisit, QuestionBank } from "./bank.ts";
 import type { ConceptGraph, ConnectConcepts } from "./concepts.ts";
 import type { SearchFilter, SearchResponse } from "./search.ts";
 import type {
-  InstallPackageCommand, LessonPackManifest, PackageEvents, PackageLibrary, PackagePreview, PackageReceipt, PackageSource,
-  PackageSummary, PackActivitySelection, PackExportSelection,
+  InstallPackageCommand, PackageEvents, PackageLibrary, PackagePreview, PackageReceipt, PackageSource,
+  PackageSummary, PackActivitySelection, PackExportPreview, PackExportSelection,
 } from "./packages.ts";
 import type { ContinuePreview, ReadingState, ReadingUpdate } from "./reading.ts";
 import type { LessonViewState } from "./reconcile.ts";
-import type { SharedStudyPlan, StudySchedule, StudyCommand, StudyCommandResult, StudyLibrary, StudyPlan } from "./study.ts";
+import type { FocusBundleOptions, FocusBundleSelection, SharedFocusBundle, SharedStudyPlan, StudyShare, StudySchedule, StudyCommand, StudyCommandResult, StudyLibrary, StudyPlan } from "./study.ts";
 import type { EffectiveInstructions, SettingsCommand, SettingsEvent, SettingsReceipt, SettingsSnapshot } from "./settings.ts";
 import type { StudyTime, StudyTimeUpdate } from "./studyTime.ts";
 import type { PersonalBackupPreview, RestoredLibrary, SavedPersonalBackup } from "./personalBackup.ts";
@@ -132,7 +132,13 @@ export function createHostApi(opts: HostApiOptions = {}) {
       call<SharedStudyPlan>(`/study/${encodeURIComponent(goalId)}/export?${new URLSearchParams({
         schedule, prompt: String(prompt), guidance: String(guidance),
       })}`),
-    previewStudy: (share: unknown) => call<SharedStudyPlan>("/study/preview", {
+    focusBundleOptions: (goalId: string) =>
+      call<FocusBundleOptions>(`/study/${encodeURIComponent(goalId)}/export/options`),
+    exportFocusBundle: (goalId: string, selection: FocusBundleSelection) =>
+      call<SharedFocusBundle>(`/study/${encodeURIComponent(goalId)}/export`, {
+        method: "POST", body: JSON.stringify(selection),
+      }),
+    previewStudy: (share: unknown) => call<StudyShare>("/study/preview", {
       method: "POST", body: JSON.stringify(share),
     }),
     studyCommand: (command: StudyCommand) => call<CommandReceipt<StudyCommandResult>>("/study/commands", {
@@ -179,7 +185,7 @@ export function createHostApi(opts: HostApiOptions = {}) {
       }),
     installedPackages: () => call<PackageLibrary>("/library/packages"),
     previewPackExport: (selection: PackExportSelection) =>
-      call<LessonPackManifest>("/library/packages/export", { method: "POST", body: JSON.stringify(selection) }),
+      call<PackExportPreview>("/library/packages/export-preview", { method: "POST", body: JSON.stringify(selection) }),
     openPackActivity: (selection: PackActivitySelection) =>
       call<{ lessonId: string }>("/library/packages/open-activity", { method: "POST", body: JSON.stringify(selection) }),
     packageEvents: (after: number) => call<PackageEvents>(`/library/package-events?after=${after}`),
@@ -192,12 +198,18 @@ export function createHostApi(opts: HostApiOptions = {}) {
     reading: (lessonId: string, client: string) =>
       call<ReadingState>(`/lessons/${encodeURIComponent(lessonId)}/reading?client=${encodeURIComponent(client)}`),
     /** keepalive lets the save finish while a browser tab closes. */
-    saveReading: (lessonId: string, update: ReadingUpdate, saveOpts: { keepalive?: boolean } = {}) =>
-      call<ReadingState>(`/lessons/${encodeURIComponent(lessonId)}/reading`, {
-        method: "PUT",
-        body: JSON.stringify(update),
-        keepalive: saveOpts.keepalive ?? false,
-      }),
+    saveReading: async (lessonId: string, update: ReadingUpdate, saveOpts: { keepalive?: boolean } = {}) => {
+      const put = (body: ReadingUpdate) => call<ReadingState>(`/lessons/${encodeURIComponent(lessonId)}/reading`, {
+        method: "PUT", body: JSON.stringify(body), keepalive: saveOpts.keepalive ?? false,
+      });
+      try {
+        return await put(update);
+      } catch (err) {
+        if (!(err instanceof HttpError && err.status === 400 && err.message === "body.draftSelection: unexpected field")) throw err;
+        const { draftSelection, ...legacy } = update;
+        return put(legacy);
+      }
+    },
     studyTime: (lessonId: string, client: string) =>
       call<StudyTime>(`/lessons/${encodeURIComponent(lessonId)}/study-time?client=${encodeURIComponent(client)}`),
     updateStudyTime: (lessonId: string, update: StudyTimeUpdate) =>

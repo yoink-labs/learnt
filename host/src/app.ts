@@ -38,7 +38,7 @@ import {
   parseExplorationCommand,
   parseLessonCommand,
   parseStudyCommand,
-  parseSharedStudy,
+  parseSharedStudy, parseFocusBundleSelection,
   parseSettingsCommand,
   parseStudyTimeUpdate,
   parseAssessmentCommand,
@@ -201,12 +201,12 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   }
   const store = new Store(db, settings.adapter);
   const catalog = new CuratedCatalog(settings.catalogUrl);
-  const packages = new PackageStore(db, () => catalog.packages());
+  const assets = new AssetStore(db, settings.dataDir);
+  const packages = new PackageStore(db, () => catalog.packages(), undefined, assets);
   const canvas = new CanvasStore(store, packages);
   const chess = new ChessAnalyzer(packages);
   const chessAnalysis = new ChessAnalysisStore(db, canvas, chess);
   const codeRuns = new CodeRuns(store, canvas, opts.codeTimeoutMs);
-  const assets = new AssetStore(db, settings.dataDir);
   const questions = new QuestionStore(store, canvas);
   const observations = new ObservationStore(store, questions);
   const bank = new BankStore(store, canvas);
@@ -222,7 +222,10 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   auth.devices = devices;
   const pairing = new PairingManager(devices, settings.pairingTtl);
   const bus = new EventBus();
-  const adapter = opts.adapter ?? loadAdapter(settings.adapter, settings.dataDir);
+  const adapterEnv = settings.daexRuntime
+    ? { ...process.env, LEARNT_DAEX_RUNTIME: settings.daexRuntime }
+    : process.env;
+  const adapter = opts.adapter ?? loadAdapter(settings.adapter, settings.dataDir, adapterEnv);
   const coaching = new CoachingService(canvas, questions, observations, bus, adapter, opts.workClock);
   const turns = new TurnService(store, bus, adapter, opts.openTimeoutMs, opts.idleTimeoutMs);
   const concepts = new ConceptStore(store, turns);
@@ -535,7 +538,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     }
     if (route === "/catalog" && get) {
       await catalog.refresh();
-      return sendJson(res, 200, packages.catalog(), { "cache-control": "no-store" });
+      return sendJson(res, 200, catalog.summaries(), { "cache-control": "no-store" });
     }
     const packDownload = /^\/catalog\/packs\/([^/]+)\/([^/]+)\/download$/.exec(route);
     if (packDownload && get) {
@@ -549,15 +552,21 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     }
     if (route === "/catalog/preview" && method === "POST") {
       const source = parsePackageSource(await readJson(req));
+      if (source.type === "catalog" && source.kind === "prompt-collection") {
+        return sendJson(res, 200, await catalog.previewCollection(source.id, source.version));
+      }
       await catalog.refresh();
-      return sendJson(res, 200, packages.preview(source));
+      return sendJson(res, 200, packages.preview(source, await packages.inspectAssets(source)));
     }
     if (route === "/catalog/install" && method === "POST") {
       const command = parseInstallPackage(await readJson(req));
       await catalog.refresh();
-      return sendJson(res, 200, packages.install(command));
+      return sendJson(res, 200, packages.install(command, await packages.inspectAssets(command.source)));
     }
     if (route === "/library/packages" && get) return sendJson(res, 200, packages.library());
+    if (route === "/library/packages/export-preview" && method === "POST") {
+      return sendJson(res, 200, packages.previewExport(parsePackExport(await readJson(req))), { "cache-control": "no-store" });
+    }
     if (route === "/library/packages/export" && method === "POST") {
       return sendJson(res, 200, packages.exportPack(parsePackExport(await readJson(req))), { "cache-control": "no-store" });
     }
@@ -647,7 +656,15 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     if (route === "/study/preview" && method === "POST") {
       return sendJson(res, 200, parseSharedStudy(await readJson(req)), { "cache-control": "no-store" });
     }
+    const exportOptions = /^\/study\/([^/]+)\/export\/options$/.exec(route);
+    if (exportOptions && get) {
+      return sendJson(res, 200, study.focusBundleOptions(decodeURIComponent(exportOptions[1]!)), { "cache-control": "no-store" });
+    }
     const exportRoute = /^\/study\/([^/]+)\/export$/.exec(route);
+    if (exportRoute && method === "POST") {
+      const selection = parseFocusBundleSelection(await readJson(req));
+      return sendJson(res, 200, study.exportFocusBundle(decodeURIComponent(exportRoute[1]!), selection), { "cache-control": "no-store" });
+    }
     if (exportRoute && get) {
       const schedule = query.get("schedule") ?? "flexible";
       if (schedule !== "fixed" && schedule !== "flexible") throw new InvalidPayload("Choose a flexible or fixed schedule.");

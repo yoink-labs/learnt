@@ -13,16 +13,25 @@ import {
   type PackagePreview,
   type PackageReceipt,
   type PackageSource,
-  type PackageSummary,
   type PackActivitySelection,
+  type PackAsset,
+  type PackExportPreview,
   type PackExportSelection,
   type PackLessonMaterial,
 } from "@learnt/protocol";
+import { hashImage, type AssetStore, type PreparedImage } from "./assets.ts";
 import { type Database, utcnow } from "./db.ts";
+import { registerAsset } from "./lessonAssets.ts";
 import { bundledPackages } from "./packageCatalog.ts";
 import { compareVersions, releaseContentHash, releaseIssues } from "./packageRelease.ts";
 import { resolveRuntime } from "./packageRuntime.ts";
 import { canonicalJson, CommandRejected, newId, payloadHash, type Store } from "./store.ts";
+
+type CheckedAssets = Map<string, PreparedImage | string>;
+
+function assetKey(asset: PackAsset): string {
+  return canonicalJson(asset);
+}
 
 function meetsVersion(version: string, minimum: string): boolean {
   return version.split(".")[0] === minimum.split(".")[0] && compareVersions(version, minimum) >= 0;
@@ -42,12 +51,8 @@ export class PackageStore {
     private readonly db: Database,
     private readonly curated: () => readonly PackageManifest[] = () => bundledPackages,
     private readonly resolve = resolveRuntime,
+    private readonly assets?: AssetStore,
   ) {}
-
-  catalog(): { packages: PackageSummary[] } {
-    return { packages: this.curated().map(({ schemaVersion, kind, id, title, author, version, description }) =>
-      ({ schemaVersion, kind, id, title, author, version, description })) };
-  }
 
   downloadPack(id: string, version: string): LessonPackManifest {
     const pack = this.curated().find((p): p is LessonPackManifest => p.kind === "lesson-pack" && p.id === id && p.version === version);
@@ -64,14 +69,54 @@ export class PackageStore {
     return pack;
   }
 
-  exportPack({ id, version, activityIds }: PackExportSelection): LessonPackManifest {
+  exportPack(request: PackExportSelection): LessonPackManifest {
+    const selection = this.previewExport(request);
+    if (selection.assets.some(({ status, id }) => status !== "included" && !request.omitAssetIds?.includes(id))) {
+      throw new CommandRejected("package_asset_unavailable", "Review missing or damaged files before exporting.", 409);
+    }
+    return selection.manifest;
+  }
+
+  private exportBytes(asset: PackAsset): Buffer | null {
+    if (!this.assets || !this.db.get("SELECT 1 FROM assets WHERE hash = ?", asset.hash)) return null;
+    const image = this.assets.get(asset.hash);
+    if (asset.mime !== image.mime) throw new Error("Asset type has changed.");
+    return this.assets.verifiedBytes(image);
+  }
+
+  previewExport({ id, version, activityIds, omitAssetIds = [] }: PackExportSelection): PackExportPreview {
     const pack = this.installedPack(id, version);
     const selected = new Set(activityIds);
     const activities = pack.activities.filter((activity) => selected.has(activity.id));
     if (activities.length !== selected.size) throw new CommandRejected("not_found", "A selected activity is unavailable.", 404);
 
+    const referenced = new Set(activities.flatMap((activity) => activity.assetIds ?? []));
+    const omitted = new Set(omitAssetIds);
+    if (omitAssetIds.some((assetId) => !referenced.has(assetId))) {
+      throw new CommandRejected("not_found", "An omitted file is not referenced by the selected activities.", 404);
+    }
+    const assets: PackAsset[] = [];
+    const items: PackExportPreview["assets"] = [];
+    for (const { data: _, ...asset } of pack.assets ?? []) {
+      if (!referenced.has(asset.id)) continue;
+      const activityTitles = activities.filter((activity) => activity.assetIds?.includes(asset.id)).map(({ title }) => title);
+      let status: PackExportPreview["assets"][number]["status"];
+      try {
+        const bytes = this.exportBytes(asset);
+        if (!bytes) status = "missing";
+        else if (omitted.has(asset.id)) status = "omitted";
+        else {
+          status = "included";
+          assets.push({ ...asset, data: bytes.toString("base64") });
+        }
+      } catch {
+        status = "damaged";
+      }
+      items.push({ ...asset, activityTitles, status });
+    }
+    const included = new Set(assets.map((asset) => asset.id));
     const capabilities = new Set(activities.flatMap((activity) => activity.capabilities));
-    const credits = new Set(activities.flatMap((activity) => activity.sourceIds));
+    const credits = new Set([...activities, ...assets].flatMap((material) => material.sourceIds));
     const share: LessonPackManifest = {
       schemaVersion: pack.schemaVersion,
       kind: "lesson-pack",
@@ -82,16 +127,20 @@ export class PackageStore {
       description: pack.description,
       ...(pack.compatibleHost && { compatibleHost: pack.compatibleHost }),
       permissions: [],
-      activities,
+      activities: activities.map(({ assetIds, ...activity }) => {
+        const references = assetIds?.filter((assetId) => included.has(assetId));
+        return { ...activity, ...(references?.length && { assetIds: references }) };
+      }),
       requires: pack.requires.filter((requirement) => capabilities.has(requirement.id)),
       sources: pack.sources.filter((source) => credits.has(source.id)),
+      ...(assets.length && { assets }),
     };
     if (canonicalJson({ ...share, contentHash: pack.contentHash }) !== canonicalJson(pack)) {
       const suffix = payloadHash("package.export", { ...share }).slice(0, 24);
       share.id = `share-${suffix}`;
     }
     if (pack.contentHash !== undefined) share.contentHash = releaseContentHash(share);
-    return share;
+    return { manifest: share, assets: items };
   }
 
   openActivity(store: Store, { id, version, activityId }: PackActivitySelection) {
@@ -114,12 +163,20 @@ export class PackageStore {
         }
       }
 
+      const files = (pack.assets ?? []).filter((asset) => activity.assetIds?.includes(asset.id));
+      const credits = new Set([activity, ...files].flatMap((item) => item.sourceIds));
       const material: PackLessonMaterial = {
         packTitle: pack.title, packAuthor: pack.author, activity,
-        sources: pack.sources.filter((source) => activity.sourceIds.includes(source.id)),
+        sources: pack.sources.filter((source) => credits.has(source.id)),
+        ...(files.length && { assets: files.map(({ data: _, ...asset }) => asset) }),
       };
       const { receipt, events } = store.createLessonIn(newId("cmd"), activity.title);
       const lessonId = receipt.lessonId;
+      for (const asset of files) {
+        if (this.db.get("SELECT 1 FROM assets WHERE hash = ?", asset.hash)) {
+          registerAsset(this.db, lessonId, { hash: asset.hash, name: asset.title, source: "unknown" });
+        }
+      }
       this.db.run("INSERT INTO pack_lessons VALUES (?, ?, ?, ?, ?)", id, version, activityId, lessonId, JSON.stringify(material));
       return { lessonId, events };
     });
@@ -198,9 +255,40 @@ export class PackageStore {
     };
   }
 
-  private stage(source: PackageSource): { preview: PackagePreview; targets: PackageManifest[] } {
-    const manifest = source.type === "file" ? source.manifest : this.curated().find((p) =>
+  private manifest(source: PackageSource): PackageManifest | undefined {
+    return source.type === "file" ? source.manifest : this.curated().find((p) =>
       p.kind === source.kind && p.id === source.id && p.version === source.version);
+  }
+
+  async inspectAssets(source: PackageSource): Promise<CheckedAssets> {
+    const checked: CheckedAssets = new Map();
+    const manifest = this.manifest(source);
+    if (manifest?.kind !== "lesson-pack") return checked;
+    for (const asset of manifest.assets ?? []) {
+      const key = assetKey(asset);
+      const label = `${asset.title} (${asset.id})`;
+      if (!asset.data) {
+        checked.set(key, `${label}: missing file.`);
+        continue;
+      }
+      const bytes = Buffer.from(asset.data, "base64");
+      if (bytes.toString("base64") !== asset.data || hashImage(bytes) !== asset.hash) {
+        checked.set(key, `${label}: file checksum or encoding is invalid.`);
+        continue;
+      }
+      try {
+        const image = await this.assets?.prepare(bytes);
+        if (!image || image.hash !== asset.hash || image.mime !== asset.mime) throw new Error("Invalid pack image");
+        checked.set(key, image);
+      } catch {
+        checked.set(key, `${label}: expected a supported image with its original metadata removed.`);
+      }
+    }
+    return checked;
+  }
+
+  private stage(source: PackageSource, checked: CheckedAssets): { preview: PackagePreview; targets: PackageManifest[] } {
+    const manifest = this.manifest(source);
     if (!manifest) throw new CommandRejected("not_found", "This package release is no longer in the catalog.", 404);
 
     const installed = this.installed().map((p) => p.manifest);
@@ -217,6 +305,10 @@ export class PackageStore {
       const issue = this.runtimeIssue(manifest);
       if (issue) issues.push(issue);
     } else if (manifest.kind === "lesson-pack") {
+      for (const asset of manifest.assets ?? []) {
+        const image = checked.get(assetKey(asset));
+        if (!image || typeof image === "string") issues.push(image ?? `${asset.title}: file could not be verified. Preview again.`);
+      }
       for (const requirement of manifest.requires) {
         const dependency = this.dependency(requirement, capabilities.get(requirement.id));
         const activities = manifest.activities.filter((a) => a.capabilities.includes(requirement.id)).map((a) => a.title);
@@ -248,11 +340,11 @@ export class PackageStore {
     };
   }
 
-  preview(source: PackageSource): PackagePreview {
-    return this.db.read(() => this.stage(source).preview);
+  preview(source: PackageSource, checked: CheckedAssets = new Map()): PackagePreview {
+    return this.db.read(() => this.stage(source, checked).preview);
   }
 
-  install(command: InstallPackageCommand): PackageReceipt {
+  install(command: InstallPackageCommand, checked: CheckedAssets = new Map()): PackageReceipt {
     const { commandId, source, previewToken } = command;
     const hash = payloadHash(command.kind, { source, previewToken });
     return this.db.write(() => {
@@ -264,12 +356,19 @@ export class PackageStore {
         return JSON.parse(String(existing.receipt_json)) as PackageReceipt;
       }
 
-      const { preview, targets } = this.stage(source);
+      const { preview, targets } = this.stage(source, checked);
       if (preview.token !== previewToken) {
         throw new CommandRejected("package_preview_changed", "The package or its dependencies changed. Review the updated preview and try again.", 409);
       }
       if (preview.issues.length) {
         throw new CommandRejected("package_install_failed", preview.issues.join(" "), 409);
+      }
+
+      if (preview.manifest.kind === "lesson-pack") {
+        for (const asset of preview.manifest.assets ?? []) {
+          const image = checked.get(assetKey(asset));
+          if (image && typeof image !== "string") this.assets!.persist(image, true);
+        }
       }
 
       // The staged content, checks, active versions, events and receipt commit together.
