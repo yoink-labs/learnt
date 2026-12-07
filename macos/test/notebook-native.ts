@@ -11,7 +11,12 @@ export const ActivityIndicator = 'NativeActivityIndicator';
 export const AccessibilityInfo = { announceForAccessibility() {} };
 export const useColorScheme = () => 'light';
 export const requireNativeComponent = (name: string) => name;
-type TestRuntime = typeof globalThis & { learntTestLaunch?: { token: string | null; session?: string } };
+type TestRuntime = typeof globalThis & { learntTestLaunch?: {
+  token: string | null;
+  session?: string;
+  readHomeQuestions(): Promise<string | null>;
+  writeHomeQuestions(json: string, expected: string | null): Promise<boolean>;
+} };
 let savedLessons: string | null = null;
 export const NativeModules = {
   LearntLaunch: {
@@ -29,6 +34,9 @@ export const NativeModules = {
     setShortcuts() {},
     readAppearance: async () => null,
     readPractice: async () => null,
+    readHomeQuestions: async () => (globalThis as TestRuntime).learntTestLaunch?.readHomeQuestions() ?? null,
+    writeHomeQuestions: async (json: string, expected: string | null) =>
+      (globalThis as TestRuntime).learntTestLaunch?.writeHomeQuestions(json, expected) ?? false,
     readRecentLessons: async () => savedLessons,
     writeRecentLessons: async (json: string, expected: string | null) => {
       if (savedLessons !== expected) return false;

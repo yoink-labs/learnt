@@ -1,38 +1,30 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
-  dueStudyItems, errorText, Intents, newCommandId, type CanvasObject, type ContinuePreview, type StudyItem, type StudyPlan,
+  dueStudyItems, errorText, Intents, type CanvasObject, type ContinuePreview, type StudyItem, type StudyPlan,
 } from '@learnt/protocol';
 import { plainProse } from '@learnt/protocol/markdown';
+import { homeQuestionStorage } from './homeQuestionStorage';
 import type { HostConnection } from './host';
 import { Diagram } from './QuestionBankView';
 import { startLesson } from './startLesson';
 import { MAC_CLIENT, saveLocalLessonDrafts } from './useLessonDraft';
 
-/**
- * The unsent Home question for each library, with the IDs of its last attempt. Home unmounts for
- * every other destination and for the offline screen, so this outlives the view until the app quits.
- */
-const homeQuestions = new Map<string, { text: string; attempt?: { text: string; lesson: string; message: string } }>();
-
-export function HomeView({ conn, plan, planError, revision, colors, scale, onOpen, onPlan }: {
+export function HomeView({ conn, plan, planError, revision, visible, colors, scale, onOpen, onSaved, onPlan }: {
   conn: HostConnection;
   plan?: StudyPlan | null;
   planError?: string;
   revision: number;
+  visible: boolean;
   colors: typeof import('./theme').colors;
   scale: number;
   onOpen(lessonId: string): void;
+  onSaved(): void;
   onPlan(goalId: string): void;
 }) {
   const styles = makeStyles(colors, scale);
-  const library = conn.recentLibrary?.fingerprint ?? conn.hostUrl;
-  const [question, setQuestionText] = useState(() => homeQuestions.get(library)?.text ?? '');
-  const setQuestion = (text: string) => {
-    setQuestionText(text);
-    if (text) homeQuestions.set(library, { text, attempt: homeQuestions.get(library)?.attempt });
-    else homeQuestions.delete(library);
-  };
+  const storage = useMemo(() => homeQuestionStorage(conn.recentLibrary?.fingerprint, conn), [conn]);
+  const [question, setQuestionText] = useState<string>();
   const [preview, setPreview] = useState<ContinuePreview>();
   const [previewError, setPreviewError] = useState<string>();
   const [objects, setObjects] = useState<CanvasObject[]>([]);
@@ -40,15 +32,42 @@ export function HomeView({ conn, plan, planError, revision, colors, scale, onOpe
   const [questionError, setQuestionError] = useState<string>();
   const [practiceError, setPracticeError] = useState<string>();
   const mounted = useRef(false);
+  const navigation = useRef(0);
   const busy = useRef(false);
   const intents = useRef(new Intents());
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
 
+  useLayoutEffect(() => {
+    // Settings covers Home without unmounting it. Opening Settings cancels automatic navigation
+    // from an earlier Home action, even if Settings closes before the action completes.
+    navigation.current++;
+  }, [visible]);
+
   useEffect(() => {
+    let active = true;
+    const stop = storage.onClear((text) => setQuestionText((current) => current?.trim() === text ? '' : current));
+    void storage.read().then((saved) => {
+      if (active) setQuestionText(saved?.text ?? '');
+    }, (err) => {
+      if (!active) return;
+      setQuestionText('');
+      setQuestionError(errorText(err));
+    });
+    return () => { active = false; stop(); };
+  }, [storage]);
+
+  const setQuestion = (text: string) => {
+    setQuestionText(text);
+    setQuestionError(undefined);
+    void storage.edit(text).catch((err) => { if (mounted.current) setQuestionError(errorText(err)); });
+  };
+
+  useEffect(() => {
+    if (!visible) return;
     let active = true;
     const load = async () => {
       // Leaving a lesson can unmount its composer before the debounce has saved.
@@ -64,7 +83,7 @@ export function HomeView({ conn, plan, planError, revision, colors, scale, onOpe
     };
     void load();
     return () => { active = false; };
-  }, [conn, revision]);
+  }, [conn, revision, visible]);
 
   const lesson = preview?.lesson;
   const lessonId = lesson?.id;
@@ -80,20 +99,20 @@ export function HomeView({ conn, plan, planError, revision, colors, scale, onOpe
   }, [conn, lessonId, preview?.lastActivityAt]);
 
   const ask = async () => {
-    const text = question.trim();
-    if (!text || busy.current) return;
-    // A retry of the same question, even after leaving Home, reuses the lesson a lost send created.
-    const previous = homeQuestions.get(library)?.attempt;
-    const attempt = previous?.text === text ? previous : { text, lesson: newCommandId(), message: newCommandId() };
-    homeQuestions.set(library, { text: question, attempt });
+    if (!question?.trim() || busy.current || !visible) return;
+    const startedAt = navigation.current;
     busy.current = true;
     setPending('question');
     setQuestionError(undefined);
     try {
-      const id = await startLesson(conn.api, text, attempt);
-      // A different question typed on a later visit to Home stays.
-      if (homeQuestions.get(library)?.text.trim() === text) homeQuestions.delete(library);
-      if (mounted.current) onOpen(id);
+      // Both command IDs must reach disk before the host can commit either command.
+      const attempt = await storage.prepare(question);
+      const id = await startLesson(conn.api, attempt.text, attempt);
+      await storage.clear(attempt);
+      if (mounted.current) {
+        if (navigation.current === startedAt) onOpen(id);
+        else onSaved();
+      }
     } catch (err) {
       if (mounted.current) setQuestionError(`${errorText(err)} Your question is still here.`);
     } finally {
@@ -103,18 +122,19 @@ export function HomeView({ conn, plan, planError, revision, colors, scale, onOpe
   };
 
   const openDue = async (goalId: string, item: StudyItem) => {
-    if (busy.current) return;
+    if (busy.current || !visible) return;
     if (item.lessonId) {
       onOpen(item.lessonId);
       return;
     }
+    const startedAt = navigation.current;
     busy.current = true;
     setPending('practice');
     setPracticeError(undefined);
     try {
       await intents.current.once(`${goalId}/${item.id}`, async (commandId) => {
         const { result } = await conn.api.studyCommand({ kind: 'study.start', commandId, goalId, activityId: item.id });
-        if (mounted.current && result.sessionLessonId) onOpen(result.sessionLessonId);
+        if (mounted.current && navigation.current === startedAt && result.sessionLessonId) onOpen(result.sessionLessonId);
       });
     } catch (err) {
       if (mounted.current) setPracticeError(errorText(err));
@@ -125,20 +145,21 @@ export function HomeView({ conn, plan, planError, revision, colors, scale, onOpe
   };
 
   const due = plan ? dueStudyItems(plan) : [];
+  const canStart = !!question?.trim() && pending === null;
   return (
     <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} testID="mac-home">
       <View style={styles.page}>
         <View style={styles.section}>
           <Text style={styles.heading} accessibilityRole="header">What are you curious about?</Text>
           <View style={styles.card}>
-            <TextInput style={styles.input} autoFocus multiline maxLength={20_000}
+            {question !== undefined && <TextInput style={styles.input} autoFocus={visible} multiline maxLength={20_000}
               editable={pending !== 'question'} value={question} onChangeText={setQuestion}
               placeholder="Ask a question or enter a topic…" placeholderTextColor={colors.tertiary}
-              accessibilityLabel="Your question" testID="home-question" />
+              accessibilityLabel="Your question" testID="home-question" />}
             {questionError && <Text style={styles.error} accessibilityRole="alert">{questionError}</Text>}
             <Pressable accessibilityRole="button" testID="home-start"
-              disabled={!question.trim() || pending !== null} onPress={() => void ask()}
-              style={[styles.primary, (!question.trim() || pending !== null) && styles.disabled]}>
+              disabled={!canStart} onPress={() => void ask()}
+              style={[styles.primary, !canStart && styles.disabled]}>
               <Text style={styles.primaryText}>{pending === 'question' ? 'Starting…' : 'Start lesson'}</Text>
             </Pressable>
           </View>

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -12,6 +12,7 @@ import { test } from 'node:test';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { createHostApi, newCommandId, studyDate } from '@learnt/protocol';
+import type { HomeAttempt } from '../src/homeQuestionStorage';
 
 const hostBundle = resolve('../host/dist/learnt.mjs');
 const WebSocket = createRequire(hostBundle)('ws');
@@ -60,9 +61,17 @@ async function until<T>(read: () => T | Promise<T>, label: string): Promise<T> {
 
 const windowId = '0cc844c4-3527-4d41-bb07-3807a783aed1';
 
-test('normal Mac launch starts an empty-library question, continues its saved draft after restart, and opens due practice',
+test('Mac Home persists isolated question retries, respects Settings, continues drafts and opens due practice',
   { timeout: 45_000 }, async () => {
-    const library = await mkdtemp(resolve('build', 'home-library-'));
+    const fixture = await mkdtemp(resolve('build', 'home-journey-'));
+    const library = resolve(fixture, 'first-library');
+    const secondLibrary = resolve(fixture, 'second-library');
+    const questionsFile = resolve(fixture, 'home-questions.json');
+    const readQuestions = () => readFile(questionsFile, 'utf8').catch((err) => {
+      if (err.code === 'ENOENT') return null;
+      throw err;
+    });
+    const savedQuestions = async () => JSON.parse((await readQuestions()) ?? '{}') as Record<string, { text: string; attempt?: HomeAttempt }>;
     let host: Awaited<ReturnType<typeof startHost>> | undefined;
     let tree: ReactTestRenderer | undefined;
     const unmount = async () => {
@@ -72,7 +81,15 @@ test('normal Mac launch starts an empty-library question, continues its saved dr
     const mount = async (run: number, lessonId?: string) => {
       assert.ok(host);
       const { hostUrl, token } = host;
-      const launch = { token, session: '' };
+      const launch = {
+        token, session: '', readHomeQuestions: readQuestions,
+        writeHomeQuestions: async (json: string, expected: string | null) => {
+          if (await readQuestions() !== expected) return false;
+          await writeFile(questionsFile + '.next', json);
+          await rename(questionsFile + '.next', questionsFile);
+          return true;
+        },
+      };
       Object.assign(globalThis, { learntTestLaunch: launch });
       // A fresh bundle instance drops every in-memory draft and launch session.
       const { default: App } = await import(new URL(`./mac-home-app.mjs?run=${run}`, import.meta.url).href);
@@ -93,6 +110,7 @@ test('normal Mac launch starts an empty-library question, continues its saved dr
       await act(async () => { button.props.onPress(); });
     };
     const question = 'Why do we need a common denominator for fractions?';
+    const otherQuestion = 'How does a pendulum keep time?';
     const draft = 'Can you explain the second step using a drawing?';
 
     try {
@@ -100,20 +118,24 @@ test('normal Mac launch starts an empty-library question, continues its saved dr
       let api = await mount(1);
       await node('mac-home');
       assert.deepEqual((await api.lessons()).lessons, []);
-      const field = await node('home-question');
+      const field = await until(() => find('home-question')?.props.editable && find('home-question'), 'editable Home question');
       assert.equal(field.props.autoFocus, true);
       assert.equal(find('home-continue'), undefined);
       assert.equal((await node('home-start')).props.disabled, true);
       await input('home-question', question);
-      // The lesson is created, then the question's first send is lost on the way to the host.
+      const firstKey = `library:${(await api.session()).fingerprint}`;
+      await until(async () => (await savedQuestions())[firstKey]?.text === question, 'persisted unsent question');
+      // The host commits the learner message. Only its reply to the client is lost.
       const realFetch = globalThis.fetch;
       let lost = 0;
       globalThis.fetch = async (...args: Parameters<typeof fetch>) => {
+        const response = await realFetch(...args);
         if (!lost && String(args[1]?.body ?? '').includes('"message.send"')) {
+          assert.ok(response.ok);
           lost++;
           throw new TypeError('Network request failed');
         }
-        return realFetch(...args);
+        return response;
       };
       try {
         await press('home-start');
@@ -124,26 +146,85 @@ test('normal Mac launch starts an empty-library question, continues its saved dr
       assert.equal(lost, 1);
       const partial = (await api.lessons()).lessons;
       assert.equal(partial.length, 1);
-      assert.deepEqual((await api.snapshot(partial[0]!.id)).messages, []);
+      const id = partial[0]!.id;
+      const originalMessage = (await api.snapshot(id)).messages.filter((message) => message.author === 'learner');
+      assert.equal(originalMessage.length, 1);
+      const savedAttempt = (await savedQuestions())[firstKey]?.attempt;
+      assert.ok(savedAttempt?.lesson && savedAttempt.message);
       await press('open-search');
       await until(() => !find('mac-home'), 'Search instead of Home');
       await press('open-home');
       await until(() => value('home-question') === question, 'the unsent question after leaving Home');
-      const start = await node('home-start');
-      await act(async () => {
-        start.props.onPress();
-        start.props.onPress();
-      });
+      await until(async () => (await api.snapshot(id)).turns[0]?.status === 'completed', 'committed Demo reply before restart');
+      await unmount();
+      await host.stop();
+
+      host = await startHost(secondLibrary);
+      const otherApi = await mount(2);
+      const secondKey = `library:${(await otherApi.session()).fingerprint}`;
+      assert.notEqual(firstKey, secondKey);
+      await until(() => find('home-question')?.props.editable, 'second library Home question');
+      assert.equal(value('home-question'), '');
+      await input('home-question', otherQuestion);
+      await until(async () => (await savedQuestions())[secondKey]?.text === otherQuestion, 'persisted second library question');
+      assert.deepEqual((await savedQuestions())[firstKey]?.attempt, savedAttempt);
+      await unmount();
+      await host.stop();
+
+      host = await startHost(library);
+      api = await mount(3);
+      await until(() => value('home-question') === question, 'first question after app and host restart');
+      let retryReplyReady = false;
+      let releaseRetry!: () => void;
+      const retryReply = new Promise<void>((resolve) => { releaseRetry = resolve; });
+      globalThis.fetch = async (...args: Parameters<typeof fetch>) => {
+        const response = await realFetch(...args);
+        const command = JSON.parse(String(args[1]?.body ?? '{}'));
+        if (args[1]?.method === 'POST' && String(args[0]).endsWith('/lessons')) {
+          assert.equal(command.commandId, savedAttempt.lesson);
+          assert.ok(response.ok);
+        }
+        if (command.kind === 'message.send') {
+          assert.equal(command.commandId, savedAttempt.message);
+          assert.ok(response.ok);
+          retryReplyReady = true;
+          await retryReply;
+        }
+        return response;
+      };
+      try {
+        const start = await node('home-start');
+        await act(async () => {
+          start.props.onPress();
+          start.props.onPress();
+        });
+        await until(() => retryReplyReady, 'held retry response');
+        await press('toggle-settings');
+        assert.equal(find('toggle-settings')?.props.accessibilityState.selected, true);
+        await act(async () => { releaseRetry(); });
+        await until(() => value('home-question') === '', 'successful retry clears Home question');
+        assert.equal(find('toggle-settings')?.props.accessibilityState.selected, true);
+        assert.equal(find('lesson-title'), undefined);
+      } finally {
+        releaseRetry();
+        globalThis.fetch = realFetch;
+      }
+      assert.equal((await savedQuestions())[firstKey], undefined);
+      assert.equal((await savedQuestions())[secondKey]?.text, otherQuestion);
+      await press('toggle-settings');
+      await press('home-continue');
       await node('tutor-message');
       const { lessons } = await api.lessons();
       assert.equal(lessons.length, 1);
-      const id = lessons[0]!.id;
+      assert.equal(lessons[0]?.id, id);
       const snapshot = await api.snapshot(id);
       assert.equal(snapshot.lesson.title, question);
-      assert.equal(snapshot.messages.filter((message) => message.author === 'learner').length, 1);
+      assert.deepEqual(snapshot.messages.filter((message) => message.author === 'learner'), originalMessage);
       assert.equal(snapshot.messages[0]?.text, question);
       assert.equal(snapshot.turns[0]?.status, 'completed');
-      console.log('Empty library → lost first send → leave Home → retry → one saved Demo lesson and reply');
+      console.log('Committed send with lost reply → restart → same lesson and message after retry');
+      console.log('Home questions and retry IDs stayed isolated between two libraries');
+      console.log('Settings stayed open during retry success while Home cleared the saved question and IDs');
 
       await input('composer', draft);
       await press('open-home');
@@ -154,7 +235,9 @@ test('normal Mac launch starts an empty-library question, continues its saved dr
       await host.stop();
 
       host = await startHost(library);
-      api = await mount(2);
+      api = await mount(4);
+      await until(() => find('home-question')?.props.editable, 'Home ready after successful retry and restart');
+      assert.equal(value('home-question'), '');
       const preview = await node('home-continue-title');
       assert.equal(preview.props.children, question);
       assert.match((await node('home-continue-draft')).props.children.join(''), /second step using a drawing/);
@@ -205,17 +288,27 @@ test('normal Mac launch starts an empty-library question, continues its saved dr
       await unmount();
       await host.stop();
       host = await startHost(library);
-      await mount(3, id);
+      await mount(5, id);
       await until(() => find('lesson-title')?.props.children === question, 'explicit lesson handoff');
       assert.equal(find('mac-home'), undefined);
       await until(() => value('composer') === draft, 'draft after explicit lesson handoff');
       console.log('Explicit launcher lesson handoff opens the requested classroom directly');
+
+      await unmount();
+      await host.stop();
+      host = await startHost(secondLibrary);
+      await mount(6);
+      await until(() => value('home-question') === otherQuestion, 'never-started second question after restart');
+      await press('home-start');
+      await until(() => find('lesson-title')?.props.children === otherQuestion, 'normal start opens its classroom');
+      assert.equal((await savedQuestions())[secondKey], undefined);
+      console.log('Never-started draft survived restart and a normal start opened the new classroom');
     } finally {
       await unmount();
       try { await host?.stop(); }
       finally {
         Reflect.deleteProperty(globalThis, 'learntTestLaunch');
-        await rm(library, { recursive: true, force: true });
+        await rm(fixture, { recursive: true, force: true });
       }
     }
   });

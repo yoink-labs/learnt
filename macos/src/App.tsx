@@ -408,7 +408,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
             {packsError && <Text style={styles.errorPad}>{packsError}</Text>}
           </View>
         </ScrollView>
-        <Pressable accessibilityRole="button" accessibilityState={{ selected: settingsOpen }}
+        <Pressable accessibilityRole="button" testID="toggle-settings" accessibilityState={{ selected: settingsOpen }}
           onPress={() => setSettings((section) => section ? null : 'default')} style={[styles.lessonRow, settingsOpen && styles.lessonRowActive]}>
           <Text style={styles.lessonTitle}>{settingsOpen && !conn ? 'Close Settings' : 'Settings'}</Text>
         </Pressable>
@@ -420,7 +420,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
             <Text style={styles.link}>Library settings</Text>
           </Pressable>}
         </View>}
-        {settingsOpen && <Settings key={conn?.hostUrl} initialSection={settings === 'models' ? 'models' : undefined} conn={conn} appearance={appearance} change={change} colors={colors}
+        {settingsOpen && <Settings key={`settings-${conn?.hostUrl ?? ''}`} initialSection={settings === 'models' ? 'models' : undefined} conn={conn} appearance={appearance} change={change} colors={colors}
           macShortcuts={shortcuts} captureShortcut={capture}
           backup={{ available: personalBackupAvailable, restoredTitle, onOpen: openRestored, onReturn: returnToOriginal,
             onReturnToLesson: panel === 'lesson' && selected ? () => setSettings(null) : undefined }}
@@ -433,8 +433,9 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
           }} />}
         {conn && reachability !== 'denied' && <View key={conn.hostUrl} style={[styles.main, settingsOpen && styles.hidden]}>
           {panel === 'home' ? (
-            <HomeView conn={conn} colors={colors} scale={scale} plan={visiblePlan?.plan} planError={visiblePlan?.error} revision={planRefresh}
+            <HomeView conn={conn} colors={colors} scale={scale} plan={visiblePlan?.plan} planError={visiblePlan?.error} revision={planRefresh} visible={!settingsOpen}
               onOpen={(id) => { openLesson(id); refresh(); }}
+              onSaved={refresh}
               onPlan={(id) => { setSelectedGoal(id); setPanel('plan'); refresh(); }} />
           ) : panel === 'plan' ? (
           <>

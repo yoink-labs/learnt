@@ -22,6 +22,6 @@ The host listens on loopback and writes to a new directory under the worktree's 
 
 ## Mac checks
 
-Run `npm ci`, `npm ci --prefix macos`, and `npm run test:home --prefix macos` from the repository root. The headless journey renders the Mac app against an isolated Demo host and checks starting from an empty library, restoring the same lesson and draft after restart, starting and resuming due work, and launching directly into an explicit lesson. The runner shuts down its hosts and removes the fixture library.
+Run `npm ci`, `npm ci --prefix macos`, `npm run build -w host`, and `npm run test:home --prefix macos` from the repository root. CI reuses its existing host build for this check. The journey renders the Mac app against an isolated Demo host. It covers starting from an empty library, retrying after a lost reply and a restart, library isolation, Settings navigation, Continue and due work, and an explicit lesson launch. The runner shuts down its hosts and removes its fixture libraries.
 
 The Mac app signs in through its launcher. The existing package smoke test in [scripts/smoke-mac-package.mjs](../../scripts/smoke-mac-package.mjs) exercises the packaged host and native sign-in over HTTP. The Swift test in [main.swift](main.swift) exercises one-time launch file consumption. Use the Mac package and launch-file steps in [CI](../../.github/workflows/ci.yml) to rerun those checks. Native Mac window interaction remains unverified.
