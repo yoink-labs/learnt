@@ -113,6 +113,7 @@ function Library() {
               {item.diagram && <FrozenDiagram objects={item.diagram.objects} attempt={null} label="Frozen assessment diagram" />}
               {item.options && <ul>{item.options.map((option, index) => <li key={index}><Prose compact text={option} /></li>)}</ul>}
             </details>
+            <EvaluationCriteria item={item} />
             <QuestionHelpPolicy item={item} format={preview.format} />
           </li>)}</ol>
           <button className="btn btn--primary" disabled={!preview.items.length || action.busy} onClick={() => void action.run(async (send) => {
@@ -256,6 +257,11 @@ function AnswerField({ item, answer, change }: { item: AssessmentItem; answer: A
       value={text} maxLength={8000} spellCheck={item.kind !== "code"} onChange={(event) => change(event.target.value)} />}</label>;
 }
 
+function EvaluationCriteria({ item }: { item: AssessmentItem }) {
+  if (!item.publicCriteria) return null;
+  return <div className="assessment-preview"><strong>Evaluation criteria</strong><Prose text={item.publicCriteria} /></div>;
+}
+
 function Pending({ item, response, index, total, pair, act, busy }: {
   item: AssessmentItem; response: AssessmentResponse; index: number; total: number; pair: boolean; act: Act; busy: boolean;
 }) {
@@ -269,6 +275,7 @@ function Pending({ item, response, index, total, pair, act, busy }: {
   return <section className="study-panel assessment-panel assessment-round">
     <div className="assessment-context"><strong>Question {index + 1} of {total}</strong><span>{item.skill.label}</span></div>
     <Prose text={item.prompt} />
+    <EvaluationCriteria item={item} />
     {submitted && latest ? <AttemptView item={item} attempt={latest} pair={pair} /> : <AnswerField item={item} answer={answer} change={setLocal} />}
     <div className="assessment-actions">
       {submitted ? <>

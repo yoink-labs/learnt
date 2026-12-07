@@ -17,7 +17,8 @@ test('asks for clarification on the current Mac assessment item and displays the
       id: 'assessment', version: 1, title: 'API reliability', objective: 'Review error handling.', format: 'independent',
       goalId: null, items: [
         { kind: 'text', prompt: 'Earlier question', skill: { id: 'limits', label: 'Limits' }, hintCount: 0, canReveal: false },
-        { kind: 'text', prompt: 'Consider only network timeouts.', skill: { id: 'retries', label: 'Retries' }, hintCount: 1, canReveal: true },
+        { kind: 'text', prompt: 'Consider only network timeouts.', skill: { id: 'retries', label: 'Retries' },
+          publicCriteria: 'Explain when to stop retrying.', hintCount: 1, canReveal: true },
       ],
     },
     responses: [
@@ -53,6 +54,7 @@ test('asks for clarification on the current Mac assessment item and displays the
   await act(async () => input().props.onChangeText(question));
   await act(async () => buttons().get('Ask for clarification')!.props.onPress());
   const text = tree.root.findAllByType('NativeText').map((node) => node.children.join('')).join('\n');
+  assert.ok(text.includes('Explain when to stop retrying.'));
   assert.ok(text.includes(question));
   assert.ok(text.includes(reply));
   assert.equal(input().props.value, '');
