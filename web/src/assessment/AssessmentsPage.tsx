@@ -279,10 +279,10 @@ function Pending({ item, response, index, total, pair, act, busy }: {
       <button className="btn btn--secondary" disabled={busy} onClick={() => void act({ kind: "finish" })}>Finish round and open debrief</button>
     </div>}
     <details className="assessment-support">
-      <summary>Clarification and help</summary>
+      <summary>Ask the interviewer{response.support.length ? ` (${response.support.length})` : ""}</summary>
       <p className="meta">{ASSESSMENT_FORMATS[pair ? "pair" : "independent"].rules}</p>
       <SupportLog response={response} />
-      <SupportForm pair={pair} act={act} busy={busy} />
+      <SupportForm index={index} pair={pair} act={act} busy={busy} />
       {pair && <div className="assessment-actions">
         <button className="btn btn--secondary btn--small" disabled={busy || response.support.filter(({ kind }) => kind === "hint").length >= item.hintCount}
           onClick={() => void act({ kind: "hint", index })}>Show hint</button>
@@ -294,20 +294,28 @@ function Pending({ item, response, index, total, pair, act, busy }: {
   </section>;
 }
 
-function SupportForm({ pair, act, busy }: { pair: boolean; act: Act; busy: boolean }) {
+function SupportForm({ index, pair, act, busy }: { index: number; pair: boolean; act: Act; busy: boolean }) {
   const [kind, setKind] = useState<"clarification" | "collaboration">("clarification");
   const [text, setText] = useState("");
+  const [asking, setAsking] = useState(false);
   return <form className="assessment-form" onSubmit={(event) => {
     event.preventDefault();
-    void act({ kind, text }).then((saved) => { if (saved) setText(""); });
+    if (busy || !text.trim()) return;
+    setAsking(true);
+    void act({ kind, index, text }).then((saved) => {
+      if (saved) setText("");
+    }).finally(() => setAsking(false));
   }}>
-    {pair && <label>Support type<select value={kind} onChange={(event) => setKind(event.target.value as typeof kind)}>
+    {pair && <label>Support type<select disabled={asking} value={kind} onChange={(event) => setKind(event.target.value as typeof kind)}>
       <option value="clarification">Requirements clarification</option><option value="collaboration">Collaboration</option>
     </select></label>}
-    <label>{kind === "clarification" ? "What requirements did you clarify?" : "How did you work together?"}
-      <textarea required maxLength={8000} value={text} onChange={(event) => setText(event.target.value)} />
+    <label>{kind === "clarification" ? "Question about the requirements" : "What would you like to work through together?"}
+      <textarea required readOnly={asking} maxLength={8000} value={text} onChange={(event) => setText(event.target.value)} />
     </label>
-    <div><button className="btn btn--secondary btn--small" disabled={busy || !text.trim()}>Record {kind}</button></div>
+    <div className="assessment-actions">
+      <button className="btn btn--secondary btn--small" disabled={busy || !text.trim()}>Ask interviewer</button>
+      {asking && <span role="status" className="meta">Waiting for the interviewer…</span>}
+    </div>
   </form>;
 }
 
@@ -324,9 +332,10 @@ function AttemptView({ item, attempt, pair }: { item: AssessmentItem; attempt: A
 }
 
 function SupportLog({ response }: { response: AssessmentResponse }) {
-  return <ul className="assessment-log">{response.support.map(({ kind, text }, i) => <li key={i}>
+  return <ul className="assessment-log" aria-live="polite">{response.support.map(({ kind, text, reply }, i) => <li key={i}>
     <strong>{kind === "clarification" ? "Requirements clarification" : kind === "collaboration" ? "Collaboration" : kind === "hint" ? "Hint" : kind === "feedback" ? "Earlier feedback" : "Revealed solution"}</strong>
     <Prose text={text} />
+    {reply && <><strong>Interviewer</strong><Prose text={reply} /></>}
   </li>)}</ul>;
 }
 

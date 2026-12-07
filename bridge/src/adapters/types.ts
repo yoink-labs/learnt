@@ -62,6 +62,9 @@ export interface TutorPrompt {
   learner?: TutorLearnerContext | null;
   /** A study action chosen by the learner and attached by the host. */
   study?: StudyTurn;
+  interview?:
+    | { kind: "clarification"; requirements: string[]; history: { text: string; reply?: string }[] }
+    | { kind: "collaboration"; prompt: string; options?: string[]; history: { text: string; reply?: string }[] };
   instructions?: InstructionPart[];
   conceptComparison?: ConceptComparison;
   effort?: string | null;
@@ -113,7 +116,7 @@ export interface TutorAdapter {
     /** A new conversation seeded from committed lesson state. */
     contextId?: string;
     role?: "classroom" | "consultant";
-    purpose?: "coaching";
+    purpose?: "coaching" | "interview";
     managedInstructions?: boolean;
   }): Promise<{
     threadId: string;

@@ -5,11 +5,13 @@ import {
   type AssessmentRun, type AssessmentRunSummary, type AssessmentSkill, type AssessmentVersion,
   type AuthoredQuestion, type Circle, type Point, type SkillStatus,
 } from "@learnt/protocol";
+import type { TutorAdapter, TutorPrompt } from "@learnt/bridge";
 import type { CanvasStore } from "./canvas.ts";
 import { utcnow, type Database, type Row } from "./db.ts";
 import { choiceKey, criteriaOf, hintsOf, toQuestion } from "./questions.ts";
 import { CommandRejected, newId, payloadHash } from "./store.ts";
 import type { StudyStore } from "./study.ts";
+import type { TutorRouter } from "./routing.ts";
 
 interface Item {
   question: AssessmentItem;
@@ -26,6 +28,9 @@ interface Progress {
   index: number;
   responses: AssessmentResponse[];
 }
+
+type ActCommand = Extract<AssessmentCommand, { kind: "act" }>;
+type InterviewAction = Extract<AssessmentAction, { kind: "clarification" | "collaboration" }>;
 
 function json<T>(value: Row[string] | undefined): T { return JSON.parse(String(value)) as T; }
 function bad(message: string): never { throw new CommandRejected("bad_request", message, 400); }
@@ -156,7 +161,13 @@ function solutionFor(item: Item): string | null {
 }
 
 export class AssessmentStore {
-  constructor(readonly db: Database, readonly canvas: CanvasStore, readonly study: StudyStore) {}
+  private readonly stop = new AbortController();
+  private readonly interviews = new Map<string, { hash: string; result: Promise<AssessmentResult> }>();
+
+  constructor(readonly db: Database, readonly canvas: CanvasStore, readonly study: StudyStore,
+    private readonly adapter: TutorAdapter, private readonly router: TutorRouter, private readonly interviewTimeoutMs = 45_000) {}
+
+  close() { this.stop.abort(); }
 
   library(): AssessmentLibrary {
     return this.db.read(() => ({
@@ -192,18 +203,115 @@ export class AssessmentStore {
     };
   }
 
-  apply(command: AssessmentCommand): AssessmentResult {
+  apply(command: AssessmentCommand): AssessmentResult | Promise<AssessmentResult> {
+    const hash = payloadHash("assessment", command);
+    const previous = this.receipt(command.commandId, hash);
+    if (previous) return previous;
+    const pending = this.interviews.get(command.commandId);
+    if (pending) {
+      if (pending.hash !== hash) conflict("That command ID was already used for a different action.");
+      return pending.result;
+    }
+    if (command.kind === "act" && (command.action.kind === "clarification" || command.action.kind === "collaboration")) {
+      const result = this.ask(command, command.action, hash).finally(() => this.interviews.delete(command.commandId));
+      this.interviews.set(command.commandId, { hash, result });
+      return result;
+    }
+    return this.commit(command, hash);
+  }
+
+  private receipt(commandId: string, hash: string): AssessmentResult | undefined {
+    const receipt = this.db.get("SELECT * FROM assessment_receipts WHERE command_id = ?", commandId);
+    if (!receipt) return;
+    if (receipt.payload_hash !== hash) conflict("That command ID was already used for a different action.");
+    return json(receipt.result_json);
+  }
+
+  private commit(command: AssessmentCommand, hash: string, reply?: string): AssessmentResult {
     return this.db.write(() => {
-      const hash = payloadHash("assessment", command);
-      const receipt = this.db.get("SELECT * FROM assessment_receipts WHERE command_id = ?", command.commandId);
-      if (receipt) {
-        if (receipt.payload_hash !== hash) conflict("That command ID was already used for a different action.");
-        return json(receipt.result_json);
-      }
-      const result = command.kind === "save" ? this.saveIn(command.questionnaire, command.id, command.expectedVersion) : command.kind === "start" ? this.start(command) : this.act(command);
+      const previous = this.receipt(command.commandId, hash);
+      if (previous) return previous;
+      const result = command.kind === "save" ? this.saveIn(command.questionnaire, command.id, command.expectedVersion)
+        : command.kind === "start" ? this.start(command) : this.act(command, reply);
       this.db.run("INSERT INTO assessment_receipts VALUES (?, ?, ?)", command.commandId, hash, JSON.stringify(result));
       return result;
     });
+  }
+
+  private async ask(command: ActCommand, action: InterviewAction, hash: string): Promise<AssessmentResult> {
+    const { definition, progress, state } = this.currentRound(command);
+    if (state !== "active") conflict("This round is not active.");
+    if (action.index !== undefined && action.index !== progress.index) conflict("Ask about the current question.");
+    if (action.kind === "collaboration" && definition.format !== "pair") conflict("Independent rounds only allow requirements clarification.");
+    const { prompt, options, unit } = definition.items[progress.index]!.question;
+    const history = progress.responses[progress.index]!.support.filter(({ kind }) => kind === action.kind)
+      .slice(-4).map(({ text, reply }) => ({ text, reply }));
+    const requirements = prompt.split(/\n+|(?<=[.!?])\s+/).map((part) => part.trim()).filter(Boolean);
+    if (unit) requirements.push(`Give your answer in ${unit}.`);
+    const interview = action.kind === "clarification"
+      ? { kind: action.kind, requirements, history } : { kind: action.kind, prompt, options, history };
+    const answer = await this.interviewerReply(action.text.trim(), interview);
+    let reply = answer;
+    if (interview.kind === "clarification") {
+      // Only public wording or a fixed reply can come back from a clarification turn.
+      const requirement = /^(0|[1-9]\d*)$/.test(answer) ? requirements[Number(answer)] : undefined;
+      reply = requirement ? `The question specifies: ${requirement}`
+        : answer === "unspecified" ? "The question leaves that unspecified. State your assumption in your answer."
+        : definition.format === "independent" ? "I can clarify the requirements now. We’ll discuss approaches, hints, and feedback in the debrief."
+        : "That goes beyond the requirements. Switch to Collaboration to discuss your approach.";
+    }
+    // Recheck the revision inside the write. The learner may have moved on while the interviewer answered.
+    return this.commit(command, hash, reply);
+  }
+
+  private async interviewerReply(text: string, interview: NonNullable<TutorPrompt["interview"]>): Promise<string> {
+    const signal = AbortSignal.any([this.stop.signal, AbortSignal.timeout(this.interviewTimeoutMs)]);
+    const choice = this.router.config()?.routing.tutors.find(({ modelId }) => !this.router.coolingDown(modelId));
+    const turnId = newId("interview");
+    let threadId: string | undefined;
+    let onAbort: (() => void) | undefined;
+    const release = async (id: string) => {
+      try { await this.adapter.releaseThread?.(id); }
+      catch (error) { console.warn("[learnt] Could not release the interviewer thread.", error); }
+    };
+    try {
+      const reply = await new Promise<string>((resolve, reject) => {
+        signal.throwIfAborted();
+        onAbort = () => reject(signal.reason);
+        signal.addEventListener("abort", onAbort, { once: true });
+        void this.adapter.openThread({
+          lessonId: turnId, model: choice?.modelId ?? null, history: [], role: "consultant",
+          purpose: "interview", transient: true, signal,
+        }).then((thread) => {
+          if (signal.aborted) {
+            void release(thread.threadId);
+            return;
+          }
+          threadId = thread.threadId;
+          if (thread.classroom) throw new Error("The interviewer needs a thread without classroom tools.");
+          this.adapter.send({ threadId, turnId, text, interview, effort: choice?.effort }, {
+            delta() {},
+            completed: resolve,
+            error: ({ message }) => reject(new Error(message)),
+            cancelled: () => reject(new Error("The interviewer stopped before replying.")),
+          });
+        }).catch(reject);
+      });
+      signal.throwIfAborted();
+      if (!reply.trim() || reply.length > 8000) throw new Error("The interviewer returned an invalid reply.");
+      return reply.trim();
+    } catch {
+      throw new CommandRejected("interviewer_unavailable", "The interviewer couldn’t reply. Try asking again.", 503);
+    } finally {
+      if (onAbort) signal.removeEventListener("abort", onAbort);
+      if (threadId) {
+        if (signal.aborted) {
+          try { this.adapter.cancel({ threadId, turnId }); }
+          catch (error) { console.warn("[learnt] Could not cancel the interviewer turn.", error); }
+        }
+        void release(threadId);
+      }
+    }
   }
 
   private runRow(id: string): Row {
@@ -293,18 +401,23 @@ export class AssessmentStore {
     return { kind: "run", id, revision: 1 };
   }
 
-  private act({ id, expectedRevision, action }: Extract<AssessmentCommand, { kind: "act" }>): AssessmentResult {
+  private currentRound({ id, expectedRevision }: ActCommand) {
     const row = this.runRow(id);
     if (row.revision !== expectedRevision) conflict("This round changed on another client. Review the current question before trying again.");
-    const definition = json<Definition>(row.definition_json);
-    const progress = json<Progress>(row.state_json);
-    const state = this.update(row.state as AssessmentRunSummary["state"], definition, progress, action);
+    return { state: row.state as AssessmentRunSummary["state"], definition: json<Definition>(row.definition_json),
+      progress: json<Progress>(row.state_json) };
+  }
+
+  private act(command: ActCommand, reply?: string): AssessmentResult {
+    const { id, expectedRevision, action } = command;
+    const { definition, progress, state } = this.currentRound(command);
+    const nextState = this.update(state, definition, progress, action, reply);
     const revision = expectedRevision + 1;
-    this.db.run("UPDATE assessment_runs SET revision = ?, state = ?, state_json = ? WHERE id = ?", revision, state, JSON.stringify(progress), id);
+    this.db.run("UPDATE assessment_runs SET revision = ?, state = ?, state_json = ? WHERE id = ?", revision, nextState, JSON.stringify(progress), id);
     return { kind: "run", id, revision };
   }
 
-  private update(state: AssessmentRunSummary["state"], definition: Definition, progress: Progress, action: AssessmentAction): AssessmentRunSummary["state"] {
+  private update(state: AssessmentRunSummary["state"], definition: Definition, progress: Progress, action: AssessmentAction, reply?: string): AssessmentRunSummary["state"] {
     const current = progress.responses[progress.index]!;
     const item = definition.items[progress.index]!;
     if (action.kind === "note") {
@@ -364,8 +477,7 @@ export class AssessmentStore {
         break;
       case "clarification":
       case "collaboration":
-        if (definition.format !== "pair" && action.kind === "collaboration") conflict("Independent rounds only allow requirements clarification.");
-        current.support.push({ kind: action.kind, text: action.text.trim() });
+        current.support.push({ kind: action.kind, text: action.text.trim(), reply });
         break;
       case "hint":
       case "reveal":
