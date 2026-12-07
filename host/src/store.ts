@@ -20,6 +20,7 @@ import type {
   LessonSnapshot,
   PackLessonMaterial,
   Message,
+  PdfCitation,
   RelatedLesson,
   RetryTurnCommand,
   SendMessageCommand,
@@ -176,15 +177,17 @@ export class Store {
       const coaching = this.db.get("SELECT state_json FROM coaching_sessions WHERE lesson_id = ?", lessonId);
       const packLesson = this.db.get("SELECT material_json FROM pack_lessons WHERE lesson_id = ?", lessonId);
       const messages = this.db.all("SELECT * FROM messages WHERE lesson_id = ? ORDER BY position", lessonId);
-      // The optional offer is committed with its reply in turn.completed, including for replay and restore.
-      const relatedLessons = new Map(this.db.all(
+      // Reply metadata lives in the same completion event used for replay and restore.
+      const replyMetadata = new Map(this.db.all(
         `SELECT json_extract(result_json, '$.message.id') AS message_id,
-                json_extract(result_json, '$.message.relatedLesson') AS related_lesson
+                json_extract(result_json, '$.message.relatedLesson') AS related_lesson,
+                json_extract(result_json, '$.message.pdfCitations') AS pdf_citations
            FROM events
           WHERE lesson_id = ? AND type = 'turn.completed'
-            AND json_type(result_json, '$.message.relatedLesson') = 'object'`,
+            AND (json_type(result_json, '$.message.relatedLesson') = 'object'
+              OR json_type(result_json, '$.message.pdfCitations') = 'array')`,
         lessonId,
-      ).map((row) => [s(row.message_id), JSON.parse(s(row.related_lesson)) as RelatedLesson]));
+      ).map((row) => [s(row.message_id), row]));
       return {
         schemaVersion: SCHEMA_VERSION,
         lesson: toLesson(lesson),
@@ -193,8 +196,15 @@ export class Store {
         turns: turns.map(toTurn),
         messages: messages.map((row) => {
           const message = toMessage(row);
-          const relatedLesson = relatedLessons.get(message.id);
-          return this.hasRelatedSource(lessonId, relatedLesson) ? { ...message, relatedLesson } : message;
+          const metadata = replyMetadata.get(message.id);
+          if (!metadata) return message;
+          const relatedLesson = metadata.related_lesson ? JSON.parse(s(metadata.related_lesson)) as RelatedLesson : undefined;
+          const pdfCitations = metadata.pdf_citations ? JSON.parse(s(metadata.pdf_citations)) as PdfCitation[] : undefined;
+          return {
+            ...message,
+            ...(this.hasRelatedSource(lessonId, relatedLesson) && { relatedLesson }),
+            ...(pdfCitations && { pdfCitations }),
+          };
         }),
         ...(coaching && { coaching: JSON.parse(s(coaching.state_json)) }),
         ...(packLesson && { packMaterial: JSON.parse(s(packLesson.material_json)) as PackLessonMaterial }),
@@ -648,7 +658,9 @@ export class Store {
   }
 
   /** Commit the tutor reply. No-op (returns []) when the turn already settled. */
-  completeTurn(turnId: string, text: string, model: string | null, relatedLesson?: RelatedLesson): LessonEvent[] {
+  completeTurn(turnId: string, text: string, model: string | null, {
+    relatedLesson, pdfSources = [],
+  }: { relatedLesson?: RelatedLesson; pdfSources?: number[] } = {}): LessonEvent[] {
     return this.db.write(() => {
       const row = this.streamingTurn(turnId);
       if (!row) return [];
@@ -667,9 +679,30 @@ export class Store {
       );
       this.db.run("UPDATE turns SET status = 'completed', model = ?, completed_at = ? WHERE id = ?", model, now, turnId);
       const turn = this.turnRow(turnId);
-      const message = { ...this.messageRow(messageId), ...(this.hasRelatedSource(lessonId, relatedLesson) && { relatedLesson }) };
+      const pdfCitations = this.pdfCitations(lessonId, turnId, pdfSources);
+      const message = {
+        ...this.messageRow(messageId),
+        ...(this.hasRelatedSource(lessonId, relatedLesson) && { relatedLesson }),
+        ...(pdfCitations.length > 0 && { pdfCitations }),
+      };
       return [this.appendEvent(lessonId, "turn.completed", this.originCommand(lessonId, turnId), { turn, message })];
     });
+  }
+
+  private pdfCitations(lessonId: string, turnId: string, sources: number[]): PdfCitation[] {
+    if (!sources.length) return [];
+    const learner = this.learnerMessage(turnId);
+    if (learner.lessonId !== lessonId) return [];
+    const citations = new Map<string, PdfCitation>();
+    for (const index of sources) {
+      const attachment = learner.attachments?.[index - 1];
+      if (attachment?.page === undefined) continue;
+      const { hash, page, name } = attachment;
+      if (this.db.get("SELECT 1 FROM lesson_assets WHERE lesson_id = ? AND asset_hash = ? AND page = ?", lessonId, hash, page)) {
+        citations.set(JSON.stringify([hash, page, name]), { hash, page, name });
+      }
+    }
+    return [...citations.values()];
   }
 
   interruptTurn(turnId: string, reason: string): LessonEvent[] {

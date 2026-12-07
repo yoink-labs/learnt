@@ -20,6 +20,7 @@ import {
   type TutorToolCall,
   type TutorToolOutcome,
 } from "@learnt/bridge";
+import type { Attachment } from "@learnt/protocol";
 import { resolveSelection, type CanvasStore } from "./canvas.ts";
 import type { AssessmentStore } from "./assessment.ts";
 import type { StudyStore } from "./study.ts";
@@ -55,9 +56,43 @@ interface Live {
 }
 
 type AttemptOutcome =
-  | { status: "completed"; text: string; model: string }
+  | { status: "completed"; text: string; model: string; pdfSources: number[] }
   | { status: "cancelled" }
   | { status: "failed"; error: BridgeErrorBody };
+
+/** Read and citation state belong to one provider attempt and never enter its handoff checkpoint. */
+function capturePdfCitations(
+  tool: (call: TutorToolCall) => TutorToolOutcome, attachments: Attachment[], sources: Set<number>, valid: () => boolean,
+) {
+  const read = new Set<number>();
+  return (call: TutorToolCall): TutorToolOutcome => {
+    if (!valid()) return tool(call);
+    const index = call.args.attachment;
+    if (call.name === "cite_pdf_page") {
+      if (Object.keys(call.args).length !== 1 || typeof index !== "number" || !Number.isInteger(index)
+        || index < 1 || attachments[index - 1]?.page === undefined) {
+        return { ok: false, code: "bad_request", message: "Choose a PDF attachment number from the current message." };
+      }
+      if (!read.has(index)) {
+        return { ok: false, code: "source_unread", message: "Read this PDF page with read_photo before citing it." };
+      }
+      sources.add(index);
+      return { ok: true, value: { attachment: index } };
+    }
+    const result = tool(call);
+    if (call.name !== "read_photo" || !result.ok) return result;
+    const number = index ?? 1;
+    if (typeof number !== "number" || attachments[number - 1]?.page === undefined) return result;
+    if (!result.image) {
+      read.add(number);
+      return result;
+    }
+    return { ...result, image: result.image.then((image) => {
+      if (valid()) read.add(number);
+      return image;
+    }) };
+  };
+}
 
 const errorBody = (err: unknown): BridgeErrorBody =>
   err instanceof AdapterError
@@ -173,7 +208,10 @@ export class TurnService {
       if (live.abort.signal.aborted) return;
       this.guard(() => {
         if (result.status === "completed") {
-          const events = this.store.completeTurn(turnId, result.text, result.model, learner?.relatedLesson);
+          const events = this.store.completeTurn(turnId, result.text, result.model, {
+            relatedLesson: learner?.relatedLesson,
+            pdfSources: result.pdfSources,
+          });
           if (events.length && live.attempt && live.baseline) this.baselines.set(live.attempt.threadId, live.baseline);
           this.settle(turnId, events);
         } else if (result.status === "failed") {
@@ -380,13 +418,18 @@ export class TurnService {
       const cancelled = () => finish({ status: "cancelled" });
       const fail = (error: BridgeErrorBody) => finish({ status: "failed", error });
       const sink = this.sinkFor(turnId, valid, prompt.turnId);
+      const pdfSources = new Set<number>();
       live.abort.signal.addEventListener("abort", cancelled, { once: true });
       live.idleTimer = setTimeout(() => {
         fail(new AdapterError("tutor_timeout", "The tutor stopped responding.", true, "retry").toBody());
         this.stopAdapterTurn(attempt.threadId, attempt.id);
       }, consultant ? Math.min(timeoutMs, 45_000) : timeoutMs).unref();
       try {
-        const learnerMessageId = consultant ? undefined : this.store.learnerMessage(turnId).id;
+        const message = consultant ? undefined : this.store.learnerMessage(turnId);
+        const learnerMessageId = message?.id;
+        if (message?.attachments?.some(({ page }) => page !== undefined)) {
+          sink.tool = capturePdfCitations(sink.tool!, message.attachments, pdfSources, valid);
+        }
         void Promise.resolve(this.adapter.send(learnerMessageId === undefined ? prompt : {
           ...prompt,
           learnerMessageId,
@@ -394,7 +437,7 @@ export class TurnService {
           coachingReply: this.coaching?.replyContext(live.lessonId, learnerMessageId),
         }, {
           ...(consultant ? { delta: () => {} } : sink),
-          completed: (text, model) => finish({ status: "completed", text, model }),
+          completed: (text, model) => finish({ status: "completed", text, model, pdfSources: [...pdfSources] }),
           error: fail,
           cancelled,
         })).catch((error: unknown) => fail(errorBody(error)));

@@ -29,6 +29,7 @@ import { StudyTimer, useStudyTimer } from './StudyTimer';
 import { NotebookView } from './NotebookView';
 import { EquationTools, type Selection } from './math/EquationTools';
 import { MathText } from './math/MathText';
+import { PdfCitations } from './PdfCitations';
 
 const MESSAGE_LIMIT = 20_000;
 type LessonStyles = ReturnType<typeof makeStyles>;
@@ -79,6 +80,7 @@ function Item({ item, conn, turn, explore, suggestion, openLesson, styles }: {
           <Text style={styles.meta}>{time(m.createdAt)}</Text>
         </View>
         <Prose style={styles.tutorText} text={m.text} />
+        {!!m.pdfCitations?.length && <PdfCitations citations={m.pdfCitations} imageSource={conn.imageSource} textStyle={styles.retry} />}
         {related && <View>
           <Action styles={styles} link label={`Earlier material · ${related.lessonTitle}`} onPress={() => openLesson(related.lessonId, related.messageId)} />
           <Action styles={styles} label="Resume lesson" onPress={() => openLesson(related.lessonId)} />

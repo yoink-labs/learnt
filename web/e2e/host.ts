@@ -33,6 +33,16 @@ class JourneyTutor extends DemoAdapter {
       sink.completed("A pulley changes the direction of a pull. A moving pulley can reduce the force needed to lift a load.", DEMO_MODEL);
       return;
     }
+    if (params.text === "What happens when the pulley moves with the load?") {
+      const pages = params.context?.attachments?.map(({ page }) => page);
+      if (pages?.join(",") !== "1,3") throw new Error("Expected pages 1 and 3 of the worksheet.");
+      const read = sink.tool!({ name: "read_photo", actionId: "read-moving-pulley", args: { attachment: 2 } });
+      if (!read.ok) throw new Error(read.message);
+      const citation = sink.tool!({ name: "cite_pdf_page", actionId: "cite-moving-pulley", args: { attachment: 2 } });
+      if (!citation.ok) throw new Error(citation.message);
+      sink.completed("Two rope segments support the moving pulley. In this example, each carries half the load.", DEMO_MODEL);
+      return;
+    }
     if (params.text === "Can you draw a wider diagram?") {
       const edit = sink.tool!({
         name: "create_object", actionId: "wide-diagram",

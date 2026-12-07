@@ -225,6 +225,11 @@ const message = obj({
   id: str(), lessonId: str(), turnId: str(), author, text: str(), attachments: optional(attachmentList),
   purpose: optional(lit("math_answer")), createdAt: str(), selection: optional((v, p) => selectionAttachment(v, p)),
   relatedLesson: optional(obj({ lessonId: str(), lessonTitle: str(), messageId: str() })),
+  pdfCitations: optional(arr(obj({
+    name: attachmentSource.name,
+    hash: pattern(/^[a-f0-9]{64}$/, "a SHA-256 hash"),
+    page: int({ min: 1, max: MAX_ATTACHMENT_PAGES }),
+  }))),
 });
 
 export const lessonSnapshot = obj({

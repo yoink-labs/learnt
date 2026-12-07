@@ -47,6 +47,8 @@ import {
   type Turn,
 } from '@learnt/protocol';
 import type { Session } from '../App.ios';
+import type { HostConnection } from '../host';
+import { PdfCitations } from '../PdfCitations';
 import { StudyTimer, useStudyTimer } from '../StudyTimer';
 import { useLessonFeed } from '../useLessonFeed';
 import { getJson, setJson } from './store';
@@ -247,7 +249,8 @@ export function LessonScreen({ session, lessonId, messageId, onBack, onOpenLesso
                 {item.kind === 'status' ? (
                   <Notice turn={item.turn} retryable={retryable?.id === item.turn.id} error={retryError} onRetry={() => retry(item.turn)} />
                 ) : (
-                  <Item item={item} kept={item.kind === 'message' && kept.has(item.message.id)} onKeep={keepReply} onOpenLesson={openRelated} />
+                  <Item item={item} kept={item.kind === 'message' && kept.has(item.message.id)} onKeep={keepReply}
+                    onOpenLesson={openRelated} imageSource={conn.imageSource} />
                 )}
               </View>
             ))}
@@ -333,8 +336,9 @@ export function LessonScreen({ session, lessonId, messageId, onBack, onOpenLesso
 const keyOf = (item: TimelineItem) =>
   item.kind === 'message' ? `m:${item.message.id}` : item.kind === 'provisional' ? `p:${item.turnId}` : `s:${item.turn.id}`;
 
-function Item({ item, kept, onKeep, onOpenLesson }: {
+function Item({ item, kept, onKeep, onOpenLesson, imageSource }: {
   item: TimelineItem; kept: boolean; onKeep: (messageId: string) => void; onOpenLesson: Props['onOpenLesson'];
+  imageSource: HostConnection['imageSource'];
 }) {
   if (item.kind === 'message') {
     const m = item.message;
@@ -351,6 +355,7 @@ function Item({ item, kept, onKeep, onOpenLesson }: {
       <View style={styles.tutor} testID="tutor-message">
         <Text style={styles.badge}>Tutor</Text>
         <Prose text={m.text} style={styles.tutorText} copy />
+        {!!m.pdfCitations?.length && <PdfCitations citations={m.pdfCitations} imageSource={imageSource} textStyle={styles.keepReply} />}
         {related && <>
           <Pressable accessibilityRole="link" onPress={() => onOpenLesson(related.lessonId, related.messageId)}>
             <Text style={styles.keepReply}>Earlier material · {related.lessonTitle}</Text>
