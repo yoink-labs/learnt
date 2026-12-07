@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import React, { type ComponentProps } from 'react';
+import { Clipboard } from 'react-native';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import type { CanvasObject, LessonCommand, NotebookPage, NotebookPosition } from '@learnt/protocol';
 import { NotebookView } from '../src/NotebookView';
@@ -223,4 +224,20 @@ test('a remote reorder preserves the implicit page and its unsaved diagram label
   await view.show([second, first]);
   assert.equal(view.button('First').props.accessibilityState.selected, true);
   assert.equal(view.input().props.value, 'My unsaved label');
+});
+
+test('a saved passage copies its inline and multiline equations', async (t) => {
+  const inline = String.raw`\sqrt{ x }`;
+  const block = '\n  a + b\n  = c\n';
+  const clipboard: string[] = [];
+  t.mock.method(Clipboard, 'setString', (value: string) => clipboard.push(value));
+  const passage: NotebookPage = {
+    ...first,
+    blocks: [{ id: 'passage', kind: 'passage', author: 'learner', createdBy: 'learner', source: null,
+      text: `$${inline}$\n\n$$${block}$$` }],
+  };
+  const view = await mount(t, [passage]);
+  await view.press('Copy LaTeX');
+  await view.press('Copy LaTeX');
+  assert.deepEqual(clipboard, [inline, block]);
 });
