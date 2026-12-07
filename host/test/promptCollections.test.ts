@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { PromptCollectionManifest } from "@learnt/protocol";
+import { MAX_PROMPT_SHARE_BYTES, type PromptCollectionManifest } from "@learnt/protocol";
 import catalog from "../../catalog/index.json";
 import { cid, startHost, tempDir } from "./harness.ts";
 import { parseInstallPackage, parsePackageManifest } from "../src/packageProtocol.ts";
@@ -20,11 +20,22 @@ describe("curated prompt collections", () => {
     for (const [patch, reason] of [
       [{ permissions: ["run_engine"] }, "permissions"],
       [{ tool: "chess" }, "unexpected field"],
-      [{ prompts: [{ title: "Empty", text: " " }] }, "must not be blank"],
+      [{ prompts: [{ title: "Empty", text: " " }] }, "Enter instructions"],
+      [{ prompts: [{ title: "Broken", text: "a\ud800b" }] }, "valid Unicode"],
       [{ prompts: oversizedPrompts }, "250 KB"],
     ] as const) {
       expect(() => parsePackageManifest({ ...collection, ...patch })).toThrow(reason);
     }
+  });
+
+  it("accepts exactly 250,000 serialized UTF-8 bytes, including supplementary characters", () => {
+    const prompts = Array.from({ length: 6 }, () => ({ title: "Coach", text: "🎓".repeat(10_000) }));
+    prompts.push({ title: "Extra", text: "" });
+    const remaining = MAX_PROMPT_SHARE_BYTES - Buffer.byteLength(JSON.stringify({ prompts }));
+    prompts.at(-1)!.text = "x".repeat(remaining);
+    expect(parsePackageManifest({ ...collection, prompts })).toMatchObject({ prompts });
+    prompts.at(-1)!.text += "x";
+    expect(() => parsePackageManifest({ ...collection, prompts })).toThrow("250 KB");
   });
 
   it("rejects collection releases on the package install path", () => {

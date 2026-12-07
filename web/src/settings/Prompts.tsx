@@ -57,7 +57,8 @@ export function Prompts({ snapshot, save, offline, saving }: { snapshot: Setting
   const importPrompts = async (file: File) => {
     try {
       if (file.size > MAX_PROMPT_SHARE_BYTES) throw new Error("Use a prompt file of 250 KB or smaller.");
-      const entries = readPromptShare(await file.text()).map((prompt) => ({ ...prompt, id: newCommandId() }));
+      const content = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+      const entries = readPromptShare(content).map((prompt) => ({ ...prompt, id: newCommandId() }));
       await update({ kind: "prompt.import", prompts: entries });
       setSelectedId(entries[0]!.id);
       setSelectedVersion(null);

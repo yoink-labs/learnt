@@ -36,7 +36,7 @@ async function readCatalog(url: URL): Promise<CatalogManifest[]> {
     }
     chunks.push(value);
   }
-  const feed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+  const feed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks))) as {
     schemaVersion?: unknown; packages?: unknown; promptCollections?: unknown;
   } | null;
   if (feed?.schemaVersion !== 1 || !Array.isArray(feed.packages) ||

@@ -993,7 +993,17 @@ export function parseTutorRouting(value: unknown): TutorRouting {
 
 const settingsFields = { commandId, expectedSequence: int({ min: 0 }) };
 const promptId = pattern(/^[a-zA-Z0-9_-]{1,128}$/, "a prompt ID");
-const promptFields = { id: promptId, title: str({ max: 120, nonBlank: "Enter a prompt name" }), text: str({ max: 12000, nonBlank: "Enter instructions" }) };
+function promptString(max: number, nonBlank: string): Check {
+  const validate = str({ max, nonBlank });
+  return (value, path) => validate(value, path) ??
+    (/[\uD800-\uDFFF]/u.test(value as string) ? `${path}: expected valid Unicode text` : null);
+}
+
+export const promptContent = {
+  title: promptString(120, "Enter a prompt name"),
+  text: promptString(12000, "Enter instructions"),
+};
+const promptFields = { id: promptId, ...promptContent };
 const preferenceChecks = {
   explanation: lit("concise", "balanced", "detailed"),
   examples: lit("early", "when-useful", "after-explanation"),

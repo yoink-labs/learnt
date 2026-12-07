@@ -11,7 +11,7 @@ import {
   type PackActivitySelection,
   type PackExportSelection,
 } from "@learnt/protocol";
-import { arr, InvalidPayload, lit, obj, optional, parse, pattern, str, union, type Check } from "./protocol.ts";
+import { arr, InvalidPayload, lit, obj, optional, parse, pattern, promptContent, str, union, type Check } from "./protocol.ts";
 import { compareVersions } from "./packageRelease.ts";
 
 const name = (max: number) => str({ min: 1, max, nonBlank: "must not be blank" });
@@ -91,7 +91,7 @@ const promptCollection = obj({
   ...summary,
   kind: lit("prompt-collection"),
   permissions: arr(permission, { max: 0 }),
-  prompts: arr(obj({ title: name(120), text: name(12000) }), { min: 1, max: 100 }),
+  prompts: arr(obj(promptContent), { min: 1, max: 100 }),
   suggestedActivities: optional(arr(name(400), { max: 32 })),
   requiresPacks: optional(arr(obj({ id: materialId, title: name(120), minimumVersion: version }), { max: 32 })),
 });
