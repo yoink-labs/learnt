@@ -41,6 +41,8 @@ export interface StudyActivity {
   skillId: string;
   /** Zero-based indexes into the proposal's sources. */
   sourceIndexes: number[];
+  /** IDs of activities in this proposal that need to come first. */
+  prerequisiteIds?: string[];
 }
 
 export interface StudyProposal {
@@ -48,6 +50,19 @@ export interface StudyProposal {
   summary: string;
   sources: StudySource[];
   activities: StudyActivity[];
+}
+
+export function studyPrerequisiteSummary(
+  item: StudyActivity, activities: readonly StudyActivity[], original?: readonly StudyActivity[],
+): string[] {
+  const retained = (item.prerequisiteIds ?? []).map((id) => activities.find((entry) => entry.id === id)?.title).filter(Boolean);
+  const originalIds = original?.find(({ id }) => id === item.id)?.prerequisiteIds ?? [];
+  const omitted = originalIds.filter((id) => !item.prerequisiteIds?.includes(id))
+    .map((id) => original?.find((entry) => entry.id === id)?.title).filter(Boolean);
+  return [
+    ...(retained.length ? [`Schedule after ${retained.join(", ")}`] : []),
+    ...(omitted.length ? [`Prerequisites omitted from bundle: ${omitted.join(", ")}`] : []),
+  ];
 }
 
 export type StudyTurn =
