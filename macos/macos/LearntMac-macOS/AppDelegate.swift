@@ -95,22 +95,9 @@ final class LearntLaunch: RCTEventEmitter {
   private var keyMonitor: Any?
   private var shortcuts: [String: [String: String]] = [:]
   private var capturingShortcut = Set<String>()
-  private static let windowRoots = NSMapTable<NSView, NSString>.weakToStrongObjects()
+  fileprivate static let windowRoots = LessonWindowRoots<NSView, NSWindow>(window: { $0.window })
   private static let keyboardEvent = "LearntKeyboard"
   private static let appearanceKey = "learnt.deviceAppearance"
-
-  fileprivate static func registerWindowRoot(_ root: NSView, id: String) {
-    windowRoots.setObject(id as NSString, forKey: root)
-  }
-
-  fileprivate static func windowId(for window: NSWindow?) -> String? {
-    guard let window else { return nil }
-    let roots = windowRoots.keyEnumerator()
-    while let root = roots.nextObject() as? NSView {
-      if root.window === window { return windowRoots.object(forKey: root) as String? }
-    }
-    return nil
-  }
 
   override func supportedEvents() -> [String]! { [Self.openSettings.rawValue, Self.keyboardEvent] }
 
@@ -118,7 +105,7 @@ final class LearntLaunch: RCTEventEmitter {
     DispatchQueue.main.async { [weak self] in
       guard let self, self.keyMonitor == nil else { return }
       self.settingsObserver = NotificationCenter.default.addObserver(forName: Self.openSettings, object: nil, queue: .main) { [weak self] _ in
-        guard let windowId = Self.windowId(for: NSApp.keyWindow) else { return }
+        guard let windowId = Self.windowRoots.id(for: NSApp.keyWindow) else { return }
         self?.sendEvent(withName: Self.openSettings.rawValue, body: ["windowId": windowId])
       }
       self.keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -153,7 +140,7 @@ final class LearntLaunch: RCTEventEmitter {
 
   private func handleKey(_ event: NSEvent) -> NSEvent? {
     guard let window = event.window, window == NSApp.keyWindow, window.sheetParent == nil,
-          NSApp.modalWindow == nil, let windowId = Self.windowId(for: window) else { return event }
+          NSApp.modalWindow == nil, let windowId = Self.windowRoots.id(for: window) else { return event }
     let key = shortcutKey(event)
     if capturingShortcut.contains(windowId) {
       // Escape cancels. Tab also leaves capture and continues keyboard navigation.
@@ -316,6 +303,10 @@ final class LearntLaunch: RCTEventEmitter {
   @objc(startRestoredLibrary:windowId:resolver:rejecter:)
   func startRestoredLibrary(_ dataDir: String, windowId: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
     DispatchQueue.main.async {
+      guard Self.windowRoots.isOpen(windowId) else {
+        reject("E_BACKUP", "The window that opened this backup has closed.", nil)
+        return
+      }
       guard Self.restoredLibrary == nil else {
         reject("E_BACKUP", "A separate library is already open in learnt.", nil)
         return
@@ -541,7 +532,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     windowCloseObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { event in
-      guard let id = LearntLaunch.windowId(for: event.object as? NSWindow) else { return }
+      guard let id = LearntLaunch.windowRoots.close(event.object as? NSWindow) else { return }
       _ = LearntLaunch.stopRestoredHost(owner: id) {}
     }
     let launch = LaunchHandoff.take()
@@ -631,7 +622,7 @@ struct ReactNativeView: NSViewRepresentable {
     var initial = properties
     initial["windowId"] = windowId
     let root = factory.rootViewFactory.view(withModuleName: "LearntMac", initialProperties: initial)
-    LearntLaunch.registerWindowRoot(root, id: windowId)
+    LearntLaunch.windowRoots.register(root, id: windowId)
     return root
   }
 

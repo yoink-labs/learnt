@@ -37,3 +37,20 @@ precondition(restoredID == firstID)
 var secondID = ""
 initializeWindowID(Binding(get: { secondID }, set: { secondID = $0 }))
 precondition(UUID(uuidString: secondID) != nil && secondID != firstID)
+
+// A pending copy can finish after the closed window's React root is still retained.
+final class TestWindow {}
+final class TestRoot {
+  let window: TestWindow
+  init(_ window: TestWindow) { self.window = window }
+}
+let roots = LessonWindowRoots<TestRoot, TestWindow>(window: { $0.window })
+let owner = TestRoot(TestWindow())
+let sibling = TestRoot(TestWindow())
+roots.register(owner, id: firstID)
+roots.register(sibling, id: secondID)
+let canStartAfterCopy = { roots.isOpen(firstID) }
+precondition(canStartAfterCopy())
+precondition(roots.close(owner.window) == firstID)
+precondition(roots.id(for: owner.window) == nil && !canStartAfterCopy())
+precondition(roots.id(for: sibling.window) == secondID && roots.isOpen(secondID))
