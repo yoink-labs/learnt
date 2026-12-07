@@ -1181,7 +1181,10 @@ const publicLink: Check = (value, path) => {
 
 const studyProposal = obj({
   summary: studyText(1800),
-  sources: listOf(obj({ title: studyText(200), url: publicLink, kind: lit(...STUDY_SOURCE_KINDS) }), 1, 12),
+  sources: listOf(obj({
+    title: studyText(200), url: publicLink, kind: lit(...STUDY_SOURCE_KINDS),
+    publishedOn: optional(calendarDate), updatedOn: optional(calendarDate), accessedOn: optional(calendarDate),
+  }), 1, 12),
   activities: listOf(obj({
     id: activityId, title: studyText(120), description: studyText(800),
     minutes: boundedInt(1, 1440), skillId: objectIdCheck,

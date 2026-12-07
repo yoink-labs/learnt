@@ -752,7 +752,7 @@ describe("study plans", () => {
     expect((await h.get(study)).json().goals).toEqual([]);
   });
 
-  it("supports retry after a tutor omits a proposal and rejects unsafe links atomically", async () => {
+  it("supports retry after a tutor omits a proposal and rejects unsafe links and invalid dates atomically", async () => {
     const fake = new FakeAdapter({ auto: false });
     const h = await startHost(tempDir(), { tutor: fake });
     const goalId = await create(h);
@@ -774,6 +774,13 @@ describe("study plans", () => {
     expect((await plan(h, goalId)).proposal).toBeNull();
 
     args.sources[0]!.url = "https://example.com/guide";
+    for (const [field, value] of [
+      ["publishedOn", "2025-02-29"], ["updatedOn", "2025-03"], ["accessedOn", "2025-03-12T00:00:00Z"],
+    ] as const) {
+      const invalid = { ...args, sources: [{ ...args.sources[0], [field]: value }] };
+      expect(sink.tool!({ actionId: `invalid-${field}`, name: "propose_study_plan", args: invalid }))
+        .toMatchObject({ ok: false, code: "bad_request", message: expect.stringContaining(field) });
+    }
     const dependent = { ...activity, id: "practice", prerequisiteIds: [activity.id] };
     const circular = { ...args, activities: [dependent, { ...activity, prerequisiteIds: [dependent.id] }] };
     expect(sink.tool!({ actionId: "cycle", name: "propose_study_plan", args: circular }))

@@ -389,7 +389,7 @@ export function withLearnerContext(text: string, learner: TutorLearnerContext | 
 function withStudyAction({ text, study }: TutorPrompt): string {
   if (!study) return text;
   const instruction = study.kind === "research"
-    ? "Research the learner's role and confirmed interview round online. Prefer official material, distinguish candidate reports and tutor inference, and use only verified links. Call propose_study_plan with the results and estimated duration for each exercise; the host fits the schedule. If you cannot research the goal, explain what is missing."
+    ? "Research the learner's role and confirmed interview round online. Prefer official material, distinguish candidate reports and tutor inference, and use only verified links. Record publication, update and access dates separately when known. Never guess dates or substitute an access date for a publication or update date. Call propose_study_plan with the results and estimated duration for each exercise; the host fits the schedule. If you cannot research the goal, explain what is missing."
     : study.kind === "diagnostic"
       ? "Open a short baseline diagnostic with ask_question. Choose a representative sample of the plan's skills and use their exact skill IDs. Start with the question, keep the answers in the tool's solution field, and let the learner attempt it independently."
       : study.kind === "review"
