@@ -66,6 +66,15 @@ export interface SearchResult {
   preview?: DiagramPreview;
 }
 
+/** Diagram titles use the focused object's text, falling back to its first nonempty label. */
+export function literalDiagramTitle(result: SearchResult): boolean {
+  if (result.kind !== "diagram" || !result.preview) return false;
+  const { focusId, objects } = result.preview;
+  const focus = objects.find((object) => object.id === focusId);
+  const label = focus?.text.trim() ? focus : objects.find((object) => object.anchorId === focusId && object.text.trim());
+  return label?.transcription?.format === "text";
+}
+
 export interface SearchResponse {
   query: string;
   filter: SearchFilter;

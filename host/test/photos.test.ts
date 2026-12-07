@@ -139,6 +139,9 @@ it("keeps learner corrections searchable after restart and backs up the same sou
   expect((await host.post(commands, { kind: "object.update", commandId: cid(), objectId: line.id, expectedRevision: 1,
     patch: { text: "$$2x=12$$" } })).status).toBe(200);
   const prose = lines[2]!;
+  const notebook = await host.post(commands, { kind: "notebook.compose", commandId: cid(), pageId: "notes", title: "Working",
+    blocks: [{ kind: "diagram", id: "work", objectIds: ["photo", line.id, prose.id] }] });
+  expect(notebook.status, notebook.text).toBe(200);
   const corrected = "Divide both sides by two, leaving $$sample$$ as written.";
   expect(prose).toMatchObject({ anchorId: "photo", transcription: {
     photoRevision: 1, line: 3, format: "text", uncertainty: "The first word is faint.",
@@ -168,6 +171,7 @@ it("keeps learner corrections searchable after restart and backs up the same sou
   expect((await host.get("/api/v1/search?q=divide%20both%20sides")).json().results).toEqual(expect.arrayContaining([
     expect.objectContaining({ location: expect.objectContaining({ objectId: prose.id }) }),
     expect.objectContaining({ location: expect.objectContaining({ objectId: "photo" }) }),
+    expect.objectContaining({ location: expect.objectContaining({ kind: "notebook", blockId: "work" }) }),
   ]));
   expect((await host.get("/api/v1/search?q=2x%3D12")).json().results).toContainEqual(
     expect.objectContaining({ equation: { latex: "2x=12", display: true } }),

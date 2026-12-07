@@ -474,6 +474,11 @@ export class LibrarySearch {
     };
     const near = placed.filter((o) => o.x < box.right && o.x + o.width > box.x && o.y < box.bottom && o.y + o.height > box.y);
     const ids = new Set([objectId, ...near.slice(0, 40).map((o) => o.id)]);
+    // Keep the label used for the title even when the surrounding diagram is crowded.
+    if (!objects.find((o) => o.id === objectId)?.text.trim()) {
+      const label = objects.find((o) => o.anchorId === objectId && o.text.trim());
+      if (label) ids.add(label.id);
+    }
     // A label is drawn relative to its object: keep the object with it.
     for (const o of objects) if (ids.has(o.id) && o.anchorId) ids.add(o.anchorId);
     return { focusId: objectId, objects: objects.filter((o) => ids.has(o.id)) };

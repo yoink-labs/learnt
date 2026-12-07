@@ -73,6 +73,7 @@ export function CanvasScreen(props: {
   const [size, setSize] = useState<CanvasSize>({ width: 0, height: 0 });
   const [tool, setTool] = useState<Tool>('select');
   const [editor, setEditor] = useState<Editor | null>(null);
+  const literalLine = editor?.kind === 'existing' && editor.object.transcription?.format === 'text';
   const [labelEquation, setLabelEquation] = useState<ReturnType<typeof equationAt> | null>(null);
   const labelSelection = useRef<{ start: number; end: number } | null>(null);
   const [showObjects, setShowObjects] = useState(false);
@@ -489,13 +490,13 @@ export function CanvasScreen(props: {
             <TextInput autoFocus multiline value={editor?.text ?? ''} accessibilityLabel="Label text" testID="label-text"
               onSelectionChange={(event) => { labelSelection.current = event.nativeEvent.selection; }}
               maxLength={LABEL_MAX} onChangeText={(text) => setEditor((existing) => existing && { ...existing, text })} style={styles.input} />
-            {editor?.text.includes('$') && <MathText text={editor.text} style={styles.meta} provisional />}
+            {!literalLine && editor?.text.includes('$') && <MathText text={editor.text} style={styles.meta} provisional />}
             <View style={styles.controls}>
-              <CanvasButton title="Equation" onPress={() => {
+              {!literalLine && <CanvasButton title="Equation" onPress={() => {
                 if (!editor) return;
                 const { start, end } = labelSelection.current ?? { start: editor.text.length, end: editor.text.length };
                 setLabelEquation(equationAt(editor.text, start, end));
-              }} />
+              }} />}
               <CanvasButton title="Cancel" onPress={() => setEditor(null)} />
               <CanvasButton title="Save label" disabled={editBlocked || (editor?.kind === 'new' && !editor.text.trim())} onPress={saveLabel} />
             </View>

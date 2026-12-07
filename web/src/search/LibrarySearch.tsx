@@ -12,6 +12,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type Ref
 import {
   HIT_LABEL,
   noMatchText,
+  literalDiagramTitle,
   SEARCH_FILTERS,
   SEARCH_QUERY_MAX,
   searchLink,
@@ -145,7 +146,7 @@ export function SearchResults({ query, response, loading, error, selected, layou
         <li key={r.key} className={`search-hit${r.key === selected ? " search-hit--selected" : ""}`} data-testid="search-hit" data-kind={r.kind}>
           <button type="button" className="search-hit__main" aria-expanded={r.key === selected} onClick={() => onSelect(r.key === selected ? null : r.key)}>
             <span className="search-hit__top">
-              <span className="search-hit__title"><MathText text={r.title} /></span>
+              <span className="search-hit__title">{literalDiagramTitle(r) ? r.title : <MathText text={r.title} />}</span>
               <span className="badge search-badge">{HIT_LABEL[r.kind]}</span>
             </span>
             {r.kind !== "lesson" && r.snippet && <span className="search-hit__snippet"><Snippet text={r.snippet} /></span>}
