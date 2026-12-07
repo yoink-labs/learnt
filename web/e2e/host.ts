@@ -68,6 +68,16 @@ class JourneyTutor extends DemoAdapter {
       sink.completed(reply, DEMO_MODEL);
       return;
     }
+    if (params.text === "Quiz me on the starting position.") {
+      const question = sink.question!({
+        questionId: `endgame-${params.lessonId}`,
+        prompt: "How many moves does White need to deliver mate from the starting position?",
+        criteria: { kind: "numeric", value: 1, tolerance: 0 },
+      });
+      if (!question.ok) throw new Error(question.message);
+      sink.completed("Look for a queen move that leaves the black king with no legal reply.", DEMO_MODEL);
+      return;
+    }
     super.send(params, sink);
   }
 

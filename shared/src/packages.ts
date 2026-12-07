@@ -141,6 +141,23 @@ export interface PackageReceipt {
   result: { installed: InstalledPackage[] };
 }
 
+export interface UninstallCapabilityCommand {
+  kind: "capability.uninstall";
+  commandId: string;
+  id: string;
+  version: string;
+  /** Sequence of the installed package list in which this tool was selected. */
+  after: number;
+}
+
+export interface PackageUninstalledEvent {
+  schemaVersion: typeof PACKAGE_SCHEMA_VERSION;
+  type: "package.uninstalled";
+  sequence: number;
+  commandId: string;
+  result: { kind: "capability"; id: string; version: string; uninstalledAt: string };
+}
+
 export interface PackageInstalledEvent {
   schemaVersion: typeof PACKAGE_SCHEMA_VERSION;
   type: "package.installed";
@@ -156,7 +173,7 @@ export interface PackageLibrary {
 
 export interface PackageEvents {
   latestSequence: number;
-  events: PackageInstalledEvent[];
+  events: (PackageInstalledEvent | PackageUninstalledEvent)[];
 }
 
 export interface PackActivitySelection {

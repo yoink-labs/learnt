@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import { hostname } from "node:os";
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Duplex } from "node:stream";
-import { SEARCH_FILTERS, isBankCommand, isCoachingCommand, isHistoryCommand, isObjectCommand, isObservationCommand, isQuestionCommand, type PairingOffer, type ServerFrame, type TutorInfo } from "@learnt/protocol";
+import { CHESS_CAPABILITY, SEARCH_FILTERS, isBankCommand, isCoachingCommand, isHistoryCommand, isObjectCommand, isObservationCommand, isQuestionCommand, type PairingOffer, type ServerFrame, type TutorInfo } from "@learnt/protocol";
 import type { TutorAdapter } from "@learnt/bridge";
 import { WebSocketServer, type WebSocket } from "ws";
 import {
@@ -51,7 +51,7 @@ import { NotebookStore, notebookRoute } from "./notebook.ts";
 import { QuestionStore, questionRoute } from "./questions.ts";
 import { ObservationStore, observationRoute } from "./observations.ts";
 import { BankStore, bankRoute } from "./bank.ts";
-import { parseInstallPackage, parsePackActivity, parsePackExport, parsePackageSource } from "./packageProtocol.ts";
+import { parseInstallPackage, parsePackActivity, parsePackExport, parsePackageSource, parseUninstallCapability } from "./packageProtocol.ts";
 import { PackageStore } from "./packages.ts";
 import { CuratedCatalog } from "./packageCatalog.ts";
 import { ChessAnalyzer } from "./stockfish.ts";
@@ -581,6 +581,9 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       if (!/^\d+$/.test(raw) || !Number.isSafeInteger(after)) throw new InvalidPayload("after: expected a non-negative sequence");
       return sendJson(res, 200, packages.events(after));
     }
+    if (route === "/library/packages/uninstall" && method === "POST") {
+      return sendJson(res, 200, packages.uninstall(parseUninstallCapability(await readJson(req))), { "cache-control": "no-store" });
+    }
     if (route === "/tutor/routing" && method === "PUT") {
       const edit = parseTutorRouting(await readJson(req));
       const expectedSequence = librarySettings.sequence;
@@ -739,7 +742,9 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
         const headers = { "cache-control": "private, no-store" };
         if (get) {
           const objectId = parse<string>(objectIdCheck, query.get("objectId"), "objectId");
-          return sendJson(res, 200, { analyses: chessAnalysis.list(lessonId, objectId) }, headers);
+          return sendJson(res, 200, {
+            analyses: chessAnalysis.list(lessonId, objectId), capabilityAvailable: packages.capabilityAvailable(CHESS_CAPABILITY),
+          }, headers);
         }
         if (method === "POST") {
           const { objectId, revision } = parseChessAnalysisRequest(await readJson(req));
