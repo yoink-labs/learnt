@@ -32,6 +32,7 @@ import {
   withLearnerContext,
   type TurnSink,
 } from "@learnt/bridge";
+import { recall } from "../../bridge/src/adapters/demo/adapt.ts";
 import { Database, MIGRATIONS } from "../src/db.ts";
 import { commandReceipt, lessonEvent, lessonObservations, lessonQuestions, observation as observationCheck } from "../src/protocol.ts";
 import { FakeAdapter } from "./fakes.ts";
@@ -40,11 +41,13 @@ import { cid, expectValid, rawRequest, startHost, tempDir, type Running } from "
 /** The demo tutor, recording the learner context the host hands each turn. */
 class SpyDemo extends DemoAdapter {
   contexts: Array<TutorLearnerContext | null> = [];
+  lastCanvasContext?: Parameters<DemoAdapter["send"]>[0]["context"];
   constructor() {
     super(0);
   }
   override send(params: Parameters<DemoAdapter["send"]>[0], sink: TurnSink): void {
     this.contexts.push(params.learner ?? null);
+    this.lastCanvasContext = params.context;
     super.send(params, sink);
   }
 }
@@ -311,6 +314,44 @@ describe("retrieval for the next turn", () => {
 // ---------------------------------------------------------------- the pilot walkthrough in two subjects
 
 describe("pilot acceptance in demo: solve part, hint on the next step, fresh exercise on the unresolved step, correction honoured", () => {
+  it("uses a graded attempt on the first turn even before the tutor records an observation", async () => {
+    const tutor = new SpyDemo();
+    const host = await startHost(tempDir(), { tutor });
+    const source = await host.createLesson("First fractions lesson");
+    const opened = await say(host, source, "How do I add fractions?");
+    await submitAnswer(host, source, await byQuestion(host, source, fractionIds(source).step("lcd")), "12");
+    expect((await observations(host, source)).observations).toEqual([]);
+
+    const next = await host.createLesson("New question");
+    const { objectId } = (await ok(host, next, {
+      kind: "object.create", object: { kind: "rect", x: 8, y: 10, width: 160, height: 80, text: "One third" },
+    })).result;
+    const reply = await say(host, next, "How can I add fractions with different denominators in this diagram?");
+    expect(tutor.lastCanvasContext?.visualRegion?.objects).toEqual([{ objectId, revision: 1 }]);
+    expect(tutor.lastCanvasContext?.visualRegionPng?.byteLength).toBeGreaterThan(0);
+    expect(tutor.contexts.at(-1)).toMatchObject({
+      lessonId: next, observations: [], priorAttempt: {
+        topic: "fractions", summary: expect.stringContaining("correct, on your own"),
+      },
+    });
+    expect(reply.reply).toContain("correct, on your own");
+    expect(reply.snap.messages.at(-1)?.relatedLesson).toEqual({
+      lessonId: source, lessonTitle: "First fractions lesson", messageId: opened.turn.learnerMessageId,
+    });
+
+    const unrelated = await host.createLesson("Another question");
+    const separate = await say(host, unrelated, "I studied fractions earlier. Why do refractions bend light?");
+    expect(separate.snap.messages.at(-1)?.relatedLesson).toBeUndefined();
+    expect((await questions(host, unrelated)).questions).toHaveLength(0);
+
+    // A restored event may reference an exchange no longer present in the library.
+    host.host.db.write(() => host.host.db.run("DELETE FROM messages WHERE id = ?", opened.turn.learnerMessageId));
+    expect((await host.snapshot(next)).messages.at(-1)?.relatedLesson).toBeUndefined();
+    const completion = host.host.store.eventsAfter(next, 0).find((event) => event.type === "turn.completed");
+    expect(completion?.result.message.id).toBe(reply.snap.messages.at(-1)?.id);
+    expect(completion?.result.message.relatedLesson).toBeUndefined();
+  });
+
   it("GPS: observations cite the attempt and the hint; the fresh exercise targets the third-ring step; the next turn uses the correction", async () => {
     const dir = tempDir();
     const tutor = new SpyDemo();
@@ -414,6 +455,11 @@ describe("pilot acceptance in demo: solve part, hint on the next step, fresh exe
     const second = await host.createLesson("GPS again");
     const recalled = await say(host, second, "Remind me how GPS satellites work");
     expect(recalled.reply).toContain("From your earlier lesson “GPS”");
+    const opening = tutor.contexts.at(-1)!;
+    expect(opening.observations).toContainEqual(expect.objectContaining({
+      lessonId: lesson, topic: "gps", status: "independent", refs: [{ kind: "attempt", id: step1.id }],
+    }));
+    expect(recalled.snap.messages.at(-1)?.relatedLesson).toMatchObject({ lessonId: lesson, lessonTitle: "GPS" });
     const ctx2 = host.host.observations.context(second);
     expect(ctx2.observations.every((o) => !o.local && o.lessonId === lesson)).toBe(true);
   });
@@ -570,6 +616,31 @@ describe("pilot acceptance in demo: solve part, hint on the next step, fresh exe
       },
     })).toMatchObject({ ok: true, value: { target: { observationId: correctedId, step: "Add the numerators", freshFor: "q-a" } } });
     turnB.finish();
+    await host.waitSettled(lessonB);
+
+    // Neither the new title nor the lesson that filed the correction supplies the source identity.
+    host.fake.auto = true;
+    const opening = await host.createLesson("Untitled");
+    const related = await say(host, opening, "How do I add a fraction with a different denominator?");
+    const params = () => host.fake.calls.filter(([method]) => method === "thread.send").at(-1)![1] as { learner: TutorLearnerContext };
+    const offer = { lessonId: lessonA, lessonTitle: "Fractions A", messageId: turnA.messageId };
+    expect(params().learner).toMatchObject({
+      lessonId: opening, topics: ["fractions"], relatedLesson: offer,
+      observations: [{ id: correctedId, lessonId: lessonB, refs: expect.arrayContaining([{ kind: "attempt", id: attemptA.id }]) }],
+    });
+    expect(recall(params().learner)).toContain("From your earlier work:");
+    expect(related.snap.messages.at(-1)).toMatchObject({ lessonId: opening, relatedLesson: offer });
+    const completed = host.host.store.eventsAfter(opening, 0).find((event) => event.type === "turn.completed")!;
+    expectValid(lessonEvent, completed);
+    expect(completed.result).toMatchObject({ message: { relatedLesson: offer } });
+    const next = await say(host, opening, "Can you show another fraction?");
+    expect(next.snap.messages.at(-1)?.relatedLesson).toBeUndefined();
+
+    const unrelated = await host.createLesson("Fractions");
+    const reply = await say(host, unrelated, "I studied fractions earlier. Why do refractions bend light?");
+    expect(params().learner).toMatchObject({ lessonId: unrelated, topics: [], observations: [], corrections: [] });
+    expect(reply.snap.messages.at(-1)?.relatedLesson).toBeUndefined();
+    expect((await host.snapshot(lessonA)).messages.at(-1)?.relatedLesson).toBeUndefined();
   });
 
   it("practises the first unresolved skill when the learner needs help on step one", async () => {

@@ -2,9 +2,11 @@ import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { expect } from "@playwright/test";
+import type { LessonPackManifest } from "@learnt/protocol";
+import gridPack from "../../host/src/catalog/grid-pack.json" with { type: "json" };
 import { test as base } from "./fixtures.ts";
 
-const test = base.extend<{ publisher: { url: string; release(): void; disconnect(): void } }>({
+const test = base.extend<{ publisher: { url: string; release(): void; publish(pack: LessonPackManifest): void; disconnect(): void } }>({
   publisher: async ({}, use) => {
     const release = await readFile(new URL("../../catalog/index.json", import.meta.url));
     let body: string | Buffer = JSON.stringify({ schemaVersion: 1, packages: [] });
@@ -19,6 +21,7 @@ const test = base.extend<{ publisher: { url: string; release(): void; disconnect
       await use({
         url: `http://127.0.0.1:${address.port}/index.json`,
         release() { body = release; },
+        publish(pack) { body = JSON.stringify({ schemaVersion: 1, packages: [pack] }); },
         disconnect() { status = 503; },
       });
     } finally {
@@ -27,6 +30,29 @@ const test = base.extend<{ publisher: { url: string; release(): void; disconnect
     }
   },
   catalogUrl: async ({ publisher }, use) => use(publisher.url),
+});
+
+test("blocks a catalog update whose content hash fails and keeps the installed pack usable", async ({ page, host, publisher }) => {
+  publisher.publish({
+    ...(gridPack as LessonPackManifest),
+    version: "1.1.0",
+    contentHash: "0".repeat(64),
+  });
+  await page.goto(host.signIn);
+  await page.getByRole("link", { name: "Catalog", exact: true }).click();
+  const preview = page.getByRole("article", { name: `${gridPack.title} preview` });
+  await page.getByRole("button", { name: /Distance on a Coordinate Grid.*v1\.0\.0/ }).click();
+  await preview.getByRole("button", { name: "Install pack and required tools" }).click();
+  await expect(preview).toContainText("Installed in your library");
+  await page.getByRole("button", { name: /Distance on a Coordinate Grid.*v1\.1\.0/ }).click();
+  await expect(preview).toContainText("Installation is blocked");
+  await expect(preview).toContainText("failed content verification");
+  await expect(preview).toContainText("In your library · v1.0.0");
+  await expect(preview.getByRole("button", { name: "Install pack", exact: true })).toBeDisabled();
+  await page.getByRole("navigation", { name: "Library" }).getByRole("link", { name: "Installed packages" }).click();
+  await page.getByRole("button", { name: /Distance on a Coordinate Grid.*v1\.0\.0/ }).click();
+  await preview.getByRole("button", { name: "Open lesson: Measure the diagonal" }).click();
+  await expect(page.getByText(gridPack.activities[0]!.prompt, { exact: true })).toBeVisible();
 });
 
 test("discovers and installs a pack and its tool from a separate catalog release", async ({ page, host, publisher }) => {
