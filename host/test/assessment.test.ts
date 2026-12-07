@@ -184,8 +184,44 @@ describe("assessment rounds", () => {
     expect(annotated.responses[0]?.support.at(-1)).toEqual({ kind: "reveal", text: "PRIVATE SOLUTION" });
     expect(annotated.responses[0]?.attempts[0]).toEqual(done.responses[0]?.attempts[0]);
     const review = { kind: "feedback", text: "Explain why each retry needs the same key." } as const;
+    expect((await command(host, { kind: "act", id, expectedRevision: annotated.revision,
+      action: { kind: "note", index: 0, attemptId: firstAttempt.id, note: { ...review, outcome: "difficulty" } },
+    })).status).toBe(400);
     await act(host, id, annotated.revision, { kind: "note", index: 0, attemptId: firstAttempt.id, note: review });
     expect((await run(host, id)).responses[0]?.notes.at(-1)).toMatchObject({ attemptId: firstAttempt.id, note: review });
+  });
+
+  it("records explicit debrief outcomes against one open submission and keeps the latest outcome", async () => {
+    const host = await startHost(tempDir());
+    const { id } = await start(host, { ...draft, items: draft.items.slice(1) });
+    const first = await act(host, id, 1, { kind: "submit", answer: "retry forever" });
+    const { id: firstId } = (await run(host, id)).responses[0]!.attempts[0]!;
+    const review = { kind: "note", index: 0, attemptId: firstId,
+      note: { kind: "feedback", text: "We discussed adding a stopping rule.", outcome: "with_help" },
+    } as const;
+    function rejected(action: unknown, expectedRevision: number) {
+      return command(host, { kind: "act", id, expectedRevision, action });
+    }
+    expect((await rejected(review, first.revision)).status).toBe(409);
+    const revise = await act(host, id, first.revision, { kind: "revise" });
+    const second = await act(host, id, revise.revision, { kind: "submit", answer: "retry until the deadline" });
+    const finish = await act(host, id, second.revision, { kind: "finish" });
+    expect((await rejected({ ...review, attemptId: null }, finish.revision)).status).toBe(409);
+    expect((await rejected({ ...review, attemptId: "missing_submission" }, finish.revision)).status).toBe(404);
+    expect((await rejected({ ...review, note: { ...review.note, outcome: "unknown" } }, finish.revision)).status).toBe(400);
+    const before = await run(host, id);
+    expect(before.skills[0]).toMatchObject({ status: "unknown", attemptId: null });
+
+    const scored = await act(host, id, finish.revision, review);
+    expect((await run(host, id)).skills[0]).toMatchObject({ status: "with_help", attemptId: firstId });
+    const updated = await act(host, id, scored.revision, { ...review,
+      note: { kind: "feedback", text: "The submitted answer still needs a stopping rule.", outcome: "difficulty" },
+    });
+    await act(host, id, updated.revision, { ...review, note: { kind: "feedback", text: "Add a test for the deadline." } });
+    const after = await run(host, id);
+    expect(after.skills[0]).toMatchObject({ status: "difficulty", attemptId: firstId });
+    expect(after.responses[0]!.attempts).toEqual(before.responses[0]!.attempts);
+    expect(after.responses[0]!.notes.map(({ attemptId }) => attemptId)).toEqual([firstId, firstId, firstId]);
   });
 
   it("distinguishes collaboration, hints and prior feedback from clarification in a pair round", async () => {

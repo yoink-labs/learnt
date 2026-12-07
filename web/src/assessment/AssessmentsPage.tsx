@@ -1,7 +1,8 @@
 import { Prose } from "../markdown/Prose.tsx";
 import { useEffect, useRef, useState } from "react";
 import {
-  ASSESSMENT_FORMATS, Intents, SKILL_STATUS_TEXT, errorText, type AssessmentAction, type AssessmentAnswer, type AssessmentAttempt,
+  ASSESSMENT_FORMATS, ASSESSMENT_OUTCOMES, Intents, SKILL_STATUS_TEXT, assessmentReview, errorText,
+  type AssessmentAction, type AssessmentAnswer, type AssessmentAttempt, type AssessmentOutcome,
   type AssessmentCommand, type AssessmentDraft, type AssessmentFormat, type AssessmentItem, type AssessmentLibrary, type AssessmentNote,
   type AssessmentResponse, type AssessmentResult, type AssessmentRun, type AssessmentVersion, type BankEntry, type Point,
   type StudyGoalSummary,
@@ -346,8 +347,8 @@ function SupportForm({ index, pair, act, busy }: { index: number; pair: boolean;
   </form>;
 }
 
-function AttemptView({ item, attempt, pair, cited = false }: {
-  item: AssessmentItem; attempt: AssessmentAttempt; pair?: boolean; cited?: boolean;
+function AttemptView({ item, attempt, pair, cited = false, review }: {
+  item: AssessmentItem; attempt: AssessmentAttempt; pair?: boolean; cited?: boolean; review?: ReturnType<typeof assessmentReview>;
 }) {
   const choices = item.options;
   const target = useRef<HTMLDivElement>(null);
@@ -361,7 +362,8 @@ function AttemptView({ item, attempt, pair, cited = false }: {
     {item.diagram ? <FrozenDiagram objects={item.diagram.objects} attempt={null} label="Submitted diagram positions" points={pointsOf(attempt.answer)} />
       : choices ? <ul>{(attempt.answer as number[]).map((value) => <li key={value}><Prose text={choices[value]!} /></li>)}</ul>
       : <pre className={item.kind === "code" ? "assessment-code" : ""}>{attempt.answer as string}</pre>}
-    {attempt.grade ? <div className={attempt.grade.correct ? "assessment-correct" : "assessment-error"}><Prose text={attempt.grade.feedback} /></div>
+    {review ? <div><strong>{SKILL_STATUS_TEXT[review.outcome]}</strong><p>{review.text}</p></div>
+      : attempt.grade ? <div className={attempt.grade.correct ? "assessment-correct" : "assessment-error"}><Prose text={attempt.grade.feedback} /></div>
       : <p className="meta">{pair === false ? "Answer recorded. Feedback is held for the debrief." : "Open response recorded for review."}</p>}
     {cited ? <div>
       <p className="meta">Help at submission</p>
@@ -378,25 +380,30 @@ function SupportLog({ support }: { support: AssessmentResponse["support"] }) {
   </li>)}</ul>;
 }
 
-function Notes({ response, index, act, busy, debrief = false }: { response: AssessmentResponse; index: number; act: Act; busy: boolean; debrief?: boolean }) {
+function Notes({ response, index, act, busy, debrief = false, reviewOutcomes = false }: {
+  response: AssessmentResponse; index: number; act: Act; busy: boolean; debrief?: boolean; reviewOutcomes?: boolean;
+}) {
   const [kind, setKind] = useState<AssessmentNote["kind"]>("note");
   const [text, setText] = useState("");
   const [term, setTerm] = useState("");
   const [example, setExample] = useState("");
   const [submission, setSubmission] = useState("");
+  const [outcome, setOutcome] = useState<AssessmentOutcome | "">("");
   return <details className="assessment-support">
     <summary>Notes and vocabulary{response.notes.length ? ` (${response.notes.length})` : ""}</summary>
     <ul className="assessment-log">{response.notes.map(({ id, note, attemptId }) => <li id={id} key={id}>
       <strong>{note.kind === "vocabulary" ? note.term : note.kind === "feedback" ? "Review feedback" : "Note"}</strong><p>{note.text}</p>
+      {note.kind === "feedback" && note.outcome && <p className="meta">{SKILL_STATUS_TEXT[note.outcome]}</p>}
       {note.kind === "vocabulary" && <p className="meta">Example · {note.example}</p>}
       {attemptId && <a className="study-link" href={`#${location.hash.slice(1).split("?")[0]}?attempt=${encodeURIComponent(attemptId)}`}
         onClick={() => setTimeout(() => document.getElementById(attemptId)?.scrollIntoView({ block: "center" }), 0)}>Go to submission</a>}
     </li>)}</ul>
     <form className="assessment-form" onSubmit={(event) => {
       event.preventDefault();
-      const note = kind === "vocabulary" ? { kind, term, text, example } : { kind, text };
+      const note = kind === "vocabulary" ? { kind, term, text, example }
+        : kind === "feedback" && reviewOutcomes && outcome ? { kind, text, outcome } : { kind, text };
       void act({ kind: "note", index, attemptId: submission || null, note }).then((saved) => {
-        if (saved) { setText(""); setTerm(""); setExample(""); }
+        if (saved) { setText(""); setTerm(""); setExample(""); setOutcome(""); }
       });
     }}>
       <div className="assessment-fields">
@@ -404,9 +411,14 @@ function Notes({ response, index, act, busy, debrief = false }: { response: Asse
           <option value="note">Freeform note</option><option value="vocabulary">Explained term</option>
           {debrief && !!response.attempts.length && <option value="feedback">Review feedback</option>}
         </select></label>
-        {!!response.attempts.length && <label>Link to<select value={submission} onChange={(event) => setSubmission(event.target.value)}>
+        {!!response.attempts.length && <label>Link to<select value={submission} onChange={(event) => { setSubmission(event.target.value); setOutcome(""); }}>
           <option value="">Question exchange</option>
           {response.attempts.map(({ id }, i) => <option key={id} value={id}>Submission {i + 1}</option>)}
+        </select></label>}
+        {kind === "feedback" && reviewOutcomes && submission && <label>Review outcome<select value={outcome}
+          onChange={(event) => setOutcome(event.target.value as typeof outcome)}>
+          <option value="">Feedback only</option>
+          {ASSESSMENT_OUTCOMES.map((status) => <option key={status} value={status}>{SKILL_STATUS_TEXT[status]}</option>)}
         </select></label>}
       </div>
       {kind === "vocabulary" && <label>Term<input required value={term} maxLength={160} onChange={(event) => setTerm(event.target.value)} /></label>}
@@ -438,14 +450,15 @@ function Debrief({ run, attemptId, act, busy }: { run: AssessmentRun; attemptId?
     </section>
     {run.responses.map((response, index) => {
       const item = run.questionnaire.items[index]!;
+      const reviewed = response.attempts.some((attempt) => attempt.grade || assessmentReview(response.notes, attempt.id));
       return <section className="study-panel assessment-panel" id={`response-${index}`} key={index}>
         <div className="assessment-context"><strong>Question {index + 1}</strong>
-          <span>{response.attempts.length ? "Reviewed" : response.state === "skipped" ? "Skipped" : "Unsubmitted"}</span>
+          <span>{reviewed ? "Reviewed" : response.attempts.length ? "Submitted" : response.state === "skipped" ? "Skipped" : "Unsubmitted"}</span>
         </div>
         <Prose text={item.prompt} />
         {!!response.attempts.length && response.attempts.map((attempt, i) => <div key={attempt.id}>
           <h4 id={`${attempt.id}-heading`}>Submission {i + 1}{attempt.revisionOf ? " · Revision" : ""}</h4>
-          <AttemptView item={item} attempt={attempt} cited={attempt.id === attemptId} />
+          <AttemptView item={item} attempt={attempt} cited={attempt.id === attemptId} review={assessmentReview(response.notes, attempt.id)} />
         </div>)}
         {!response.attempts.length && item.diagram && <FrozenDiagram objects={item.diagram.objects} attempt={null} label="Frozen assessment diagram" />}
         {response.rubric && <div className="assessment-preview"><strong>Evaluation criteria</strong><Prose text={response.rubric} /></div>}
@@ -455,7 +468,7 @@ function Debrief({ run, attemptId, act, busy }: { run: AssessmentRun; attemptId?
           Open source exchange
         </a>}
         <AssessmentGlossary exchange={response.glossary} />
-        <Notes response={response} index={index} act={act} busy={busy} debrief />
+        <Notes response={response} index={index} act={act} busy={busy} debrief reviewOutcomes={item.kind === "text" || item.kind === "code"} />
       </section>;
     })}
   </>;

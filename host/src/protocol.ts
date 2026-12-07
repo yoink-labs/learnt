@@ -2,7 +2,7 @@ import {
   FOCUS_BUNDLE_PROMPT_LIMIT, STUDY_SHARE_MAX_BYTES, STUDY_SOURCE_KINDS,
   type FocusBundleSelection, type StudyCommand, type StudyProposal, type StudyShare,
 } from "@learnt/protocol";
-import { MAX_ASSET_CAPTION, MAX_ATTACHMENT_PAGES } from "@learnt/protocol";
+import { ASSESSMENT_OUTCOMES, MAX_ASSET_CAPTION, MAX_ATTACHMENT_PAGES } from "@learnt/protocol";
 import { GLOSSARY_EXCERPT_LENGTH, GLOSSARY_TERM_LENGTH, GLOSSARY_TERMS_PER_REPLY, type GlossaryTerm } from "@learnt/protocol";
 import { fixedStudyDates, studyActivityOrder } from "./scheduleStudy.ts";
 /**
@@ -1427,7 +1427,7 @@ const assessmentAnswer: Check = (value, path) => typeof value === "string"
 const assessmentNote = union("kind", {
   vocabulary: obj({ kind: lit("vocabulary"), term: assessmentLabel, text: assessmentText, example: assessmentText }),
   note: obj({ kind: lit("note"), text: assessmentText }),
-  feedback: obj({ kind: lit("feedback"), text: assessmentText }),
+  feedback: obj({ kind: lit("feedback"), text: assessmentText, outcome: optional(lit(...ASSESSMENT_OUTCOMES)) }),
 });
 const assessmentAction = union("kind", {
   ...Object.fromEntries(["advance", "skip", "revise", "pause", "resume", "finish"].map((kind) => [kind, obj({ kind: lit(kind) })])),

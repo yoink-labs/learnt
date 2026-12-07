@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test";
-import { studyDate, type AssessmentDraft, type AssessmentRun } from "@learnt/protocol";
+import { studyDate, type AssessmentDraft, type AssessmentRun, type StudyPlan } from "@learnt/protocol";
 import { test } from "./fixtures.ts";
 
 test("Study Plan opens the cited assessment submission and its help after reload", async ({ page, host }, testInfo) => {
@@ -94,6 +94,112 @@ test("Study Plan opens the cited assessment submission and its help after reload
   await expect(revision).toContainText(hint);
   await page.goBack();
   await expectCitedSubmission();
+});
+
+test("a debrief outcome cites one open submission in Study Plan after a host restart", async ({ page, host }) => {
+  await page.goto(host.signIn);
+  const api = `${host.origin}/api/v1`;
+  async function post(path: string, body: Record<string, unknown>) {
+    const response = await page.request.post(api + path, {
+      headers: { Origin: host.origin }, data: { commandId: crypto.randomUUID(), ...body },
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+    return response.json();
+  }
+  const { result: { goalId } } = await post("/study/commands", {
+    kind: "study.create",
+    target: {
+      title: "Backend interview", description: "Practice safe retries and pagination.",
+      deadline: studyDate("UTC", new Date(Date.now() + 7 * 86_400_000)), timezone: "UTC", availability: Array(7).fill(90),
+    },
+  });
+  await host.finishResearch(1, "succeed");
+  const questionnaire: AssessmentDraft = {
+    title: "Backend interview practice", objective: "Explain how requests stay safe when clients retry.", format: "independent", goalId,
+    items: [{
+      kind: "text", prompt: "How do you retry a payment after losing the response?",
+      skill: { id: "backend.idempotency", label: "Safe retries" },
+      publicCriteria: "Explain how the server recognizes a repeated request.",
+      rubric: "Look for a stable idempotency key and a stored result.",
+    }, {
+      kind: "code", prompt: "Sketch a loop that retrieves every page.",
+      skill: { id: "backend.pagination", label: "Cursor pagination" },
+      rubric: "Look for a new cursor on each request and a termination condition.",
+    }],
+  };
+  await post("/assessments/commands", { kind: "save", questionnaire });
+  await page.goto(`${host.origin}/#/assessments`);
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  await page.getByRole("button", { name: "Start round" }).click();
+  const firstAnswer = "Retry with a new key after a timeout.";
+  const revisedAnswer = "Reuse the original key so the server can return the stored result.";
+  const feedback = "Reusing the original key avoids a second payment after a lost response.";
+  const answer = page.getByLabel("Your answer");
+  const submit = page.getByRole("button", { name: "Submit answer" });
+  await answer.fill(firstAnswer);
+  await submit.click();
+  await page.getByRole("button", { name: "Revise answer" }).click();
+  await answer.fill(revisedAnswer);
+  await submit.click();
+  await page.getByRole("button", { name: "Next question" }).click();
+  await page.getByRole("button", { name: /Skip/ }).click();
+  await expect(page.getByRole("heading", { name: "Debrief" })).toBeVisible();
+
+  const round = new URL(page.url()).hash;
+  const runId = round.split("/").at(-1)!;
+  async function readRun(): Promise<AssessmentRun> {
+    const result = await page.request.get(`${api}/assessments/runs/${runId}`);
+    expect(result.ok()).toBe(true);
+    return result.json();
+  }
+  async function readPlan(): Promise<StudyPlan> {
+    const result = await page.request.get(`${api}/study/${goalId}`);
+    expect(result.ok()).toBe(true);
+    return result.json();
+  }
+  const before = await readRun();
+  const planBefore = await readPlan();
+  expect(before.skills.map(({ status }) => status)).toEqual(["unknown", "unknown"]);
+  expect(planBefore.items.find(({ skillId }) => skillId === "backend.idempotency")?.evidence.status).toBe("unknown");
+  const [first, revised] = before.responses[0]!.attempts;
+  expect(revised?.revisionOf).toBe(first?.id);
+  const response = page.locator("#response-0");
+  await response.getByText("Notes and vocabulary", { exact: true }).click();
+  await response.getByLabel("Entry type").selectOption("feedback");
+  await response.getByLabel("Link to").selectOption({ label: "Submission 2" });
+  await response.getByLabel("Review outcome").selectOption("independent");
+  await response.getByLabel("Feedback", { exact: true }).fill(feedback);
+  await response.getByRole("button", { name: "Save feedback" }).click();
+  await expect(response.locator(`[id="${revised!.id}"]`)).toContainText(feedback);
+  await expect(response.locator(`[id="${first!.id}"]`)).not.toContainText(feedback);
+  await expect(response.getByRole("link", { name: "Go to submission" })).toHaveAttribute("href", `${round}?attempt=${revised!.id}`);
+
+  await host.restart();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Debrief" })).toBeVisible();
+  const after = await readRun();
+  expect(after.responses[0]!.attempts).toEqual(before.responses[0]!.attempts);
+  expect(after.responses[0]!.notes).toMatchObject([{ attemptId: revised!.id, note: { kind: "feedback", outcome: "independent", text: feedback } }]);
+  expect(after.responses[1]).toEqual(before.responses[1]);
+  expect(after.skills).toMatchObject([
+    { status: "independent", attemptId: revised!.id, index: 0 },
+    { status: "unknown", attemptId: null, index: 1 },
+  ]);
+  const planAfter = await readPlan();
+  expect(planAfter.items.find(({ skillId }) => skillId === "backend.idempotency")?.evidence).toMatchObject({
+    status: "independent", attemptId: revised!.id, assessment: { runId, index: 0 },
+  });
+  const otherEvidence = (plan: StudyPlan) => plan.items.filter(({ skillId }) => skillId !== "backend.idempotency").map(({ evidence }) => evidence);
+  expect(otherEvidence(planAfter)).toEqual(otherEvidence(planBefore));
+  await page.getByRole("link", { name: "Open study plan" }).click();
+  const link = page.getByRole("link", { name: "View assessment submission" });
+  await expect(link).toHaveAttribute("href", `${round}?attempt=${revised!.id}`);
+  await link.click();
+  const cited = page.getByRole("group", { name: "Submission 2 · Revision", exact: true });
+  await expect(cited).toBeFocused();
+  await expect(cited).toContainText(revisedAnswer);
+  await expect(cited).toContainText(feedback);
+  await expect(cited).toContainText("Solved on your own");
 });
 
 test("asks the interviewer for clarification and keeps the exchange in the debrief", async ({ page, host }) => {

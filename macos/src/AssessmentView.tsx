@@ -2,7 +2,8 @@ import { Prose } from "./markdown/Prose";
 import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
-  ASSESSMENT_FORMATS, Intents, SKILL_STATUS_TEXT, errorText, type AssessmentAction, type AssessmentAnswer,
+  ASSESSMENT_FORMATS, ASSESSMENT_OUTCOMES, Intents, SKILL_STATUS_TEXT, assessmentReview, errorText,
+  type AssessmentAction, type AssessmentAnswer, type AssessmentOutcome,
   type AssessmentAttempt, type AssessmentCommand, type AssessmentItem, type AssessmentLibrary, type AssessmentNote,
   type AssessmentResponse, type AssessmentResult, type AssessmentRun, type AssessmentVersion, type Point,
 } from '@learnt/protocol';
@@ -14,12 +15,14 @@ import { GlossaryEntries } from './Glossary';
 type WithoutId<T> = T extends unknown ? Omit<T, 'commandId'> : never;
 type Act = (action: AssessmentAction, draft?: AssessmentAnswer) => Promise<boolean>;
 type OpenLesson = (id: string, messageId?: string) => void;
+export type AssessmentTarget = { runId: string; index: number; attemptId?: string };
 
 export function AssessmentView({ conn, target, onOpenLesson }: {
-  conn: HostConnection; target: { runId: string; index: number } | null; onOpenLesson: OpenLesson;
+  conn: HostConnection; target: AssessmentTarget | null; onOpenLesson: OpenLesson;
 }) {
   const [runId, setRunId] = useState(target?.runId ?? null);
   const [selected, setSelected] = useState(target?.index ?? 0);
+  const [citedAttempt, setCitedAttempt] = useState(target?.attemptId ?? null);
   const [library, setLibrary] = useState<AssessmentLibrary | null>(null);
   const [run, setRun] = useState<AssessmentRun | null>(null);
   const [preview, setPreview] = useState<AssessmentVersion | null>(null);
@@ -28,6 +31,13 @@ export function AssessmentView({ conn, target, onOpenLesson }: {
   const [loadError, setLoadError] = useState<string | null>(null);
   const intents = useRef(new Intents());
   const lock = useRef(false);
+  const scroll = useRef<ScrollView>(null);
+  const scrollContent = useRef<View>(null);
+  const citedView = useRef<View>(null);
+  function scrollToSubmission() {
+    const content = scrollContent.current;
+    if (content != null) citedView.current?.measureLayout(content, (_x, y) => scroll.current?.scrollTo({ y, animated: false }));
+  }
   const accept = (next: AssessmentRun) => setRun((previous) =>
     !previous || next.id !== previous.id || next.revision >= previous.revision ? next : previous);
 
@@ -94,12 +104,12 @@ export function AssessmentView({ conn, target, onOpenLesson }: {
     });
   };
   function open(id: string | null) {
-    setRun(null); setRunId(id); setSelected(0); setError(null);
+    setRun(null); setRunId(id); setSelected(0); setCitedAttempt(null); setError(null);
   }
   const current = run?.questionnaire.items[run.index];
   const response = run?.responses[run.index];
 
-  return <ScrollView contentContainerStyle={styles.page}>
+  return <ScrollView ref={scroll}><View ref={scrollContent} collapsable={false} style={styles.page}>
     {(error || loadError) && <Text accessibilityRole="alert" style={styles.error}>{error ?? loadError}</Text>}
     {runId ? <>
       <Button label="Back to assessments" disabled={busy} onPress={() => open(null)} />
@@ -111,7 +121,10 @@ export function AssessmentView({ conn, target, onOpenLesson }: {
         {run.state === 'paused' ? <View style={styles.card}>
           <Text style={styles.heading}>Round paused at question {run.index + 1}</Text>
           <Button label="Resume round" primary disabled={busy} onPress={() => act({ kind: 'resume' })} />
-        </View> : run.state === 'finished' ? <Debrief run={run} selected={selected} select={setSelected}
+        </View> : run.state === 'finished' ? <Debrief run={run} selected={selected} select={(index, attemptId) => {
+          setSelected(index); setCitedAttempt(attemptId ?? null);
+          if (attemptId && attemptId === citedAttempt) scrollToSubmission();
+        }} citedAttempt={citedAttempt} citedView={citedView} scrollToSubmission={scrollToSubmission}
           act={act} busy={busy} onOpenLesson={onOpenLesson} /> : current && response && <Pending
           key={`${run.id}/${run.index}/${response.state}`} item={current} response={response} index={run.index}
           last={run.index === run.responses.length - 1} pair={run.questionnaire.format === 'pair'} busy={busy} act={act}
@@ -154,7 +167,7 @@ export function AssessmentView({ conn, target, onOpenLesson }: {
         </View>)}
       </View>
     </>}
-  </ScrollView>;
+  </View></ScrollView>;
 }
 
 function Button({ label, onPress, disabled, primary }: { label: string; onPress: () => void; disabled?: boolean; primary?: boolean }) {
@@ -186,13 +199,18 @@ function DiagramAnswer({ item, answer, change }: { item: AssessmentItem; answer:
   </View>;
 }
 
-function Attempt({ item, attempt, deferred }: { item: AssessmentItem; attempt: AssessmentAttempt; deferred?: boolean }) {
+function Attempt({ item, attempt, deferred, review }: {
+  item: AssessmentItem; attempt: AssessmentAttempt; deferred?: boolean; review?: ReturnType<typeof assessmentReview>;
+}) {
   return <View style={styles.item}>
     {item.diagram ? <DiagramAnswer item={item} answer={attempt.answer} />
       : item.options ? (attempt.answer as number[]).map((index) =>
         <Prose key={index} style={styles.body} text={item.options![index]!} />)
       : <Text selectable style={[styles.body, item.kind === 'code' && styles.code]}>{attempt.answer as string}</Text>}
-    <Prose style={styles.meta} text={attempt.grade?.feedback ?? (deferred ? 'Answer recorded. Feedback is held for the debrief.' : 'Open response recorded for review.')} />
+    {review ? <View>
+      <Text style={styles.heading}>{SKILL_STATUS_TEXT[review.outcome]}</Text>
+      <Text style={styles.body}>{review.text}</Text>
+    </View> : <Prose style={styles.meta} text={attempt.grade?.feedback ?? (deferred ? 'Answer recorded. Feedback is held for the debrief.' : 'Open response recorded for review.')} />}
     {!!attempt.support.length && <Text style={styles.meta}>At submission · {attempt.support.map(({ kind }) => kind).join(', ')}</Text>}
   </View>;
 }
@@ -284,7 +302,9 @@ function Support({ response }: { response: AssessmentResponse }) {
   </View>)}</>;
 }
 
-function Notes({ response, index, busy, act, debrief = false }: { response: AssessmentResponse; index: number; busy: boolean; act: Act; debrief?: boolean }) {
+function Notes({ response, index, busy, act, debrief = false, reviewOutcomes = false }: {
+  response: AssessmentResponse; index: number; busy: boolean; act: Act; debrief?: boolean; reviewOutcomes?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const [kind, setKind] = useState<AssessmentNote['kind']>('note');
   const vocabulary = kind === 'vocabulary';
@@ -292,12 +312,18 @@ function Notes({ response, index, busy, act, debrief = false }: { response: Asse
   const [text, setText] = useState('');
   const [example, setExample] = useState('');
   const [attemptId, setAttemptId] = useState<string | null>(null);
+  const [outcome, setOutcome] = useState<AssessmentOutcome | null>(null);
+  function selectSubmission(id: string | null) {
+    setAttemptId(id);
+    setOutcome(null);
+  }
   return <View style={styles.item}>
     <Button label={open ? 'Hide notes and vocabulary' : `Notes and vocabulary (${response.notes.length})`} onPress={() => setOpen(!open)} />
     {open && <>
       {response.notes.map(({ id, note, attemptId: related }) => <View key={id} style={styles.item}>
         <Text style={styles.heading}>{note.kind === 'vocabulary' ? note.term : note.kind === 'feedback' ? 'Review feedback' : 'Note'}</Text>
         <Text style={styles.body}>{note.text}</Text>
+        {note.kind === 'feedback' && note.outcome && <Text style={styles.meta}>{SKILL_STATUS_TEXT[note.outcome]}</Text>}
         {note.kind === 'vocabulary' && <Text style={styles.meta}>Example · {note.example}</Text>}
         {related && <Text style={styles.meta}>Submission {response.attempts.findIndex(({ id: submission }) => submission === related) + 1}</Text>}
       </View>)}
@@ -307,8 +333,14 @@ function Notes({ response, index, busy, act, debrief = false }: { response: Asse
         {debrief && !!response.attempts.length && <Button label={kind === 'feedback' ? '✓ Review feedback' : 'Review feedback'} onPress={() => setKind('feedback')} />}
       </View>
       {!!response.attempts.length && <View style={styles.actions}>
-        <Button label={attemptId === null ? '✓ Question exchange' : 'Question exchange'} onPress={() => setAttemptId(null)} />
-        {response.attempts.map(({ id }, i) => <Button key={id} label={`${attemptId === id ? '✓ ' : ''}Submission ${i + 1}`} onPress={() => setAttemptId(id)} />)}
+        <Button label={attemptId === null ? '✓ Question exchange' : 'Question exchange'} onPress={() => selectSubmission(null)} />
+        {response.attempts.map(({ id }, i) => <Button key={id} label={`${attemptId === id ? '✓ ' : ''}Submission ${i + 1}`} onPress={() => selectSubmission(id)} />)}
+      </View>}
+      {kind === 'feedback' && reviewOutcomes && attemptId && <View style={styles.actions}>
+        <Text style={styles.meta}>Review outcome</Text>
+        <Button label={outcome === null ? '✓ Feedback only' : 'Feedback only'} onPress={() => setOutcome(null)} />
+        {ASSESSMENT_OUTCOMES.map((status) => <Button key={status}
+          label={`${outcome === status ? '✓ ' : ''}${SKILL_STATUS_TEXT[status]}`} onPress={() => setOutcome(status)} />)}
       </View>}
       {vocabulary && <TextInput style={styles.input} accessibilityLabel="Term" placeholder="Term" value={term} maxLength={160} onChangeText={setTerm} />}
       <TextInput style={styles.input} accessibilityLabel={vocabulary ? 'Definition' : kind === 'feedback' ? 'Feedback' : 'Note'}
@@ -317,8 +349,12 @@ function Notes({ response, index, busy, act, debrief = false }: { response: Asse
       {vocabulary && <TextInput style={styles.input} accessibilityLabel="Example" placeholder="Example" value={example} maxLength={8000} onChangeText={setExample} />}
       <Button label={vocabulary ? 'Save term' : `Save ${kind}`} disabled={busy || !text.trim() ||
         (vocabulary && (!term.trim() || !example.trim())) || (kind === 'feedback' && !attemptId)}
-        onPress={() => { void act({ kind: 'note', index, attemptId, note: kind === 'vocabulary' ? { kind, term, text, example } : { kind, text } })
-          .then((saved) => { if (saved) { setTerm(''); setText(''); setExample(''); } }); }} />
+        onPress={() => {
+          const note = kind === 'vocabulary' ? { kind, term, text, example }
+            : kind === 'feedback' && reviewOutcomes && outcome ? { kind, text, outcome } : { kind, text };
+          void act({ kind: 'note', index, attemptId, note })
+            .then((saved) => { if (saved) { setTerm(''); setText(''); setExample(''); setOutcome(null); } });
+        }} />
     </>}
   </View>;
 }
@@ -330,8 +366,10 @@ function AssessmentGlossary({ response, onOpenLesson }: { response: AssessmentRe
   </View>;
 }
 
-function Debrief({ run, selected, select, act, busy, onOpenLesson }: {
-  run: AssessmentRun; selected: number; select: (index: number) => void; act: Act; busy: boolean; onOpenLesson: OpenLesson;
+function Debrief({ run, selected, select, citedAttempt, citedView, scrollToSubmission, act, busy, onOpenLesson }: {
+  run: AssessmentRun; selected: number; select: (index: number, attemptId?: string | null) => void;
+  citedAttempt: string | null; citedView: React.RefObject<View | null>; scrollToSubmission: () => void;
+  act: Act; busy: boolean; onOpenLesson: OpenLesson;
 }) {
   const item = run.questionnaire.items[selected]!;
   const response = run.responses[selected]!;
@@ -343,7 +381,7 @@ function Debrief({ run, selected, select, act, busy, onOpenLesson }: {
         <Text style={styles.meta}>{run.readiness.remainingMinutes} min planned · {run.readiness.availableMinutes} min available</Text>
         <Text style={styles.meta}>{run.readiness.missing.length ? `Still untested: ${run.readiness.missing.join(', ')}` : 'No target skills marked untested.'}</Text>
       </>}
-      {run.skills.map(({ skill, status, index }) => <Button key={skill.id} label={`${skill.label} · ${SKILL_STATUS_TEXT[status]}`} onPress={() => select(index)} />)}
+      {run.skills.map(({ skill, status, index, attemptId }) => <Button key={skill.id} label={`${skill.label} · ${SKILL_STATUS_TEXT[status]}`} onPress={() => select(index, attemptId)} />)}
     </View>
     <View style={styles.card}>
       <View style={styles.actions}>
@@ -352,9 +390,11 @@ function Debrief({ run, selected, select, act, busy, onOpenLesson }: {
         <Button label="Next question" disabled={selected === run.responses.length - 1} onPress={() => select(selected + 1)} />
       </View>
       <Prose style={styles.heading} text={item.prompt} />
-      {response.attempts.map((attempt, i) => <View key={attempt.id} style={styles.item}>
+      {response.attempts.map((attempt, i) => <View key={`${attempt.id}/${attempt.id === citedAttempt}`} style={styles.item}
+        collapsable={attempt.id !== citedAttempt} ref={attempt.id === citedAttempt ? citedView : undefined}
+        onLayout={attempt.id === citedAttempt ? scrollToSubmission : undefined}>
         <Text style={styles.heading}>Submission {i + 1}{attempt.revisionOf ? ' · Revision' : ''}</Text>
-        <Attempt item={item} attempt={attempt} />
+        <Attempt item={item} attempt={attempt} review={assessmentReview(response.notes, attempt.id)} />
       </View>)}
       {!response.attempts.length && <Text style={styles.meta}>{response.state === 'skipped' ? 'Skipped' : 'Unsubmitted'}</Text>}
       {response.rubric && <View style={styles.item}><Text style={styles.heading}>Evaluation criteria</Text><Prose style={styles.body} text={response.rubric} /></View>}
@@ -363,7 +403,7 @@ function Debrief({ run, selected, select, act, busy, onOpenLesson }: {
         <Button label="Reveal solution" disabled={busy} onPress={() => act({ kind: 'reveal', index: selected })} />}
       {item.source && <Button label="Open source lesson" onPress={() => onOpenLesson(item.source!.lessonId)} />}
       <AssessmentGlossary response={response} onOpenLesson={onOpenLesson} />
-      <Notes key={selected} response={response} index={selected} act={act} busy={busy} debrief />
+      <Notes key={selected} response={response} index={selected} act={act} busy={busy} debrief reviewOutcomes={item.kind === 'text' || item.kind === 'code'} />
     </View>
   </>;
 }
