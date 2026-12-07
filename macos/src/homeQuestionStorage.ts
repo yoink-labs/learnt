@@ -16,7 +16,7 @@ type Questions = Record<string, HomeQuestion>;
 
 const native = NativeModules.LearntLaunch;
 // Older hosts may lack a fingerprint. Only a verified library identity is durable.
-const sessionQuestions = new WeakMap<object, HomeQuestion>();
+const sessionWindows = new WeakMap<object, Map<string, { question?: HomeQuestion }>>();
 const clearListeners = new Map<string | object, Set<(text: string) => void>>();
 let writes: Promise<unknown> = Promise.resolve();
 
@@ -37,25 +37,39 @@ function saved(questions: Questions, key: string): HomeQuestion | undefined {
   return complete ? question as HomeQuestion : { text: question.text };
 }
 
-export function homeQuestionStorage(fingerprint: string | undefined, connection: object) {
-  const key = fingerprint ? `library:${fingerprint}` : undefined;
-  const scope = key ?? connection;
+function sessionWindow(connection: object, windowId: string) {
+  const windows = sessionWindows.get(connection) ?? new Map<string, { question?: HomeQuestion }>();
+  const window = windows.get(windowId) ?? {};
+  windows.set(windowId, window);
+  sessionWindows.set(connection, windows);
+  return window;
+}
+
+export function homeQuestionStorage(fingerprint: string | undefined, windowId: string, connection: object) {
+  const legacyKey = `library:${fingerprint}`;
+  // The native window keeps this scene ID through restoration. Sibling windows own separate drafts and retries.
+  const key = `${legacyKey}:window:${windowId}`;
+  const fallback = fingerprint ? undefined : sessionWindow(connection, windowId);
+  const scope = fallback ?? key;
 
   function update<T extends HomeQuestion | undefined>(change: (previous: HomeQuestion | undefined) => T) {
     const next = writes.then(async () => {
-      if (!key) {
-        const question = change(sessionQuestions.get(connection));
-        if (question) sessionQuestions.set(connection, question);
-        else sessionQuestions.delete(connection);
+      if (fallback) {
+        const question = change(fallback.question);
+        fallback.question = question;
         return question;
       }
 
       for (let i = 0; i < 10; i++) {
         const raw: string | null = await native.readHomeQuestions();
         const questions = parse(raw);
-        const previous = saved(questions, key);
+        const windowQuestion = saved(questions, key);
+        // Claim an older library-wide draft once. The atomic write makes it private to this window.
+        const legacy = windowQuestion ? undefined : saved(questions, legacyKey);
+        const previous = windowQuestion ?? legacy;
         const question = change(previous);
-        if (question === previous) return question;
+        if (question === previous && !legacy) return question;
+        if (legacy) delete questions[legacyKey];
         if (question) questions[key] = question;
         else delete questions[key];
         if (await native.writeHomeQuestions(JSON.stringify(questions), raw)) return question;
@@ -67,9 +81,8 @@ export function homeQuestionStorage(fingerprint: string | undefined, connection:
   }
 
   return {
-    async read() {
-      await writes;
-      return key ? saved(parse(await native.readHomeQuestions()), key) : sessionQuestions.get(connection);
+    read() {
+      return update((previous) => previous);
     },
     edit(text: string) {
       return update((previous) => text ? { text, attempt: previous?.attempt } : undefined);

@@ -60,18 +60,33 @@ async function until<T>(read: () => T | Promise<T>, label: string): Promise<T> {
 }
 
 const windowId = '0cc844c4-3527-4d41-bb07-3807a783aed1';
+const siblingId = '5dc0252b-1916-4d4d-ba67-b9af7dfbd2ad';
+const windowKey = (fingerprint: string | undefined, id = windowId) => `library:${fingerprint}:window:${id}`;
+
+function questionFile(path: string) {
+  const read = () => readFile(path, 'utf8').catch((err) => {
+    if (err.code === 'ENOENT') return null;
+    throw err;
+  });
+  return {
+    readHomeQuestions: read,
+    writeHomeQuestions: async (json: string, expected: string | null) => {
+      if (await read() !== expected) return false;
+      await writeFile(path + '.next', json);
+      await rename(path + '.next', path);
+      return true;
+    },
+    saved: async () => JSON.parse((await read()) ?? '{}') as Record<string, { text: string; attempt?: HomeAttempt }>,
+  };
+}
 
 test('Mac Home persists isolated question retries, respects Settings, continues drafts and opens due practice',
   { timeout: 45_000 }, async () => {
     const fixture = await mkdtemp(resolve('build', 'home-journey-'));
     const library = resolve(fixture, 'first-library');
     const secondLibrary = resolve(fixture, 'second-library');
-    const questionsFile = resolve(fixture, 'home-questions.json');
-    const readQuestions = () => readFile(questionsFile, 'utf8').catch((err) => {
-      if (err.code === 'ENOENT') return null;
-      throw err;
-    });
-    const savedQuestions = async () => JSON.parse((await readQuestions()) ?? '{}') as Record<string, { text: string; attempt?: HomeAttempt }>;
+    const storage = questionFile(resolve(fixture, 'home-questions.json'));
+    const savedQuestions = storage.saved;
     let host: Awaited<ReturnType<typeof startHost>> | undefined;
     let tree: ReactTestRenderer | undefined;
     const unmount = async () => {
@@ -81,15 +96,7 @@ test('Mac Home persists isolated question retries, respects Settings, continues 
     const mount = async (run: number, lessonId?: string) => {
       assert.ok(host);
       const { hostUrl, token } = host;
-      const launch = {
-        token, session: '', readHomeQuestions: readQuestions,
-        writeHomeQuestions: async (json: string, expected: string | null) => {
-          if (await readQuestions() !== expected) return false;
-          await writeFile(questionsFile + '.next', json);
-          await rename(questionsFile + '.next', questionsFile);
-          return true;
-        },
-      };
+      const launch = { token, session: '', ...storage };
       Object.assign(globalThis, { learntTestLaunch: launch });
       // A fresh bundle instance drops every in-memory draft and launch session.
       const { default: App } = await import(new URL(`./mac-home-app.mjs?run=${run}`, import.meta.url).href);
@@ -123,7 +130,7 @@ test('Mac Home persists isolated question retries, respects Settings, continues 
       assert.equal(find('home-continue'), undefined);
       assert.equal((await node('home-start')).props.disabled, true);
       await input('home-question', question);
-      const firstKey = `library:${(await api.session()).fingerprint}`;
+      const firstKey = windowKey((await api.session()).fingerprint);
       await until(async () => (await savedQuestions())[firstKey]?.text === question, 'persisted unsent question');
       // The host commits the learner message. Only its reply to the client is lost.
       const realFetch = globalThis.fetch;
@@ -161,7 +168,7 @@ test('Mac Home persists isolated question retries, respects Settings, continues 
 
       host = await startHost(secondLibrary);
       const otherApi = await mount(2);
-      const secondKey = `library:${(await otherApi.session()).fingerprint}`;
+      const secondKey = windowKey((await otherApi.session()).fingerprint);
       assert.notEqual(firstKey, secondKey);
       await until(() => find('home-question')?.props.editable, 'second library Home question');
       assert.equal(value('home-question'), '');
@@ -313,6 +320,133 @@ test('Mac Home persists isolated question retries, respects Settings, continues 
     }
   });
 
+test('a committed Home start reuses its IDs after a sibling starts another question and the app restarts',
+  { timeout: 45_000 }, async () => {
+    const fixture = await mkdtemp(resolve('build', 'home-two-windows-'));
+    const library = resolve(fixture, 'library');
+    const storage = questionFile(resolve(fixture, 'home-questions.json'));
+    const trees = new Map<string, ReactTestRenderer>();
+    const fetchFromHost = globalThis.fetch;
+    let host: Awaited<ReturnType<typeof startHost>> | undefined;
+    const unmount = async () => {
+      await act(async () => trees.forEach((tree) => tree.unmount()));
+      trees.clear();
+    };
+    const boot = async (run: number) => {
+      host = await startHost(library);
+      const { hostUrl, token } = host;
+      const launch = { token, session: '', ...storage };
+      Object.assign(globalThis, { learntTestLaunch: launch });
+      const { default: App } = await import(new URL(`./mac-home-app.mjs?two-windows=${run}`, import.meta.url).href);
+      return {
+        stop: host.stop,
+        api: createHostApi({ baseUrl: hostUrl, headers: () => ({ authorization: `Bearer ${launch.session}` }) }),
+        open: async (id: string) => {
+          await act(async () => { trees.set(id, create(<App hostUrl={hostUrl} windowId={id} />)); });
+          await until(() => find(id, 'home-question')?.props.editable, `editable Home in ${id}`);
+        },
+      };
+    };
+    const find = (id: string, testID: string) => trees.get(id)?.root.findAllByProps({ testID })[0];
+    const input = async (id: string, text: string) => {
+      const field = await until(() => find(id, 'home-question'), `question in ${id}`);
+      await act(async () => { field.props.onChangeText(text); });
+    };
+    const press = async (id: string, testID: string) => {
+      const button = await until(() => find(id, testID), `${testID} in ${id}`);
+      assert.equal(!!button.props.disabled, false);
+      await act(async () => { button.props.onPress(); });
+    };
+    const firstQuestion = 'Why do we need a common denominator for fractions?';
+    const secondQuestion = 'What is the difference between speed and velocity?';
+    const nextDraft = 'What makes a pendulum swing?';
+    try {
+      let session = await boot(1);
+      await session.open(windowId);
+      const { fingerprint } = await session.api.session();
+      const firstKey = windowKey(fingerprint);
+      const secondKey = windowKey(fingerprint, siblingId);
+      await input(windowId, firstQuestion);
+      let lost = false;
+      globalThis.fetch = async (...args: Parameters<typeof fetch>) => {
+        const response = await fetchFromHost(...args);
+        if (!lost && String(args[1]?.body ?? '').includes('"message.send"')) {
+          assert.ok(response.ok);
+          lost = true;
+          throw new TypeError('Reply lost after the host committed the message');
+        }
+        return response;
+      };
+      try {
+        await press(windowId, 'home-start');
+        await until(() => lost && !find(windowId, 'home-start')?.props.disabled, 'first window can retry after lost response');
+      } finally {
+        globalThis.fetch = fetchFromHost;
+      }
+      const firstAttempt = (await storage.saved())[firstKey]?.attempt;
+      assert.ok(firstAttempt);
+      const { lessons: [firstLesson] } = await session.api.lessons();
+      assert.ok(firstLesson);
+      const firstLearner = (await session.api.snapshot(firstLesson.id)).messages.filter((message) => message.author === 'learner');
+      assert.deepEqual(firstLearner.map((message) => message.text), [firstQuestion]);
+
+      await session.open(siblingId);
+      assert.equal(find(siblingId, 'home-question')?.props.value, '');
+      await input(siblingId, secondQuestion);
+      assert.equal(find(windowId, 'home-question')?.props.value, firstQuestion);
+      await press(siblingId, 'home-start');
+      await until(() => find(siblingId, 'tutor-message'), 'sibling starts a different lesson');
+      assert.deepEqual((await storage.saved())[firstKey]?.attempt, firstAttempt);
+      assert.equal((await storage.saved())[secondKey], undefined);
+      await press(siblingId, 'open-home');
+      await input(siblingId, nextDraft);
+      await until(async () => (await storage.saved())[secondKey]?.text === nextDraft, 'sibling draft saved');
+      await until(async () => (await session.api.snapshot(firstLesson.id)).turns[0]?.status === 'completed', 'first response saved');
+      await unmount();
+      await session.stop();
+
+      session = await boot(2);
+      await session.open(siblingId);
+      await session.open(windowId);
+      assert.equal(find(siblingId, 'home-question')?.props.value, nextDraft);
+      assert.equal(find(windowId, 'home-question')?.props.value, firstQuestion);
+      const replayed: string[] = [];
+      globalThis.fetch = async (...args: Parameters<typeof fetch>) => {
+        const body = JSON.parse(String(args[1]?.body ?? '{}'));
+        if (args[1]?.method === 'POST' && (String(args[0]).endsWith('/lessons') || body.kind === 'message.send')) {
+          replayed.push(body.commandId);
+        }
+        return fetchFromHost(...args);
+      };
+      try {
+        await press(windowId, 'home-start');
+        await until(() => find(windowId, 'lesson-title')?.props.children === firstQuestion, 'retry opens the first lesson');
+      } finally {
+        globalThis.fetch = fetchFromHost;
+      }
+      assert.deepEqual(replayed, [firstAttempt.lesson, firstAttempt.message]);
+      assert.equal(find(siblingId, 'home-question')?.props.value, nextDraft);
+      assert.equal((await storage.saved())[firstKey], undefined);
+      assert.equal((await storage.saved())[secondKey]?.text, nextDraft);
+      const { lessons } = await session.api.lessons();
+      assert.deepEqual(lessons.map((lesson) => lesson.title).sort(), [firstQuestion, secondQuestion].sort());
+      const secondLesson = lessons.find((lesson) => lesson.title === secondQuestion);
+      assert.ok(secondLesson);
+      const firstSnapshot = await session.api.snapshot(firstLesson.id);
+      const secondSnapshot = await session.api.snapshot(secondLesson.id);
+      assert.deepEqual(firstSnapshot.messages.filter((message) => message.author === 'learner'), firstLearner);
+      assert.deepEqual(secondSnapshot.messages.filter((message) => message.author === 'learner').map((message) => message.text), [secondQuestion]);
+      console.log('Two Mac windows → A reply lost after commit → B saves and starts → restart → A reuses both IDs with exactly one lesson and learner message each');
+    } finally {
+      await unmount();
+      try { await host?.stop(); }
+      finally {
+        Reflect.deleteProperty(globalThis, 'learntTestLaunch');
+        await rm(fixture, { recursive: true, force: true });
+      }
+    }
+  });
+
 test('Home questions survive two windows, slow writes and a damaged file', async () => {
   let file: string | null = null;
   // Runs once between a window's read and its write, where another window's save can land.
@@ -336,15 +470,16 @@ test('Home questions survive two windows, slow writes and a damaged file', async
   const [first, second] = [await open('first'), await open('second')];
   const saved = () => JSON.parse(file ?? '{}') as Record<string, { text: string; attempt?: HomeAttempt }>;
   try {
-    const one = first('one', {});
-    const two = second('two', {});
+    const one = first('one', windowId, {});
+    const two = second('two', windowId, {});
+    const sibling = second('one', siblingId, {});
     between = () => two.edit('second');
     await one.edit('first');
     assert.equal(between, undefined);
-    assert.equal(saved()['library:one']?.text, 'first');
-    assert.equal(saved()['library:two']?.text, 'second');
+    assert.equal(saved()[windowKey('one')]?.text, 'first');
+    assert.equal(saved()[windowKey('two')]?.text, 'second');
 
-    const other = second('one', {});
+    const other = second('one', windowId, {});
     let theirs: HomeAttempt | undefined;
     between = async () => { theirs = await other.prepare('Why is the sky blue?'); };
     const mine = await one.prepare('Why is the sky blue? ');
@@ -352,25 +487,34 @@ test('Home questions survive two windows, slow writes and a damaged file', async
     assert.deepEqual(mine, theirs);
     await other.edit('A newer question');
     await one.clear(mine);
-    assert.equal(saved()['library:one']?.text, 'A newer question');
+    assert.equal(saved()[windowKey('one')]?.text, 'A newer question');
     assert.deepEqual(await one.prepare('Why is the sky blue?'), mine);
     await other.clear(mine);
-    assert.equal(saved()['library:one'], undefined);
-    assert.equal(saved()['library:two']?.text, 'second');
+    assert.equal(saved()[windowKey('one')], undefined);
+    assert.equal(saved()[windowKey('two')]?.text, 'second');
 
     file = '{"library:one"';
     assert.equal(await one.read(), undefined);
     const retry = await one.prepare('Start again');
-    assert.deepEqual(saved(), { 'library:one': { text: 'Start again', attempt: retry } });
+    assert.deepEqual(saved(), { [windowKey('one')]: { text: 'Start again', attempt: retry } });
     file = JSON.stringify({ 'library:one': { text: 'Kept', attempt: { text: 'Kept' } }, 'library:two': 7 });
     assert.deepEqual(await one.read(), { text: 'Kept' });
+    assert.equal(await sibling.read(), undefined);
     assert.equal(await two.read(), undefined);
+
+    // A valid legacy attempt migrates once, even if a sibling claims it during a competing read.
+    file = JSON.stringify({ 'library:one': { text: retry.text, attempt: retry } });
+    between = () => sibling.read();
+    assert.equal(await one.read(), undefined);
+    assert.deepEqual(await sibling.read(), { text: retry.text, attempt: retry });
+    assert.equal(saved()['library:one'], undefined);
 
     const [here, there] = [{}, {}];
     file = null;
-    await first(undefined, here).edit('No verified library');
-    assert.equal((await first(undefined, here).read())?.text, 'No verified library');
-    assert.equal(await first(undefined, there).read(), undefined);
+    await first(undefined, windowId, here).edit('No verified library');
+    assert.equal((await first(undefined, windowId, here).read())?.text, 'No verified library');
+    assert.equal(await first(undefined, siblingId, here).read(), undefined);
+    assert.equal(await first(undefined, windowId, there).read(), undefined);
     assert.equal(file, null);
   } finally {
     Reflect.deleteProperty(globalThis, 'learntTestLaunch');

@@ -433,7 +433,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
           }} />}
         {conn && reachability !== 'denied' && <View key={conn.hostUrl} style={[styles.main, settingsOpen && styles.hidden]}>
           {panel === 'home' ? (
-            <HomeView conn={conn} colors={colors} scale={scale} plan={visiblePlan?.plan} planError={visiblePlan?.error} revision={planRefresh} visible={!settingsOpen}
+            <HomeView conn={conn} windowId={windowId} colors={colors} scale={scale} plan={visiblePlan?.plan} planError={visiblePlan?.error} revision={planRefresh} visible={!settingsOpen}
               onOpen={(id) => { openLesson(id); refresh(); }}
               onSaved={refresh}
               onPlan={(id) => { setSelectedGoal(id); setPanel('plan'); refresh(); }} />

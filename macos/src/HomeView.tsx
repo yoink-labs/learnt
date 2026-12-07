@@ -10,8 +10,9 @@ import { Diagram } from './QuestionBankView';
 import { startLesson } from './startLesson';
 import { MAC_CLIENT, saveLocalLessonDrafts } from './useLessonDraft';
 
-export function HomeView({ conn, plan, planError, revision, visible, colors, scale, onOpen, onSaved, onPlan }: {
+export function HomeView({ conn, windowId, plan, planError, revision, visible, colors, scale, onOpen, onSaved, onPlan }: {
   conn: HostConnection;
+  windowId: string;
   plan?: StudyPlan | null;
   planError?: string;
   revision: number;
@@ -23,7 +24,7 @@ export function HomeView({ conn, plan, planError, revision, visible, colors, sca
   onPlan(goalId: string): void;
 }) {
   const styles = makeStyles(colors, scale);
-  const storage = useMemo(() => homeQuestionStorage(conn.recentLibrary?.fingerprint, conn), [conn]);
+  const storage = useMemo(() => homeQuestionStorage(conn.recentLibrary?.fingerprint, windowId, conn), [conn, windowId]);
   const [question, setQuestionText] = useState<string>();
   const [preview, setPreview] = useState<ContinuePreview>();
   const [previewError, setPreviewError] = useState<string>();

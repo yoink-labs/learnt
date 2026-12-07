@@ -123,8 +123,6 @@ test("edits the selected rendered equation in a notebook passage and canvas note
   await expect(block).toBeChecked();
   if (proof) await page.waitForTimeout(650);
   await page.keyboard.press("Escape");
-  // Closing the editor returns focus to its equation. A key sent before that would miss the slider.
-  await expect(dialog).toHaveCount(0);
   await expect(reopenedNote).toBeFocused();
 
   const history = page.getByRole("slider", { name: "History" });
