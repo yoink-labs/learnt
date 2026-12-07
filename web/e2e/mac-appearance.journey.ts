@@ -8,6 +8,7 @@ test("the embedded Mac classroom applies device settings and keeps the lesson's 
   const canvas = page.getByRole("region", { name: "Canvas", exact: true });
   await expect(canvas.locator(".cobj--ellipse")).toHaveCount(1);
   const lesson = new URL(page.url()).hash;
+  const lessonId = lesson.split("/").at(-1)!;
   const separator = page.getByRole("separator", { name: "Resize chat and canvas" });
   await expect(separator).toHaveAttribute("aria-valuenow", "34");
 
@@ -39,11 +40,21 @@ test("the embedded Mac classroom applies device settings and keeps the lesson's 
   await expect(canvas.getByRole("button", { name: "Ask about this", exact: true })).toBeVisible();
   await sendMacShortcut("ask");
   await expect(page.getByRole("button", { name: "Remove selection" })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeFocused();
 
+  const savedSplit = page.waitForResponse((response) =>
+    response.ok() && response.request().method() === "PUT" &&
+    response.url().startsWith(`${host.origin}/api/v1/lessons/${lessonId}/views/`) &&
+    response.request().postDataJSON().split === 0.53);
   await separator.press("ArrowLeft");
   await expect(separator).toHaveAttribute("aria-valuenow", "53");
   await applyMacAppearance(45, false);
   await expect(separator).toHaveAttribute("aria-valuenow", "53");
+  await savedSplit;
+  await page.evaluate((id) => {
+    localStorage.removeItem(`learnt:split:${id}`);
+    localStorage.removeItem(`learnt:view:${id}`);
+  }, lessonId);
   await page.reload();
   await applyMacAppearance(45, false);
   await expect(separator).toHaveAttribute("aria-valuenow", "53");
