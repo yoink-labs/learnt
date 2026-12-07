@@ -70,6 +70,7 @@ import { StudyTimeStore } from "./studyTime.ts";
 import { TurnService } from "./turns.ts";
 import { CoachingService } from "./coaching.ts";
 import type { WorkClock } from "./workPause.ts";
+import { deleteLibraryLesson, lessonDeletionPreview } from "./lessonDeletion.ts";
 import { openPersonalBackup, PersonalBackupError, restoredLibraries, savePersonalBackup } from "./personalBackup.ts";
 
 export const API = "/api/v1";
@@ -461,6 +462,15 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     if (devicesRoute(principal, res, method, route)) return;
     const backupRoute = /^\/library\/personal-backup\/(save|preview|restore|restored)$/.exec(route);
     if (backupRoute) return personalBackup(req, res, principal, method, backupRoute[1]!);
+    const deletion = /^\/library\/data\/lessons\/([^/]+)$/.exec(route);
+    if (deletion && (get || method === "DELETE")) {
+      if (principal.kind === "device") return sendError(res, 403, "forbidden", "Manage library deletion on the Mac host.");
+      const id = decodeURIComponent(deletion[1]!);
+      if (get) return sendJson(res, 200, lessonDeletionPreview(store, id), { "cache-control": "no-store" });
+      const confirmation = req.headers["if-match"]?.match(/^"([a-f0-9]{64})"$/)?.[1];
+      deleteLibraryLesson(store, id, confirmation);
+      return sendJson(res, 200, { deleted: true }, { "cache-control": "no-store" });
+    }
 
     if (route === "/assets" && method === "POST") {
       const bytes = await readImage(req);
@@ -514,6 +524,10 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     }
     if (route === "/settings/commands" && method === "POST") {
       const command = parseSettingsCommand(await readJson(req));
+      if (principal.kind === "device" && (command.kind === "learning.lesson_archive" ||
+        command.kind === "learning.focus_archive" || command.kind === "learning.focus_delete")) {
+        return sendError(res, 403, "forbidden", "Manage lesson and focus lifecycle on the Mac host.");
+      }
       const prior = librarySettings.replay(command);
       if (prior) return sendJson(res, 200, prior);
       const models = command.kind === "routing.set" && (command.routing.tutors.length || command.routing.backgroundModel)

@@ -213,13 +213,15 @@ describe("commands", () => {
   });
 
   const chessMigration = "0043_chess_analysis.sql";
+  const lifecycleMigration = "0045_learning_lifecycle.sql";
   const draftMigration = "0046_draft_selection.sql";
   const laterMigrations = MIGRATIONS.filter(([name]) => name > draftMigration).map(([name]) => name);
   it.each([
-    { prior: "0036", alreadyApplied: [], expected: [chessMigration, draftMigration] },
-    { prior: "0043", alreadyApplied: [chessMigration], expected: [draftMigration] },
-    { prior: "0046 without 0043", alreadyApplied: [draftMigration], expected: [chessMigration] },
-    { prior: "0046", alreadyApplied: [chessMigration, draftMigration], expected: [] },
+    { prior: "0036", alreadyApplied: [], expected: [chessMigration, lifecycleMigration, draftMigration] },
+    { prior: "0043", alreadyApplied: [chessMigration], expected: [lifecycleMigration, draftMigration] },
+    { prior: "0045 with 0043", alreadyApplied: [chessMigration, lifecycleMigration], expected: [draftMigration] },
+    { prior: "0046 without 0043 or 0045", alreadyApplied: [draftMigration], expected: [chessMigration, lifecycleMigration] },
+    { prior: "0046 with 0043", alreadyApplied: [chessMigration, draftMigration], expected: [lifecycleMigration] },
   ])("upgrades a library from $prior while preserving a board revision and draft", ({ alreadyApplied, expected }) => {
     const db = new Database(join(tempDir(), "upgrade.sqlite3"));
     try {
@@ -227,7 +229,9 @@ describe("commands", () => {
       db.run("INSERT INTO lessons (id, title, created_at, updated_at) VALUES ('lesson', 'Lesson', 'then', 'then')");
       db.run("INSERT INTO reading_state (client_id, lesson_id, draft, draft_at, updated_at) VALUES ('web', 'lesson', 'follow-up', 42, 'now')");
       const selection = alreadyApplied.includes(draftMigration) ? '{"start":0,"end":6}' : null;
+      const archivedAt = alreadyApplied.includes(lifecycleMigration) ? "2026-01-01T00:00:00.000Z" : null;
       if (selection) db.run("UPDATE reading_state SET draft_selection_json = ?", selection);
+      if (archivedAt) db.run("UPDATE lessons SET archived_at = ?", archivedAt);
       db.run(`INSERT INTO canvas_objects (id, lesson_id, kind, state_json, revision, author, created_by, created_at, updated_at)
               VALUES ('board', 'lesson', 'chess', '{}', 1, 'learner', 'learner', 'then', 'then')`);
       db.run(`INSERT INTO object_revisions (object_id, revision, lesson_id, op, author, gesture_key, sequence, payload_json, state_json, created_at)
@@ -239,6 +243,7 @@ describe("commands", () => {
       expect(db.schemaVersion()).toBe(Number(MIGRATIONS.at(-1)![0].slice(0, 4)));
       expect(db.migrate()).toEqual([]);
       if (!alreadyApplied.includes(chessMigration)) saveAnalysis();
+      expect(db.get("SELECT archived_at FROM lessons WHERE id = 'lesson'")).toEqual({ archived_at: archivedAt });
       expect(db.get("SELECT draft, draft_at, draft_selection_json FROM reading_state"))
         .toMatchObject({ draft: "follow-up", draft_at: 42, draft_selection_json: selection });
       expect(db.get("SELECT lesson_id, search_json FROM chess_analyses JOIN object_revisions USING (object_id, revision)"))
