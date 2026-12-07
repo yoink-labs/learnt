@@ -1,3 +1,4 @@
+import { Readable, Writable } from "node:stream";
 import { describe, expect, it } from "vitest";
 import { type ChessAnalysis, type ChessSource, type ObjectCommandResult, type PackagePreview } from "@learnt/protocol";
 import { CanvasStore, LEARNER } from "../src/canvas.ts";
@@ -5,6 +6,8 @@ import { Database, MIGRATIONS } from "../src/db.ts";
 import { Store } from "../src/store.ts";
 import { changeChess, verifyChess } from "../src/chessRules.ts";
 import { canvasObject } from "../src/protocol.ts";
+import { runTerminal } from "../src/terminal.ts";
+import { connectTerminal, listenForTerminal } from "../src/terminalLaunch.ts";
 import { cid, expectValid, startHost, tempDir, type Running } from "./harness.ts";
 
 const api = "/api/v1";
@@ -101,6 +104,69 @@ describe("verified chess on the canvas", () => {
     await host.stop();
     const reopened = await startHost(directory);
     expect((await reopened.snapshot(lessonId)).objects[0]?.chess).toEqual(played.json().result.object.chess);
+  });
+
+  it("describes saved chess positions in the terminal with piece names, squares and the side to move", async () => {
+    const directory = tempDir();
+    const host = await startHost(directory);
+    await installChess(host);
+    const lessonId = await host.createLesson("Chess practice");
+    const standard = await addBoard(host, lessonId);
+    expect(standard.status, standard.text).toBe(200);
+    const sparse = await addBoard(host, lessonId, fenSource(mate));
+    expect(sparse.status, sparse.text).toBe(200);
+    const close = await listenForTerminal(directory, host.port, host.host.auth);
+    try {
+      const terminal = async () => {
+        let transcript = "";
+        const output = new Writable({ write(chunk, _encoding, done) { transcript += chunk.toString(); done(); } });
+        await runTerminal(await connectTerminal(directory, host.port), Readable.from([":quit\n"]), output);
+        return transcript;
+      };
+      const before = await terminal();
+      expect(before).toContain([
+        "Chessboard at (12, 54), 550 × 400",
+        "    White to move.",
+        "    White pieces",
+        "      King on e1.",
+        "      Queen on d1.",
+        "      Rooks on a1, h1.",
+        "      Bishops on c1, f1.",
+        "      Knights on b1, g1.",
+        "      Pawns on a2, b2, c2, d2, e2, f2, g2, h2.",
+        "    Black pieces",
+        "      King on e8.",
+        "      Queen on d8.",
+        "      Rooks on a8, h8.",
+        "      Bishops on c8, f8.",
+        "      Knights on b8, g8.",
+        "      Pawns on a7, b7, c7, d7, e7, f7, g7, h7.",
+      ].join("\n"));
+      expect(before).toContain("White pieces\n      King on g6.\n      Queen on f7.\n    Black pieces\n      King on h8.");
+      expect(before).not.toMatch(/[\x1b\u2654-\u265f]/);
+
+      const { object } = standard.json().result as ObjectCommandResult;
+      const played = await host.post(`${api}/lessons/${lessonId}/commands`, {
+        kind: "object.update", commandId: cid(), objectId: object.id, expectedRevision: object.revision, patch: { chessMove: "e2e4" },
+      });
+      expect(played.status, played.text).toBe(200);
+      const after = await terminal();
+      expect(after).toContain("Black to move.\n    White pieces");
+      expect(after).toContain("Pawns on e4, a2, b2, c2, d2, f2, g2, h2.");
+      expect(after).not.toContain("Pawns on a2, b2, c2, d2, e2");
+
+      // Simulate damaged saved data that the normal create command would reject.
+      for (const fen of ["", "bad FEN", "7k/5Q2/6K1/8/8/8/8/8 b", "8/8/8/8/8/6k1/7P/7K w - - 0 1"]) {
+        host.host.db.run("UPDATE canvas_objects SET state_json = json_set(state_json, '$.chess.fen', ?) WHERE id = ?",
+          fen, sparse.json().result.object.id);
+        const restored = await terminal();
+        expect(restored).toContain("Saved position unavailable.");
+        expect(restored).not.toContain("Queen on f7.");
+        expect(restored).toContain("Black to move.\n    White pieces");
+      }
+    } finally {
+      await close();
+    }
   });
 
   it("runs real host Stockfish and verifies both the recommendation and forced learner line", async () => {
