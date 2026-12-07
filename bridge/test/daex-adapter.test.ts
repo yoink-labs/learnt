@@ -1,4 +1,6 @@
 import { homedir } from "node:os";
+import { readFile, readdir, mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { DaexAdapter } from "../src/adapters/daex/index.ts";
 import { Recorder, type Recorded } from "./recorder.ts";
@@ -7,11 +9,12 @@ import { FakeClient } from "./fake-daex.ts";
 const MODEL = "anthropic/claude-haiku-5-5";
 
 /** The DAEX adapter called in-process as the host calls it, with the fake SDK underneath. */
-function harness(opts: { defaultModel?: string | null; connect?: () => Promise<FakeClient> } = {}) {
+function harness(opts: { defaultModel?: string | null; connect?: () => Promise<FakeClient>; cwd?: string; log?: (line: string) => void } = {}) {
   const client = new FakeClient();
   const adapter = new DaexAdapter({
     connect: opts.connect ?? (async () => client),
-    cwd: "/tmp/learnt-test-work",
+    cwd: opts.cwd ?? "/tmp/learnt-test-work",
+    log: opts.log,
     defaultModel: opts.defaultModel ?? null,
     cancelGraceMs: 30,
     doneGraceMs: 10,
@@ -41,6 +44,48 @@ function harness(opts: { defaultModel?: string | null; connect?: () => Promise<F
 }
 
 describe("daex adapter in-process", () => {
+  it("delivers the PNG as typed vision input alongside saved-run context", async () => {
+    const cwd = await mkdtemp(join(process.cwd(), "canvas-attachment-test-"));
+    const log = vi.fn();
+    const h = harness({ cwd, log });
+    try {
+      const { threadId } = await h.open();
+      const sdk = h.client.threadsByKey.get(threadId)!;
+      const originalSend = sdk.send.bind(sdk);
+      const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jKFYAAAAASUVORK5CYII=", "base64");
+      const send = vi.spyOn(sdk, "send").mockImplementation(async (text, options) => {
+        const attachment = options?.attachments?.[0];
+        expect(attachment).toMatchObject({ type: "image", mimeType: "image/png", bytes: png.byteLength });
+        expect(attachment?.path.startsWith(cwd)).toBe(true);
+        expect(await readFile(attachment!.path)).toEqual(png);
+        return originalSend(text, options);
+      });
+      const codeRun = {
+        id: "run", revision: { objectId: "draft", revision: 2 }, status: "failed",
+        source: "const sum = -1;", tests: "", prediction: null, updates: [],
+        startedAt: "2026-01-01T00:00:00Z", finishedAt: "2026-01-01T00:00:01Z",
+      };
+      await h.call("thread.send", {
+        threadId, turnId: "visual", text: "Where does the saved run fail in this diagram?",
+        context: {
+          selection: { kind: "code_run", runId: codeRun.id, preview: "Failed run" },
+          selectedObject: null, changes: [], codeRun, visualRegionPng: png,
+          visualRegion: { id: "crop", bounds: { x: 0, y: 0, width: 20, height: 20 }, objects: [] },
+        },
+      });
+      expect(await h.terminal("visual")).toMatchObject({ type: "turn.completed" });
+      expect(send.mock.calls[0]?.[0]).toContain("Use the attached canvas crop");
+      expect(send.mock.calls[0]?.[0]).toContain("Ground your answer in its recorded code revision");
+      expect(send.mock.calls[0]?.[0]).toContain(`"codeRun":${JSON.stringify(codeRun)}`);
+      expect(send.mock.calls[0]?.[0]).not.toContain("visualRegionPng");
+      expect(log).toHaveBeenCalledWith(`Canvas turn input: objects=0 imageBytes=${png.byteLength}`);
+      await vi.waitFor(async () => expect(await readdir(cwd)).toEqual([]));
+    } finally {
+      await h.adapter.dispose();
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
   it("reports readiness and only available models in the protocol shape", async () => {
     const h = harness();
     const ready = await h.call("readiness", {});
@@ -138,14 +183,20 @@ describe("daex adapter in-process", () => {
       });
       const text = "Do network timeouts count?";
       const requirements = ["Consider only network timeouts."];
+      const thread = h.client.threadsByKey.get(threadId)!;
+      const send = vi.spyOn(thread, "send");
       await new Promise<void>((resolve, reject) => {
         h.adapter.send({
           threadId, turnId: "interview-1", text, interview: { kind: "clarification", requirements, history: [] },
+          context: { selection: null, selectedObject: null, changes: [], visualRegionPng: new Uint8Array([1]),
+            visualRegion: { id: "classroom-crop", bounds: { x: 0, y: 0, width: 20, height: 20 }, objects: [] } },
         }, { delta() {}, completed: () => resolve(), error: reject, cancelled: () => reject(new Error("Cancelled")) });
       });
-      const prompt = h.client.threadsByKey.get(threadId)?.sent[0];
+      const prompt = thread.sent[0];
       expect(prompt).toContain('Return "defer" for requests for guidance');
       expect(prompt).toContain(JSON.stringify({ kind: "clarification", requirements, history: [], request: text }));
+      expect(prompt).not.toContain("Lesson canvas context");
+      expect(send.mock.calls[0]?.[1]?.attachments).toBeUndefined();
       await h.adapter.releaseThread(threadId);
       expect(h.client.threadsByKey.has(threadId)).toBe(false);
     } finally {
@@ -359,18 +410,27 @@ describe("daex adapter in-process", () => {
   });
 
   it("can stop and reuse a thread whose SDK send acknowledgement never arrives", async () => {
-    const h = harness();
-    const { threadId } = await h.open();
-    const thread = h.client.threadsByKey.get(threadId)!;
-    const send = thread.send.bind(thread);
-    thread.send = () => new Promise(() => {});
-    await h.call("thread.send", { threadId, turnId: "stalled", text: "hello" });
-    await h.call("thread.cancel", { threadId, turnId: "stalled" });
-    expect(await h.terminal("stalled")).toMatchObject({ type: "turn.cancelled" });
-    expect(thread.interrupts).toBe(1);
-    thread.send = send;
-    await h.call("thread.send", { threadId, turnId: "retry", text: "again" });
-    expect(await h.terminal("retry")).toMatchObject({ type: "turn.completed" });
+    const cwd = await mkdtemp(join(process.cwd(), "canvas-attachment-test-"));
+    const h = harness({ cwd });
+    try {
+      const { threadId } = await h.open();
+      const thread = h.client.threadsByKey.get(threadId)!;
+      const send = thread.send.bind(thread);
+      const stalled = vi.spyOn(thread, "send").mockImplementation(() => new Promise(() => {}));
+      await h.call("thread.send", { threadId, turnId: "stalled", text: "hello",
+        context: { changes: [], selection: null, selectedObject: null, visualRegionPng: Buffer.from([1]) } });
+      await vi.waitFor(() => expect(stalled).toHaveBeenCalled());
+      await h.call("thread.cancel", { threadId, turnId: "stalled" });
+      expect(await h.terminal("stalled")).toMatchObject({ type: "turn.cancelled" });
+      expect(thread.interrupts).toBe(1);
+      await vi.waitFor(async () => expect(await readdir(cwd)).toEqual([]));
+      thread.send = send;
+      await h.call("thread.send", { threadId, turnId: "retry", text: "again" });
+      expect(await h.terminal("retry")).toMatchObject({ type: "turn.completed" });
+    } finally {
+      await h.adapter.dispose();
+      await rm(cwd, { recursive: true, force: true });
+    }
   });
 
   it("releases the thread when the provider refuses the host's stop", async () => {

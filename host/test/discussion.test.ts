@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { objectPreview, selectionReference, type CanvasObject, type SelectionAttachment } from "@learnt/protocol";
 import type { TutorToolCall } from "@learnt/bridge";
+import sharp from "sharp";
 import { REPLY, FakeAdapter } from "./fakes.ts";
 import { cid, expectValid, startHost, tempDir, type Running } from "./harness.ts";
 import { lessonEvent, lessonSnapshot } from "../src/protocol.ts";
@@ -24,6 +25,47 @@ async function hold(host: Running, lessonId: string, body = {}) {
 }
 
 describe("discussion context", () => {
+  it("sends the selected diagram crop with annotations, reusing it until an edit", async () => {
+    const host = await startHost(tempDir(), { tutor: new FakeAdapter({ auto: false }) });
+    const lesson = await host.createLesson();
+    const { objectId } = await ok(host, lesson, { kind: "object.create", object: box });
+    const { objectId: noteId } = await ok(host, lesson, { kind: "object.create",
+      object: { kind: "text", x: 12, y: 18, width: 80, height: 24, anchorId: objectId, text: "Check" },
+    });
+    const { objectId: penId } = await ok(host, lesson, { kind: "object.create",
+      object: { kind: "pen", x: 8, y: 12, width: 32, height: 20, points: [{ x: 0, y: 0 }, { x: 32, y: 20 }] },
+    });
+    await ok(host, lesson, { kind: "object.create", object: { ...box, x: 2000, text: "Distant" } });
+    const context = async (body: Record<string, unknown>) => {
+      const { turnId } = await hold(host, lesson, body);
+      const result = host.fake.held.get(turnId)!.context;
+      host.fake.release(turnId);
+      await host.waitSettled(lesson);
+      return result;
+    };
+    expect(await context({ text: "What is the capital of France?" })).not.toHaveProperty("visualRegionPng");
+    const ask = { selection: { kind: "object", objectId, revision: 1 } };
+    const initial = await context(ask);
+    expect(initial?.visualRegion?.objects).toHaveLength(3);
+    expect(initial?.visualRegion?.objects).toEqual(expect.arrayContaining([
+      { objectId, revision: 1 }, { objectId: noteId, revision: 1 }, { objectId: penId, revision: 1 },
+    ]));
+    expect(await sharp(initial!.visualRegionPng!).metadata()).toMatchObject({ format: "png" });
+    const same = await context(ask);
+    expect(same?.visualRegion).toEqual(initial?.visualRegion);
+    expect(same).not.toHaveProperty("visualRegionPng");
+    await ok(host, lesson, { kind: "object.label", objectId: noteId, expectedRevision: 1, text: "Recheck" });
+    const edited = await context(ask);
+    expect(edited?.visualRegion?.bounds).toEqual(initial?.visualRegion?.bounds);
+    expect(edited?.visualRegion?.objects).toContainEqual({ objectId: noteId, revision: 2 });
+    expect(edited?.changes).toMatchObject([{ id: noteId, revision: 2 }]);
+    expect(edited?.visualRegionPng).toBeDefined();
+    expect(Buffer.compare(edited!.visualRegionPng!, initial!.visualRegionPng!)).not.toBe(0);
+    const explicit = await context({ text: "Where is the annotation on this diagram?" });
+    expect(explicit?.visualRegion?.bounds.width).toBeGreaterThan(edited!.visualRegion!.bounds.width);
+    expect(explicit?.visualRegionPng).toBeDefined();
+  });
+
   it("attaches an immutable object revision and sends per-thread changes", async () => {
     const host = await startHost(tempDir(), { tutor: new FakeAdapter({ auto: false }) });
     const lesson = await host.createLesson();
