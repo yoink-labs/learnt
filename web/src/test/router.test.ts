@@ -19,6 +19,20 @@ describe("parseRoute", () => {
       target: { kind: "attempt", id: "att_1" },
     });
   });
+
+  it("keeps distinct submission IDs within an assessment round", () => {
+    const run = "#/assessments/runs/run%2F1";
+    expect(parseRoute(`${run}?attempt=first%2Banswer`)).toEqual({
+      name: "assessments", runId: "run/1", attemptId: "first+answer",
+    });
+    expect(parseRoute(`${run}?attempt=revised%2Fanswer`)).toEqual({
+      name: "assessments", runId: "run/1", attemptId: "revised/answer",
+    });
+    expect(parseRoute(run)).toEqual({ name: "assessments", runId: "run/1" });
+    expect(parseRoute("#/assessments?goal=goal_1&attempt=unscoped")).toEqual({
+      name: "assessments", runId: undefined,
+    });
+  });
 });
 
 it("opens concept-map and precise concept passage links", () => {

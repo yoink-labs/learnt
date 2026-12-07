@@ -34,14 +34,17 @@ function useConceptGraph(lessonId?: string) {
 
 function candidate(result: SearchResult): ConceptSource | null {
   const location = result.location;
+  if (result.kind === "asset") return null;
   if (location.kind === "notebook" && location.blockId && location.passageRevision !== undefined) {
     return {
       kind: "notebook", lessonId: location.lessonId, pageId: location.pageId,
       blockId: location.blockId, revision: location.passageRevision,
     };
   }
-  if (result.kind !== "message" && result.kind !== "diagram") return null;
-  if (location.kind === "message" || location.kind === "object") return location;
+  if (location.kind === "message") return { kind: "message", lessonId: location.lessonId, messageId: location.messageId };
+  if (location.kind === "object" && location.revision !== undefined) {
+    return { kind: "object", lessonId: location.lessonId, objectId: location.objectId, revision: location.revision };
+  }
   return null;
 }
 

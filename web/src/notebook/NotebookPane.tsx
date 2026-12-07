@@ -45,13 +45,19 @@ export function NotebookPane({ active, lessonId, pages, objects, target, busy, m
     draft: PassageDraft; target: EquationTarget; saved?: boolean; trigger?: HTMLButtonElement;
   } | null>(null);
   const passageInput = useRef<HTMLTextAreaElement>(null);
+  const equationReturn = useRef<{ trigger?: HTMLButtonElement } | null>(null);
   const closeEquation = () => {
+    equationReturn.current = { trigger: equation?.trigger };
     setEquation(null);
-    requestAnimationFrame(() => {
-      const trigger = equation?.trigger;
-      (trigger?.isConnected ? trigger : passageInput.current)?.focus({ preventScroll: true });
-    });
   };
+  // A save closes the editor after an await, so its render can land after the next frame.
+  // The page stays inert until the modal is gone: return focus in the commit that removes it.
+  useLayoutEffect(() => {
+    if (equation || !equationReturn.current) return;
+    const { trigger } = equationReturn.current;
+    equationReturn.current = null;
+    (trigger?.isConnected ? trigger : passageInput.current)?.focus({ preventScroll: true });
+  }, [equation]);
   const [addingDiagram, setAddingDiagram] = useState<{ pageId: string; id: string; after?: string; ids: string[] } | null>(null);
   const pendingPageId = useRef<string>();
   const outline = useRef<HTMLElement>(null);

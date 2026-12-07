@@ -1,4 +1,4 @@
-import { lessonAssets, removeLessonAsset, renameLessonAsset } from "./lessonAssets.ts";
+import { lessonAssets, removeLessonAsset, updateLessonAsset } from "./lessonAssets.ts";
 import { AssetStore, readImage } from "./assets.ts";
 /** The host: versioned API, event WebSocket, bootstrap exchange and the built web UI, all on one origin. */
 import { closeSync, constants, mkdirSync, openSync, readFileSync, realpathSync, statSync } from "node:fs";
@@ -43,7 +43,7 @@ import {
   parseStudyTimeUpdate,
   parseAssessmentCommand,
   parseTutorRouting,
-  parseRenameAsset,
+  parseUpdateAsset,
   pyStrip,
   SCHEMA_VERSION,
 } from "./protocol.ts";
@@ -649,7 +649,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       if (!(SEARCH_FILTERS as readonly string[]).includes(filter)) {
         return sendError(res, 400, "bad_request", `filter: expected one of ${SEARCH_FILTERS.join(", ")}`);
       }
-      return sendJson(res, 200, library.search(query.get("q") ?? "", filter as (typeof SEARCH_FILTERS)[number]));
+      return sendJson(res, 200, library.search(query.get("q") ?? "", filter as (typeof SEARCH_FILTERS)[number]), { "cache-control": "no-store" });
     }
     if (route === "/tutor" && get) return sendJson(res, 200, await tutorInfo());
     if (route === "/equations" && get) {
@@ -754,10 +754,15 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       const hash = lessonAssetRoute[2];
       const page = Number(query.get("page") ?? 0);
       if (!Number.isSafeInteger(page) || page < 0) throw new InvalidPayload("Invalid asset page.");
-      if (get && !hash) return sendJson(res, 200, { assets: lessonAssets(store, lessonId) });
+      if (get && !hash) return sendJson(res, 200, { assets: lessonAssets(store, lessonId) }, { "cache-control": "no-store" });
       if (method === "PATCH" && hash) {
-        renameLessonAsset(store, lessonId, hash, page, pyStrip(parseRenameAsset(await readJson(req)).name));
-        return sendJson(res, 200, { renamed: true });
+        const { name, caption } = parseUpdateAsset(await readJson(req));
+        const edited = {
+          ...(name === undefined ? {} : { name: pyStrip(name) }),
+          ...(caption === undefined ? {} : { caption: pyStrip(caption) }),
+        };
+        updateLessonAsset(store, lessonId, hash, page, edited);
+        return sendJson(res, 200, { ...(name === undefined ? {} : { renamed: true }), caption: edited.caption });
       }
       if (method === "DELETE" && hash) {
         removeLessonAsset(store, lessonId, hash, page, query.get("confirmation"));
