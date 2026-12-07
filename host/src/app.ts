@@ -24,10 +24,13 @@ import {
 import { EventBus, type Subscriber } from "./bus.ts";
 import { CanvasStore, canvasRoute, LEARNER } from "./canvas.ts";
 import { dbPath, type Settings } from "./config.ts";
+import { ChessAnalysisStore } from "./chessAnalysis.ts";
 import { Database, lockLibrary } from "./db.ts";
 import { deviceName, DeviceStore, lanAddresses, PairingManager, type PairingCode } from "./devices.ts";
 import {
   InvalidPayload,
+  objectIdCheck,
+  parse,
   parseClientFrame,
   parseChessAnalysisRequest,
   parseCreateLesson,
@@ -198,6 +201,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   const packages = new PackageStore(db, () => catalog.packages());
   const canvas = new CanvasStore(store, packages);
   const chess = new ChessAnalyzer(packages);
+  const chessAnalysis = new ChessAnalysisStore(db, canvas, chess);
   const codeRuns = new CodeRuns(store, canvas, opts.codeTimeoutMs);
   const assets = new AssetStore(db, settings.dataDir);
   const questions = new QuestionStore(store, canvas);
@@ -710,11 +714,16 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
         }
       }
       if (lessonRoute[2] === "chess-analysis") {
-        if (method !== "POST") return sendError(res, 405, "bad_request", "Method not allowed");
-        const { objectId, revision } = parseChessAnalysisRequest(await readJson(req));
-        const board = canvas.atCurrentRevision(lessonId, objectId, revision);
-        if (board.deleted || !board.chess) throw new CommandRejected("not_found", "Chessboard not found in this lesson.", 404);
-        return sendJson(res, 200, await chess.analyze(board.chess));
+        const headers = { "cache-control": "private, no-store" };
+        if (get) {
+          const objectId = parse<string>(objectIdCheck, query.get("objectId"), "objectId");
+          return sendJson(res, 200, { analyses: chessAnalysis.list(lessonId, objectId) }, headers);
+        }
+        if (method === "POST") {
+          const { objectId, revision } = parseChessAnalysisRequest(await readJson(req));
+          return sendJson(res, 200, await chessAnalysis.analyze(lessonId, objectId, revision), headers);
+        }
+        return sendError(res, 405, "bad_request", "Method not allowed");
       }
       if (lessonRoute[2] === "study-time") {
         const headers = { "cache-control": "private, no-store" };
