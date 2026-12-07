@@ -1,13 +1,15 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Equation } from "./MathText.tsx";
 import { insertAt, readDerivation, structures, writeDerivation } from "@learnt/protocol";
+import { formatEquation } from "./equationEdit.ts";
 
-export function EquationEditor({ latex, display, maxLength, onSave, onClose, mathKeyboard = true, numericAnswer = false }: {
+export function EquationEditor({ latex, display, maxLength, onSave, onClose, mathKeyboard = true, numericAnswer = false, quotePrefixes }: {
   latex: string;
   display: boolean;
   mathKeyboard?: boolean;
   numericAnswer?: boolean;
   maxLength: number;
+  quotePrefixes?: string[];
   onSave: (latex: string, display: boolean) => void;
   onClose: () => void;
 }) {
@@ -22,8 +24,8 @@ export function EquationEditor({ latex, display, maxLength, onSave, onClose, mat
   const multiline = lines.length > 1 || !!original.prefix;
   // Inline dollar delimiters require non-whitespace edges and a single line.
   const requiresBlock = multiline || /^\s|\s$|\n/.test(source);
-  const delimiterLength = numericAnswer ? 0 : block || requiresBlock ? 4 : 2;
-  const tooLong = source.length + delimiterLength > maxLength;
+  const stored = numericAnswer ? source : formatEquation(source, block || requiresBlock, quotePrefixes);
+  const tooLong = stored.length > maxLength;
   const [systemKeyboard, setSystemKeyboard] = useState(() => !matchMedia("(pointer: coarse)").matches);
 
   useEffect(() => {

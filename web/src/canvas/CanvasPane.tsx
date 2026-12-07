@@ -5,7 +5,6 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { createPortal } from "react-dom";
 import {
   centerOn,
-  delimit,
   equationAt,
   STATUS_TEXT,
   conflictFor,
@@ -55,6 +54,7 @@ import { QuestionCard } from "./QuestionCard.tsx";
 import type { HistoryStore, HistoryView } from "./historyStore.ts";
 import { EquationEditor } from "../math/EquationEditor.tsx";
 import { MathText } from "../math/MathText.tsx";
+import { replaceEquation, type EquationTarget } from "../math/equationEdit.ts";
 import { jumpNotice } from "../search/jump.ts";
 import { ChessBoard, ChessSetup } from "../chess/ChessBoard.tsx";
 import "./canvas.css";
@@ -242,7 +242,8 @@ export function CanvasPane({
   const [offsets, setOffsets] = useState<Record<string, Point>>({});
   const [editing, setEditing] = useState<Editing | null>(null);
   const textField = useRef<HTMLTextAreaElement>(null);
-  const [equation, setEquation] = useState<ReturnType<typeof equationAt> | null>(null);
+  const [equation, setEquation] = useState<EquationTarget | null>(null);
+  const [noteEquation, setNoteEquation] = useState<{ note: Editing; target: EquationTarget; trigger: HTMLButtonElement } | null>(null);
   const focusedResult = useRef<typeof searchTarget>(null);
   const [jumped, setJumped] = useState<string | null>(null);
   useEffect(() => {
@@ -516,6 +517,8 @@ export function CanvasPane({
     flushNudge();
     setDrag(null);
     setEditing(null);
+    setEquation(null);
+    setNoteEquation(null);
   }, [readOnly, flushNudge]);
 
   const addShape = (kind: "rect" | "ellipse") => {
@@ -546,10 +549,19 @@ export function CanvasPane({
     setEditing({ id: null, kind: "text", text: "", original: "", base: 0, box, anchorId: selected.id, stored: { x: box.x - selected.x, y: box.y - selected.y } });
   };
 
+  const editObject = (o: PlacedObject): Editing => ({
+    id: o.id, kind: o.kind, text: o.text, original: o.text, base: sync.baseRevision(o.id), box: placedBounds(o),
+  });
+
   const startEditing = (o: PlacedObject) => {
     if (readOnly || protectsDraft(o.id) || o.kind === "arrow" || o.kind === "pen" || o.kind === "mark") return;
     flushNudge();
-    setEditing({ id: o.id, kind: o.kind, text: o.text, original: o.text, base: sync.baseRevision(o.id), box: placedBounds(o) });
+    setEditing(editObject(o));
+  };
+
+  const saveLabel = (ed: Editing) => {
+    // A label edit is based on the revision that was showing when editing began.
+    if (ed.id && ed.text !== ed.original) sync.update(ed.id, { text: ed.text }, { baseRevision: ed.base, gestureId: gesture() });
   };
 
   /** One completed text edit = one history step. */
@@ -572,10 +584,7 @@ export function CanvasPane({
         onSelect(id);
         setTool("select");
       }
-    } else if (ed.text !== ed.original) {
-      // A label edit is based on the revision that was showing when editing began.
-      sync.update(id, { text: ed.text }, { baseRevision: ed.base, gestureId: gesture() });
-    }
+    } else saveLabel(ed);
     if (returnFocus && id) requestAnimationFrame(() => svg.current?.querySelector<SVGGElement>(`[data-object-id="${CSS.escape(id!)}"]`)?.focus());
     else if (returnFocus) svg.current?.focus();
   };
@@ -651,7 +660,7 @@ export function CanvasPane({
   // ------------------------------------------------------------ pointer
 
   const onPointerDown = (e: PointerEvent<SVGSVGElement>) => {
-    if (e.button !== 0 || drag || (e.target as Element).closest("[data-reply-link], [data-chess-interactive], .prose a")) return;
+    if (e.button !== 0 || drag || (e.target as Element).closest("[data-reply-link], [data-chess-interactive], .prose a, .equation__edit")) return;
     if (scrollableMath(e.target as Element)) return;
     if (editing) commitEditing();
     flushNudge();
@@ -754,7 +763,7 @@ export function CanvasPane({
 
   /** Shortcuts for the whole pane (tools, undo); typing in the label editor keeps its own. */
   const onPaneKeyDown = (e: KeyboardEvent<HTMLElement>) => {
-    if ((e.target as Element).closest(".canvas__edit-form, .equation__typeset, [data-chess-interactive]")) return;
+    if ((e.target as Element).closest(".canvas__edit-form, .equation-dialog, .equation__typeset, .equation__edit, [data-chess-interactive]")) return;
     const typing = (e.target as HTMLElement).closest("textarea, input");
     const mod = e.metaKey || e.ctrlKey;
     if (typing && !(e.target as HTMLElement).matches("input[type=range]")) return;
@@ -781,7 +790,7 @@ export function CanvasPane({
   };
 
   const onKeyDown = (e: KeyboardEvent<SVGSVGElement>) => {
-    if (editing || e.metaKey || e.ctrlKey || (e.target as Element).closest(".equation__typeset, [data-chess-interactive]")) return;
+    if (editing || e.metaKey || e.ctrlKey || (e.target as Element).closest(".equation__typeset, .equation__edit, [data-chess-interactive]")) return;
     const step = nudgeFor(e);
     if (step) {
       e.preventDefault();
@@ -845,6 +854,10 @@ export function CanvasPane({
     setEquation(null);
     requestAnimationFrame(() => textField.current?.focus());
   };
+  const closeNoteEquation = () => {
+    setNoteEquation(null);
+    requestAnimationFrame(() => noteEquation?.trigger.focus({ preventScroll: true }));
+  };
   const steps = history.steps;
   const graded = preview?.attempt ? gradedMarks(preview.attempt) : null;
 
@@ -853,6 +866,12 @@ export function CanvasPane({
     const highlighted = !readOnly && tutorHighlight && tutorHighlight.sequence > blockedHighlight.current
       && tutorHighlight.result.objectId === o.id && tutorHighlight.result.revision === o.revision;
     const tutor = o.createdBy === "tutor" || o.author === "tutor";
+    const note = o.kind === "text" && !o.transcription && !o.chess;
+    const onEditEquation = note && !readOnly && !editing ? (target: EquationTarget, trigger: HTMLButtonElement) => {
+      flushNudge();
+      onSelect(o.id);
+      setNoteEquation({ note: editObject(o), target, trigger });
+    } : undefined;
     const cls = [
       "cobj",
       `cobj--${o.kind}`,
@@ -873,8 +892,9 @@ export function CanvasPane({
         data-object-id={o.id}
         data-author={o.author}
         tabIndex={readOnly ? -1 : 0}
-        role={readOnly ? "img" : o.chess ? "group" : "button"}
-        aria-pressed={readOnly || o.chess ? undefined : isSelected}
+        role={readOnly ? "img" : o.chess || note ? "group" : "button"}
+        aria-pressed={readOnly || o.chess || note ? undefined : isSelected}
+        aria-current={!readOnly && note && isSelected ? "true" : undefined}
         aria-label={describe(o, markNames.get(o.id)) + (graded?.has(o.id) ? (graded.get(o.id) ? ". Graded: on every ring" : ". Graded: not on every ring") : "")}
         onFocus={() => {
           if (!readOnly && selectedObjectId !== o.id) {
@@ -939,7 +959,9 @@ export function CanvasPane({
           <foreignObject x={o.x} y={o.y} width={o.width} height={o.sourceMessageId ? Math.max(1, o.height - 34) : o.height} pointerEvents={o.sourceMessageId || tutor ? "auto" : "none"}>
             <div data-kept-content={o.sourceMessageId ? "" : undefined} className={`cobj__label cobj__label--${o.kind}${o.anchorId ? " cobj__label--attached" : ""}`}>
               {tutor && <span className="badge badge--tutor cobj__badge">Tutor</span>}
-              {o.text ? <div className="cobj__text">{tutor || o.sourceMessageId ? <Prose text={o.text} /> : <MathText text={o.text} />}</div> : <span className="cobj__placeholder">{o.kind === "text" ? "Empty note" : ""}</span>}
+              {o.text ? <div className="cobj__text">{tutor || o.sourceMessageId
+                ? <Prose text={o.text} onEditEquation={onEditEquation} />
+                : <MathText text={o.text} onEditEquation={onEditEquation} />}</div> : <span className="cobj__placeholder">{o.kind === "text" ? "Empty note" : ""}</span>}
             </div>
           </foreignObject>
         )}
@@ -1023,7 +1045,7 @@ export function CanvasPane({
         onLostPointerCapture={onPointerUp}
         onKeyDown={onKeyDown}
         onDoubleClick={(e) => {
-          if (tool !== "select") return;
+          if (tool !== "select" || (e.target as Element).closest(".equation__edit")) return;
           const target = (e.target as Element).closest<SVGGElement>("[data-object-id]");
           const o = target ? byId.get(target.dataset.objectId!) : undefined;
           if (o) startEditing(o);
@@ -1108,24 +1130,32 @@ export function CanvasPane({
           <div className="canvas__equation-entry">
             <button type="button" className="btn btn--secondary btn--small" onClick={openEquation}>Equation</button>
             {tokenizeMath(editing.text, true).some((token) => token.kind === "math") &&
-              <div className="math-preview">{editingObject?.createdBy === "tutor" && !editingObject.transcription
-                ? <Prose text={editing.text} provisional /> : <MathText text={editing.text} provisional />}</div>}
+              <div className="math-preview">{editingObject && (editingObject.createdBy === "tutor" || editingObject.author === "tutor" || editingObject.sourceMessageId) && !editingObject.transcription
+                ? <Prose text={editing.text} provisional onEditEquation={editing.kind === "text" ? setEquation : undefined} />
+                : <MathText text={editing.text} provisional onEditEquation={editing.kind === "text" && !editingObject?.transcription ? setEquation : undefined} />}</div>}
           </div>
           {equation && <EquationEditor latex={equation.latex} display={equation.display}
+            quotePrefixes={equation.quotePrefixes}
             maxLength={LABEL_MAX - editing.text.length + equation.end - equation.start}
             onClose={closeEquation}
             onSave={(latex, block) => {
-              const replacement = delimit(latex, block);
-              const next = editing.text.slice(0, equation.start) + replacement + editing.text.slice(equation.end);
-              changeText(next);
+              const edit = replaceEquation(editing.text, equation, latex, block);
+              changeText(edit.text);
               closeEquation();
-              requestAnimationFrame(() => {
-                const cursor = equation.start + replacement.length;
-                textField.current?.setSelectionRange(cursor, cursor);
-              });
+              requestAnimationFrame(() => textField.current?.setSelectionRange(edit.start, edit.end));
             }} />}
         </div>
       )}
+      {!readOnly && noteEquation && <EquationEditor latex={noteEquation.target.latex} display={noteEquation.target.display}
+        quotePrefixes={noteEquation.target.quotePrefixes}
+        maxLength={LABEL_MAX - noteEquation.note.text.length + noteEquation.target.end - noteEquation.target.start}
+        onClose={closeNoteEquation}
+        onSave={(latex, display) => {
+          const { note, target } = noteEquation;
+          const { text } = replaceEquation(note.text, target, latex, display);
+          saveLabel({ ...note, text });
+          closeNoteEquation();
+        }} />}
 
       <div className="canvas__chip chip">
         <strong>Canvas</strong>

@@ -5,6 +5,13 @@
 .equation__error { color: var(--status-diff-text); }
 .equation__error span, .equation__copy { font-size: .78em; margin-inline-start: .4em; }
 .equation__copy { white-space: nowrap; }
+.equation__edit {
+  padding: 0; border: 0; border-radius: 2px; max-width: 100%;
+  background: transparent; color: inherit; font: inherit; text-align: inherit; cursor: pointer;
+}
+.equation--block .equation__edit { width: 100%; }
+.equation__edit:hover { background: var(--bg-hover); }
+.equation__edit:focus-visible { outline: 2px solid var(--tutor-ink); outline-offset: -2px; }
 .math-preview {
   max-height: 7rem; overflow: auto; padding: .4rem .55rem; margin: .3rem 0;
   background: var(--bg-subtle); border-radius: var(--radius-sm); font-size: 13px;
@@ -80,7 +87,7 @@
 .cobj__label--text:has(.equation--block) { padding-block: 2px; }
 .cobj__text { min-width: 0; max-width: 100%; }
 .cobj__text:has(.equation--block) { display: block; }
-.cobj__label .equation__typeset { pointer-events: auto; }
+.cobj__label :is(.equation__typeset, .equation__edit) { pointer-events: auto; }
 .composer__bar { flex-wrap: wrap; gap: 4px; }
 .math-composer__actions { margin-inline-start: auto; }
 .math-keyboard button[aria-pressed="true"] { border-color: var(--tutor-ink-border); }

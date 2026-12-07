@@ -2,13 +2,14 @@ import { Prose } from "../markdown/Prose.tsx";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import {
   NOTEBOOK_BLOCK_LIMIT, NOTEBOOK_DIAGRAM_OBJECT_LIMIT, NOTEBOOK_PAGE_LIMIT, NOTEBOOK_PASSAGE_LIMIT, NOTEBOOK_TITLE_LIMIT,
-  delimit, equationAt, groupNotebookBlocks, insertAt, notebookBlockInput, notebookEditChanges, notebookSourceLink, searchLink,
+  equationAt, groupNotebookBlocks, notebookBlockInput, notebookEditChanges, notebookSourceLink, searchLink,
   type CanvasObject, type ComposeNotebookCommand, type NotebookBlock, type NotebookCommand, type NotebookPage,
   type NotebookSource,
 } from "@learnt/protocol";
 import { api, newCommandId } from "../api.ts";
 import { errorText } from "../chat.ts";
 import { EquationEditor } from "../math/EquationEditor.tsx";
+import { replaceEquation, type EquationTarget } from "../math/equationEdit.ts";
 import { DiagramArt, DiagramCaption } from "./Diagram.tsx";
 import { currentPassage, passagePatch, type PassageDraft } from "./model.ts";
 import { useNotebookPosition } from "./useNotebookPosition.ts";
@@ -38,11 +39,16 @@ export function NotebookPane({ active, lessonId, pages, objects, target, busy, m
   const { initial, save } = useNotebookPosition(lessonId);
   const [selected, setSelected] = useState<{ id: string; scrollTop: number }>();
   const [draft, setDraft] = useState<PassageDraft | null>(null);
-  const [equation, setEquation] = useState<{ draft: PassageDraft; target: ReturnType<typeof equationAt> } | null>(null);
+  const [equation, setEquation] = useState<{
+    draft: PassageDraft; target: EquationTarget; saved?: boolean; trigger?: HTMLButtonElement;
+  } | null>(null);
   const passageInput = useRef<HTMLTextAreaElement>(null);
   const closeEquation = () => {
     setEquation(null);
-    requestAnimationFrame(() => passageInput.current?.focus());
+    requestAnimationFrame(() => {
+      const trigger = equation?.trigger;
+      (trigger?.isConnected ? trigger : passageInput.current)?.focus({ preventScroll: true });
+    });
   };
   const [addingDiagram, setAddingDiagram] = useState<{ pageId: string; id: string; after?: string; ids: string[] } | null>(null);
   const pendingPageId = useRef<string>();
@@ -125,10 +131,14 @@ export function NotebookPane({ active, lessonId, pages, objects, target, busy, m
     ? run({ kind: "notebook.compose", pageId: page.id, expectedRevision: page.revision, ...fields })
     : Promise.resolve(false);
 
+  const savePassage = (edit: PassageDraft) => {
+    if (!page || currentPassage(page, edit) !== edit.base || edit.pageId !== page.id) return Promise.resolve(false);
+    return compose(passagePatch(page, edit));
+  };
+
   const saveDraft = async (event: FormEvent) => {
     event.preventDefault();
-    if (!draft || !page || currentPassage(page, draft) !== draft.base || draft.pageId !== page.id) return;
-    if (await compose(passagePatch(page, draft))) setDraft((current) => current === draft ? null : current);
+    if (draft && await savePassage(draft)) setDraft((current) => current === draft ? null : current);
   };
 
   const renderEditor = (edit: PassageDraft, current: string | null, editable: boolean) => (
@@ -154,7 +164,8 @@ export function NotebookPane({ active, lessonId, pages, objects, target, busy, m
           }}>Keep my draft</button>
         </div>
       )}
-      {edit.kind === "passage" && <div className="notebook-prose notebook-editor__preview"><Prose text={edit.text} provisional /></div>}
+      {edit.kind === "passage" && <div className="notebook-prose notebook-editor__preview"><Prose text={edit.text} provisional
+        onEditEquation={editable ? (target, trigger) => setEquation({ draft: edit, target, trigger }) : undefined} /></div>}
       <div className="notebook__actions">
         {edit.kind === "passage" && <button type="button" className="btn btn--secondary btn--small"
           onClick={() => {
@@ -216,14 +227,17 @@ export function NotebookPane({ active, lessonId, pages, objects, target, busy, m
       block.source.canvasSequence !== page.source.canvasSequence
     ) ? block.source : null;
     if (block.kind === "passage") {
+      const edit: PassageDraft = { kind: "passage", pageId: page.id, id: block.id, text: block.text, base: block.text };
       return (
         <section className="notebook-passage" key={block.id} tabIndex={-1} data-notebook-block={block.id} aria-label="Notebook passage">
           {block.createdBy === "tutor" || block.author === "tutor" ? (
             <div className="notebook-passage__byline"><span className="badge badge--tutor">Tutor</span>{block.author === "learner" && <small>Edited by you</small>}</div>
           ) : null}
-          <div className="notebook-prose">{block.text ? <Prose text={block.text} /> : "Empty passage"}</div>
+          <div className="notebook-prose">{block.text ? <Prose text={block.text} onEditEquation={!draft ? (target, trigger) => {
+            if (!busy) setEquation({ draft: edit, target, trigger, saved: true });
+          } : undefined} /> : "Empty passage"}</div>
           <div className="notebook__actions">
-            <button type="button" className="link-btn" disabled={!!draft} onClick={() => startDraft({ kind: "passage", pageId: page.id, id: block.id, text: block.text, base: block.text })}>Edit passage</button>
+            <button type="button" className="link-btn" disabled={!!draft} onClick={() => startDraft(edit)}>Edit passage</button>
             {!addingDiagram && <button type="button" className="link-btn" disabled={page.blocks.length >= NOTEBOOK_BLOCK_LIMIT} onClick={() => startDiagram(block.id)}>Place diagram beside passage</button>}
             {source && <SourceLink lessonId={lessonId} pageId={page.id} blockId={block.id} source={source} />}
           </div>
@@ -314,14 +328,20 @@ export function NotebookPane({ active, lessonId, pages, objects, target, busy, m
           )}
         </article>
       </div>
-      {equation && draft === equation.draft && <EquationEditor latex={equation.target.latex} display={equation.target.display}
+      {equation && (equation.saved || draft === equation.draft) && <EquationEditor latex={equation.target.latex} display={equation.target.display}
         mathKeyboard={mathKeyboard}
-        maxLength={NOTEBOOK_PASSAGE_LIMIT - draft.text.length + equation.target.end - equation.target.start}
-        onClose={closeEquation} onSave={(latex, display) => {
-          const edit = insertAt(draft.text, equation.target.start, equation.target.end, delimit(latex, display));
-          setDraft({ ...draft, text: edit.text });
+        quotePrefixes={equation.target.quotePrefixes}
+        maxLength={NOTEBOOK_PASSAGE_LIMIT - equation.draft.text.length + equation.target.end - equation.target.start}
+        onClose={closeEquation} onSave={async (latex, display) => {
+          const edit = replaceEquation(equation.draft.text, equation.target, latex, display);
+          const updated = { ...equation.draft, text: edit.text };
           closeEquation();
-          requestAnimationFrame(() => passageInput.current?.setSelectionRange(edit.start, edit.end));
+          if (equation.saved) {
+            if (edit.text !== equation.draft.text && !await savePassage(updated)) startDraft(updated);
+          } else {
+            setDraft(updated);
+            requestAnimationFrame(() => passageInput.current?.setSelectionRange(edit.start, edit.end));
+          }
         }} />}
     </section>
   );
