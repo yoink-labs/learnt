@@ -1,8 +1,7 @@
-import { plainProse } from "@learnt/protocol/markdown";
 import { chmodSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  newCommandId, PracticeShelf, practicePending, practiceRemaining, REVEAL_ORDER_LABEL,
+  MAX_PRACTICE_ANSWER, newCommandId, OPEN_TEXT_PRACTICE_V1, PracticeShelf, practicePending, practiceRemaining, REVEAL_ORDER_LABEL,
   type HostApi, type PracticeChoice, type SavedPractice,
 } from "@learnt/protocol";
 import { Database } from "./db.ts";
@@ -13,9 +12,11 @@ export const PRACTICE_HELP = `  :practice [goal]  List downloads or prepare save
   :download <n …>   Download the selected card numbers
   :practice-open <n>  Open a download and show its next question
   :practice-answer <answer>  Save a written answer, number, or diagram marks such as 360,260 160,200 (or none)
+  :practice-answer  Enter a multiline open response, then :save or :cancel
   :practice-reveal  Reveal the prepared explanation
   :practice-next    Finish the question and move on
   :practice-sync    Retry sending finished answers to the Mac
+  :practice-feedback <n>  Get feedback for question n in a completed download
   :practice-remove <n>  Remove a download after its answers sync
   :practice-image <n>   Save a reference image beside the terminal cache`;
 
@@ -53,13 +54,21 @@ export function terminalPractice(dataDir: string, connect: () => Promise<HostApi
   const shelf = localPractice(dataDir);
   let choices: { goal: string; cards: PracticeChoice[] } | undefined;
   let selected: string | undefined;
+  let draft: { downloadId: string; cardId: string; lines: string[] } | undefined;
 
   function display(pack: SavedPractice) {
     const question = practiceRemaining(pack)[0];
     if (!question) {
       write(practicePending(pack) ? "Practice complete. Answers are waiting to sync." : "Practice complete. All answers synced.");
-      for (const q of pack.download.questions) {
-        write(textBlock(terminalText(plainProse(terminalText(q.prompt))), REVEAL_ORDER_LABEL[pack.progress[q.cardId]!.upload!.revealOrder]));
+      for (const [index, q] of pack.download.questions.entries()) {
+        const progress = pack.progress[q.cardId]!;
+        const upload = progress.upload!;
+        write(proseBlock(`Question ${index + 1}`, q.prompt));
+        write(REVEAL_ORDER_LABEL[upload.revealOrder]);
+        if (q.kind !== "open_text" || !("text" in upload.answer)) continue;
+        write(textBlock("Your answer", upload.answer.text.replaceAll("\t", "    ")));
+        if (progress.feedback) write(proseBlock("Tutor feedback", progress.feedback));
+        else if (progress.synced) write(`Use :practice-feedback ${index + 1} to ask for tutor feedback.`);
       }
       return;
     }
@@ -86,7 +95,22 @@ export function terminalPractice(dataDir: string, connect: () => Promise<HostApi
     if (!quiet || !remaining) write(remaining ? `${remaining} answers remain on this device. Finish each question and reconnect to its Mac.` : "All answers synced.");
   }
 
-  async function command(verb: string | undefined, arg: string): Promise<boolean> {
+  async function command(verb: string | undefined, arg: string, line: string): Promise<boolean> {
+    if (draft) {
+      if (line === ":cancel") {
+        draft = undefined;
+        write("Answer draft discarded.");
+        return true;
+      }
+      if (line !== ":save") {
+        if (draft.lines.join("\n").length + line.length + Number(draft.lines.length > 0) > MAX_PRACTICE_ANSWER) {
+          throw new Error("This answer is too long. Save the entered lines or use :cancel to start again.");
+        }
+        draft.lines.push(line);
+        return true;
+      }
+      verb = ":practice-answer";
+    }
     if (verb !== ":practice" && verb !== ":download" && !verb?.startsWith(":practice-")) return false;
     if (verb === ":practice-sync") {
       await sync();
@@ -98,8 +122,8 @@ export function terminalPractice(dataDir: string, connect: () => Promise<HostApi
       if (!arg) {
         write(packs.length ? packs.map((p, i) => `${i + 1}. ${terminalText(p.download.goal)} · ${practiceRemaining(p).length} remaining · ${practicePending(p)} pending`).join("\n") : "No practice downloads on this device.");
       } else {
-        choices = await (await connect()).practiceChoices(arg);
-        write(choices.cards.length ? choices.cards.map((c, i) => `${i + 1}. ${terminalText(c.prompt)}${c.suggested ? " (suggested)" : ""}`).join("\n") : "Save questions to the question bank first.");
+        choices = await (await connect()).practiceChoices(arg, undefined, OPEN_TEXT_PRACTICE_V1);
+        write(choices.cards.length ? choices.cards.map((c, i) => proseBlock(`Card ${i + 1}${c.suggested ? " (suggested)" : ""}`, c.prompt)).join("\n") : "Save questions to the question bank first.");
         if (choices.cards.length) write("Use :download with the card numbers you want.");
       }
       return true;
@@ -108,7 +132,7 @@ export function terminalPractice(dataDir: string, connect: () => Promise<HostApi
       const selectedCards = [...new Set(arg.split(/\s+/))].map((n) => choices?.cards[Number(n) - 1]);
       if (!choices || selectedCards.some((card) => !card)) throw new Error("Prepare questions with :practice <goal>, then use :download with their numbers.");
       const api = await connect();
-      const download = await api.practiceDownload(choices.goal, selectedCards.map((card) => ({ cardId: card!.cardId, version: card!.version })));
+      const download = await api.practiceDownload(choices.goal, selectedCards.map((card) => ({ cardId: card!.cardId, version: card!.version })), OPEN_TEXT_PRACTICE_V1);
       await shelf.add(download);
       selected = download.id;
       display(shelf.snapshot()!.find((pack) => pack.download.id === download.id)!);
@@ -129,7 +153,30 @@ export function terminalPractice(dataDir: string, connect: () => Promise<HostApi
     }
     const pack = packs.find((p) => p.download.id === selected);
     const question = pack && practiceRemaining(pack)[0];
-    if (!pack || !question) throw new Error("Open a download with :practice-open first.");
+    if (draft && (pack?.download.id !== draft.downloadId || question?.cardId !== draft.cardId || pack.progress[draft.cardId]?.upload)) {
+      throw new Error("This question changed while you were writing. Use :cancel to leave the editor.");
+    }
+    if (!pack) throw new Error("Open a download with :practice-open first.");
+    if (verb === ":practice-feedback") {
+      if (question) throw new Error("Finish the download before asking for feedback.");
+      const target = /^[1-9]\d*$/.test(arg) ? pack.download.questions[Number(arg) - 1] : undefined;
+      if (target?.kind !== "open_text") throw new Error("Choose an open response by its question number.");
+      const progress = pack.progress[target.cardId];
+      if (progress?.feedback) {
+        write(proseBlock("Tutor feedback", progress.feedback));
+        return true;
+      }
+      await shelf.requestFeedback(pack, target.cardId, async (downloadId, attemptId) => {
+        const api = await connect();
+        if ((await api.session()).fingerprint !== pack.download.fingerprint) {
+          throw new Error("Reconnect to the Mac for this download to get feedback.");
+        }
+        return api.practiceFeedback(downloadId, attemptId);
+      });
+      write(proseBlock("Tutor feedback", shelf.snapshot()!.find((p) => p.download.id === selected)!.progress[target.cardId]!.feedback!));
+      return true;
+    }
+    if (!question) throw new Error("Use :practice-open to open an unfinished download.");
     switch (verb) {
       case ":practice-reveal":
         if (question.explanation === null) throw new Error("This question has no saved explanation.");
@@ -137,7 +184,16 @@ export function terminalPractice(dataDir: string, connect: () => Promise<HostApi
         break;
       case ":practice-answer": {
         if (question.kind !== "diagram_selection") {
-          await shelf.answer(pack.download.id, question, newCommandId(), { text: arg });
+          if (question.kind === "open_text" && !arg && !draft) {
+            if (pack.progress[question.cardId]?.upload) throw new Error("This answer is already saved. Use :practice-next to continue.");
+            draft = { downloadId: pack.download.id, cardId: question.cardId, lines: [] };
+            write("Enter your answer. Use :save on its own line to save or :cancel to discard.");
+            return true;
+          }
+          const answer = draft ? draft.lines.join("\n")
+            : question.kind === "open_text" ? line.replace(/^\s*:practice-answer\s?/, "") : arg;
+          await shelf.answer(pack.download.id, question, newCommandId(), { text: answer });
+          draft = undefined;
         } else {
           const marks = arg === "none" ? [] : arg.split(/\s+/).map((pair) => {
             const [x, y, extra] = pair.split(",");

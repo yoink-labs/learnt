@@ -93,6 +93,7 @@ export class AnswerStore {
     /** Wait for this client's queued canvas edits and pending keyboard moves. */
     private readonly settled: () => Promise<void> = async () => {},
     private readonly history: AnswerHistory | null = null,
+    private readonly saveSelection?: (questionId: string | null) => void,
   ) {
     this.commands = new CommandIds(() => transport.newId());
   }
@@ -119,6 +120,12 @@ export class AnswerStore {
   /** Pick a question (a step) on the card. */
   select(questionId: string | null): void {
     this.set({ selected: questionId, error: null });
+    this.saveSelection?.(questionId);
+  }
+
+  /** Apply a saved view without publishing a new selection. */
+  restoreSelection(questionId: string | null): void {
+    if (this.view.selected !== questionId) this.set({ selected: questionId });
   }
 
   refresh(): Promise<void> {

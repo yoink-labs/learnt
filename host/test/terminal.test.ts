@@ -3,8 +3,8 @@ import { lstatSync, mkdirSync, readFileSync, symlinkSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { Readable, Writable } from "node:stream";
-import { DemoAdapter, FRACTIONS_FIXTURE, GPS_FIXTURE, type TutorAdapter } from "@learnt/bridge";
-import { commonIntersections, HttpError, studyDate, type LessonQuestions } from "@learnt/protocol";
+import { DemoAdapter, FRACTIONS_FIXTURE, GPS_FIXTURE, type TutorAdapter, type TutorPrompt, type TurnSink } from "@learnt/bridge";
+import { commonIntersections, HttpError, studyDate, type LessonQuestions, type PracticeUpload } from "@learnt/protocol";
 import { describe, expect, it } from "vitest";
 import { proseBlock } from "../src/terminalView.ts";
 import { runTerminal } from "../src/terminal.ts";
@@ -48,6 +48,99 @@ it("checks numbered choices and submits multiline code with whitespace intact", 
     expect(transcript).toContain("Answer submitted");
     const { questions } = (await browser.get(`/api/v1/lessons/${lesson}/questions`)).json() as LessonQuestions;
     expect(questions[1]?.attempts[0]).toMatchObject({ answer: "def identity(n):\n\n    return n", result: { status: "ungraded" } });
+  } finally {
+    await close();
+  }
+});
+
+it("syncs downloaded terminal responses on reconnect and recovers Markdown feedback after lost receipts", async () => {
+  const reviews: Record<string, unknown>[] = [];
+  class PracticeTutor extends DemoAdapter {
+    override send(params: TutorPrompt, sink: TurnSink) {
+      if (!params.turnId.startsWith("practice_feedback_")) return super.send(params, sink);
+      reviews.push(JSON.parse(params.text.split("\n").at(-1)!));
+      sink.completed("**Good reasoning.**\n\n- Explain why it works.", "demo-tutor");
+    }
+  }
+  const { browser, close } = await classroom(new PracticeTutor(0));
+  try {
+    const lesson = await browser.createLesson("Retry practice");
+    await browser.send(lesson, "Help me add fractions.");
+    await browser.waitSettled(lesson);
+    const questionId = "written_retry";
+    const turnId = String(browser.host.db.get("SELECT id FROM turns WHERE lesson_id = ?", lesson)?.id);
+    const open = (prompt: string) => browser.host.questions.apply(lesson, {
+      kind: "question.open", commandId: cid(), questionId, prompt,
+      criteria: { kind: "open_text", rubric: "Explain how a stable key supports retries." },
+    }, { author: "tutor", turnId });
+    open("Explain **stable keys**.");
+    expect((await browser.post(`/api/v1/lessons/${lesson}/commands`, {
+      kind: "card.save", commandId: cid(), questionId,
+    })).status).toBe(200);
+
+    const conn = await connectTerminal(browser.host.settings.dataDir, browser.port);
+    const uploads: PracticeUpload[] = [];
+    const requests: string[][] = [];
+    const upload = conn.api.practiceUpload;
+    const feedback = conn.api.practiceFeedback;
+    conn.api.practiceUpload = async (value) => {
+      uploads.push(value);
+      const receipt = await upload(value);
+      if (uploads.length === 1) throw new HttpError(0, "network", "Lost upload response");
+      return receipt;
+    };
+    conn.api.practiceFeedback = async (downloadId, attemptId) => {
+      requests.push([downloadId, attemptId]);
+      const receipt = await feedback(downloadId, attemptId);
+      if (requests.length === 1) throw new HttpError(0, "network", "Lost feedback response");
+      return receipt;
+    };
+    let connected = true;
+    async function terminal(script: string) {
+      let transcript = "";
+      const output = new Writable({ write(chunk, _encoding, done) { transcript += chunk.toString(); done(); } });
+      const noConnection = () => { throw new HttpError(0, "network", "Mac unreachable"); };
+      const start = connected ? conn : { ...conn, api: { ...conn.api, continuePreview: async () => noConnection() } };
+      await runTerminal(start, Readable.from([script]), output, {
+        dataDir: browser.host.settings.dataDir,
+        reconnect: async () => connected ? conn.api : noConnection(),
+      });
+      return transcript;
+    }
+    expect(await terminal(":practice Retry practice\n:download 1\n:quit\n")).toContain("Explain stable keys.");
+    open("Explain the revised question.");
+    connected = false;
+    const answer = "  Keep the same key.\n\n\tA retry reuses it. ";
+    const offline = await terminal(`:practice-open 1\n:practice-answer\ndiscard me\n:cancel\n:practice-answer\n${answer}\n:save\n:practice-next\n:practice-feedback 1\n:quit\n`);
+    expect(offline).toContain("Mac unreachable");
+    expect(offline).toContain("Answers are waiting to sync.");
+    expect(offline).toContain("Sync this answer before asking for feedback.");
+    expect(uploads).toHaveLength(0);
+    expect(requests).toHaveLength(0);
+
+    connected = true;
+    const online = await terminal(":practice-sync\n:practice-open 1\n:practice-feedback 1\n:practice-feedback 1\n:quit\n");
+    expect(online).toContain("All answers synced.");
+    expect(online).toContain("Lost feedback response");
+    expect(online).toMatch(/Good reasoning\.\n\s*\n  • Explain why it works\./);
+    expect(online).not.toContain("**Good reasoning.**");
+    expect(uploads).toHaveLength(2);
+    expect(uploads[0]).toEqual(uploads[1]);
+    expect(uploads[0]).toMatchObject({ questionVersion: 1, answer: { text: answer } });
+    expect(requests).toEqual(Array(2).fill([uploads[0]!.downloadId, uploads[0]!.attemptId]));
+    expect(reviews).toEqual([expect.objectContaining({ attemptId: uploads[0]!.attemptId, questionVersion: 1, answer, prompt: "Explain **stable keys**." })]);
+    connected = false;
+    expect(await terminal(":practice-open 1\n:practice-feedback 1\n:quit\n")).toContain("Good reasoning.");
+    expect(requests).toHaveLength(2);
+    connected = true;
+    const persisted = await terminal(":practice-open 1\n:practice-remove 1\n:practice\n:show\n:quit\n");
+    expect(persisted).toContain("No practice downloads on this device.");
+    expect(persisted.split("No practice downloads on this device.")[1]).toContain("Good reasoning.");
+    const { questions } = (await browser.get(`/api/v1/lessons/${lesson}/questions`)).json() as LessonQuestions;
+    expect(questions.find(({ question }) => question.id === questionId)?.attempts).toEqual([
+      expect.objectContaining({ id: uploads[0]!.attemptId, questionVersion: 1, answer,
+        offline: expect.objectContaining({ feedback: "**Good reasoning.**\n\n- Explain why it works." }) }),
+    ]);
   } finally {
     await close();
   }

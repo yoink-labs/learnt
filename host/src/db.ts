@@ -42,6 +42,7 @@ import chess0022 from "./migrations/0022_chess.sql";
 import packages0021 from "./migrations/0021_packages.sql";
 import packLessons0026 from "./migrations/0026_pack_lessons.sql";
 import packageUninstall0053 from "./migrations/0053_package_uninstall.sql";
+import selectedQuestion0058 from "./migrations/0058_selected_question.sql";
 import assetCaptions0059 from "./migrations/0059_asset_captions.sql";
 import offlinePractice0032 from "./migrations/0032_offline_practice.sql";
 import devices0024 from "./migrations/0024_devices.sql";
@@ -100,6 +101,7 @@ export const MIGRATIONS: ReadonlyArray<Migration> = [
   ["0048_classroom_answer_formats.sql", classroomAnswerFormats0048],
   ["0051_freeform_practice.sql", freeformPractice0051],
   ["0053_package_uninstall.sql", packageUninstall0053],
+  ["0058_selected_question.sql", selectedQuestion0058],
   ["0059_asset_captions.sql", assetCaptions0059],
 ];
 

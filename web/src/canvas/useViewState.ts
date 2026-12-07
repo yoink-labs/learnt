@@ -3,15 +3,12 @@ import { DEFAULT_VIEWPORT, sanitizeViewport, type SaveViewStateRequest, type Vie
 import { canvasApi } from "./canvasApi.ts";
 import { CLIENT_ID } from "../useResume.ts";
 
-export interface ClassroomView {
-  viewport: Viewport;
-  selectedObjectId: string | null;
-  /** Chat pane share, or null for the default. */
-  split: number | null;
+interface ClassroomView extends SaveViewStateRequest {
+  selectedQuestionId: string | null;
 }
 
 const SAVE_DELAY_MS = 400;
-const initial: ClassroomView = { viewport: DEFAULT_VIEWPORT, selectedObjectId: null, split: null };
+const initial: ClassroomView = { viewport: DEFAULT_VIEWPORT, selectedObjectId: null, selectedQuestionId: null, split: null };
 
 function cached(storage: () => Storage, key: string): ClassroomView | null {
   try {
@@ -19,7 +16,12 @@ function cached(storage: () => Storage, key: string): ClassroomView | null {
     const viewport = sanitizeViewport(v?.viewport);
     if (!v || !viewport) return null;
     const split = typeof v.split === "number" && v.split > 0 && v.split < 1 ? v.split : null;
-    return { viewport, selectedObjectId: typeof v.selectedObjectId === "string" ? v.selectedObjectId : null, split };
+    return {
+      viewport,
+      selectedObjectId: typeof v.selectedObjectId === "string" ? v.selectedObjectId : null,
+      selectedQuestionId: typeof v.selectedQuestionId === "string" ? v.selectedQuestionId : null,
+      split,
+    };
   } catch {
     return null;
   }
@@ -53,7 +55,10 @@ export function useViewState(lessonId: string, client: string, library?: string)
     let live = true;
     canvasApi.view(lessonId, client, CLIENT_ID, library).then(({ view: saved }) => {
       if (!live || edited.current) return;
-      const next = saved ? { viewport: saved.viewport, selectedObjectId: saved.selectedObjectId, split: saved.split } : initial;
+      const next = saved ? {
+        viewport: saved.viewport, selectedObjectId: saved.selectedObjectId,
+        selectedQuestionId: saved.selectedQuestionId ?? null, split: saved.split,
+      } : initial;
       latest.current = next;
       setView(next);
       remember(storage, key, next);
@@ -101,6 +106,7 @@ export function useViewState(lessonId: string, client: string, library?: string)
     restored,
     setViewport: useCallback((viewport: Viewport) => update({ viewport }), [update]),
     setSelected: useCallback((selectedObjectId: string | null) => update({ selectedObjectId }), [update]),
+    setSelectedQuestion: useCallback((selectedQuestionId: string | null) => update({ selectedQuestionId }), [update]),
     setSplit: useCallback((split: number) => update({ split }), [update]),
   };
 }

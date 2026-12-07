@@ -324,18 +324,31 @@ describe("lesson asset captions", () => {
     expect(l.find("quartz").results).toEqual([]);
   });
 
-  it("upgrades pre-caption libraries while keeping their search entries and asset names", () => {
+  it.each([
+    { version: "0053", pending: ["0058_selected_question.sql", "0059_asset_captions.sql"] },
+    { version: "0058", pending: ["0059_asset_captions.sql"] },
+  ])("upgrades a populated $version library with its asset names, search entries and view state intact", ({ version, pending }) => {
     const db = new Database(":memory:");
     try {
-      db.migrate(MIGRATIONS.filter(([name]) => name < "0059"));
+      db.migrate(MIGRATIONS.filter(([name]) => name.slice(0, 4) <= version));
       const store = new Store(db);
+      const canvas = new CanvasStore(store);
       const lessonId = store.createLesson(cid(), "Archimedes").receipt.lessonId;
+      const clientId = "web_lever";
+      const view = { viewport: { x: 10, y: 20, zoom: 1.5 }, selectedObjectId: null, split: 0.4 };
       db.write(() => {
         db.run("INSERT INTO assets (hash, mime, size, width, height, created_at) VALUES (?, 'image/png', 10, 80, 120, 'now')", HASH);
         db.run("INSERT INTO lesson_assets (lesson_id, asset_hash, name, source, added_at) VALUES (?, ?, 'Lever drawing', 'web', 'now')", lessonId, HASH);
+        db.run(`INSERT INTO view_states (client_id, lesson_id, viewport_x, viewport_y, viewport_zoom, split, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, 'now')`, clientId, lessonId, view.viewport.x, view.viewport.y, view.viewport.zoom, view.split);
       });
+      if (version === "0058") canvas.saveView(lessonId, clientId, { ...view, selectedQuestionId: "lever-step" });
 
-      expect(db.migrate()).toEqual(["0059_asset_captions.sql"]);
+      expect(db.migrate()).toEqual(pending);
+      expect(db.migrate()).toEqual([]);
+      expect(canvas.view(lessonId, clientId)).toMatchObject({
+        ...view, selectedQuestionId: version === "0058" ? "lever-step" : null,
+      });
       expect(lessonAssets(store, lessonId)[0]).toMatchObject({ name: "Lever drawing", caption: "" });
       const search = new LibrarySearch(db);
       expect(search.search("archimedes").results[0]?.key).toBe(`lesson:${lessonId}`);
