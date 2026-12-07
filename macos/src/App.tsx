@@ -330,11 +330,7 @@ export default function App({ hostUrl, lessonId, launchError, personalBackupAvai
             if (goal) {
               setSelectedGoal(id);
               setPanel('plan');
-            } else if (message) openResult({
-              key: message, kind: 'message', title: '', snippet: '', lessonId: id, lessonTitle: '',
-              location: { kind: 'message', lessonId: id, messageId: message },
-            });
-            else openLesson(id);
+            } else openLesson(id, message);
           }} />}
         {conn && <View key={conn.hostUrl} style={[styles.main, settingsOpen && styles.hidden]}>
           {panel === 'plan' ? (

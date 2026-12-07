@@ -24,7 +24,14 @@ export interface EngineDependency {
   entry: string;
 }
 
-export interface CapabilityManifest extends PackageSummary {
+interface ReleaseManifest extends PackageSummary {
+  /** Stable host versions in the interval [minimum, before). */
+  compatibleHost?: { minimum: string; before: string };
+  /** Lowercase SHA-256 hex digest of the canonical manifest with this field omitted. */
+  contentHash?: string;
+}
+
+export interface CapabilityManifest extends ReleaseManifest {
   kind: "capability";
   permissions: PackagePermission[];
   /** An implementation registered by the host. */
@@ -58,7 +65,7 @@ export interface PackSourceCredit {
   license?: string;
 }
 
-export interface LessonPackManifest extends PackageSummary {
+export interface LessonPackManifest extends ReleaseManifest {
   kind: "lesson-pack";
   permissions: [];
   requires: CapabilityRequirement[];

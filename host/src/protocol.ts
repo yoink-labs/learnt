@@ -231,7 +231,12 @@ export function parseGlossaryTerm(value: unknown): GlossaryTerm {
   return parse(glossaryTerm, value, "glossary term");
 }
 
-const message = obj({ id: str(), lessonId: str(), turnId: str(), author, text: str(), glossary: optional(arr(glossaryTerm, { max: GLOSSARY_TERMS_PER_REPLY })), attachments: optional(attachmentList), purpose: optional(lit("math_answer")), createdAt: str(), selection: optional((v, p) => selectionAttachment(v, p)) });
+const message = obj({
+  id: str(), lessonId: str(), turnId: str(), author, text: str(), attachments: optional(attachmentList),
+  purpose: optional(lit("math_answer")), createdAt: str(), selection: optional((v, p) => selectionAttachment(v, p)),
+  glossary: optional(arr(glossaryTerm, { max: GLOSSARY_TERMS_PER_REPLY })),
+  relatedLesson: optional(obj({ lessonId: str(), lessonTitle: str(), messageId: str() })),
+});
 
 export const lessonSnapshot = obj({
   schemaVersion: lit(SCHEMA_VERSION),

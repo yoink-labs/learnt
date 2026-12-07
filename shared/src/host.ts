@@ -55,6 +55,13 @@ export interface Turn {
   route?: TutorRoute;
 }
 
+/** An earlier exchange and the lesson the learner can resume from its saved position. */
+export interface RelatedLesson {
+  lessonId: string;
+  lessonTitle: string;
+  messageId: string;
+}
+
 export interface Message {
   id: string;
   lessonId: string;
@@ -65,6 +72,7 @@ export interface Message {
   purpose?: "math_answer";
   selection?: SelectionAttachment;
   attachments?: Attachment[];
+  relatedLesson?: RelatedLesson;
   createdAt: string;
 }
 
