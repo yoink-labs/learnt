@@ -1,7 +1,8 @@
-import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { join } from "node:path";
+import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 import {
   type CapabilityManifest,
@@ -13,15 +14,18 @@ import {
   type PackagePreview,
   type PackageReceipt,
   type PackageSource,
+  type PackExportPreview,
   type QuestionBank,
 } from "@learnt/protocol";
 import gridPack from "../src/catalog/grid-pack.json";
 import gridTool from "../src/catalog/grid-tool.json";
+import { backupLibrary } from "../src/backup.ts";
 import { Database, MIGRATIONS } from "../src/db.ts";
 import { parsePackageManifest } from "../src/packageProtocol.ts";
 import { resolveEngine, resolveRuntime, type CapabilityTool } from "../src/packageRuntime.ts";
 import { PackageStore } from "../src/packages.ts";
 import { cid, startHost, tempDir, type Running } from "./harness.ts";
+import { referencedPack } from "./fixtures/referencedPack.ts";
 
 const pack = parsePackageManifest(gridPack) as LessonPackManifest;
 const tool = parsePackageManifest(gridTool) as CapabilityManifest;
@@ -340,6 +344,98 @@ describe("S30 package API", () => {
     const recipient = await startHost(tempDir());
     await install(recipient, file(exported.json()));
     expect((await library(recipient)).packages.map(({ manifest }) => manifest)).toEqual([exported.json()]);
+  });
+
+  it("round trips only reviewed files and credits, with shared references and separate learning history", async () => {
+    const { pack, shared, practice, missing, extra } = await referencedPack();
+    const directory = tempDir();
+    const sender = await startHost(directory);
+    await install(sender, file(pack));
+    const whole = await sender.post(libraryUrl + "/export-preview", {
+      id: pack.id, version: pack.version, activityIds: pack.activities.map(({ id }) => id),
+    });
+    expect(whole.status, whole.text).toBe(200);
+    expect(whole.json().manifest).toEqual(pack);
+    const open = (host: Running, id: string, activityId: string) => host.post(libraryUrl + "/open-activity", {
+      id, version: pack.version, activityId,
+    });
+    const senderLesson = (await open(sender, pack.id, "find-fulcrum")).json().lessonId;
+    const privateImage = await fetch(sender.origin + url + "/assets", {
+      method: "POST",
+      headers: { "content-type": "image/png", origin: sender.origin, cookie: `learnt_session=${sender.cookie}` },
+      body: await sharp({ create: { width: 10, height: 15, channels: 3, background: "#e5cad8" } }).png().toBuffer(),
+    });
+    expect(privateImage.status).toBe(200);
+    const privateAttachment = await privateImage.json() as { hash: string };
+    expect((await sender.post(`${url}/lessons/${senderLesson}/commands`, {
+      commandId: cid(), kind: "message.send", text: "This private question stays here.",
+      attachments: [{ hash: privateAttachment.hash, name: "Private attachment", source: "web" }],
+    })).status).toBe(200);
+    await sender.waitSettled(senderLesson);
+    rmSync(join(directory, "assets", missing.hash));
+    const selection = { id: pack.id, version: pack.version, activityIds: ["find-fulcrum", "compare-loads"] };
+    const reviewPath = libraryUrl + "/export-preview";
+    const initial = await sender.post(reviewPath, selection);
+    expect(initial.status, initial.text).toBe(200);
+    expect(initial.json().assets).toMatchObject([
+      { id: shared.id, status: "included", activityTitles: ["Find the fulcrum", "Compare two loads"] },
+      { id: practice.id, status: "included" },
+      { id: missing.id, status: "missing" },
+    ]);
+    expect((await sender.post(libraryUrl + "/export", selection)).status).toBe(409);
+
+    const badFile = join(directory, "assets", practice.hash);
+    const goodBytes = readFileSync(badFile);
+    writeFileSync(badFile, Buffer.alloc(goodBytes.length));
+    expect((await sender.post(reviewPath, selection)).json().assets[1].status).toBe("damaged");
+    writeFileSync(badFile, goodBytes);
+    const reviewed = await sender.post(reviewPath, { ...selection, omitAssetIds: [practice.id] });
+    expect(reviewed.status, reviewed.text).toBe(200);
+    const { manifest: share, assets }: PackExportPreview = reviewed.json();
+    expect(assets.map(({ status }) => status)).toEqual(["included", "omitted", "missing"]);
+    expect(share.id).toMatch(/^share-/);
+    expect(share.author).toBe(pack.author);
+    expect(share.assets).toEqual([shared]);
+    expect(share.activities.map(({ assetIds }) => assetIds)).toEqual([[shared.id], [shared.id]]);
+    expect(share.sources).toEqual(pack.sources.filter(({ id }) => id === "guide" || shared.sourceIds.includes(id)));
+    expect(JSON.stringify(share)).not.toContain("This private question");
+    expect(JSON.stringify(share)).not.toContain("Private attachment");
+    expect(JSON.stringify(share)).not.toContain(privateAttachment.hash);
+    const withoutShared = await sender.post(reviewPath, { ...selection, omitAssetIds: [shared.id] });
+    expect(withoutShared.json().manifest.activities.map(({ assetIds }: { assetIds?: string[] }) => assetIds))
+      .toEqual([[practice.id], undefined]);
+    expect(withoutShared.json().manifest.id).not.toBe(share.id);
+    expect((await sender.post(reviewPath, { ...selection, omitAssetIds: [extra.id] })).status).toBe(404);
+
+    const recipientDirectory = tempDir();
+    const recipient = await startHost(recipientDirectory);
+    const incomplete = file({ ...share, assets: [{ ...shared, data: undefined }] });
+    const malformed = file({ ...share, assets: [{ ...shared, data: practice.data }] });
+    for (const [source, issue] of [[incomplete, /missing file/], [malformed, /checksum/]] as const) {
+      const staged = await preview(recipient, source);
+      expect(staged.issues).toEqual([expect.stringMatching(issue)]);
+      expect((await recipient.post(installUrl, command(source, staged.token))).status).toBe(409);
+    }
+    expect(await library(recipient)).toEqual({ latestSequence: 0, packages: [] });
+    expect(await preview(recipient, file(share))).toMatchObject({ manifest: share, issues: [] });
+    await install(recipient, file(share));
+    const backup = join(tempDir(), "snapshot");
+    await backupLibrary({ dataDir: recipientDirectory }, backup);
+    expect(readFileSync(join(backup, "assets", shared.hash)).toString("base64")).toBe(shared.data);
+    expect((await recipient.get(url + "/lessons")).json()).toEqual({ lessons: [] });
+    for (const activity of share.activities) {
+      const opened = await open(recipient, share.id, activity.id);
+      expect(opened.status, opened.text).toBe(200);
+      const snapshot = await recipient.snapshot(opened.json().lessonId);
+      expect(snapshot.messages).toEqual([]);
+      expect(snapshot.packMaterial).toMatchObject({ activity, packAuthor: pack.author, sources: share.sources,
+        assets: [{ id: shared.id, hash: shared.hash }] });
+      expect(snapshot.packMaterial?.assets?.[0]).not.toHaveProperty("data");
+    }
+    expect(readFileSync(join(recipientDirectory, "assets", shared.hash)).toString("base64")).toBe(shared.data);
+    for (const asset of [practice, missing, extra, privateAttachment]) {
+      expect((await recipient.get(url + "/assets/" + asset.hash)).status).toBe(404);
+    }
   });
 });
 

@@ -198,12 +198,12 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   }
   const store = new Store(db, settings.adapter);
   const catalog = new CuratedCatalog(settings.catalogUrl);
-  const packages = new PackageStore(db, () => catalog.packages());
+  const assets = new AssetStore(db, settings.dataDir);
+  const packages = new PackageStore(db, () => catalog.packages(), undefined, assets);
   const canvas = new CanvasStore(store, packages);
   const chess = new ChessAnalyzer(packages);
   const chessAnalysis = new ChessAnalysisStore(db, canvas, chess);
   const codeRuns = new CodeRuns(store, canvas, opts.codeTimeoutMs);
-  const assets = new AssetStore(db, settings.dataDir);
   const questions = new QuestionStore(store, canvas);
   const observations = new ObservationStore(store, questions);
   const bank = new BankStore(store, canvas);
@@ -545,14 +545,17 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     if (route === "/catalog/preview" && method === "POST") {
       const source = parsePackageSource(await readJson(req));
       await catalog.refresh();
-      return sendJson(res, 200, packages.preview(source));
+      return sendJson(res, 200, packages.preview(source, await packages.inspectAssets(source)));
     }
     if (route === "/catalog/install" && method === "POST") {
       const command = parseInstallPackage(await readJson(req));
       await catalog.refresh();
-      return sendJson(res, 200, packages.install(command));
+      return sendJson(res, 200, packages.install(command, await packages.inspectAssets(command.source)));
     }
     if (route === "/library/packages" && get) return sendJson(res, 200, packages.library());
+    if (route === "/library/packages/export-preview" && method === "POST") {
+      return sendJson(res, 200, packages.previewExport(parsePackExport(await readJson(req))), { "cache-control": "no-store" });
+    }
     if (route === "/library/packages/export" && method === "POST") {
       return sendJson(res, 200, packages.exportPack(parsePackExport(await readJson(req))), { "cache-control": "no-store" });
     }

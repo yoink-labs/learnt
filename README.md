@@ -91,6 +91,14 @@ If the feed is unavailable or invalid, the host keeps its last valid catalog
 for that run. The bundled releases, installed library, and private pack
 imports with locally available dependencies work offline after restart.
 
+An activity can list `assetIds` that reference the pack’s `assets` entries.
+Each entry has an `id`, `title`, `sourceIds`, `mime`, SHA-256 `hash` of the
+file bytes, and base64 `data`. Assets use the host’s PNG, JPEG, or WebP image
+format, which also covers rendered pages from PDF attachments. The existing
+512 KiB lesson-pack limit includes the encoded files. In Installed packages,
+choose the activities to share, then preview the export to review missing files
+and omit individual files.
+
 ## Native Mac client (macOS)
 
 ### Standalone installation

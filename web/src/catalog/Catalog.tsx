@@ -14,7 +14,7 @@ import { api, HttpError, newCommandId } from "../api.ts";
 import { CatalogIcon, HomeIcon, NotebookIcon } from "../components/icons.tsx";
 import { navigate } from "../router.ts";
 import { PackExport } from "./PackExport.tsx";
-import { ActivityContent, SourceCredits } from "./PackMaterial.tsx";
+import { ActivityContent, PackFiles, SourceCredits } from "./PackMaterial.tsx";
 import "./catalog.css";
 
 const permissionNames: Record<PackagePermission, string> = {
@@ -38,7 +38,12 @@ function ToolPermissions({ tool }: { tool: CapabilityManifest }) {
   );
 }
 
-function PackMaterials({ pack, openActivity, busy }: { pack: LessonPackManifest; openActivity?: (id: string) => void; busy: boolean }) {
+function PackMaterials({ pack, openActivity, busy, verified }: {
+  pack: LessonPackManifest;
+  openActivity?: (id: string) => void;
+  busy: boolean;
+  verified: boolean;
+}) {
   return (
     <section className="catalog-section" aria-label="Pack materials">
       <h3>Activities</h3>
@@ -47,6 +52,8 @@ function PackMaterials({ pack, openActivity, busy }: { pack: LessonPackManifest;
           <summary>{activity.title}</summary>
           <ActivityContent activity={activity} />
           <p className="catalog-meta">Sources · {activity.sourceIds.map((id) => pack.sources.find((credit) => credit.id === id)?.title).join(", ")}</p>
+          <PackFiles files={(pack.assets ?? []).filter(({ id }) => activity.assetIds?.includes(id))}
+            sources={pack.sources} display={openActivity ? "library" : verified ? "inline" : undefined} />
         </details>
         {openActivity && <button className="btn btn--secondary btn--small" type="button" disabled={busy}
           aria-label={`Open lesson: ${activity.title}`} onClick={() => openActivity(activity.id)}>Open lesson</button>}
@@ -133,7 +140,8 @@ export function PackagePreviewCard({ manifest, preview, busy, failure, install, 
           </div>
         </footer>
       )}
-      {manifest.kind === "lesson-pack" && <PackMaterials pack={manifest} busy={busy} openActivity={openActivity} />}
+      {manifest.kind === "lesson-pack" && <PackMaterials pack={manifest} busy={busy} openActivity={openActivity}
+        verified={preview?.issues.length === 0} />}
       {manifest.kind === "lesson-pack" && openActivity && <PackExport key={packageKey(manifest)} pack={manifest} />}
     </article>
   );
