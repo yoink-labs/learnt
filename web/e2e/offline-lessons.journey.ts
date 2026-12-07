@@ -98,11 +98,16 @@ test("reopens a saved lesson and its actual image with the host stopped", async 
   await expect(reopened.getByTestId("tutor-message")).toHaveCount(1);
   if (process.env.LEARNT_E2E_PROOF === "1") await reopened.waitForTimeout(1000);
 
+  // Keep the first tab offline while the reconnected tab learns the lesson was deleted.
+  await page.route("**/api/v1/**", (route) => route.abort());
+  await expect(page.getByText("Offline · Saved lesson")).toBeVisible({ timeout: 10000 });
   await host.stop();
   host.removeLessonWhileStopped(lessonId);
   await host.restart();
   await reopened.reload();
   await expect(reopened.getByRole("region", { name: "Conversation" }).getByText("Lesson not found", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Lesson unavailable offline" })).toBeVisible();
+  await expect(page.getByRole("img", { name: "Pulley sketch" })).toHaveCount(0);
   await expect.poll(() => cached(reopened, lessonId)).toBeNull();
   await host.stop();
   await reopened.reload();

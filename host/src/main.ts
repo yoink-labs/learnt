@@ -29,6 +29,7 @@ Run the learnt host on 127.0.0.1 (and, with --lan, for paired phones on the LAN)
   --terminal          Join a host started with --terminal-access, using its port and library folder
   --dev               Also accept the Vite dev server origin (127.0.0.1:${DEV_WEB_PORT}) and point the sign-in link at it
   --web-dist <dir>    Built web UI folder (default web/dist)
+  LEARNT_CATALOG_URL  Optional trusted HTTPS catalog JSON URL (HTTP allowed on 127.0.0.1)
   --mac-app <app>     Also open the native Mac client (a built .app) signed in with a single-use launch
                       token in its environment; with --no-open, write the token to a private launch
                       file and print the command that opens the app with that file's path

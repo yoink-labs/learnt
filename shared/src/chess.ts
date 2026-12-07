@@ -29,3 +29,9 @@ export interface ChessAnalysis {
   recommended: ChessLine;
   played: ChessLine | null;
 }
+
+/** The board revision supplied to the search. Its replay may start one move earlier. */
+export interface SavedChessAnalysis extends ChessAnalysis {
+  objectId: string;
+  revision: number;
+}

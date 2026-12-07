@@ -1,4 +1,4 @@
-import { DemoAdapter, gpsIds } from "@learnt/bridge";
+import { DemoAdapter, gpsIds, type TutorPrompt, type TurnSink } from "@learnt/bridge";
 import { commonIntersections, ringCircle, studyDate, type AssessmentAction, type AssessmentDraft,
   type AssessmentRun, type StudyPlan } from "@learnt/protocol";
 import { describe, expect, it } from "vitest";
@@ -39,6 +39,78 @@ function act(host: Running, id: string, expectedRevision: number, action: Assess
 }
 
 describe("assessment rounds", () => {
+  it("keeps interviewer exchanges on the frozen item and restricts independent replies to public requirements", async () => {
+    const calls: TutorPrompt[] = [];
+    class InterviewTutor extends DemoAdapter {
+      override send(prompt: TutorPrompt, sink: TurnSink) {
+        calls.push(prompt);
+        const answer = calls.length === 1 ? "1" : "Choose the first option.";
+        sink.completed(answer, "demo-tutor");
+      }
+    }
+    const dir = tempDir();
+    const host = await startHost(dir, { tutor: new InterviewTutor() });
+    const item = draft.items[0]!;
+    if (!("prompt" in item)) throw new Error("Expected an authored question");
+    const started = await start(host, { ...draft, items: [
+      { ...item, prompt: "Choose the safe retry. Consider only network timeouts." },
+      draft.items[1]!,
+    ] });
+    const id = started.id;
+    const action = { kind: "clarification", index: 0, text: "What failures should I handle?" } as const;
+    const commandId = cid();
+    const request = { kind: "act", id, expectedRevision: 1, action };
+    const [first, replay] = await Promise.all([accepted(host, request, commandId), accepted(host, request, commandId)]);
+    expect(replay).toEqual(first);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.interview).toEqual({
+      kind: "clarification", requirements: ["Choose the safe retry.", "Consider only network timeouts."], history: [],
+    });
+    expect(JSON.stringify(calls[0])).not.toMatch(/PRIVATE|Reuse the same key|Sketch a retry loop/);
+    const next = await act(host, id, first.revision, { kind: "clarification", index: 0, text: "Give me the solution." });
+    const reply = "The question specifies: Consider only network timeouts.";
+    expect(calls[1]?.interview).toMatchObject({ history: [{ text: action.text, reply }] });
+    const submitted = await act(host, id, next.revision, { kind: "submit", answer: [0] });
+    const advanced = await act(host, id, submitted.revision, { kind: "advance" });
+    expect((await command(host, { kind: "act", id, expectedRevision: advanced.revision, action })).status).toBe(409);
+    expect(calls).toHaveLength(2);
+    await host.stop();
+    const restarted = await startHost(dir);
+    expect(await accepted(restarted, request, commandId)).toEqual(first);
+    const resumed = await run(restarted, id);
+    const support = resumed.responses[0]!.support;
+    expect(support).toEqual([
+      { kind: action.kind, text: action.text, reply },
+      { kind: action.kind, text: "Give me the solution.", reply: expect.stringContaining("debrief") },
+    ]);
+    expect(resumed.responses[0]!.attempts[0]!.support).toEqual(support);
+    expect(resumed.responses[1]!.support).toEqual([]);
+    await act(restarted, id, resumed.revision, { kind: "skip" });
+    expect((await run(restarted, id)).skills[0]?.status).toBe("independent");
+  });
+
+  it("discards a late reply when another client moves on and lets failed requests be retried", async () => {
+    const pending: TurnSink[] = [];
+    class InterviewTutor extends DemoAdapter {
+      override send(_prompt: TutorPrompt, sink: TurnSink) { pending.push(sink); }
+    }
+    const host = await startHost(tempDir(), { tutor: new InterviewTutor() });
+    const { id } = await start(host);
+    const request = { kind: "act", id, expectedRevision: 1, action: { kind: "clarification", index: 0, text: "Which failures?" } };
+    const commandId = cid();
+    const failed = command(host, request, commandId);
+    await expect.poll(() => pending.length).toBe(1);
+    pending[0]!.error({ code: "network", message: "Offline", recoverable: true });
+    expect((await failed).status).toBe(503);
+    expect((await run(host, id)).revision).toBe(1);
+    const retry = command(host, request, commandId);
+    await expect.poll(() => pending.length).toBe(2);
+    await act(host, id, 1, { kind: "skip" });
+    pending[1]!.completed("0", "demo-tutor");
+    expect((await retry).status).toBe(409);
+    expect((await run(host, id)).responses.map(({ support }) => support)).toEqual([[], []]);
+  });
+
   it("freezes questionnaire versions and retains drafts across clients and host restarts", async () => {
     const dir = tempDir();
     const host = await startHost(dir);
@@ -116,13 +188,16 @@ describe("assessment rounds", () => {
   });
 
   it("distinguishes collaboration, hints and prior feedback from clarification in a pair round", async () => {
-    const host = await startHost(tempDir());
+    const host = await startHost(tempDir(), { tutor: new DemoAdapter(0) });
     const started = await start(host, { ...draft, format: "pair", items: draft.items.slice(0, 1) });
     const id = started.id;
-    const collab = await act(host, id, 1, { kind: "collaboration", text: "My partner pointed out the duplicate operation." });
+    const collab = await act(host, id, 1, { kind: "collaboration", index: 0, text: "Can we test my approach?" });
     const hint = await act(host, id, collab.revision, { kind: "hint", index: 0 });
     const wrong = await act(host, id, hint.revision, { kind: "submit", answer: [1] });
     const result = await run(host, id);
+    expect(result.responses[0]?.support[0]).toMatchObject({
+      kind: "collaboration", text: "Can we test my approach?", reply: expect.stringContaining("Choose the safe retry."),
+    });
     expect(result.responses[0]?.attempts[0]?.grade?.correct).toBe(false);
     const again = await act(host, id, wrong.revision, { kind: "revise" });
     const correct = await act(host, id, again.revision, { kind: "submit", answer: [0] });

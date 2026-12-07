@@ -73,6 +73,24 @@ For a diagram question, review the ring centers, radii and candidate marks,
 place candidates with `:mark <x> <y>`, and use `:check` to submit them. Type
 `:help` for the full command list.
 
+## Curated catalog releases
+
+The host ships with a starter catalog. To load additional curated releases, set
+`LEARNT_CATALOG_URL` to the trusted HTTPS URL of a static catalog document before
+starting the host. For local development, the loopback equivalent is supported.
+For example, serve the repository's `catalog/` folder with
+`python3 -m http.server 8010 --bind 127.0.0.1 --directory catalog`, then start the
+built host with `LEARNT_CATALOG_URL=http://127.0.0.1:8010/index.json npm start`.
+Reopen or reload Catalog to discover changes on the running host.
+
+The document has `schemaVersion: 1` and a `packages` array of complete manifests.
+It is limited to 4 MiB. Publish changed manifests under new package versions
+and keep any earlier releases you want learners to discover in the array.
+Capabilities must use tools and engines already supported by the host.
+If the feed is unavailable or invalid, the host keeps its last valid catalog
+for that run. The bundled releases, installed library, and private pack
+imports with locally available dependencies work offline after restart.
+
 ## Native Mac client (macOS)
 
 ### Standalone installation
