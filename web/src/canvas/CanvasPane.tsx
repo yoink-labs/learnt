@@ -174,6 +174,7 @@ export interface CanvasPaneProps {
   onSaveQuestion?(questionId: string): void;
   savingQuestion?: string | null;
   onViewport(v: Viewport): void;
+  onPan(phase: "start" | "end" | "step"): void;
   onSelect(id: string | null): void;
   /** Where the question card renders (above the composer in the chat column); inside the canvas when absent. */
   questionSlot?: HTMLElement | null;
@@ -191,7 +192,7 @@ export interface CanvasPaneProps {
 }
 
 export function CanvasPane({
-  lessonId, connection, work, notebookLinks, viewport: workViewport, selectedObjectId, searchTarget, onViewport: saveViewport, onSelect, onTranscribe, canTranscribe,
+  lessonId, connection, work, notebookLinks, viewport: workViewport, selectedObjectId, searchTarget, onViewport: saveViewport, onPan, onSelect, onTranscribe, canTranscribe,
   onAsk, onConnect, askShortcut, onOpenReply, onKeptReplies, onAttemptPreview, tutorFocus, tutorHighlight, restored, questionSlot, attemptTarget, onWhy, savedCards, onSaveQuestion, savingQuestion, workDraftId,
 }: CanvasPaneProps) {
   const [follow, setFollow] = useState<TutorFollow>({ mode: "idle" });
@@ -389,6 +390,7 @@ export function CanvasPane({
       const target = e.target as Element;
       if (!e.ctrlKey && !e.metaKey && (scrollableMath(target) || target.closest("[data-kept-content]"))) return;
       e.preventDefault();
+      onPan("step");
       const rect = el.getBoundingClientRect();
       const at = { x: e.clientX - rect.left, y: e.clientY - rect.top };
       if (e.ctrlKey || e.metaKey) onViewport(zoomAt(vp.current, Math.exp(-e.deltaY * 0.01), at));
@@ -396,7 +398,7 @@ export function CanvasPane({
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
-  }, [onViewport]);
+  }, [onViewport, onPan]);
 
   const local = (e: { clientX: number; clientY: number }): Point => {
     const rect = svg.current!.getBoundingClientRect();
@@ -673,6 +675,7 @@ export function CanvasPane({
     } else {
       if (!readOnly) onSelect(null);
       e.currentTarget.focus({ preventScroll: true });
+      onPan("start");
       setDrag({ kind: "pan", last: local(e), pointerId: e.pointerId });
     }
   };
@@ -705,7 +708,8 @@ export function CanvasPane({
 
   const onPointerUp = (e: PointerEvent<SVGSVGElement>) => {
     if (!drag || e.pointerId !== drag.pointerId) return;
-    const cancelled = e.type === "pointercancel";
+    if (drag.kind === "pan") onPan("end");
+    const cancelled = e.type !== "pointerup";
     if (drag.kind === "move" && drag.moved) {
       const off = offsets[drag.id];
       // One drag = one gesture = one history step.
@@ -765,6 +769,7 @@ export function CanvasPane({
     if (step) {
       e.preventDefault();
       if (!selected) {
+        onPan("step");
         onViewport(panBy(viewport, -Math.sign(step.x) * 60, -Math.sign(step.y) * 60));
         return;
       }
@@ -998,6 +1003,7 @@ export function CanvasPane({
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
+        onLostPointerCapture={onPointerUp}
         onKeyDown={onKeyDown}
         onDoubleClick={(e) => {
           if (tool !== "select") return;

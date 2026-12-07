@@ -218,6 +218,13 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
   const { state, error, connection } = useLesson(lessonId);
   const view = useViewState(lessonId);
   const work = useCanvas(lessonId);
+  const canvasInteraction = useRef({ panning: false, lastStep: -Infinity });
+  const noteCanvasInteraction = useCallback((phase: "start" | "end" | "step") => {
+    if (phase === "step") canvasInteraction.current.lastStep = performance.now();
+    else canvasInteraction.current.panning = phase === "start";
+  }, []);
+  const isCanvasInteracting = useCallback(() =>
+    canvasInteraction.current.panning || performance.now() - canvasInteraction.current.lastStep < 200, []);
   const [photoAnswer, setPhotoAnswer] = useState<PhotoAnswerTarget>();
   const workspaceKey = `learnt:workspace:${lessonId}`;
   const [notebook, setNotebook] = useState(() => localStorage.getItem(workspaceKey) === "notebook");
@@ -1045,6 +1052,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
       viewport={view.view.viewport}
       selectedObjectId={view.view.selectedObjectId}
       onViewport={view.setViewport}
+      onPan={noteCanvasInteraction}
       onSelect={view.setSelected}
       searchTarget={canvasTarget}
       attemptTarget={attemptTarget}
@@ -1172,7 +1180,11 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
         </header>
         {state && <StudyTimer lessonId={lessonId} />}
         {saveError && <p className="form-error" role="alert">Couldn’t confirm the save. {saveError}</p>}
-        <SplitPane storageKey={`learnt:split:${lessonId}`} initial={appearance.split / 100} left={chat} right={workspace} compactChat={notebook} value={view.view.split} onChange={view.setSplit} />
+        <SplitPane storageKey={`learnt:split:${lessonId}`} initial={appearance.split / 100} left={chat} right={workspace}
+          compactChat={notebook} value={view.view.split} onChange={view.setSplit}
+          widerCanvasRequest={state?.widerCanvasRequest}
+          canvasActive={!notebook && !workOpen && !work.historyView.preview && !work.historyView.tutorUndo}
+          isCanvasInteracting={isCanvasInteracting} />
       </main>
       {modelRoutingOpen && tutor && <ModelRouting tutor={tutor} onClose={() => setModelRoutingOpen(false)}
         onSave={async (routing) => {
