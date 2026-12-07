@@ -145,7 +145,9 @@ function Detail({ data, onOpenExchange, onOpenDiagram, onPractice, practicing, e
         <Text style={styles.meta}>
           You · Initial submission{firstAttempt ? ` (${firstAnswerHelp(firstAttempt)})` : ''}
         </Text>
-        <Text style={styles.body}>{firstAttempt ? `“${plain(firstAnswerText(firstAttempt))}”` : firstAnswerText(null)}</Text>
+        {firstAttempt && (question.kind === 'code' || question.kind === 'open_text')
+          ? <Text selectable style={[styles.body, question.kind === 'code' && styles.code]}>{firstAttempt.answer}</Text>
+          : <Text style={styles.body}>{firstAttempt ? `“${plain(firstAnswerText(firstAttempt))}”` : firstAnswerText(null)}</Text>}
         {firstAttempt && <Prose style={styles.meta} text={firstAttempt.result.feedback} />}
       </View>
 
@@ -331,6 +333,7 @@ const styles = StyleSheet.create({
   badge: { alignSelf: 'flex-start', fontSize: 11, fontWeight: '600', color: colors.tutorBadgeText },
   practiceRow: { flexDirection: 'row', gap: 12, alignItems: 'center', borderWidth: 1, borderColor: colors.hairline, borderRadius: 8, padding: 12 },
   body: { fontSize: 13.5, color: colors.text, lineHeight: 20 },
+  code: { fontFamily: 'Menlo' },
   meta: { fontSize: 11.5, color: colors.tertiary },
   muted: { fontSize: 12.5, color: colors.secondary, padding: 4 },
   error: { fontSize: 12.5, color: colors.errorText, padding: 4 },

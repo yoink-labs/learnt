@@ -15,7 +15,7 @@
  * corrections, and hands them to the tutor with the turn (`TutorLearnerContext`).
  */
 import type { SCHEMA_VERSION, Message, RelatedLesson } from "./host.ts";
-import type { Attempt, Evidence, QuestionSkill, SkillStatus } from "./questions.ts";
+import type { Attempt, Evidence, QuestionKind, QuestionSkill, SkillStatus } from "./questions.ts";
 import type { TopicPace } from "./learningSettings.ts";
 import { PACE_LABEL } from "./learningSettings.ts";
 import type { PracticeRequest } from "./bank.ts";
@@ -208,7 +208,7 @@ export interface TutorLearnerContext {
   topics: string[];
   activeQuestion: {
     id: string;
-    kind: "diagram_selection" | "numeric";
+    kind: QuestionKind;
     prompt: string;
     skill: QuestionSkill;
     status: SkillStatus;

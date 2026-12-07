@@ -20,6 +20,7 @@
 import type { CanvasObject } from "./canvas.ts";
 import type { Message, SCHEMA_VERSION } from "./host.ts";
 import type { Attempt, Question, QuestionSkill, StatusBasis } from "./questions.ts";
+import { QUESTION_KIND_LABEL } from "./questions.ts";
 
 export interface BankCard {
   id: string;
@@ -186,7 +187,7 @@ export function cardFoot(entry: Pick<BankEntry, "hints" | "attempts" | "practice
 
 /** The kind label for a card ("Diagram card", "Typed answer"). */
 export function cardKind(question: Pick<Question, "kind">): string {
-  return question.kind === "numeric" ? "Typed answer" : "Diagram card";
+  return question.kind === "diagram_selection" ? "Diagram card" : QUESTION_KIND_LABEL[question.kind];
 }
 
 /** The topics a filter chip can choose, in first-seen order. */
@@ -208,6 +209,7 @@ export function filterBank(cards: readonly BankEntry[], query: string, topic: st
 export function firstAnswerText(attempt: Attempt | null): string {
   if (!attempt) return "Not answered yet.";
   if ("attachments" in attempt.result) return attempt.result.attachments.map(({ name, page }) => page ? `${name} (page ${page})` : name).join(", ");
+  if ("labels" in attempt.result) return attempt.result.labels.join(", ");
   if (attempt.answer !== null) return attempt.answer;
   return `${plural(attempt.selected.length, "mark")} placed: ${attempt.selected.map((s) => `(${Math.round(s.x)}, ${Math.round(s.y)})`).join(", ")}`;
 }

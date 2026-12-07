@@ -43,7 +43,7 @@ export function historyLines(state: Pick<QuestionState, "attempts" | "evidence">
         kind: "attempt" as const,
         title: a.offline ? `Downloaded answer (attempt ${a.number})` : a.revisionOf ? `Revised answer (attempt ${a.number})` : "First answer",
         detail: `${STATUS_TEXT[a.result.status]} · ${"attachments" in a.result ? plural(a.result.attachments.length, "photo") :
-          a.answer !== null ? `“${a.answer}”` : plural(a.selected.length, "mark")} · ${helpText(a)}`,
+          "labels" in a.result ? a.result.labels.join(", ") : a.answer !== null ? `“${a.answer}”` : plural(a.selected.length, "mark")} · ${helpText(a)}`,
         attempt: a,
         fromChat: false,
       },

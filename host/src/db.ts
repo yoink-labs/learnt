@@ -26,6 +26,7 @@ import librarySearch0018 from "./migrations/0018_library_search.sql";
 import conceptConnections0028 from "./migrations/0028_concept_connections.sql";
 import notebookSearch0029 from "./migrations/0029_notebook_search.sql";
 import codeRuns0034 from "./migrations/0034_code_runs.sql";
+import classroomAnswerFormats0048 from "./migrations/0048_classroom_answer_formats.sql";
 import studyObjectives0036 from "./migrations/0036_study_objectives.sql";
 import chessAnalysis0043 from "./migrations/0043_chess_analysis.sql";
 import learningLifecycle0045 from "./migrations/0045_learning_lifecycle.sql";
@@ -94,6 +95,7 @@ export const MIGRATIONS: ReadonlyArray<Migration> = [
   ["0045_learning_lifecycle.sql", learningLifecycle0045],
   ["0046_draft_selection.sql", draftSelection0046],
   ["0047_lesson_glossary.sql", lessonGlossary0047],
+  ["0048_classroom_answer_formats.sql", classroomAnswerFormats0048],
   ["0053_package_uninstall.sql", packageUninstall0053],
 ];
 
