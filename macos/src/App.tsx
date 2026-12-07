@@ -72,21 +72,15 @@ export default function App({ hostUrl, lessonId, launchError, personalBackupAvai
   const visiblePlan = planView?.conn === conn && planView?.goalId === selectedGoal ? planView : undefined;
 
   const openLesson = (id: string, messageId?: string) => {
-    setSettings(null);
-    if (messageId) {
-      openResult({
-        key: messageId, kind: 'message', title: '', snippet: '', lessonId: id, lessonTitle: '',
-        location: { kind: 'message', lessonId: id, messageId },
-      });
-      return;
-    }
     setSelected(id);
     setPanel('lesson');
-    setSearchResult(undefined);
+    setSearchResult(messageId ? { location: { kind: 'message', lessonId: id, messageId } } : undefined);
+    if (messageId) setJump((n) => n + 1);
+    setSettings(null);
   };
 
   /** Where a search result landed: a message or diagram in the selected lesson, or a saved card. */
-  const [searchResult, setSearchResult] = useState<SearchResult>();
+  const [searchResult, setSearchResult] = useState<Pick<SearchResult, 'location' | 'preview'>>();
   const target = searchResult?.location;
   /** Bumped per jump, so opening the same lesson again re-lands on the new target. */
   const [jump, setJump] = useState(0);

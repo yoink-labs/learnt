@@ -1,5 +1,5 @@
 import {
-  assessmentReadiness, gradeNumericAnswer, gradeRingAnswer, parseNumberAnswer, questionOptions, ringCircle, strongest,
+  assessmentReadiness, glossaryExchanges, gradeNumericAnswer, gradeRingAnswer, parseNumberAnswer, questionOptions, ringCircle, strongest,
   type NumericCriteria, type RingIntersectionCriteria, type AssessmentAction, type AssessmentAnswer, type AssessmentCommand, type AssessmentDraft,
   type AssessmentItem, type AssessmentLibrary, type AssessmentResponse, type AssessmentResult,
   type AssessmentRun, type AssessmentRunSummary, type AssessmentSkill, type AssessmentVersion,
@@ -9,7 +9,7 @@ import type { TutorAdapter, TutorPrompt } from "@learnt/bridge";
 import type { CanvasStore } from "./canvas.ts";
 import { utcnow, type Database, type Row } from "./db.ts";
 import { choiceKey, criteriaOf, hintsOf, toQuestion } from "./questions.ts";
-import { CommandRejected, newId, payloadHash } from "./store.ts";
+import { CommandRejected, newId, payloadHash, toMessage } from "./store.ts";
 import type { StudyStore } from "./study.ts";
 import type { TutorRouter } from "./routing.ts";
 
@@ -192,15 +192,30 @@ export class AssessmentStore {
     return {
       ...overview, index: progress.index, questionnaire: publicVersion(definition),
       responses: progress.responses.map((response, index) => {
-        const criteria = definition.items[index]!.criteria;
+        const { criteria, question } = definition.items[index]!;
+        const showGlossary = finished || (definition.format === "pair" && response.support.some(({ kind }) => kind === "reveal"));
+        const glossary = showGlossary && question.source && this.sourceGlossary(question.source);
         return {
           ...response, attempts: response.attempts.map(({ grade, ...attempt }) => showGrades && grade ? { ...attempt, grade } : attempt),
           ...(finished && criteria.kind === "rubric" ? { rubric: criteria.rubric } : {}),
+          ...(glossary ? { glossary } : {}),
         };
       }),
       skills: finished ? skillEvidence(definition, progress) : [],
       readiness: finished && definition.goalId ? assessmentReadiness(this.study.plan(definition.goalId, { includeDeleted: true })) : null,
     };
+  }
+
+  private sourceGlossary(source: NonNullable<AssessmentItem["source"]>) {
+    const row = source.messageId
+      ? this.db.get("SELECT * FROM messages WHERE id = ? AND lesson_id = ? AND author = 'tutor'", source.messageId, source.lessonId)
+      : this.db.get(
+          `SELECT m.* FROM bank_cards c JOIN questions q ON q.id = c.question_id AND q.version = c.question_version
+             JOIN messages m ON m.turn_id = q.turn_id AND m.lesson_id = q.lesson_id
+             WHERE c.id = ? AND q.lesson_id = ? AND q.version = ? AND m.author = 'tutor'
+             ORDER BY m.position LIMIT 1`, source.cardId, source.lessonId, source.questionVersion,
+        );
+    return row && glossaryExchanges([toMessage(row)])[0];
   }
 
   apply(command: AssessmentCommand): AssessmentResult | Promise<AssessmentResult> {

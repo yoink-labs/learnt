@@ -7,6 +7,7 @@
  */
 
 import type { Exploration } from "./exploration.ts";
+import type { GlossaryTerm } from "./glossary.ts";
 import type { CoachingChangedEvent, CoachingCommand, CoachingState } from "./coaching.ts";
 import type { Attachment } from "./assets.ts";
 import type { BridgeErrorBody, TutorRoute } from "./tutor.ts";
@@ -67,6 +68,7 @@ export interface Message {
   turnId: string;
   author: MessageAuthor;
   text: string;
+  glossary?: GlossaryTerm[];
   purpose?: "math_answer";
   selection?: SelectionAttachment;
   attachments?: Attachment[];
