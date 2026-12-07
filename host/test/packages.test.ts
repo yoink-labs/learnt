@@ -11,6 +11,7 @@ import {
   type InstallPackageCommand,
   type LessonPackManifest,
   type PackageLibrary,
+  type PackageManifest,
   type PackagePreview,
   type PackageReceipt,
   type PackageSource,
@@ -19,9 +20,11 @@ import {
 } from "@learnt/protocol";
 import gridPack from "../src/catalog/grid-pack.json";
 import gridTool from "../src/catalog/grid-tool.json";
+import hostPackage from "../package.json";
 import { backupLibrary } from "../src/backup.ts";
 import { Database, MIGRATIONS } from "../src/db.ts";
 import { parsePackageManifest } from "../src/packageProtocol.ts";
+import { releaseContentHash } from "../src/packageRelease.ts";
 import { resolveEngine, resolveRuntime, type CapabilityTool } from "../src/packageRuntime.ts";
 import { PackageStore } from "../src/packages.ts";
 import { cid, startHost, tempDir, type Running } from "./harness.ts";
@@ -29,6 +32,7 @@ import { referencedPack } from "./fixtures/referencedPack.ts";
 
 const pack = parsePackageManifest(gridPack) as LessonPackManifest;
 const tool = parsePackageManifest(gridTool) as CapabilityManifest;
+const hostVersion = hostPackage.version;
 
 const url = "/api/v1";
 const previewUrl = url + "/catalog/preview";
@@ -99,6 +103,69 @@ describe("S30 package API", () => {
       body = release();
       expect((await host.get(url + "/catalog/packs/coordinate-grid/1.1.0/download")).status).toBe(404);
       expect((await host.post(installUrl, request)).json()).toEqual(installed.json());
+    } finally {
+      await new Promise<void>((resolve, reject) => publisher.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
+  it("checks release declarations again on update and preserves the installed pack and tool on rejection", async () => {
+    const compatibleHost = { minimum: hostVersion, before: "999999999.0.0" };
+    const nextPack = { ...pack, version: "1.1.0", compatibleHost, requires: [{ id: tool.id, minimumVersion: "1.1.0" }] };
+    const verifiedPack = { ...nextPack, contentHash: releaseContentHash(nextPack) };
+    const nextTool = { ...tool, version: "1.1.0", compatibleHost };
+    const verifiedTool = { ...nextTool, contentHash: releaseContentHash(nextTool) };
+    let releases: PackageManifest[] = [];
+    const publisher = createServer((_req, res) => res.end(JSON.stringify({ schemaVersion: 1, packages: releases })))
+      .listen(0, "127.0.0.1");
+    await once(publisher, "listening");
+    const address = publisher.address();
+    if (!address || typeof address === "string") throw new Error("No catalog publisher port");
+    try {
+      const host = await startHost(tempDir(), { catalogUrl: `http://127.0.0.1:${address.port}/index.json` });
+      await install(host, catalog(pack));
+      const before = await library(host);
+      const eventsBefore = (await host.get(eventsUrl)).json();
+      releases = [verifiedPack, verifiedTool];
+      const source = catalog(nextPack);
+      const ready = await preview(host, source);
+      expect(ready.issues).toEqual([]);
+
+      const incompatiblePack = { ...nextPack, compatibleHost: { minimum: "0.0.0", before: hostVersion } };
+      const tamperedTool = { ...verifiedTool, description: "Modified tool description" };
+      releases = [{ ...incompatiblePack, contentHash: releaseContentHash(incompatiblePack) }, tamperedTool];
+      const stale = await host.post(installUrl, command(source, ready.token));
+      expect(stale.status).toBe(409);
+      expect(stale.json().error.code).toBe("package_preview_changed");
+
+      const blocked = await preview(host, source);
+      expect(blocked.issues).toEqual([
+        expect.stringContaining(`below ${hostVersion}. This host is ${hostVersion}.`),
+        expect.stringContaining("failed content verification"),
+      ]);
+      expect(blocked.dependencies[0]?.status).toBe("unavailable");
+      const rejected = await host.post(installUrl, command(source, blocked.token));
+      expect(rejected.status).toBe(409);
+      expect(rejected.json().error.code).toBe("package_install_failed");
+      expect(await library(host)).toEqual(before);
+      expect((await host.get(eventsUrl)).json()).toEqual(eventsBefore);
+
+      const tamperedPack = { ...verifiedPack, activities: [{ ...verifiedPack.activities[0]!, prompt: "Changed prompt" }] };
+      const badFile = await preview(host, file(tamperedPack));
+      expect(badFile.issues).toContainEqual(expect.stringContaining("failed content verification"));
+      expect((await host.post(installUrl, command(file(tamperedPack), badFile.token))).status).toBe(409);
+      expect(await library(host)).toEqual(before);
+
+      // A newer incompatible tool must not shadow the compatible verified release.
+      releases = [verifiedPack, verifiedTool, {
+        ...nextTool, version: "1.2.0", compatibleHost: { minimum: "999999998.0.0", before: "999999999.0.0" },
+      }];
+      expect((await install(host, source)).result.installed.map(({ manifest }: { manifest: PackageManifest }) => manifest))
+        .toEqual([verifiedTool, verifiedPack]);
+      const exported = await host.post(libraryUrl + "/export", {
+        id: verifiedPack.id, version: verifiedPack.version, activityIds: [verifiedPack.activities[0]!.id],
+      });
+      expect(exported.status, exported.text).toBe(200);
+      expect(exported.json()).toEqual(verifiedPack);
     } finally {
       await new Promise<void>((resolve, reject) => publisher.close((error) => error ? reject(error) : resolve()));
     }
@@ -331,12 +398,23 @@ describe("S30 package API", () => {
       explanation: "Count each square once.", capabilities: [], sourceIds: ["counting-example"],
     };
     const source = { id: "counting-example", title: "Counting example", author: "Pack author" };
-    const original = { ...pack, id: "mixed-pack", activities: [...pack.activities, activity], sources: [...pack.sources, source] };
+    const mixedPack = {
+      ...pack,
+      id: "mixed-pack",
+      compatibleHost: { minimum: hostVersion, before: "999999999.0.0" },
+      activities: [...pack.activities, activity],
+      sources: [...pack.sources, source],
+    };
+    const original = { ...mixedPack, contentHash: releaseContentHash(mixedPack) };
     await install(host, file(original));
     const selection = { id: original.id, version: original.version, activityIds: [activity.id] };
     const exported = await host.post(libraryUrl + "/export", selection);
     expect(exported.status, exported.text).toBe(200);
-    expect(exported.json()).toEqual({ ...original, id: expect.stringMatching(/^share-/), activities: [activity], sources: [source], requires: [] });
+    expect(exported.json()).toEqual({
+      ...mixedPack, id: expect.stringMatching(/^share-/), activities: [activity], sources: [source], requires: [],
+      contentHash: releaseContentHash(exported.json()),
+    });
+    expect(exported.json().contentHash).not.toBe(original.contentHash);
     expect((await host.post(libraryUrl + "/export", selection)).json()).toEqual(exported.json());
     expect((await host.post(libraryUrl + "/export", { ...selection, activityIds: ["missing"] })).status).toBe(404);
     expect((await host.post(libraryUrl + "/export", { ...selection, activityIds: [] })).status).toBe(400);
@@ -347,7 +425,9 @@ describe("S30 package API", () => {
   });
 
   it("round trips only reviewed files and credits, with shared references and separate learning history", async () => {
-    const { pack, shared, practice, missing, extra } = await referencedPack();
+    const { pack: fixture, shared, practice, missing, extra } = await referencedPack();
+    const pack = { ...fixture, compatibleHost: { minimum: hostPackage.version, before: "100.0.0" }, contentHash: "" };
+    pack.contentHash = releaseContentHash(pack);
     const directory = tempDir();
     const sender = await startHost(directory);
     await install(sender, file(pack));
@@ -395,6 +475,9 @@ describe("S30 package API", () => {
     expect(assets.map(({ status }) => status)).toEqual(["included", "omitted", "missing"]);
     expect(share.id).toMatch(/^share-/);
     expect(share.author).toBe(pack.author);
+    expect(share.compatibleHost).toEqual(pack.compatibleHost);
+    expect(share.contentHash).toBe(releaseContentHash(share));
+    expect(share.contentHash).not.toBe(pack.contentHash);
     expect(share.assets).toEqual([shared]);
     expect(share.activities.map(({ assetIds }) => assetIds)).toEqual([[shared.id], [shared.id]]);
     expect(share.sources).toEqual(pack.sources.filter(({ id }) => id === "guide" || shared.sourceIds.includes(id)));
@@ -409,8 +492,12 @@ describe("S30 package API", () => {
 
     const recipientDirectory = tempDir();
     const recipient = await startHost(recipientDirectory);
-    const incomplete = file({ ...share, assets: [{ ...shared, data: undefined }] });
-    const malformed = file({ ...share, assets: [{ ...shared, data: practice.data }] });
+    const incompletePack = { ...share, assets: [{ ...shared, data: undefined }] };
+    const malformedPack = { ...share, assets: [{ ...shared, data: practice.data }] };
+    const tampered = await preview(recipient, file(malformedPack));
+    expect(tampered.issues).toContainEqual(expect.stringMatching(/failed content verification/));
+    const incomplete = file({ ...incompletePack, contentHash: releaseContentHash(incompletePack) });
+    const malformed = file({ ...malformedPack, contentHash: releaseContentHash(malformedPack) });
     for (const [source, issue] of [[incomplete, /missing file/], [malformed, /checksum/]] as const) {
       const staged = await preview(recipient, source);
       expect(staged.issues).toEqual([expect.stringMatching(issue)]);
@@ -511,6 +598,9 @@ describe("package manifest validation and engine resolution", () => {
   it.each([
     [{ ...tool, schemaVersion: 2 }, "schemaVersion"],
     [{ ...tool, version: "v1.0.0" }, "major.minor.patch"],
+    [{ ...tool, compatibleHost: { minimum: "2.0.0", before: "2.0.0" } }, "minimum must be below before"],
+    [{ ...tool, compatibleHost: { minimum: "current", before: "2.0.0" } }, "major.minor.patch"],
+    [{ ...tool, contentHash: "abc" }, "lowercase SHA-256 digest"],
     [{ ...tool, permissions: ["network"] }, "read_activity"],
     [{ ...tool, permissions: ["read_activity", "read_activity"] }, "duplicate"],
     [{ ...tool, permissions: ["run_engine"] }, "exactly when an engine"],

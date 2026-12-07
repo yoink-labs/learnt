@@ -10,6 +10,7 @@ import {
   type PackExportSelection,
 } from "@learnt/protocol";
 import { arr, InvalidPayload, lit, obj, optional, parse, pattern, str, union, type Check } from "./protocol.ts";
+import { compareVersions } from "./packageRelease.ts";
 
 const name = (max: number) => str({ min: 1, max, nonBlank: "must not be blank" });
 const id = pattern(/^[a-z][a-z0-9]*(?:[-.][a-z0-9]+)*$(?![\s\S])/, "a lowercase package or material ID");
@@ -30,6 +31,14 @@ const httpsUrl: Check = (v, p) => {
   return url?.protocol === "https:" && !url.username && !url.password ? null : `${p}: expected an HTTPS source link`;
 };
 
+const hostBounds = obj({ minimum: version, before: version });
+const compatibleHost: Check = (value, path) => {
+  const error = hostBounds(value, path);
+  if (error) return error;
+  const { minimum, before } = value as NonNullable<PackageManifest["compatibleHost"]>;
+  return compareVersions(minimum, before) < 0 ? null : `${path}: minimum must be below before`;
+};
+
 const summary = {
   schemaVersion: lit(PACKAGE_SCHEMA_VERSION),
   id: materialId,
@@ -37,6 +46,8 @@ const summary = {
   title: name(120),
   author: name(120),
   description: name(1200),
+  compatibleHost: optional(compatibleHost),
+  contentHash: optional(pattern(/^[a-f0-9]{64}$(?![\s\S])/, "a lowercase SHA-256 digest")),
 };
 
 const capability = obj({
