@@ -238,6 +238,22 @@ test("phone-width chat preserves its reading position and draft through pane swi
   await reopened.getByTestId("continue-button").click();
   await expect.poll(() => markerPosition(reopened)).toBeCloseTo(-12, 0);
   await expect(conversation(reopened).getByRole("textbox", { name: "Message", exact: true })).toHaveValue(draft);
+
+  // Following a kept reply from a hidden transcript takes precedence over its saved anchor.
+  const reply = conversation(reopened).getByTestId("tutor-message").nth(1);
+  const lessonPath = new URL(reopened.url()).hash.slice(1);
+  const kept = await reopened.request.post(`${host.origin}/api/v1${lessonPath}/commands`, {
+    headers: { Origin: host.origin },
+    data: { kind: "canvas.keep_reply", commandId: crypto.randomUUID(), messageId: await reply.getAttribute("data-message-id"), x: 10, y: 20 },
+  });
+  expect(kept.ok(), await kept.text()).toBe(true);
+  await reopened.getByRole("button", { name: "Canvas", exact: true }).click();
+  await reopened.getByRole("link", { name: "Library", exact: true }).click();
+  await reopened.getByTestId("continue-button").click();
+  await reopened.getByRole("button", { name: /Original exchange/ }).click();
+  await expect(reply).toBeFocused();
+  await expect.poll(() => reply.evaluate((message) =>
+    message.getBoundingClientRect().top - message.closest(".chat__scroll")!.getBoundingClientRect().top)).toBeCloseTo(12, 0);
 });
 
 test("tutor Markdown renders as formatted content and survives reopening", async ({ page, host }) => {

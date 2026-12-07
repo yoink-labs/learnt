@@ -462,6 +462,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
     requestAnimationFrame(() => {
       const el = scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(message.id)}"]`);
       if (!el) return;
+      placed.current = true;
       pinned.current = false;
       el.scrollIntoView({ block: "center" });
       el.focus({ preventScroll: true });
@@ -591,6 +592,8 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
       if (!el) return;
       const top = exchangeTop(messageTops(), messageId);
       if (top === undefined) return;
+      placed.current = true;
+      pinned.current = false;
       el.scrollTop = top;
       el.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`)?.focus({ preventScroll: true });
     });
