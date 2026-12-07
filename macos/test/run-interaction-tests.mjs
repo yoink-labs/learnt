@@ -5,7 +5,7 @@ import { build } from 'esbuild';
 
 await mkdir('build', { recursive: true });
 const directory = await mkdtemp('build/interaction-tests-');
-const suites = ['notebook', 'profile-settings', 'assessment', 'pdf-citations'];
+const suites = ['notebook', 'profile-settings', 'assessment', 'lesson-draft', 'pdf-citations'];
 try {
   await build({
     entryPoints: suites.map((suite) => `test/${suite}.test.tsx`),

@@ -131,6 +131,12 @@ describe("study plans", () => {
     ]);
     expect(second.items[2]?.sharedWith).toBeUndefined();
     expect(second.items[0]?.sharedWith).toMatchObject({ goalId: first.id, activityId: shared.id, date: first.today });
+    const exported = await h.post(`${study}/${second.id}/export`, {
+      schedule: "fixed", activityIds: ["retry-design"], milestoneIds: ["retry-design"], promptIds: [], guidance: false,
+    });
+    expect(exported.status, exported.text).toBe(200);
+    expect(exported.json().timeline).toEqual({ kind: "fixed", dates: { "retry-design": first.today } });
+    expect(exported.text).not.toContain(first.id);
     expect(dueStudyItems(second).map(({ id }) => id)).toEqual([shared.id]);
     const firstAfterImport = await plan(h, first.id);
     expect(firstAfterImport.revision).toBe(first.revision);
@@ -212,6 +218,20 @@ describe("study plans", () => {
         goalId: owner.id, goalTitle: owner.title, activityId: paging.id, date: deadline,
       });
       expect(borrower).toMatchObject({ availableMinutes: 25, reviewReservedMinutes: 10 });
+      const exportMilestone = async (date: string | null) => {
+        const legacy = await h.get(`${study}/${borrowerId}/export?schedule=fixed`);
+        expect(legacy.status, legacy.text).toBe(200);
+        expect(legacy.json()).toMatchObject({ version: 1, timeline: { kind: "fixed", dates: { "shared-paging": date } } });
+        const exported = await h.post(`${study}/${borrowerId}/export`, {
+          schedule: "fixed", activityIds: ["shared-paging"], milestoneIds: ["shared-paging"], promptIds: [], guidance: false,
+        });
+        expect(exported.status, exported.text).toBe(200);
+        expect(exported.json()).toMatchObject({
+          milestoneIds: ["shared-paging"], timeline: { kind: "fixed", dates: { "shared-paging": date } },
+        });
+        expect(exported.text).not.toMatch(/reviewReservedMinutes|reservation|attemptId|lessonId/);
+      };
+      await exportMilestone(deadline);
       const refit = await h.post(commands, {
         kind: "study.edit", commandId: cid(), goalId: owner.id, expectedRevision: projected.revision,
         timing: { deadline, timezone: "UTC", availability },
@@ -226,6 +246,7 @@ describe("study plans", () => {
       const shortPlan = await plan(h, borrowerId);
       expect(shortPlan.items[0]?.sharedWith).toMatchObject({ goalId: owner.id, activityId: paging.id, date: null });
       expect(assessmentReadiness(shortPlan)).toMatchObject({ judgment: "Beyond capacity", remainingMinutes: 0 });
+      await exportMilestone(null);
       expect(await start(h, borrowerId, "shared-paging")).toBe(await start(h, owner.id, paging.id));
 
       vi.setSystemTime(new Date(`${tomorrow}T12:00:00Z`));
@@ -242,6 +263,7 @@ describe("study plans", () => {
       expect(released.reviewReservedMinutes).toBeUndefined();
       expect(released.items[1]?.date).toBe(tomorrow);
       expect((await plan(h, borrowerId)).items[0]?.sharedWith?.date).toBe(tomorrow);
+      await exportMilestone(tomorrow);
     } finally {
       vi.useRealTimers();
     }
@@ -796,6 +818,102 @@ describe("shared focuses", () => {
     const firstPractice = await start(restarted, fixedId, "retries");
     await restarted.waitSettled(firstPractice);
     expect((await restarted.get(`/api/v1/lessons/${firstPractice}/questions`)).json().questions[0].attempts).toEqual([]);
+  });
+
+  it("round trips selected focus bundle lessons, milestones and current prompts without sharing local evidence", async () => {
+    const dir = tempDir();
+    const author = await startHost(dir, { tutor: new DemoAdapter(0) });
+    const original = await ready(author, target({ availability: Array(7).fill(150) }));
+    const practice = await start(author, original.id, "retries");
+    await author.waitSettled(practice);
+    const { question } = (await author.get(`/api/v1/lessons/${practice}/questions`)).json().questions[0];
+    const attempt = await author.post(`/api/v1/lessons/${practice}/commands`, {
+      kind: "question.submit", commandId: cid(), questionId: question.id, questionVersion: question.version, answer: "2",
+    });
+    expect(attempt.json().result.attempt.result.correct).toBe(true);
+    await author.send(practice, "/exercise Private exercise instruction");
+    await author.waitSettled(practice);
+    for (const [expectedSequence, id, title, text] of [
+      [0, "coach", "Coach", "Previous instructions"],
+      [1, "coach", "Coach", "Wait for my answer."],
+      [2, "review", "Reviewer", "Ask me to compare designs."],
+      [3, "private", "Private", "Unselected library prompt."],
+    ] as const) {
+      expect((await author.post(settings + "/commands", {
+        kind: "prompt.save", commandId: cid(), expectedSequence, id, title, text,
+      })).status).toBe(200);
+    }
+    expect((await author.post(settings + "/commands", {
+      kind: "focus.set", commandId: cid(), expectedSequence: 4, id: `study:${original.id}`,
+      promptId: "coach", override: "Keep the examples short.",
+    })).status).toBe(200);
+    const path = `${study}/${original.id}/export`;
+    const options = await author.get(path + "/options");
+    expect(options.json()).toMatchObject({ activePromptId: "coach", hasGuidance: true,
+      prompts: expect.arrayContaining([{ id: "coach", title: "Coach" }, { id: "review", title: "Reviewer" }]) });
+    expect(options.text).not.toMatch(/Wait for my answer|Previous instructions/);
+
+    const selected = { schedule: "fixed", activityIds: ["limits", "retries"], milestoneIds: ["limits"],
+      promptIds: ["review", "coach"], guidance: true };
+    expect((await author.post(path, { ...selected, milestoneIds: ["paging"] })).status).toBe(400);
+    expect((await author.post(path, { ...selected, promptIds: ["missing"] })).status).toBe(400);
+    const exported = await author.post(path, selected);
+    expect(exported.status, exported.text).toBe(200);
+    const bundle = exported.json();
+    expect(bundle).toMatchObject({
+      version: 2, milestoneIds: ["limits"], activePrompt: 0, guidance: "Keep the examples short.",
+      prompts: [{ title: "Coach", text: "Wait for my answer." }, { title: "Reviewer", text: "Ask me to compare designs." }],
+      timeline: { kind: "fixed", dates: {
+        retries: original.items.find(({ id }) => id === "retries")!.date,
+        limits: original.items.find(({ id }) => id === "limits")!.date,
+      } },
+      proposal: { activities: [{ id: "retries", sourceIndexes: [0] }, { id: "limits", sourceIndexes: [1] }],
+        sources: [original.proposal!.sources[0], original.proposal!.sources[2]] },
+    });
+    expect(exported.text).not.toMatch(/Previous instructions|Private exercise instruction|Unselected library prompt|lessonId|attemptId|evidence|availability/);
+    for (const invalid of [
+      { ...bundle, activePrompt: 2 },
+      { ...bundle, milestoneIds: ["limits", "limits"] },
+      { ...bundle, prompts: [{ ...bundle.prompts[0], history: [] }] },
+      { ...bundle, prompts: Array.from({ length: 60 }, () => ({ title: "Large", text: "a".repeat(10_000) })) },
+    ]) {
+      expect((await author.post(study + "/preview", invalid)).status).toBe(400);
+      expect((await author.post(commands, { kind: "study.import", commandId: cid(), share: invalid })).status).toBe(400);
+    }
+    expect((await author.post(study + "/preview", bundle)).json()).toEqual(bundle);
+    expect((await author.get(study)).json().goals).toHaveLength(1);
+
+    const fixed = await author.post(commands, { kind: "study.import", commandId: cid(), share: bundle });
+    expect(fixed.status, fixed.text).toBe(200);
+    const fixedPlan = await plan(author, fixed.json().result.goalId);
+    expect(fixedPlan.items.map(({ id, date }) => [id, date])).toEqual(Object.entries(bundle.timeline.dates));
+    const snapshot = (await author.get(settings)).json();
+    const focusPromptId = snapshot.focusInstructions[`study:${fixedPlan.id}`].promptId;
+    expect(focusPromptId).not.toBe("coach");
+    expect(snapshot.prompts.find(({ id }: { id: string }) => id === focusPromptId).current.text).toBe("Wait for my answer.");
+    expect(snapshot.prompts.filter(({ current }: { current: { title: string } }) => current.title === "Reviewer")).toHaveLength(2);
+
+    const flexible = (await author.post(path, { ...selected, schedule: "flexible" })).json();
+    const aWeekAfter = (date: string) => Array.from({ length: 7 }).reduce<string>((day) => nextStudyDay(day), date);
+    const nextWeek = aWeekAfter(original.today);
+    const deadline = aWeekAfter(nextWeek);
+    const weekday = new Date(deadline + "T00:00:00Z").getUTCDay();
+    const timing = { deadline, timezone: "UTC", availability: Array.from({ length: 7 }, (_, index) => index === weekday ? 50 : 0) };
+    const command = { kind: "study.import", commandId: cid(), share: flexible, timing };
+    const imported = await author.post(commands, command);
+    expect(imported.status, imported.text).toBe(200);
+    expect((await author.post(commands, command)).json()).toEqual(imported.json());
+    const goalId = imported.json().result.goalId;
+    const result = await plan(author, goalId);
+    expect(result).toMatchObject({ milestoneIds: ["limits"], ...timing, sharedSchedule: "flexible" });
+    expect(result.items.map(({ date }) => date)).toEqual([nextWeek, deadline]);
+    for (const item of result.items) {
+      expect(item.sharedWith).toBeUndefined();
+      expect(item).toMatchObject({ completed: false, lessonId: null, evidence: { attemptId: null, status: "unknown" } });
+    }
+    await author.stop();
+    const restarted = await startHost(dir, { tutor: new DemoAdapter(0) });
+    expect(await plan(restarted, goalId)).toEqual(result);
   });
 
   it("delivers focus chat guidance across study lessons and expires an exercise override when it closes", async () => {

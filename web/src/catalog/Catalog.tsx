@@ -3,15 +3,18 @@ import {
   API_PREFIX,
   MAX_PACK_FILE_BYTES,
   type CapabilityManifest,
+  type CatalogManifest,
   type LessonPackManifest,
   type PackageManifest,
   type PackagePermission,
   type PackagePreview,
   type PackageSource,
   type PackageSummary,
+  type PromptCollectionManifest,
 } from "@learnt/protocol";
 import { api, HttpError, newCommandId } from "../api.ts";
 import { CatalogIcon, HomeIcon, NotebookIcon } from "../components/icons.tsx";
+import { downloadJson } from "../downloadJson.ts";
 import { navigate } from "../router.ts";
 import { PackExport } from "./PackExport.tsx";
 import { ActivityContent, SourceCredits } from "./PackMaterial.tsx";
@@ -23,7 +26,11 @@ const permissionNames: Record<PackagePermission, string> = {
 };
 
 const packageKey = (pkg: PackageSummary) => `${pkg.kind}/${pkg.id}/${pkg.version}`;
-const packageType = (pkg: PackageSummary) => pkg.kind === "lesson-pack" ? "Lesson pack" : "Executable capability";
+const packageTypes: Record<PackageSummary["kind"], string> = {
+  "lesson-pack": "Lesson pack",
+  capability: "Executable capability",
+  "prompt-collection": "Prompt collection",
+};
 const errorText = (error: unknown) => error instanceof Error ? error.message : "The host could not complete the request.";
 
 function ToolPermissions({ tool }: { tool: CapabilityManifest }) {
@@ -57,8 +64,49 @@ function PackMaterials({ pack, openActivity, busy }: { pack: LessonPackManifest;
   );
 }
 
+function CollectionPreview({ collection, issues, busy }: { collection: PromptCollectionManifest; issues: string[]; busy: boolean }) {
+  return (
+    <>
+      <section className="catalog-section">
+        <h3>Teaching prompts</h3>
+        {collection.prompts.map(({ title, text }, index) => (
+          <details className="catalog-activity" key={index}>
+            <summary>{title}</summary>
+            <p className="catalog-prompt-text">{text}</p>
+          </details>
+        ))}
+      </section>
+      {Boolean(collection.suggestedActivities?.length) && <section className="catalog-section">
+        <h3>Suggested activities</h3>
+        <ul className="catalog-credits">{collection.suggestedActivities?.map((activity, index) => <li key={index}>{activity}</li>)}</ul>
+      </section>}
+      {Boolean(collection.requiresPacks?.length) && <section className="catalog-section">
+        <h3>Lesson packs used by the suggested activities</h3>
+        <ul className="catalog-credits">{collection.requiresPacks?.map((pack) => (
+          <li key={pack.id}>{pack.title} · v{pack.minimumVersion} or later</li>
+        ))}</ul>
+      </section>}
+      <footer className="catalog-actions">
+        {issues.length > 0 ? <div className="catalog-notice catalog-notice--warning" role="alert">
+          <strong>Download is blocked</strong>
+          {issues.map((issue) => <p key={issue}>{issue}</p>)}
+        </div> : <>
+          <p className="catalog-meta">Download the JSON file, then choose Import in the prompt library.</p>
+          <div className="catalog-actions__row">
+            <a className="catalog-download" href="#/settings/prompts">Open prompt library</a>
+            <button className="btn btn--primary" type="button" disabled={busy}
+              onClick={() => downloadJson(`${collection.id}-${collection.version}.json`, { prompts: collection.prompts }, 0)}>
+              Download prompts
+            </button>
+          </div>
+        </>}
+      </footer>
+    </>
+  );
+}
+
 export function PackagePreviewCard({ manifest, preview, busy, failure, install, download, openActivity }: {
-  manifest: PackageManifest;
+  manifest: CatalogManifest;
   preview?: PackagePreview;
   busy: boolean;
   failure: { message: string; uncertain: boolean } | null;
@@ -72,7 +120,7 @@ export function PackagePreviewCard({ manifest, preview, busy, failure, install, 
   return (
     <article className="catalog-card" aria-label={`${manifest.title} preview`}>
       <header className="catalog-card__header">
-        <p className="catalog-meta">{packageType(manifest)} · v{manifest.version}</p>
+        <p className="catalog-meta">{packageTypes[manifest.kind]} · v{manifest.version}</p>
         <h2>{manifest.title}</h2>
         <p className="catalog-meta">By {manifest.author}</p>
         <p>{manifest.description}</p>
@@ -80,8 +128,11 @@ export function PackagePreviewCard({ manifest, preview, busy, failure, install, 
       <section className="catalog-section">
         <h3>Permissions</h3>
         {manifest.kind === "capability" ? <ToolPermissions tool={manifest} />
-          : <p>Content only. This pack requests no permissions.</p>}
+          : <p>{manifest.kind === "prompt-collection"
+            ? "Content only. Imported prompts use the host’s existing permissions."
+            : "Content only. This pack requests no permissions."}</p>}
       </section>
+      {manifest.kind === "prompt-collection" && preview && <CollectionPreview collection={manifest} issues={preview.issues} busy={busy} />}
 
       {preview && manifest.kind === "lesson-pack" && (
         <section className="catalog-section">
@@ -105,7 +156,7 @@ export function PackagePreviewCard({ manifest, preview, busy, failure, install, 
       )}
       {manifest.kind === "capability" && !manifest.engine && <section className="catalog-section"><h3>Engine dependency</h3><p>No external engine required.</p></section>}
 
-      {install && (
+      {install && manifest.kind !== "prompt-collection" && (
         <footer className="catalog-actions">
           {failure ? (
             <div className="catalog-notice catalog-notice--error" role="alert">
@@ -192,9 +243,10 @@ export function Catalog({ installed }: { installed: boolean }) {
 
   async function install() {
     if (!selection || busy || pending) return;
+    const { commandId, source, preview } = selection;
+    if (source.type === "catalog" && source.kind === "prompt-collection") return;
     setBusy(true);
     setFailure(null);
-    const { commandId, source, preview } = selection;
     try {
       await api.installPackage({ kind: "package.install", commandId, source, previewToken: preview.token });
       setSelection({ ...selection, preview: {
@@ -263,7 +315,7 @@ export function Catalog({ installed }: { installed: boolean }) {
             <div className="catalog-page__header">
               <div>
                 <h1>{title}</h1>
-                <p>{installed ? "Shared lesson packs and tools saved to this library." : "Preview lesson packs and the tools they need before installing."}</p>
+                <p>{installed ? "Shared lesson packs and tools saved to this library." : "Discover lesson packs, tools, and teaching prompts."}</p>
               </div>
               {!installed && (
                 <>
@@ -293,7 +345,7 @@ export function Catalog({ installed }: { installed: boolean }) {
                       }
                       else void openPreview(() => ({ type: "catalog", kind: item.kind, id: item.id, version: item.version }));
                     }}>
-                    <span className="catalog-meta">{packageType(item)}</span>
+                    <span className="catalog-meta">{packageTypes[item.kind]}</span>
                     <strong>{item.title}</strong>
                     <span className="catalog-meta">{item.author} · v{item.version}</span>
                   </button>
