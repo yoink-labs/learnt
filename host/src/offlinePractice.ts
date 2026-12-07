@@ -8,6 +8,7 @@ import {
 import type { AssetStore } from "./assets.ts";
 import type { CanvasStore } from "./canvas.ts";
 import { utcnow, type Row } from "./db.ts";
+import { logFailure } from "./diagnostics.ts";
 import { InvalidPayload } from "./protocol.ts";
 import { toQuestion, type QuestionStore } from "./questions.ts";
 import type { TutorRouter } from "./routing.ts";
@@ -223,8 +224,8 @@ export class OfflinePractice {
       if (signal.aborted && threadId) {
         try {
           this.adapter.cancel({ threadId, turnId });
-        } catch (error) {
-          console.warn("[learnt] Could not cancel the tutor's practice selection.", error);
+        } catch {
+          logFailure("tutor_cleanup");
         }
       }
       return null;
@@ -237,8 +238,8 @@ export class OfflinePractice {
   private async releaseThread(threadId: string): Promise<void> {
     try {
       await this.adapter.releaseThread?.(threadId);
-    } catch (error) {
-      console.warn("[learnt] Could not release the tutor's practice thread.", error);
+    } catch {
+      logFailure("tutor_cleanup");
     }
   }
 

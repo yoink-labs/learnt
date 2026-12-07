@@ -13,21 +13,15 @@ import {
   type PackagePreview,
   type PackageReceipt,
   type PackageSource,
-  type PackageSummary,
   type PackActivitySelection,
   type PackExportSelection,
   type PackLessonMaterial,
 } from "@learnt/protocol";
 import { type Database, utcnow } from "./db.ts";
 import { bundledPackages } from "./packageCatalog.ts";
+import { compareVersions, releaseContentHash, releaseIssues } from "./packageRelease.ts";
 import { resolveRuntime } from "./packageRuntime.ts";
 import { canonicalJson, CommandRejected, newId, payloadHash, type Store } from "./store.ts";
-
-function compareVersions(left: string, right: string): number {
-  const a = left.split(".").map(Number);
-  const b = right.split(".").map(Number);
-  return (a[0]! - b[0]!) || (a[1]! - b[1]!) || (a[2]! - b[2]!);
-}
 
 function meetsVersion(version: string, minimum: string): boolean {
   return version.split(".")[0] === minimum.split(".")[0] && compareVersions(version, minimum) >= 0;
@@ -48,11 +42,6 @@ export class PackageStore {
     private readonly curated: () => readonly PackageManifest[] = () => bundledPackages,
     private readonly resolve = resolveRuntime,
   ) {}
-
-  catalog(): { packages: PackageSummary[] } {
-    return { packages: this.curated().map(({ schemaVersion, kind, id, title, author, version, description }) =>
-      ({ schemaVersion, kind, id, title, author, version, description })) };
-  }
 
   downloadPack(id: string, version: string): LessonPackManifest {
     const pack = this.curated().find((p): p is LessonPackManifest => p.kind === "lesson-pack" && p.id === id && p.version === version);
@@ -85,15 +74,17 @@ export class PackageStore {
       title: pack.title,
       author: pack.author,
       description: pack.description,
+      ...(pack.compatibleHost && { compatibleHost: pack.compatibleHost }),
       permissions: [],
       activities,
       requires: pack.requires.filter((requirement) => capabilities.has(requirement.id)),
       sources: pack.sources.filter((source) => credits.has(source.id)),
     };
-    if (canonicalJson(share) !== canonicalJson(pack)) {
+    if (canonicalJson({ ...share, contentHash: pack.contentHash }) !== canonicalJson(pack)) {
       const suffix = payloadHash("package.export", { ...share }).slice(0, 24);
       share.id = `share-${suffix}`;
     }
+    if (pack.contentHash !== undefined) share.contentHash = releaseContentHash(share);
     return share;
   }
 
@@ -182,14 +173,14 @@ export class PackageStore {
     const { id, minimumVersion } = requirement;
     let issue: string | undefined;
     if (installed && meetsVersion(installed.version, minimumVersion)) {
-      issue = this.runtimeIssue(installed);
+      issue = releaseIssues(installed)[0] ?? this.runtimeIssue(installed);
       if (!issue) return { requirement, status: "installed", capability: installed };
     }
     const candidates = this.curated().filter((p): p is CapabilityManifest =>
       p.kind === "capability" && p.id === id && meetsVersion(p.version, minimumVersion))
       .sort((a, b) => compareVersions(b.version, a.version));
     for (const candidate of candidates) {
-      const problem = updateIssue(candidate, installed) ?? this.runtimeIssue(candidate);
+      const problem = updateIssue(candidate, installed) ?? releaseIssues(candidate)[0] ?? this.runtimeIssue(candidate);
       if (!problem) return { requirement, status: "available", capability: candidate };
       issue ??= problem;
     }
@@ -212,14 +203,14 @@ export class PackageStore {
       .filter((p): p is CapabilityManifest => p.kind === "capability").map((p) => [p.id, p]));
     const targets: PackageManifest[] = [];
     const dependencies: DependencyPreview[] = [];
-    const issues: string[] = [];
+    const issues = releaseIssues(manifest);
     const versionIssue = updateIssue(manifest, current);
     if (versionIssue) issues.push(versionIssue);
 
-    if (manifest.kind === "capability") {
+    if (manifest.kind === "capability" && !issues.length) {
       const issue = this.runtimeIssue(manifest);
       if (issue) issues.push(issue);
-    } else {
+    } else if (manifest.kind === "lesson-pack") {
       for (const requirement of manifest.requires) {
         const dependency = this.dependency(requirement, capabilities.get(requirement.id));
         const activities = manifest.activities.filter((a) => a.capabilities.includes(requirement.id)).map((a) => a.title);

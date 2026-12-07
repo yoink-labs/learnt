@@ -27,7 +27,7 @@ import { Diagram } from './QuestionBankView';
 import { useLessonFeed } from './useLessonFeed';
 import { StudyTimer, useStudyTimer } from './StudyTimer';
 import { NotebookView } from './NotebookView';
-import { EquationTools, type Selection } from './math/EquationTools';
+import { EquationTools } from './math/EquationTools';
 import { MathText } from './math/MathText';
 
 const MESSAGE_LIMIT = 20_000;
@@ -44,7 +44,10 @@ function Action({ label, onPress, disabled, styles, link }: { label: string; onP
   </Pressable>;
 }
 
-function Item({ item, conn, turn, explore, suggestion, styles }: { item: TimelineItem; conn: HostConnection; turn?: Turn; explore?: (id: string) => void; suggestion?: string; styles: LessonStyles }) {
+function Item({ item, conn, turn, explore, suggestion, openLesson, styles }: {
+  item: TimelineItem; conn: HostConnection; turn?: Turn; explore?: (id: string) => void;
+  suggestion?: string; openLesson: (lessonId: string, messageId?: string) => void; styles: LessonStyles;
+}) {
   if (item.kind === 'message') {
     const m = item.message;
     const action = explore && <Action styles={styles} label="Explore here" onPress={() => explore(m.id)} />;
@@ -68,6 +71,7 @@ function Item({ item, conn, turn, explore, suggestion, styles }: { item: Timelin
         </View>
       );
     }
+    const related = m.relatedLesson;
     return (
       <View style={styles.tutor} testID="tutor-message">
         <View style={styles.tutorHead}>
@@ -75,6 +79,10 @@ function Item({ item, conn, turn, explore, suggestion, styles }: { item: Timelin
           <Text style={styles.meta}>{time(m.createdAt)}</Text>
         </View>
         <Prose style={styles.tutorText} text={m.text} />
+        {related && <View>
+          <Action styles={styles} link label={`Earlier material · ${related.lessonTitle}`} onPress={() => openLesson(related.lessonId, related.messageId)} />
+          <Action styles={styles} label="Resume lesson" onPress={() => openLesson(related.lessonId)} />
+        </View>}
         {suggestion && <Text style={styles.meta}>Suggested exploration · {suggestion}</Text>}
         {action}
       </View>
@@ -156,7 +164,7 @@ function targetMessage(target: SearchLocation | undefined): string | null {
 export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPreview, colors, scale, reducedMotion, settingsOpen }: {
   conn: HostConnection;
   lessonId: string;
-  onOpen: (id: string) => void;
+  onOpen: (id: string, messageId?: string) => void;
   onStudy: () => void;
   target?: SearchLocation;
   diagramPreview?: DiagramPreview;
@@ -168,8 +176,8 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
   const styles = makeStyles(colors, scale);
   const wasLoaded = useRef(false);
   const { state, error, connection } = useLessonFeed(conn, lessonId);
-  const draftState = useLessonDraft(conn, lessonId);
-  const { draft } = draftState;
+  const draftState = useLessonDraft(conn, lessonId, connection === 'live');
+  const { draft, selection } = draftState;
   const [explorations, setExplorations] = useState<LessonExplorations | null>(null);
   const [exploreError, setExploreError] = useState<string | null>(null);
   const [exploreBusy, setExploreBusy] = useState(false);
@@ -214,9 +222,9 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
 
   const place = useRef({ messageId: null, offset: 0, atEnd: true });
   const positioned = useRef(false);
-  const openFromHere = async (id: string) => {
+  const openFromHere = async (id: string, messageId?: string) => {
     await draftState.savePlace(place.current);
-    onOpen(id);
+    onOpen(id, messageId);
   };
 
   const items = state ? timeline(state) : [];
@@ -224,7 +232,7 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
     const sent = forwarded.current;
     if (sent && state?.messages.some((message) => message.text === sent.draft.trim() &&
       Date.parse(message.createdAt) >= sent.since - 1000 && message.attachments?.some(({ source }) => source === 'mac'))) {
-      draftState.sent(sent.revision);
+      draftState.sent(sent.revision, true);
       forwarded.current = null;
     }
   }, [state]);
@@ -344,7 +352,6 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
   const [guidance, setGuidance] = useState<EffectiveInstructions | null>(null);
   const [guidanceError, setGuidanceError] = useState('');
   const input = useRef<TextInput>(null);
-  const selection = useRef<Selection | null>(null);
   useEffect(() => {
     if (!guidanceOpen) return;
     let current = true;
@@ -494,13 +501,13 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
                 landed.current = true;
                 scroller.current?.scrollTo({ y: Math.max(0, e.nativeEvent.layout.y - 40), animated: false });
               }}>
-              <Item styles={styles} item={item} conn={conn} turn={turn}
+              <Item styles={styles} item={item} conn={conn} turn={turn} openLesson={openFromHere}
                 explore={explorations && !exploreBusy ? startExploration : undefined}
                 suggestion={item.message.author === 'tutor'
                   ? explorations?.suggestions[state?.turns[item.message.turnId]?.learnerMessageId ?? ''] : undefined} />
             </View>
           ) : (
-            <Item styles={styles} key={item.kind === 'message' ? item.message.id : `provisional-${item.turnId}`} item={item} conn={conn} turn={turn}
+            <Item styles={styles} key={item.kind === 'message' ? item.message.id : `provisional-${item.turnId}`} item={item} conn={conn} turn={turn} openLesson={openFromHere}
               explore={explorations && !exploreBusy ? startExploration : undefined}
               suggestion={item.kind === 'message' && item.message.author === 'tutor'
                 ? explorations?.suggestions[state?.turns[item.message.turnId]?.learnerMessageId ?? ''] : undefined} />
@@ -553,13 +560,17 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
             multiline
             autoFocus
             value={draft}
+            selection={draftState.selectionOverride}
             maxLength={MESSAGE_LIMIT}
-            onSelectionChange={({ nativeEvent }) => { selection.current = nativeEvent.selection; }}
+            onSelectionChange={({ nativeEvent }) => {
+              const revision = draftState.revision();
+              draftState.select(nativeEvent.selection, ![...sendVersions.current.values()].includes(revision));
+            }}
             placeholder={answer ? 'Enter an equation…' : 'Ask a follow-up…'}
             placeholderTextColor={colors.tertiary}
             onChangeText={(value) => {
               studyTimer.activity();
-              draftState.change(value);
+              draftState.edit(value);
             }}
             onSubmitEditing={onSend}
             {...submitOnEnter}

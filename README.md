@@ -83,10 +83,27 @@ For example, serve the repository's `catalog/` folder with
 built host with `LEARNT_CATALOG_URL=http://127.0.0.1:8010/index.json npm start`.
 Reopen or reload Catalog to discover changes on the running host.
 
+Publish teaching prompt collections in the optional `promptCollections` array
+so older hosts can continue reading the lesson packs and tools in `packages`.
+Collections declare empty permissions, include 1–100 prompts with a title and
+instructions, and can list suggested activities and lesson pack dependencies.
+The Catalog checks host compatibility and any declared hash before offering a
+JSON download. Import that file from Settings → Prompts.
+
 The document has `schemaVersion: 1` and a `packages` array of complete manifests.
 It is limited to 4 MiB. Publish changed manifests under new package versions
 and keep any earlier releases you want learners to discover in the array.
 Capabilities must use tools and engines already supported by the host.
+Releases can declare `compatibleHost` with stable `minimum` (inclusive) and
+`before` (exclusive) versions. The host compares the range with the version in
+`host/package.json`. A release can declare `contentHash` as the lowercase
+SHA-256 hex digest of its full manifest with `contentHash` omitted. Hash compact
+JSON with recursively sorted object keys, original array order, and non-ASCII
+characters escaped (Python `json.dumps(manifest, sort_keys=True, separators=(",", ":"))`).
+The digest covers the inline release and its tool references. Preview and install
+check declarations on the release and the tools it needs. Existing manifests can
+omit either field.
+
 If the feed is unavailable or invalid, the host keeps its last valid catalog
 for that run. The bundled releases, installed library, and private pack
 imports with locally available dependencies work offline after restart.
