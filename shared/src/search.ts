@@ -41,7 +41,7 @@ export type SearchLocation =
   | { kind: "message"; lessonId: string; messageId: string }
   | { kind: "question"; lessonId: string; questionId: string; version: number; messageId: string | null }
   | { kind: "object"; lessonId: string; objectId: string; revision: number }
-  | { kind: "notebook"; lessonId: string; pageId: string; blockId?: string }
+  | { kind: "notebook"; lessonId: string; pageId: string; blockId?: string; passageRevision?: number }
   | { kind: "card"; lessonId: string; cardId: string; questionVersion: number };
 
 /** The neighbourhood of a diagram hit, current as of the indexed revision, so it can be recognised. */

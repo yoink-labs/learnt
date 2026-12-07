@@ -127,6 +127,44 @@ describe("concept connections", () => {
     expect((await graph(restarted)).connections[0]?.target).toMatchObject({ available: false, quote: timing });
   });
 
+  it("quotes the chosen notebook revision and keeps the live backlink tied to the same block", async () => {
+    const tutor = new FakeAdapter();
+    const host = await startHost(tempDir(), { tutor });
+    const lessonId = await host.createLesson("Clock notes");
+    const another = await host.createLesson("Signal timing");
+    const target = await message(host, another, timing);
+    const source = { kind: "notebook", lessonId, pageId: "notes", blockId: "drift", revision: 1 } satisfies ConceptSource;
+    const command = async (data: object) => host.post(`/api/v1/lessons/${lessonId}/commands`, { commandId: cid(), ...data });
+    const compose = (fields: object) => command({ kind: "notebook.compose", pageId: source.pageId, ...fields });
+    const block = { kind: "passage", id: source.blockId, text: clock };
+    await note(host, lessonId, "clock-diagram", "Clock diagram");
+    expect((await compose({ title: "Lab notes", blocks: [block,
+      { kind: "diagram", id: "diagram", objectIds: ["clock-diagram"] },
+    ] })).status).toBe(200);
+    expect((await compose({ expectedRevision: 1, blocks: [{ ...block, text: "The corrected clock is now stable." }] })).status).toBe(200);
+
+    tutor.opts.reply = JSON.stringify(proposal);
+    const connect = (location: ConceptSource) => host.post("/api/v1/concepts/connect", { commandId: cid(), source: location, target });
+    expect((await connect({ ...source, lessonId: another })).status).toBe(404);
+    expect((await connect({ ...source, revision: 9 })).status).toBe(404);
+    expect((await connect({ ...source, blockId: "diagram" })).status).toBe(404);
+    expect((await connect({ ...source, revision: 2 })).status).toBe(422);
+    const saved = await connect(source);
+    expect(saved.status, saved.text).toBe(200);
+    expect(await graph(host, another)).toMatchObject({
+      connections: [{ source: { source, quote: clock, available: true }, target: { source: target, quote: timing } }],
+    });
+    expect(conceptSourceLink(source)).toBe(`/lessons/${lessonId}?notebook=notes&block=drift`);
+
+    expect((await compose({ expectedRevision: 2, blocks: [{ ...block, text: clock }] })).status).toBe(200);
+    const sameAppearance = await connect({ ...source, revision: 3 });
+    expect(sameAppearance.json().result.connectionId).toBe(saved.json().result.connectionId);
+    expect((await graph(host)).concepts.find(({ name }) => name === "Clock drift")?.referenceCount).toBe(1);
+    expect((await compose({ expectedRevision: 3, blocks: [] })).status).toBe(200);
+    expect((await graph(host)).connections[0]?.source).toMatchObject({ source, quote: clock, available: false });
+    expect((await connect(source)).status).toBe(404);
+  });
+
   it("does not write edges for missing or fabricated evidence, or when the tutor finds no relationship", async () => {
     const tutor = new FakeAdapter();
     const host = await startHost(tempDir(), { tutor });

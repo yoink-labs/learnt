@@ -8,6 +8,7 @@ import {
 } from "@learnt/protocol";
 import { api, newCommandId } from "../api.ts";
 import { errorText } from "../chat.ts";
+import type { ConnectionSeed } from "../concepts/Concepts.tsx";
 import { EquationEditor } from "../math/EquationEditor.tsx";
 import { replaceEquation, type EquationTarget } from "../math/equationEdit.ts";
 import { DiagramArt, DiagramCaption } from "./Diagram.tsx";
@@ -31,11 +32,12 @@ interface Props {
   run(command: NotebookIntent): Promise<boolean>;
   label(objectId: string, revision: number, text: string): Promise<boolean>;
   openCanvas(objectId: string): void;
+  connect(seed: ConnectionSeed, trigger: HTMLButtonElement): void;
 }
 
 const ident = () => newCommandId();
 
-export function NotebookPane({ active, lessonId, pages, objects, target, busy, mathKeyboard, error, run, label, openCanvas }: Props) {
+export function NotebookPane({ active, lessonId, pages, objects, target, busy, mathKeyboard, error, run, label, openCanvas, connect }: Props) {
   const { initial, save } = useNotebookPosition(lessonId);
   const [selected, setSelected] = useState<{ id: string; scrollTop: number }>();
   const [draft, setDraft] = useState<PassageDraft | null>(null);
@@ -238,6 +240,10 @@ export function NotebookPane({ active, lessonId, pages, objects, target, busy, m
           } : undefined} /> : "Empty passage"}</div>
           <div className="notebook__actions">
             <button type="button" className="link-btn" disabled={!!draft} onClick={() => startDraft(edit)}>Edit passage</button>
+            <button type="button" className="link-btn" disabled={busy || !block.text.trim()} onClick={(event) => connect({
+              source: { kind: "notebook", lessonId, pageId: page.id, blockId: block.id, revision: page.revision },
+              preview: block.text.slice(0, 250),
+            }, event.currentTarget)}>Connect</button>
             {!addingDiagram && <button type="button" className="link-btn" disabled={page.blocks.length >= NOTEBOOK_BLOCK_LIMIT} onClick={() => startDiagram(block.id)}>Place diagram beside passage</button>}
             {source && <SourceLink lessonId={lessonId} pageId={page.id} blockId={block.id} source={source} />}
           </div>

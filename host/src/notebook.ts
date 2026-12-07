@@ -26,6 +26,15 @@ export function notebookPages(db: Database, lessonId: string): NotebookPage[] {
   ).map((row) => JSON.parse(String(row.page_json)) as NotebookPage);
 }
 
+export function notebookPageAt(db: Database, lessonId: string, pageId: string, revision?: number): NotebookPage | null {
+  const row = revision === undefined
+    ? db.get(`SELECT r.page_json FROM notebook_pages p
+        JOIN notebook_revisions r ON r.lesson_id = p.lesson_id AND r.page_id = p.id AND r.revision = p.revision
+        WHERE p.lesson_id = ? AND p.id = ? AND p.deleted = 0`, lessonId, pageId)
+    : db.get("SELECT page_json FROM notebook_revisions WHERE lesson_id = ? AND page_id = ? AND revision = ?", lessonId, pageId, revision);
+  return row?.page_json ? JSON.parse(String(row.page_json)) as NotebookPage : null;
+}
+
 export class NotebookStore {
   constructor(private readonly store: Store) {}
 
@@ -125,9 +134,9 @@ export class NotebookStore {
   }
 
   revision(lessonId: string, id: string, revision: number): NotebookPage {
-    const row = this.db.get("SELECT page_json FROM notebook_revisions WHERE lesson_id = ? AND page_id = ? AND revision = ?", lessonId, id, revision);
-    if (!row?.page_json) throw new CommandRejected("not_found", "Page revision not found in this lesson.", 404);
-    return JSON.parse(String(row.page_json)) as NotebookPage;
+    const page = notebookPageAt(this.db, lessonId, id, revision);
+    if (!page) throw new CommandRejected("not_found", "Page revision not found in this lesson.", 404);
+    return page;
   }
 
   private undo(lessonId: string, command: Extract<NotebookCommand, { kind: "notebook.undo" }>) {

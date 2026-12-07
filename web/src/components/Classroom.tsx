@@ -1340,7 +1340,7 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
       </div>
       <div className="classroom__surface" hidden={!notebook}>
         <NotebookPane active={notebook} lessonId={lessonId} pages={pages} objects={objects} target={notebookTarget}
-          busy={notebookBusy} mathKeyboard={appearance.mathKeyboard} error={notebookError} run={notebookCommand} openCanvas={openCanvasObject}
+          busy={notebookBusy} mathKeyboard={appearance.mathKeyboard} error={notebookError} run={notebookCommand} openCanvas={openCanvasObject} connect={openConnections}
           label={(objectId, expectedRevision, text) => notebookCommand({ kind: "object.label", objectId, expectedRevision, text })} />
       </div>
       {workVisited && <div className="classroom__work-slot" hidden={!workOpen}>
