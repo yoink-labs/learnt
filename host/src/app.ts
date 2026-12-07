@@ -49,6 +49,7 @@ import { ObservationStore, observationRoute } from "./observations.ts";
 import { BankStore, bankRoute } from "./bank.ts";
 import { parseInstallPackage, parsePackActivity, parsePackExport, parsePackageSource } from "./packageProtocol.ts";
 import { PackageStore } from "./packages.ts";
+import { CuratedCatalog } from "./packageCatalog.ts";
 import { ChessAnalyzer } from "./stockfish.ts";
 import { CodeRuns, parseCodeRunCursor, parseStartCodeRun } from "./codeRuns.ts";
 import { parseClientId, parseReadingUpdate, ReadingStore } from "./reading.ts";
@@ -193,7 +194,8 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     throw err;
   }
   const store = new Store(db, settings.adapter);
-  const packages = new PackageStore(db);
+  const catalog = new CuratedCatalog(settings.catalogUrl);
+  const packages = new PackageStore(db, () => catalog.packages());
   const canvas = new CanvasStore(store, packages);
   const chess = new ChessAnalyzer(packages);
   const codeRuns = new CodeRuns(store, canvas, opts.codeTimeoutMs);
@@ -521,20 +523,29 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     if (route === "/settings/instructions" && get) {
       return sendJson(res, 200, librarySettings.effective(query.get("lesson"), query.get("focus") ?? undefined), { "cache-control": "no-store" });
     }
-    if (route === "/catalog" && get) return sendJson(res, 200, packages.catalog());
+    if (route === "/catalog" && get) {
+      await catalog.refresh();
+      return sendJson(res, 200, packages.catalog(), { "cache-control": "no-store" });
+    }
     const packDownload = /^\/catalog\/packs\/([^/]+)\/([^/]+)\/download$/.exec(route);
     if (packDownload && get) {
+      await catalog.refresh();
       const pack = packages.downloadPack(packDownload[1]!, packDownload[2]!);
       return sendJson(res, 200, pack, {
+        "cache-control": "no-store",
         "content-disposition": `attachment; filename="${pack.id}-${pack.version}.json"`,
         "x-content-type-options": "nosniff",
       });
     }
     if (route === "/catalog/preview" && method === "POST") {
-      return sendJson(res, 200, packages.preview(parsePackageSource(await readJson(req))));
+      const source = parsePackageSource(await readJson(req));
+      await catalog.refresh();
+      return sendJson(res, 200, packages.preview(source));
     }
     if (route === "/catalog/install" && method === "POST") {
-      return sendJson(res, 200, packages.install(parseInstallPackage(await readJson(req))));
+      const command = parseInstallPackage(await readJson(req));
+      await catalog.refresh();
+      return sendJson(res, 200, packages.install(command));
     }
     if (route === "/library/packages" && get) return sendJson(res, 200, packages.library());
     if (route === "/library/packages/export" && method === "POST") {
