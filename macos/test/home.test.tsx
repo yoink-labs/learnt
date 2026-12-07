@@ -11,7 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { createHostApi, newCommandId, studyDate } from '@learnt/protocol';
+import { createHostApi, newCommandId, studyDate, type CanvasObject, type KeepReplyCommand, type ObjectCommandResult } from '@learnt/protocol';
 import type { HomeAttempt } from '../src/homeQuestionStorage';
 
 const hostBundle = resolve('../host/dist/learnt.mjs');
@@ -452,6 +452,172 @@ test('a committed Home start reuses its IDs after a sibling starts another quest
       console.log('Quit without window restoration → the new window takes the question its closed window left');
     } finally {
       await unmount();
+      try { await host?.stop(); }
+      finally {
+        Reflect.deleteProperty(globalThis, 'learntTestLaunch');
+        await rm(fixture, { recursive: true, force: true });
+      }
+    }
+  });
+
+test('Mac transcript recovers pins across lost requests, lost receipts and another client saving',
+  { timeout: 30_000 }, async () => {
+    const fixture = await mkdtemp(resolve('build', 'keep-reply-'));
+    const realFetch = globalThis.fetch;
+    let host: Awaited<ReturnType<typeof startHost>> | undefined;
+    let tree: ReactTestRenderer | undefined;
+    try {
+      host = await startHost(resolve(fixture, 'library'));
+      const { hostUrl, token } = host;
+      const launch = { token, session: '', ...questionFile(resolve(fixture, 'home-questions.json')) };
+      Object.assign(globalThis, { learntTestLaunch: launch });
+      const { default: App } = await import(new URL('./mac-home-app.mjs?run=keep-reply', import.meta.url).href);
+      await act(async () => { tree = create(<App hostUrl={hostUrl} windowId={windowId} />); });
+      await until(() => launch.session, 'native bearer sign-in');
+      const api = createHostApi({ baseUrl: hostUrl, headers: () => ({ authorization: `Bearer ${launch.session}` }) });
+      const find = (id: string) => tree?.root.findAllByProps({ testID: id })[0];
+      const question = await until(() => find('home-question'), 'Home question');
+      await act(async () => question.props.onChangeText('Why do fractions need a common denominator?'));
+      const start = await until(() => !find('home-start')?.props.disabled && find('home-start'), 'enabled Home start');
+      await act(async () => { start.props.onPress(); });
+
+      const tutor = await until(() => find('tutor-message'), 'committed tutor reply');
+      const action = (label: string) => tutor.findAllByType('NativePressable').find((node) =>
+        node.findAllByType('NativeText').some((text) => text.props.children === label));
+      const keep = action('Keep this on the canvas');
+      assert.ok(keep);
+      const learner = await until(() => find('learner-message'), 'learner message');
+      assert.ok(!learner.findAllByType('NativeText').some((text) => text.props.children === 'Keep this on the canvas'));
+      const [lesson] = (await api.lessons()).lessons;
+      assert.ok(lesson);
+      const before = await api.snapshot(lesson.id);
+      const reply = before.messages.find((message) => message.author === 'tutor');
+      assert.ok(reply);
+
+      const commands: KeepReplyCommand[] = [];
+      let committed = false;
+      globalThis.fetch = async (...args: Parameters<typeof fetch>) => {
+        const response = await realFetch(...args);
+        const command = JSON.parse(String(args[1]?.body ?? '{}'));
+        if (command.kind === 'canvas.keep_reply') {
+          commands.push(command);
+          if (commands.length === 1) {
+            committed = response.ok;
+            throw new TypeError('Network request failed');
+          }
+        }
+        return response;
+      };
+
+      await act(async () => {
+        void keep.props.onPress();
+        void keep.props.onPress();
+      });
+      const retry = await until(() => action('Retry keeping on canvas'), 'pin retry after lost response');
+      assert.ok(committed);
+      assert.equal(commands.length, 1, 'rapid presses submit only one request');
+      const embedded = () => tree?.root.findByType('LearntClassroom');
+      assert.equal(embedded()?.parent?.props.accessibilityElementsHidden, true);
+      const saved = (await api.snapshot(lesson.id)).objects?.filter((object) => object.sourceMessageId === reply.id) ?? [];
+      assert.equal(saved.length, 1);
+      const [note] = saved;
+      assert.ok(note);
+      assert.equal(note.text, reply.text);
+      await until(() => tree?.root.findAll((node) => Array.isArray(node.props.objects) &&
+        node.props.objects.some((object: CanvasObject) => object.id === note?.id)).length, 'saved note in the Mac feed');
+
+      await act(async () => { void retry.props.onPress(); });
+      const canvas = await until(() => embedded()?.props.request.objectId && embedded(), 'focused embedded canvas');
+      assert.equal(commands.length, 2);
+      assert.ok(commands[0]?.commandId);
+      assert.equal(commands[0].messageId, reply.id);
+      assert.deepEqual(commands[1], commands[0], 'retry reuses the full command payload');
+      assert.equal(canvas.props.request.mode, 'canvas');
+      assert.equal(canvas.props.request.lessonId, lesson.id);
+      assert.equal(canvas.props.request.objectId, note?.id);
+      assert.equal(canvas.parent?.props.accessibilityElementsHidden, false);
+      const after = await api.snapshot(lesson.id);
+      assert.deepEqual(after.objects?.filter((object) => object.sourceMessageId === reply.id), saved);
+      assert.deepEqual(after.messages, before.messages);
+
+      const backToChat = async () => {
+        const back = tree?.root.findAllByType('NativePressable').find((node) =>
+          node.findAllByType('NativeText').some((text) => text.props.children === 'Back to chat'));
+        assert.ok(back);
+        await act(async () => { back.props.onPress(); });
+      };
+      await backToChat();
+      const show = action('Show on canvas');
+      assert.ok(show);
+      await act(async () => { void show.props.onPress(); });
+      assert.equal(embedded()?.props.request.objectId, note?.id);
+      assert.equal(embedded()?.parent?.props.accessibilityElementsHidden, false);
+      assert.equal(commands.length, 2, 'reopening a saved note sends no new pin command');
+      console.log('Host committed the pin before the response was lost. Retry replayed the same command and focused the one saved note. The note links to the original reply.');
+
+      await backToChat();
+      const deleteNote = (objectId: string, expectedRevision: number) => api.command(lesson.id, {
+        kind: 'object.delete', commandId: newCommandId(), objectId, expectedRevision,
+      });
+      await act(async () => { await deleteNote(note.id, note.revision); });
+      const pinAgain = await until(() => action('Keep this on the canvas'), 'keep action after deleting the first note');
+      let rejected = 0;
+      globalThis.fetch = async (...args: Parameters<typeof fetch>) => {
+        const command = JSON.parse(String(args[1]?.body ?? '{}'));
+        if (command.kind === 'canvas.keep_reply' && !rejected) {
+          rejected++;
+          return Response.json({ error: { code: 'not_found', message: 'Pin rejected for this test' } }, { status: 404 });
+        }
+        return realFetch(...args);
+      };
+      await act(async () => { await pinAgain.props.onPress(); });
+      assert.ok(action('Retry keeping on canvas'));
+      const alerts = () => tutor.findAllByType('NativeText').filter((node) => node.props.accessibilityRole === 'alert');
+      assert.ok(alerts().some((node) => node.props.children === 'Pin rejected for this test'));
+
+      const remote = createHostApi({ baseUrl: hostUrl, headers: () => ({ authorization: `Bearer ${launch.session}` }), fetch: realFetch });
+      const { result: remoteNote } = await remote.command<ObjectCommandResult>(lesson.id, {
+        kind: 'canvas.keep_reply', commandId: newCommandId(), messageId: reply.id, x: 40, y: 50,
+      });
+      const showRemote = await until(() => action('Show on canvas'), 'show action for the note from another client');
+      assert.equal(alerts().length, 0);
+      await act(async () => { await showRemote.props.onPress(); });
+      assert.equal(embedded()?.props.request.objectId, remoteNote.objectId);
+      await backToChat();
+      await act(async () => { await deleteNote(remoteNote.objectId, remoteNote.revision); });
+      await until(() => action('Keep this on the canvas'), 'fresh keep action after removing the remote note');
+      assert.equal(alerts().length, 0);
+      console.log('A definitive rejection cleared when a separate client saved the reply. The Mac reopened the remote note and the old error stayed cleared when that note was removed.');
+
+      const keepAfterDelete = action('Keep this on the canvas');
+      assert.ok(keepAfterDelete);
+      const lostRequests: KeepReplyCommand[] = [];
+      globalThis.fetch = async (...args: Parameters<typeof fetch>) => {
+        const command = JSON.parse(String(args[1]?.body ?? '{}'));
+        if (command.kind === 'canvas.keep_reply') {
+          lostRequests.push(command);
+          if (lostRequests.length === 1) throw new TypeError('Request lost before reaching the host');
+        }
+        return realFetch(...args);
+      };
+      await act(async () => { await keepAfterDelete.props.onPress(); });
+      const retryLostRequest = await until(() => action('Retry keeping on canvas'), 'retry before any pin committed');
+      assert.equal(lostRequests.length, 1);
+      assert.equal((await api.snapshot(lesson.id)).objects?.filter((object) => object.sourceMessageId === reply.id).length, 0);
+      const { result: otherNote } = await remote.command<ObjectCommandResult>(lesson.id, {
+        kind: 'canvas.keep_reply', commandId: newCommandId(), messageId: reply.id, x: 60, y: 70,
+      });
+      await until(() => tree?.root.findAll((node) => Array.isArray(node.props.objects) &&
+        node.props.objects.some((object: CanvasObject) => object.id === otherNote.objectId)).length, 'other client pin delivered to Mac');
+      await act(async () => { await retryLostRequest.props.onPress(); });
+      assert.deepEqual(lostRequests, [lostRequests[0], lostRequests[0]], 'retry preserves its original command');
+      const liveNotes = (await api.snapshot(lesson.id)).objects?.filter((object) => object.sourceMessageId === reply.id);
+      assert.deepEqual(liveNotes?.map((object) => object.id), [otherNote.objectId], 'retry reuses the note from the other device');
+      assert.equal(embedded()?.props.request.objectId, otherNote.objectId);
+      console.log('The first Mac request never reached the host. After another client pinned, the identical retry focused its note without creating a copy.');
+    } finally {
+      globalThis.fetch = realFetch;
+      if (tree) await act(async () => tree?.unmount());
       try { await host?.stop(); }
       finally {
         Reflect.deleteProperty(globalThis, 'learntTestLaunch');

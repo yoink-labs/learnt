@@ -2,7 +2,7 @@ import {
   FOCUS_BUNDLE_PROMPT_LIMIT, STUDY_SHARE_MAX_BYTES, STUDY_SOURCE_KINDS,
   type FocusBundleSelection, type StudyCommand, type StudyProposal, type StudyShare,
 } from "@learnt/protocol";
-import { MAX_ATTACHMENT_PAGES } from "@learnt/protocol";
+import { MAX_ASSET_CAPTION, MAX_ATTACHMENT_PAGES } from "@learnt/protocol";
 import { GLOSSARY_EXCERPT_LENGTH, GLOSSARY_TERM_LENGTH, GLOSSARY_TERMS_PER_REPLY, type GlossaryTerm } from "@learnt/protocol";
 import { fixedStudyDates, studyActivityOrder } from "./scheduleStudy.ts";
 /**
@@ -879,9 +879,11 @@ export const cardRevisit = obj({ ...bankEntryShape, canvasSequence: int({ min: 0
 
 const searchLocation = union("kind", {
   lesson: obj({ kind: lit("lesson"), lessonId: str() }),
-  message: obj({ kind: lit("message"), lessonId: str(), messageId: str() }),
+  message: obj({ kind: lit("message"), lessonId: str(), messageId: str(),
+    attachment: optional(obj({ hash: pattern(/^[a-f0-9]{64}$/, "a SHA-256 hash"), page: int({ min: 0, max: MAX_ATTACHMENT_PAGES }) })),
+  }),
   question: obj({ kind: lit("question"), lessonId: str(), questionId: str(), version: int({ min: 1 }), messageId: nullable(str()) }),
-  object: obj({ kind: lit("object"), lessonId: str(), objectId: str(), revision: revisionNo }),
+  object: obj({ kind: lit("object"), lessonId: str(), objectId: str(), revision: optional(revisionNo) }),
   notebook: obj({ kind: lit("notebook"), lessonId: str(), pageId: str(), blockId: optional(str()) }),
   card: obj({ kind: lit("card"), lessonId: str(), cardId: str(), questionVersion: int({ min: 1 }) }),
 });
@@ -891,7 +893,7 @@ export const searchResponse = obj({
   filter: lit("all", "lessons", "diagrams", "cards"),
   results: arr(obj({
     key: str(),
-    kind: lit("lesson", "message", "question", "diagram", "card", "notebook"),
+    kind: lit("lesson", "message", "question", "diagram", "card", "notebook", "asset"),
     title: str(),
     snippet: str(),
     lessonId: str(),
@@ -985,7 +987,9 @@ export const lessonCommand = union("kind", {
   "turn.cancel": cancelTurnCommand,
   "turn.retry": retryTurnCommand,
   "asset.place": obj({ commandId, kind: lit("asset.place"), page: attachmentSource.page, hash: pattern(/^[a-f0-9]{64}$/, "a SHA-256 hash"), x: coord, y: coord }),
-  "canvas.keep_reply": obj({ commandId, kind: lit("canvas.keep_reply"), messageId: objectIdCheck, x: coord, y: coord }),
+  "canvas.keep_reply": obj({
+    commandId, kind: lit("canvas.keep_reply"), messageId: objectIdCheck, x: coord, y: coord, reuseExisting: optional(lit(true)),
+  }),
   ...objectCommands,
   ...historyCommands,
   ...questionCommands,
@@ -1170,9 +1174,10 @@ export const parseTutorComposition = (v: unknown, id: string) => ({
   commandId: id,
 });
 
-export const parseRenameAsset = (v: unknown) => parse<{ name: string }>(obj({
-  name: attachmentSource.name,
-}), v, "body");
+export const parseUpdateAsset = (v: unknown) => parse<{ name?: string; caption?: string }>(nonEmpty(obj({
+  name: optional(attachmentSource.name),
+  caption: optional(str({ max: MAX_ASSET_CAPTION })),
+})), v, "body");
 
 export const parseSaveDraft = (v: unknown) => parse<{ text: string }>(saveDraftRequest, v, "body");
 export const parseSaveViewState = (v: unknown) => parse<SaveViewStateRequest>(saveViewStateRequest, v, "body");

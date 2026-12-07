@@ -445,7 +445,7 @@ export class AssessmentStore {
       response.notes.push({ id: newId("note"), attemptId: action.attemptId, note: action.note });
       return state;
     }
-    if (action.kind === "reveal" && state === "finished") {
+    if ((action.kind === "hint" || action.kind === "reveal") && state === "finished") {
       this.help(definition, progress, action);
       return state;
     }
@@ -506,7 +506,8 @@ export class AssessmentStore {
   private help(definition: Definition, progress: Progress, { index, kind }: { index: number; kind: "hint" | "reveal" }): void {
     const response = progress.responses[index] ?? missing("Question not found in this round.");
     const item = definition.items[index]!;
-    const text = kind === "hint" ? item.hints[response.support.filter((support) => support.kind === "hint").length] : solutionFor(item);
+    const text = kind === "hint" ? item.hints[response.support.filter((support) => support.kind === "hint").length]
+      : item.question.canReveal ? solutionFor(item) : null;
     if (!text) conflict(kind === "hint" ? "There are no more hints for this question." : "There is no authored solution. Review the evaluation criteria.");
     if (kind === "reveal" && response.support.some((support) => support.kind === "reveal")) return;
     response.support.push({ kind, text });

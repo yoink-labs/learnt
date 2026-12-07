@@ -142,6 +142,34 @@ describe("discussion context", () => {
       .toEqual({ ...selection, preview: "Angular momentum" });
   });
 
+  it("reuses a live pinned note on request while preserving exact receipts and independent copies", async () => {
+    const host = await startHost(tempDir());
+    const lesson = await host.createLesson();
+    await host.send(lesson, "Explain angular momentum");
+    const reply = (await host.waitSettled(lesson)).messages[1]!;
+    const pin = { kind: "canvas.keep_reply", messageId: reply.id, x: 40, y: 50 };
+    const first = { ...pin, commandId: cid(), reuseExisting: true };
+    const opened = { ...first, commandId: cid(), x: 60 };
+    const submit = async (body: Record<string, unknown>) => {
+      const response = await command(host, lesson, body);
+      expect(response.status, response.text).toBe(200);
+      return response.json();
+    };
+    const created = await submit(first);
+    const saved = await host.snapshot(lesson);
+    const reused = await submit(opened);
+    expect(reused).toEqual({ ...created, commandId: opened.commandId, sequence: saved.latestSequence });
+    expect(await host.snapshot(lesson)).toEqual(saved);
+
+    const copy = await ok(host, lesson, { ...pin, x: 80 });
+    expect(copy.objectId).not.toBe(created.result.objectId);
+    expect(copy.object).toMatchObject({ x: 80, sourceMessageId: reply.id });
+    await ok(host, lesson, { kind: "object.delete", objectId: created.result.objectId, expectedRevision: 1 });
+    expect(await submit(first)).toEqual(created);
+    expect(await submit(opened)).toEqual(reused);
+    expect((await host.snapshot(lesson)).objects?.map((object) => object.id)).toEqual([copy.objectId]);
+  });
+
   it("keeps the original LaTeX searchable and attaches a math passage to a math answer", async () => {
     const reply = String.raw`The ratio is $\frac{1}{2}$.`;
     const host = await startHost(tempDir(), { tutor: new FakeAdapter({ reply }) });

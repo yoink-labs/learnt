@@ -3,7 +3,7 @@
  *
  * Indexed: lesson titles, messages, question prompts, saved cards, and
  * notebook passages and placed captions, and canvas objects (their text, the labels attached to them, photo
- * transcriptions and plain words for each shape). Equations are indexed by
+ * transcriptions and plain words for each shape), plus lesson asset captions. Equations are indexed by
  * their LaTeX source with whitespace removed. See migration 0018.
  *
  * `indexEvent` runs inside `Store.appendEvent`, so the index changes in the
@@ -146,6 +146,28 @@ function indexCard(db: Database, cardId: string): void {
   });
 }
 
+function assetRef(lessonId: string, hash: string, page: number): string {
+  return `${lessonId}/${hash}/${page}`;
+}
+
+function putAssetCaption(db: Database, lessonId: string, hash: string, page: number, name: string, caption: string): void {
+  put(db, {
+    kind: "asset", refId: assetRef(lessonId, hash, page), lessonId, revision: 0,
+    label: page ? `${name} · page ${page}` : name, title: "", body: caption, context: "",
+  });
+}
+
+/** Asset metadata changes outside the lesson event stream, in its own write transaction. */
+export function indexAssetCaption(db: Database, lessonId: string, hash: string, page: number): void {
+  const asset = db.get(`
+    SELECT name, caption FROM lesson_assets
+    WHERE lesson_id = ? AND asset_hash = ? AND page = ? AND removed_at IS NULL AND caption <> ''`,
+    lessonId, hash, page,
+  );
+  if (!asset) return drop(db, "asset", assetRef(lessonId, hash, page));
+  putAssetCaption(db, lessonId, hash, page, s(asset.name), s(asset.caption));
+}
+
 /** One canvas object: its text, plus the labels and transcriptions attached to it and words for its shape. */
 function indexObject(db: Database, objectId: string): void {
   const row = db.get("SELECT * FROM canvas_objects WHERE id = ?", objectId);
@@ -270,7 +292,7 @@ export function indexEvent(db: Database, event: LessonEvent): void {
 }
 
 /** Derive the whole index from the library tables (migration 0018, and tests). */
-export function rebuildSearchIndex(db: Database, { includeNotebook = true } = {}): void {
+export function rebuildSearchIndex(db: Database, { includeNotebook = true, includeAssetCaptions = true } = {}): void {
   db.run("DELETE FROM search_entries");
   db.run("DELETE FROM search_text");
   db.run("DELETE FROM search_latex");
@@ -292,6 +314,11 @@ export function rebuildSearchIndex(db: Database, { includeNotebook = true } = {}
       indexNotebookPage(db, s(row.lesson_id), s(row.id), JSON.parse(s(row.page_json)) as NotebookPage);
     }
   }
+  if (includeAssetCaptions) {
+    for (const asset of db.all("SELECT lesson_id, asset_hash, page, name, caption FROM lesson_assets WHERE removed_at IS NULL AND caption <> ''")) {
+      putAssetCaption(db, s(asset.lesson_id), s(asset.asset_hash), Number(asset.page), s(asset.name), s(asset.caption));
+    }
+  }
 }
 
 // ---------------------------------------------------------------- queries
@@ -303,7 +330,7 @@ const STOP_WORDS = new Set(
 const KINDS_FOR: Record<SearchFilter, SearchHitKind[]> = {
   all: Object.keys(FILTER_OF) as SearchHitKind[],
   lessons: (Object.keys(FILTER_OF) as SearchHitKind[]).filter((k) => FILTER_OF[k] === "lessons"),
-  diagrams: ["diagram"],
+  diagrams: (Object.keys(FILTER_OF) as SearchHitKind[]).filter((k) => FILTER_OF[k] === "diagrams"),
   cards: ["card"],
 };
 
@@ -426,6 +453,12 @@ export class LibrarySearch {
         location = { kind: "object", lessonId, objectId: refId, revision };
         preview = this.preview(lessonId, refId);
         break;
+      case "asset": {
+        const [, hash, page] = refId.split("/");
+        location = this.assetLocation(lessonId, hash!, Number(page));
+        if (location.kind === "object") preview = this.preview(lessonId, location.objectId);
+        break;
+      }
       case "notebook": {
         const [, pageId, blockId] = refId.split("/");
         location = { kind: "notebook", lessonId, pageId: pageId!, ...(blockId ? { blockId } : {}) };
@@ -455,6 +488,24 @@ export class LibrarySearch {
       ...(equation ? { equation } : {}),
       ...(preview ? { preview } : {}),
     };
+  }
+
+  /** Resolve current placements so moving, deleting or restoring a photo needs no caption reindex. */
+  private assetLocation(lessonId: string, hash: string, page: number): SearchLocation {
+    const placement = this.db.get(`
+      SELECT c.id FROM object_revisions origin JOIN canvas_objects c ON c.id = origin.object_id
+      WHERE origin.lesson_id = ? AND origin.asset_hash = ? AND origin.revision = 1 AND c.deleted = 0
+        AND COALESCE(json_extract(origin.payload_json, '$.importSource.page'), 0) = ?
+      ORDER BY c.created_at, c.id LIMIT 1`, lessonId, hash, page);
+    if (placement) return { kind: "object", lessonId, objectId: s(placement.id) };
+    const message = this.db.get(`
+      SELECT m.id FROM messages m
+      WHERE m.lesson_id = ? AND EXISTS (
+        SELECT 1 FROM json_each(m.attachments_json) a
+        WHERE json_extract(a.value, '$.hash') = ? AND COALESCE(json_extract(a.value, '$.page'), 0) = ?
+      )
+      ORDER BY m.position LIMIT 1`, lessonId, hash, page);
+    return message ? { kind: "message", lessonId, messageId: s(message.id), attachment: { hash, page } } : { kind: "lesson", lessonId };
   }
 
   /** The object, what is attached to it, and whatever is drawn near it: enough to recognise the diagram. */

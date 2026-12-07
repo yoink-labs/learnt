@@ -28,6 +28,8 @@
 }
 .assessment-preview, .assessment-attempt { display: grid; gap: 8px; }
 .assessment-preview ol, .assessment-preview ul, .assessment-attempt ul { margin: 0; }
+.assessment-preview-items > li + li { margin-top: 10px; }
+.assessment-page .assessment-help-policy { display: flex; flex-wrap: wrap; gap: 2px 16px; margin-top: 3px; }
 .assessment-attempt pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; margin: 0; }
 .assessment-page .assessment-code { font: 14px/1.5 ui-monospace, monospace; }
 .assessment-support { border-top: 1px solid var(--border-default); padding-top: 12px; }
