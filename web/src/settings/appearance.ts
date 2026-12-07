@@ -1,5 +1,5 @@
 import { ANNOTATION_INKS, DEFAULT_APPEARANCE, parseDeviceAppearance, TEXT_SIZES, type DeviceAppearance } from "@learnt/protocol";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 export const DEFAULT_SHORTCUTS = {
   settings: "Mod+,",
@@ -54,4 +54,36 @@ export function useShortcut(key: string | undefined, action: () => void): void {
     window.addEventListener("keydown", handle);
     return () => window.removeEventListener("keydown", handle);
   }, [action, key]);
+}
+
+export const embeddedMac = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("mac") === "1";
+const macWindow = globalThis as typeof globalThis & { learntMacAppearance?: unknown };
+
+export function useAppearance() {
+  const [appearance, setAppearance] = useState(() => embeddedMac
+    ? { ...parseDeviceAppearance(macWindow.learntMacAppearance), shortcuts: DEFAULT_SHORTCUTS }
+    : readAppearance(localStorage));
+  const update = (patch: Partial<Appearance>) => setAppearance((value) => ({ ...value, ...patch }));
+  useEffect(() => {
+    if (!embeddedMac) return;
+    const receive = () => {
+      if (macWindow.learntMacAppearance) update(parseDeviceAppearance(macWindow.learntMacAppearance));
+    };
+    receive();
+    window.addEventListener("learnt:mac-appearance", receive);
+    return () => window.removeEventListener("learnt:mac-appearance", receive);
+  }, []);
+  return [appearance, update] as const;
+}
+
+export function useClassroomShortcut(action: "equation" | "ask", binding: string | undefined, run: () => void): void {
+  useShortcut(embeddedMac ? undefined : binding, run);
+  useEffect(() => {
+    if (!embeddedMac || !binding) return;
+    const handle = (event: Event) => {
+      if ((event as CustomEvent).detail?.action === action) run();
+    };
+    window.addEventListener("learnt:mac-shortcut", handle);
+    return () => window.removeEventListener("learnt:mac-shortcut", handle);
+  }, [action, binding, run]);
 }
