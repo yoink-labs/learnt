@@ -211,12 +211,14 @@ export function CanvasPane({
     if (attemptTarget) void answers.open(attemptTarget.attempt);
   }, [attemptTarget, answers]);
   const preview = historyView.preview;
-  const tutorUndo = historyView.tutorUndo;
-  const undoAffected = tutorUndo ? tutorUndo.changes.length + tutorUndo.affectedAttachments.length : 0;
-  const [showProposedUndo, setShowProposedUndo] = useState(true);
-  const tutorUndoHeading = useRef<HTMLElement>(null);
-  useEffect(() => { tutorUndoHeading.current?.focus(); }, [tutorUndo]);
-  const readOnly = preview !== null;
+  const undoReview = historyView.undoReview;
+  const undoPlan = undoReview?.plan;
+  const undoAffected = undoPlan ? undoPlan.changes.length + undoPlan.affectedAttachments.length : 0;
+  const [currentUndoPlan, setCurrentUndoPlan] = useState<typeof undoPlan>();
+  const showProposedUndo = currentUndoPlan !== undoPlan;
+  const undoHeading = useRef<HTMLElement>(null);
+  useEffect(() => { undoHeading.current?.focus(); }, [undoPlan]);
+  const readOnly = preview !== null || !!undoPlan;
   const attemptPreview = !!preview?.attempt;
   const [citationView, setCitationView] = useState<{ sequence: number; viewport?: Viewport } | null>(null);
   const citationPreview = !!searchTarget?.citation && !!preview && !preview.attempt && preview.sequence === citationView?.sequence;
@@ -288,9 +290,9 @@ export function CanvasPane({
 
   const live = visibleObjects(state);
   let displayed = preview ? (preview.objects ?? []) : live;
-  if (tutorUndo) {
+  if (undoPlan) {
     const undoObjects = new Map(live.map((object) => [object.id, object]));
-    for (const { current, proposed } of tutorUndo.changes) {
+    for (const { current, proposed } of undoPlan.changes) {
       const object = showProposedUndo ? proposed : current;
       if (object.deleted) undoObjects.delete(object.id);
       else undoObjects.set(object.id, object);
@@ -517,15 +519,16 @@ export function CanvasPane({
 
   useEffect(() => flushNudge, [flushNudge]);
 
-  // Scrubbing is read-only: drop in-progress gestures when a preview opens.
+  // History scrubbing drops in-progress gestures. Live undo review keeps text drafts.
   useEffect(() => {
     if (!readOnly) return;
     flushNudge();
     setDrag(null);
+    if (!preview) return;
     setEditing(null);
     setEquation(null);
     setNoteEquation(null);
-  }, [readOnly, flushNudge]);
+  }, [readOnly, preview, flushNudge]);
 
   const addShape = (kind: "rect" | "ellipse") => {
     flushNudge();
@@ -1096,7 +1099,7 @@ export function CanvasPane({
         </g>
       </svg>
 
-      {editing && editorBox && editorWorld && (
+      {!readOnly && editing && editorBox && editorWorld && (
         <div
           className="canvas__edit-form"
           style={{
@@ -1167,7 +1170,7 @@ export function CanvasPane({
         <strong>Canvas</strong>
         <span className="meta">
           {readOnly
-            ? ` · ${tutorUndo ? "undo preview" : "earlier version"}, ${placed.length} object${placed.length === 1 ? "" : "s"}`
+            ? ` · ${undoPlan ? "undo preview" : "earlier version"}, ${placed.length} object${placed.length === 1 ? "" : "s"}`
             : ` · ${live.length === 0 ? "empty" : `${live.length} object${live.length === 1 ? "" : "s"}`}`}
           {selected && ` · ${nameOf(selected)} rev ${selected.revision || "…"}`}
         </span>
@@ -1227,24 +1230,24 @@ export function CanvasPane({
         </div>
       )}
 
-      {tutorUndo && (
-        <div className="canvas__preview-banner canvas__undo-review" role="region" aria-label="Review tutor undo">
-          <strong ref={tutorUndoHeading} tabIndex={-1}>{showProposedUndo ? "Canvas after undo" : "Current canvas"}</strong>
+      {undoPlan && (
+        <div className="canvas__preview-banner canvas__undo-review" role="region" aria-label={undoReview?.author === "learner" ? "Review your undo" : "Review tutor undo"}>
+          <strong ref={undoHeading} tabIndex={-1}>{showProposedUndo ? "Canvas after undo" : "Current canvas"}</strong>
           <div role="status">
             {undoAffected} {undoAffected === 1 ? "object" : "objects"} affected.
-            {tutorUndo.changes.some(({ overlaps }) => overlaps.length > 0) && " Undo will overwrite later changes to the affected parts."}
+            {undoPlan.changes.some(({ overlaps }) => overlaps.length > 0) && " Undo will overwrite later changes to the affected parts."}
           </div>
           <ul className="canvas__undo-changes">
-            {tutorUndo.changes.map(({ current, proposed, overlaps }) => (
+            {undoPlan.changes.map(({ current, proposed, overlaps }) => (
               <li key={current.id}>
-                {current.text ? `“${current.text.slice(0, 60)}”` : current.kind === "text" ? "Note" : current.kind}
+                {current.text ? `“${current.text}”` : current.kind === "text" ? "Note" : current.kind}
                 {current.deleted !== proposed.deleted
                   ? proposed.deleted ? " will be removed" : " will be restored"
-                  : current.text !== proposed.text ? ` → “${proposed.text.slice(0, 60)}”` : " will change"}
+                  : current.text !== proposed.text ? ` → “${proposed.text}”` : " will change"}
                 {overlaps.length > 0 && " · overlaps later edits"}
               </li>
             ))}
-            {tutorUndo.affectedAttachments.map(({ objectId, text, effect }) => (
+            {undoPlan.affectedAttachments.map(({ objectId, text, effect }) => (
               <li key={objectId}>
                 {text ? `“${text.slice(0, 60)}”` : effect === "arrow_changed" ? "Attached arrow" : "Attached label"}
                 {{ label_hidden: " will be hidden with its anchor", label_shown: " will be shown with its anchor",
@@ -1253,24 +1256,24 @@ export function CanvasPane({
             ))}
           </ul>
           <div className="canvas__undo-actions">
-            <button type="button" className="btn btn--secondary btn--small" onClick={() => setShowProposedUndo(!showProposedUndo)}>
+            <button type="button" className="btn btn--secondary btn--small" onClick={() => setCurrentUndoPlan(showProposedUndo ? undoPlan : undefined)}>
               {showProposedUndo ? "Show current" : "Show after undo"}
             </button>
-            <button type="button" className="btn btn--secondary btn--small" disabled={historyView.busy} onClick={() => history.cancelTutorUndo()}>
+            <button type="button" className="btn btn--secondary btn--small" disabled={historyView.busy} onClick={() => history.cancelUndoReview()}>
               Cancel
             </button>
             <button type="button" className="btn btn--primary btn--small"
-              disabled={historyView.busy || tutorUndo.changes.some(({ current }) => protectsDraft(current.id))}
-              onClick={() => void history.confirmTutorUndo()}>
+              disabled={historyView.busy || undoPlan.changes.some(({ current }) => protectsDraft(current.id))}
+              onClick={() => void history.confirmUndoReview()}>
               Confirm undo
             </button>
           </div>
         </div>
       )}
-      {preview && !tutorUndo && <PreviewBanner citation={citationPreview ? searchTarget.revision : undefined} view={historyView}
+      {preview && !undoPlan && <PreviewBanner citation={citationPreview ? searchTarget.revision : undefined} view={historyView}
         onReviewUndo={preview.step?.author === "tutor" && preview.step.action === "edit" && !citationPreview
           && !steps.some((step) => step.action === "undo" && step.targetGestureId === preview.step?.gestureId)
-          ? () => { flushNudge(); setShowProposedUndo(true); void history.reviewTutorUndo(); }
+          ? () => { flushNudge(); void history.reviewTutorUndo(); }
           : undefined}
         total={steps.length} onOpenReply={onOpenReply} onReturn={() => { setCitationView(null); history.returnToLive(); }} />}
 
@@ -1422,7 +1425,7 @@ function UndoButtons({ history, view, flushNudge, undoLocked, redoLocked }: {
       <button
         type="button"
         className="tool"
-        disabled={undoLocked || !undo || view.busy || !!view.preview?.attempt || !!view.tutorUndo}
+        disabled={undoLocked || !undo || view.busy || !!view.preview?.attempt || !!view.undoReview}
         aria-keyshortcuts="Meta+Z Control+Z"
         title={undo ? `Undo: ${undo.summary} (⌘Z)` : "Nothing to undo"}
         onClick={() => { flushNudge(); void history.undo(); }}
@@ -1436,7 +1439,7 @@ function UndoButtons({ history, view, flushNudge, undoLocked, redoLocked }: {
       <button
         type="button"
         className="tool"
-        disabled={redoLocked || !redo || view.busy || !!view.preview?.attempt || !!view.tutorUndo}
+        disabled={redoLocked || !redo || view.busy || !!view.preview?.attempt || !!view.undoReview}
         aria-keyshortcuts="Meta+Shift+Z Control+Y"
         title={redo ? `Redo: ${redo.summary} (⇧⌘Z)` : "Nothing to redo"}
         onClick={() => { flushNudge(); void history.redo(); }}

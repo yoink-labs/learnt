@@ -21,6 +21,7 @@ import type {
   HistoryStep,
   Question,
   TutorUndoPreview,
+  UndoPreview,
 } from "@learnt/protocol";
 import { HttpError } from "../api.ts";
 
@@ -50,13 +51,13 @@ export interface Preview {
 export interface HistoryView {
   history: CanvasHistory | null;
   preview: Preview | null;
-  tutorUndo: TutorUndoPreview | null;
+  undoReview: { author: "learner" | "tutor"; plan: UndoPreview } | null;
   busy: boolean;
   error: string | null;
 }
 
 export class HistoryStore {
-  private view: HistoryView = { history: null, preview: null, tutorUndo: null, busy: false, error: null };
+  private view: HistoryView = { history: null, preview: null, undoReview: null, busy: false, error: null };
   private listeners = new Set<(v: HistoryView) => void>();
   private loading: Promise<void> | null = null;
   private again = false;
@@ -91,11 +92,11 @@ export class HistoryStore {
   }
 
   get canUndo(): boolean {
-    return !!this.view.history?.undo && !this.view.busy;
+    return !!this.view.history?.undo && !this.view.busy && !this.view.undoReview;
   }
 
   get canRedo(): boolean {
-    return !!this.view.history?.redo && !this.view.busy;
+    return !!this.view.history?.redo && !this.view.busy && !this.view.undoReview;
   }
 
   /** The live canvas has its own stop after the last historical step. */
@@ -161,7 +162,7 @@ export class HistoryStore {
   private async load(p: number, sequence: number, step: HistoryStep | null, attempt: Attempt | null): Promise<void> {
     const cached = attempt ? null : this.cache.get(sequence) ?? null;
     // While a version loads keep showing the last one, so scrubbing doesn't flash an empty canvas.
-    this.set({ preview: { position: p, sequence, step, objects: cached ?? (attempt ? null : this.view.preview?.objects ?? null), loading: !cached, attempt }, tutorUndo: null, error: null });
+    this.set({ preview: { position: p, sequence, step, objects: cached ?? (attempt ? null : this.view.preview?.objects ?? null), loading: !cached, attempt }, undoReview: null, error: null });
     if (cached) return;
     try {
       const at = attempt
@@ -180,7 +181,7 @@ export class HistoryStore {
   }
 
   returnToLive(): void {
-    if (this.view.preview) this.set({ preview: null, tutorUndo: null });
+    if (this.view.preview || this.view.undoReview) this.set({ preview: null, undoReview: null });
   }
 
   // ------------------------------------------------------------ undo / redo
@@ -200,8 +201,8 @@ export class HistoryStore {
     this.set({ busy: true, error: null });
     try {
       await this.settled();
-      const tutorUndo = await this.transport.tutorUndoPreview(this.lessonId, step.gestureId);
-      if (this.view.preview === preview) this.set({ tutorUndo });
+      const plan = await this.transport.tutorUndoPreview(this.lessonId, step.gestureId);
+      if (this.view.preview === preview) this.set({ undoReview: { author: "tutor", plan } });
     } catch (err) {
       if (this.view.preview === preview) this.set({ error: (err as Error).message });
     } finally {
@@ -209,24 +210,25 @@ export class HistoryStore {
     }
   }
 
-  cancelTutorUndo(): void {
-    this.set({ tutorUndo: null });
+  cancelUndoReview(): void {
+    this.set({ undoReview: null });
   }
 
-  async confirmTutorUndo(): Promise<void> {
-    const { tutorUndo, preview, busy } = this.view;
-    if (!tutorUndo || busy) return;
+  async confirmUndoReview(): Promise<void> {
+    const { undoReview, busy } = this.view;
+    if (!undoReview || busy) return;
+    const { author, plan } = undoReview;
     this.set({ busy: true, error: null });
     try {
       await this.settled();
       await this.sendCommand({
-        commandId: this.transport.newId(), kind: "canvas.undo_tutor",
-        gestureId: tutorUndo.gestureId, previewToken: tutorUndo.previewToken,
+        commandId: this.transport.newId(), kind: author === "tutor" ? "canvas.undo_tutor" : "canvas.confirm_undo",
+        gestureId: plan.gestureId, previewToken: plan.previewToken,
       });
-      if (this.view.preview === preview) this.returnToLive();
+      if (this.view.undoReview === undoReview) this.returnToLive();
     } catch (err) {
-      if (this.view.tutorUndo === tutorUndo) {
-        this.set({ tutorUndo: null, error: (err as Error).message });
+      if (this.view.undoReview === undoReview) {
+        this.set({ undoReview: null, error: (err as Error).message });
       }
     } finally {
       await this.refresh();
@@ -235,7 +237,7 @@ export class HistoryStore {
   }
 
   private async send(kind: "canvas.undo" | "canvas.redo"): Promise<boolean> {
-    if (this.view.busy || this.view.preview?.attempt || this.view.tutorUndo) return false;
+    if (this.view.busy || this.view.preview?.attempt || this.view.undoReview) return false;
     const target = kind === "canvas.undo" ? this.pendingGesture() ?? this.view.history?.undo?.gestureId : this.view.history?.redo?.gestureId;
     this.set({ busy: true, error: null, preview: null });
     try {
@@ -247,17 +249,21 @@ export class HistoryStore {
       return true;
     } catch (err) {
       const e = err as HttpError;
-      const what = kind === "canvas.undo" ? "undo" : "redo";
-      this.set({
-        error:
-          e.code === "history_moved"
-            ? `The canvas changed — press ${what === "undo" ? "Undo" : "Redo"} again.`
-            : e.code === "history_conflict"
-              ? `${e.message} Nothing was changed.`
-              : e.status
-                ? e.message
-                : `Couldn't ${what} — the host is unreachable.`,
-      });
+      if (kind === "canvas.undo" && e.code === "history_conflict" && e.undoPreview && !this.view.preview) {
+        this.set({ undoReview: { author: "learner", plan: e.undoPreview } });
+      } else {
+        const what = kind === "canvas.undo" ? "undo" : "redo";
+        this.set({
+          error:
+            e.code === "history_moved"
+              ? `The canvas changed — press ${what === "undo" ? "Undo" : "Redo"} again.`
+              : e.code === "history_conflict"
+                ? `${e.message} Nothing was changed.`
+                : e.status
+                  ? e.message
+                  : `Couldn't ${what} — the host is unreachable.`,
+        });
+      }
       await this.refresh();
       return false;
     } finally {

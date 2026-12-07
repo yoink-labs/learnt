@@ -386,6 +386,10 @@ export const historyCommands = {
     commandId, kind: lit("canvas.undo_tutor"), gestureId: str({ min: 1, max: 160 }),
     previewToken: pattern(/^[a-f0-9]{64}$/, "expected a preview token"),
   }),
+  "canvas.confirm_undo": obj({
+    commandId, kind: lit("canvas.confirm_undo"), gestureId: str({ min: 1, max: 160 }),
+    previewToken: pattern(/^[a-f0-9]{64}$/, "expected a preview token"),
+  }),
   "canvas.redo": obj({ commandId, kind: lit("canvas.redo"), expectedGestureId: optional(str({ min: 1, max: 160 })) }),
 } satisfies Record<string, Check>;
 
