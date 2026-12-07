@@ -1,6 +1,8 @@
 import { Prose } from "../markdown/Prose.tsx";
 import { StudyTimer } from "./StudyTimer.tsx";
 import { Explorations, useExplorations } from "./Explorations.tsx";
+import { GlossaryDialog } from "./Glossary.tsx";
+import { glossaryExchanges } from "@learnt/protocol";
 import { navigate, type LessonTarget } from "../router.ts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import type { DraftSelection } from "@learnt/protocol";
@@ -280,6 +282,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
     (target?.isConnected ? target : connectionsButton.current)?.focus({ preventScroll: true });
   };
   const [messageTarget, setMessageTarget] = useState<string | null>(null);
+  const [glossaryOpen, setGlossaryOpen] = useState(false);
   const [answer, setAnswer] = useState(false);
   // The canvas renders its pending question card here, above the composer (as in the classroom mockup).
   const [attemptPreview, setAttemptPreview] = useState(false);
@@ -861,6 +864,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
 
   const previewText = answer && draft.trim() ? (mathAnswer(draft) || draft) : draft;
   const showPreview = tokenizeMath(previewText, true).some((token) => token.kind === "math");
+  const glossary = glossaryExchanges(state?.messages ?? []);
   const chat = (
     <section className="chat" aria-label="Conversation">
       {connection === "reconnecting" && (
@@ -869,6 +873,10 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
         </div>
       )}
       <Explorations explorations={explorations} />
+      {glossary.length > 0 && <div className="glossary-toolbar">
+        <button type="button" className="btn btn--secondary btn--small" aria-haspopup="dialog"
+          onClick={() => setGlossaryOpen(true)}>Glossary</button>
+      </div>}
       <div
         className="chat__scroll"
         ref={scroller}
@@ -1244,6 +1252,10 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
         }} />}
       {assetsOpen && <AssetsPanel lessonId={lessonId} title={state?.title ?? ""} sequence={sequence}
         onClose={() => setAssetsOpen(false)} onReference={(ref) => void openAssetReference(ref)} onPlace={placeAsset} />}
+      {glossaryOpen && <GlossaryDialog exchanges={glossary} onClose={() => setGlossaryOpen(false)} onSource={(messageId) => {
+        setGlossaryOpen(false);
+        openReply(messageId);
+      }} />}
       {editor && <EquationEditor latex={editor.latex} display={editor.display} mathKeyboard={appearance.mathKeyboard}
         maxLength={MESSAGE_LIMIT - draft.length + editor.end - editor.start}
         onClose={() => setEditor(null)}

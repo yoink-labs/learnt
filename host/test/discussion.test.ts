@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { objectPreview, selectionReference, type CanvasObject, type SelectionAttachment } from "@learnt/protocol";
+import { objectPreview, selectionReference, type CanvasObject, type GlossaryTerm, type SelectionAttachment } from "@learnt/protocol";
 import type { TutorToolCall } from "@learnt/bridge";
 import sharp from "sharp";
 import { REPLY, FakeAdapter } from "./fakes.ts";
@@ -7,6 +7,7 @@ import { cid, expectValid, startHost, tempDir, type Running } from "./harness.ts
 import { lessonEvent, lessonSnapshot } from "../src/protocol.ts";
 
 const box = { kind: "rect", x: 4, y: 8, width: 100, height: 100, text: "Original" };
+const tutorReadyWait = { timeout: 3000 };
 
 async function command(host: Running, lessonId: string, body: Record<string, unknown>) {
   return host.post(`/api/v1/lessons/${lessonId}/commands`, { commandId: cid(), ...body });
@@ -20,13 +21,15 @@ async function ok(host: Running, lessonId: string, body: Record<string, unknown>
 
 async function hold(host: Running, lessonId: string, body = {}) {
   const { turnId } = await ok(host, lessonId, { kind: "message.send", text: "What does this mean?", ...body });
-  await vi.waitFor(() => expect(host.fake.sinks.has(turnId)).toBe(true));
+  // The tutor receives the turn after the selected canvas region is rendered.
+  await vi.waitFor(() => expect(host.fake.sinks.has(turnId)).toBe(true), tutorReadyWait);
   return { turnId, tool: (call: TutorToolCall) => host.fake.sinks.get(turnId)!.tool!(call) };
 }
 
 describe("discussion context", () => {
   it("sends the selected diagram crop with annotations, reusing it until an edit", async () => {
-    const host = await startHost(tempDir(), { tutor: new FakeAdapter({ auto: false }) });
+    const term = { term: "Annotation", definition: "An annotation adds information to a diagram.", example: "A label names a part." };
+    const host = await startHost(tempDir(), { tutor: new FakeAdapter({ auto: false, reply: `${term.definition} ${term.example}` }) });
     const lesson = await host.createLesson();
     const { objectId } = await ok(host, lesson, { kind: "object.create", object: box });
     const { objectId: noteId } = await ok(host, lesson, { kind: "object.create",
@@ -36,16 +39,18 @@ describe("discussion context", () => {
       object: { kind: "pen", x: 8, y: 12, width: 32, height: 20, points: [{ x: 0, y: 0 }, { x: 32, y: 20 }] },
     });
     await ok(host, lesson, { kind: "object.create", object: { ...box, x: 2000, text: "Distant" } });
-    const context = async (body: Record<string, unknown>) => {
-      const { turnId } = await hold(host, lesson, body);
+    const context = async (body: Record<string, unknown>, glossary?: GlossaryTerm) => {
+      const { turnId, tool } = await hold(host, lesson, body);
+      if (glossary) expect(tool({ name: "save_glossary_term", actionId: "annotation", args: { ...glossary } }).ok).toBe(true);
       const result = host.fake.held.get(turnId)!.context;
       host.fake.release(turnId);
-      await host.waitSettled(lesson);
+      const saved = await host.waitSettled(lesson);
+      if (glossary) expect(saved.messages.at(-1)?.glossary).toEqual([glossary]);
       return result;
     };
     expect(await context({ text: "What is the capital of France?" })).not.toHaveProperty("visualRegionPng");
     const ask = { selection: { kind: "object", objectId, revision: 1 } };
-    const initial = await context(ask);
+    const initial = await context(ask, term);
     expect(initial?.visualRegion?.objects).toHaveLength(3);
     expect(initial?.visualRegion?.objects).toEqual(expect.arrayContaining([
       { objectId, revision: 1 }, { objectId: noteId, revision: 1 }, { objectId: penId, revision: 1 },
@@ -108,7 +113,7 @@ describe("discussion context", () => {
         selectedObject: { id: objectId, revision: 1, text: "Original" },
         changes: [{ id: objectId, revision: 2, text: "Edited while replying" }],
       },
-    }));
+    }), tutorReadyWait);
     expect((await successor.snapshot(lesson)).messages).toHaveLength(1);
   });
 
