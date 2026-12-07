@@ -10,7 +10,7 @@ import { parseSharedStudy, parseStudyProposal } from "./protocol.ts";
 import type { QuestionStore } from "./questions.ts";
 import { CommandRejected, newId, payloadHash, type Outcome, type Store } from "./store.ts";
 import type { LibrarySettings } from "./settings.ts";
-import { fitSharedStudy, fitStudy, fixedStudyDates, nextStudyDay, prerequisiteStart, reserveStudyReviews, studyActivityOrder, studyCapacity, type StudyBooking } from "./scheduleStudy.ts";
+import { fitSharedStudy, fitStudy, fixedStudyDates, nextStudyDay, prerequisiteStart, recoveryBookings, reserveStudyReviews, studyActivityOrder, studyCapacity, type StudyBooking } from "./scheduleStudy.ts";
 import { reviewPrompts, reviewTimeline } from "./studyReviews.ts";
 
 type PendingTurn = { lessonId: string; turnId: string; text: string };
@@ -225,7 +225,7 @@ export class StudyStore {
       const busy = [...bookings, ...reservations];
       for (const item of items) {
         if (!item.completed && !item.sharedWith && item.date && item.date < today) {
-          item.suggestedDate = this.recoveryDate(goal, plan, item, busy);
+          item.suggestedDate = this.recoveryDate(goal, plan, item, busy, reservations.length ? ownerBookings : undefined);
         }
       }
     }
@@ -250,17 +250,27 @@ export class StudyStore {
     const busy = [...this.otherBookings(plan.id, calendar.dates), ...calendar.reservations];
     return {
       goalId: plan.id, activityId, revision: plan.revision, title: item.title,
-      date: item.date, minutes: item.minutes, suggestedDate: this.recoveryDate(goal, plan, item, busy),
+      date: item.date, minutes: item.minutes, suggestedDate: this.recoveryDate(goal, plan, item, busy,
+        calendar.reservations.length ? this.otherBookings(plan.id) : undefined),
     };
   }
 
-  private recoveryDate(goal: Goal, plan: StudyPlan, item: StudyItem, busy: readonly StudyBooking[]): string | null {
+  private recoveryDate(goal: Goal, plan: StudyPlan, item: StudyItem, busy: readonly StudyBooking[],
+    storedBookings?: readonly StudyBooking[]): string | null {
     if (plan.sharedSchedule === "fixed" || item.sharedWith) return null;
-    const otherItems = [...plan.items.filter((entry) => entry.id !== item.id), ...busy];
+    const siblings = plan.items.filter((entry) => entry.id !== item.id);
+    const projected = [...siblings, ...busy];
+    const otherItems = storedBookings ? recoveryBookings(projected, [
+      ...siblings.map(({ id, minutes }) => ({ date: goal.dates[id] ?? null, minutes })), ...storedBookings,
+    ]) : projected;
     let successorDate: string | null | undefined;
     if (plan.sharedSchedule === "flexible") {
       const ordered = studyActivityOrder(plan.items);
-      successorDate = ordered.slice(ordered.indexOf(item) + 1).find((entry) => entry.date)?.date;
+      for (const entry of ordered.slice(ordered.indexOf(item) + 1)) {
+        for (const date of [entry.date, goal.dates[entry.id]]) {
+          if (date && (!successorDate || date < successorDate)) successorDate = date;
+        }
+      }
     }
     const deadline = successorDate && successorDate < plan.deadline ? successorDate : plan.deadline;
     const completed = new Set(plan.items.filter((entry) => entry.completed).map(({ id }) => id));

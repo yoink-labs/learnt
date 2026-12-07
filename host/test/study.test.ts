@@ -47,6 +47,39 @@ async function start(h: Running, goalId: string, activityId?: string, commandId 
 }
 
 describe("study plans", () => {
+  it("marks a session missed at goal-local midnight and rejects a slot taken by another goal", async () => {
+    vi.setSystemTime(new Date("2026-03-09T06:59:59Z")); // Still Sunday in Los Angeles after the DST change.
+    try {
+      const h = await startHost(tempDir(), { tutor: new DemoAdapter(0) });
+      const goal = await ready(h, target({ timezone: "America/Los_Angeles", deadline: "2026-03-14" }));
+      const first = goal.items[0]!;
+      expect(first.date).toBe("2026-03-08");
+      expect(first.suggestedDate).toBeUndefined();
+      vi.setSystemTime(new Date("2026-03-09T07:00:00Z"));
+      const missed = await plan(h, goal.id);
+      const date = missed.items[0]!.suggestedDate;
+      expect(date).toBeTruthy();
+      const share = (await h.get(`${study}/${goal.id}/export`)).json();
+      const imported = await h.post(commands, {
+        commandId: cid(), kind: "study.import", share: {
+          ...share, timeline: { kind: "fixed", dates: { hold: date } },
+          proposal: { ...share.proposal, activities: [{ ...share.proposal.activities[0], id: "hold", minutes: 60,
+            skillId: "backend.hold" }] },
+        },
+      });
+      expect(imported.status, imported.text).toBe(200);
+      const blocked = await plan(h, goal.id);
+      expect(blocked.revision).toBe(missed.revision);
+      expect(blocked.items[0]?.suggestedDate).not.toBe(date);
+      const stale = await h.post(commands, { kind: "study.reschedule", commandId: cid(),
+        goalId: goal.id, activityId: first.id, expectedRevision: missed.revision, date });
+      expect(stale.status, stale.text).toBe(409);
+      expect(await plan(h, goal.id)).toEqual(blocked);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("exports and imports exactly the selected lessons with their retained prerequisite edges", async () => {
     const author = await startHost(tempDir(), { tutor: new DemoAdapter(0) });
     const today = studyDate("UTC");
