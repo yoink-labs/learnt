@@ -241,7 +241,7 @@ export function NotebookPane({ active, lessonId, lessonTitle, pages, objects, ta
           {block.createdBy === "tutor" || block.author === "tutor" ? (
             <div className="notebook-passage__byline"><span className="badge badge--tutor">Tutor</span>{block.author === "learner" && <small>Edited by you</small>}</div>
           ) : null}
-          <div className="notebook-prose">{block.text ? <Prose text={block.text} onEditEquation={!draft ? (target, trigger) => {
+          <div className="notebook-prose">{block.text ? <Prose text={block.text} copy onEditEquation={!draft ? (target, trigger) => {
             if (!busy) setEquation({ draft: edit, target, trigger, saved: true });
           } : undefined} /> : "Empty passage"}</div>
           <div className="notebook__actions">
