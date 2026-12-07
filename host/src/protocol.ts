@@ -928,6 +928,7 @@ function event(type: string, result: Check): Check {
 
 const exploration = obj({
   lessonId: str(), parentId: str(), title: str(), anchor: message, canvasSequence: int({ min: 1 }), saved: lit(true, false),
+  offeredByTutor: optional(lit(true)),
 });
 
 export const lessonEvent = union("type", {
@@ -1133,7 +1134,7 @@ export const parseExplorationCommand = (value: unknown) => parse<import("@learnt
   "exploration.save": obj({ kind: lit("exploration.save"), commandId }),
 }), value, "body");
 
-export const parseExplorationSuggestion = (value: unknown) =>
+export const parseExplorationTopic = (value: unknown) =>
   parse<{ topic: string }>(obj({ topic: studyText(100) }), value, "args");
 
 const publicLink: Check = (value, path) => {

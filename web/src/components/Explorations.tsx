@@ -100,7 +100,7 @@ export function Explorations({ explorations }: { explorations: ReturnType<typeof
               <li key={branch.lessonId}>
                 <a className="btn btn--quiet btn--small action-target" href={`#/lessons/${branch.lessonId}`}>
                   <span>{branch.title}</span>
-                  <span className="meta">{branch.saved ? "Saved" : "In progress"}</span>
+                  <span className="meta">{branch.saved ? "Saved" : branch.offeredByTutor ? "Optional detour" : "In progress"}</span>
                 </a>
               </li>
             ))}

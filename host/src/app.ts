@@ -233,6 +233,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   const assessments = new AssessmentStore(db, canvas, study);
   turns.assessments = assessments;
   const explorations = new ExplorationStore(store, canvas, study);
+  turns.explorations = explorations;
   const guard = new HostOriginGuard(loopbackHosts(settings.port, settings.extraHosts));
   const lanGuard = new LanGuard(settings.port);
   let boundPort = settings.port;

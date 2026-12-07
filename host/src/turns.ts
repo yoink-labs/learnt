@@ -23,6 +23,7 @@ import { resolveSelection, type CanvasStore } from "./canvas.ts";
 import type { AssessmentStore } from "./assessment.ts";
 import type { StudyStore } from "./study.ts";
 import { runClassroomTool } from "./classroomTools.ts";
+import type { ExplorationStore } from "./explorations.ts";
 import type { NotebookStore } from "./notebook.ts";
 import type { QuestionStore } from "./questions.ts";
 import type { CoachingService } from "./coaching.ts";
@@ -146,6 +147,7 @@ export class TurnService {
   /** Register the turn synchronously before starting so an immediate cancel sees it. */
   study?: StudyStore;
   assessments?: AssessmentStore;
+  explorations?: ExplorationStore;
 
   startTurn(lessonId: string, turnId: string, text: string): void {
     const live: Live = { lessonId, teaching: {}, abort: new AbortController(), index: -1, deltaOffset: 0, text: "", chunks: new Map(), checkpoint: [] };
@@ -476,7 +478,7 @@ export class TurnService {
     const live = this.live.get(turnId);
     if (this.closed || !live || !this.canvas) return { ok: false, code: "turn_ended", message: "This turn has ended." };
     try {
-      const { result, events } = runClassroomTool(this.canvas, live.lessonId, turnId, call, this.questions, this.observations, attemptId, this.study, this.bank, this.notebook, this.librarySettings, this.assessments);
+      const { result, events } = runClassroomTool(this.canvas, live.lessonId, turnId, call, this.questions, this.observations, attemptId, this.study, this.bank, this.notebook, this.librarySettings, this.assessments, this.explorations);
       if (result.ok && call.name === "set_teaching_guidance" && this.librarySettings) {
         const message = this.store.learnerMessage(turnId);
         const effective = this.librarySettings.effective(live.lessonId, undefined, live.teaching.learner, message.id);
