@@ -101,7 +101,9 @@ export function useSettings() {
     });
   const correctTime = (lessonId: string, expectedRevision: number, minutes: number) =>
     update(() => api.updateStudyTime(lessonId, { kind: "correct", minutes, expectedRevision, client: newCommandId() }));
-  return { correctTime, snapshot: cached?.snapshot, lastSeen: cached?.at, connection, refreshing, refresh, saving, save, clearSession };
+  const deleteLesson = (id: string, confirmation: string) =>
+    update(() => api.deleteLibraryLesson(id, confirmation));
+  return { correctTime, deleteLesson, snapshot: cached?.snapshot, lastSeen: cached?.at, connection, refreshing, refresh, saving, save, clearSession };
 }
 
 export type SaveSetting = ReturnType<typeof useSettings>["save"];
