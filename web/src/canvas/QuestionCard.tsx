@@ -70,7 +70,7 @@ export function QuestionCard({ view, answers, markCount, marking, viewing, submi
     ? picked.includes(index) ? picked.filter((choice) => choice !== index) : [...picked, index]
     : [index] });
   const checkTyped = () => {
-    answers.select(question.id);
+    if (written) answers.select(question.id);
     void answers.submitTyped?.(question.id, question.version, typedAnswer).then((a) => {
       if (a && numeric) setTyped((t) => t[draftKey] === typedAnswer ? { ...t, [draftKey]: "" } : t);
     });
@@ -101,7 +101,7 @@ export function QuestionCard({ view, answers, markCount, marking, viewing, submi
         <span className="question-tag">
           <span className="question-tag__dot" aria-hidden="true" />
           {steps ? `Question ${stepIndex + 1} of ${view.questions.length}` : last ? `Question · ${attempts.length} attempt${attempts.length === 1 ? "" : "s"}` : "Pending question"} ·{" "}
-          {QUESTION_KIND_LABEL[question.kind]}
+          {numeric ? "typed answer" : diagram ? "diagram" : QUESTION_KIND_LABEL[question.kind]}
           {question.version > 1 ? ` · v${question.version}` : ""}
         </span>
         {diagram && (
