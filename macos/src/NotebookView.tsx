@@ -78,6 +78,8 @@ export function NotebookView({ conn, lessonId, pages: loadedPages, objects, targ
     : jump ? 0 : storedOffset ?? 0;
 
   useLayoutEffect(() => {
+    // Keep the fallback page mounted when a different client reorders the outline.
+    if (pageId && !preferredPage) setSelected(pageId);
     if (preferredPage && preferredPage.id === awaitingPage.current) awaitingPage.current = undefined;
     const focus = refocus.current;
     if (!focus) return;

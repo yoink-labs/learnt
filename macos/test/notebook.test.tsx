@@ -214,3 +214,13 @@ test('an immediate user scroll replaces a coalesced restore echo, after obsolete
   await act(async () => moveAppToBackground());
   assert.deepEqual(view.positions, [{ pageId: 'first', scrollTop: 555 }]);
 });
+
+test('a remote reorder preserves the implicit page and its unsaved diagram label', async (t) => {
+  const view = await mount(t, [first, second]);
+  await view.measure(400, 920);
+  await view.press('Edit label');
+  await act(async () => view.input().props.onChangeText('My unsaved label'));
+  await view.show([second, first]);
+  assert.equal(view.button('First').props.accessibilityState.selected, true);
+  assert.equal(view.input().props.value, 'My unsaved label');
+});
