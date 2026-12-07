@@ -619,9 +619,19 @@ describe("pilot acceptance in demo: solve part, hint on the next step, fresh exe
     await host.waitSettled(lessonB);
 
     // Neither the new title nor the lesson that filed the correction supplies the source identity.
-    host.fake.auto = true;
     const opening = await host.createLesson("Untitled");
-    const related = await say(host, opening, "How do I add a fraction with a different denominator?");
+    const openingTurn = await heldTurn(host, opening, "How do I add a fraction with a different denominator?");
+    const term = {
+      term: "Common denominator",
+      definition: "A common denominator is a shared denominator for two or more fractions.",
+      example: "One half and one third can both be written in sixths.",
+    };
+    expect(openingTurn.sink.tool!({ name: "save_glossary_term", actionId: "common-denominator", args: term }).ok).toBe(true);
+    host.fake.opts.reply = `${term.definition} ${term.example}`;
+    openingTurn.finish();
+    host.fake.opts.reply = undefined;
+    host.fake.auto = true;
+    const related = await host.waitSettled(opening);
     const params = () => host.fake.calls.filter(([method]) => method === "thread.send").at(-1)![1] as { learner: TutorLearnerContext };
     const offer = { lessonId: lessonA, lessonTitle: "Fractions A", messageId: turnA.messageId };
     expect(params().learner).toMatchObject({
@@ -629,10 +639,11 @@ describe("pilot acceptance in demo: solve part, hint on the next step, fresh exe
       observations: [{ id: correctedId, lessonId: lessonB, refs: expect.arrayContaining([{ kind: "attempt", id: attemptA.id }]) }],
     });
     expect(recall(params().learner)).toContain("From your earlier work:");
-    expect(related.snap.messages.at(-1)).toMatchObject({ lessonId: opening, relatedLesson: offer });
+    const replyWithResume = { lessonId: opening, relatedLesson: offer, glossary: [term] };
+    expect(related.messages.at(-1)).toMatchObject(replyWithResume);
     const completed = host.host.store.eventsAfter(opening, 0).find((event) => event.type === "turn.completed")!;
     expectValid(lessonEvent, completed);
-    expect(completed.result).toMatchObject({ message: { relatedLesson: offer } });
+    expect(completed.result).toMatchObject({ message: replyWithResume });
     const next = await say(host, opening, "Can you show another fraction?");
     expect(next.snap.messages.at(-1)?.relatedLesson).toBeUndefined();
 

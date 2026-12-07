@@ -7,6 +7,7 @@ import {
   composerHint,
   composerMode,
   errorText,
+  glossaryExchanges,
   Intents,
   mathAnswer,
   retryableTurn,
@@ -29,6 +30,7 @@ import { StudyTimer, useStudyTimer } from './StudyTimer';
 import { NotebookView } from './NotebookView';
 import { EquationTools } from './math/EquationTools';
 import { MathText } from './math/MathText';
+import { LessonGlossary } from './Glossary';
 import { PdfCitations } from './PdfCitations';
 
 const MESSAGE_LIMIT = 20_000;
@@ -443,6 +445,7 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
         </View>
       )}
       {exploreError && <Text accessibilityRole="alert" style={styles.sendErrorText}>{exploreError}</Text>}
+      <LessonGlossary exchanges={glossaryExchanges(state?.messages ?? [])} onSource={onOpen} colors={colors} scale={scale} />
       {draftState.initialAnchor !== undefined && (state || error) && <ScrollView
         onScrollBeginDrag={studyTimer.activity}
         ref={scroller}

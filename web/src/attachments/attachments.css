@@ -66,10 +66,6 @@
 .asset-delete { color: var(--danger, #aa322b); }
 @media (max-width: 700px) {
   .composer__bar { gap: 6px; }
-  .classroom .topbar { height: auto; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .classroom .topbar > .crumbs { grid-column: 1 / -1; min-width: 0; }
-  .classroom .topbar > button { justify-content: center; padding-inline: 4px; }
-  .classroom .topbar > .classroom__find { white-space: normal; line-height: 1.1; }
   .assets-dialog__body { grid-template-columns: 1fr; }
   .asset-inspector { border: 0; border-top: 1px solid var(--border-default); }
   .pdf-picker__controls label { margin-left: 0; }

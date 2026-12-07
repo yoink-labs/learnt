@@ -327,13 +327,14 @@ describe("daex adapter in-process", () => {
       await vi.waitFor(() => expect(thread.sent).toHaveLength(1));
       expect(thread.sent[0]).toContain('"objectId":"box","revision":1');
       expect(thread.sent[0]).toContain("call cite_pdf_page after reading it with read_photo");
+      expect(thread.sent[0]).toContain("save_glossary_term");
       const config = thread.mcpServers!.classroom!;
       if (config.type !== "http") throw new Error("Expected Streamable HTTP");
       const rpc = (method: string, params?: object, headers: Record<string, string> = config.headers ?? {}) =>
         fetch(config.url, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: 3, method, params }) });
       const listed = await (await rpc("tools/list")).json() as { result: { tools: { name: string }[] } };
       expect(listed.result.tools.map((entry) => entry.name)).toEqual([
-        "create_exploration", "read_notebook", "compose_notebook", "read_photo", "cite_pdf_page", "place_photo", "write_transcription", "read_selection", "read_current_objects", "create_object", "update_object", "add_label", "highlight", "move_view",
+        "save_glossary_term", "create_exploration", "read_notebook", "compose_notebook", "read_photo", "cite_pdf_page", "place_photo", "write_transcription", "read_selection", "read_current_objects", "create_object", "update_object", "add_label", "highlight", "move_view",
         "set_teaching_guidance", "propose_study_plan", "read_questions", "read_skills", "record_evidence", "ask_question", "read_learner_context", "record_observation", "correct_observation", "list_saved_questions", "save_questionnaire", "save_to_bank",
       ]);
       expect(listed.result.tools.find((entry) => entry.name === "create_object")).toMatchObject({

@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { McpServerConfig } from "@daex-dev/sdk";
 import { LABEL_MAX, NOTEBOOK_BLOCK_LIMIT, NOTEBOOK_PASSAGE_LIMIT, NOTEBOOK_TITLE_LIMIT, OBJECT_KINDS, POINTS_MAX, SIZE_MAX, STUDY_SOURCE_KINDS, WORLD_LIMIT } from "@learnt/protocol";
 import type { TutorToolCall, TutorToolOutcome } from "../types.ts";
+import { GLOSSARY_EXCERPT_LENGTH, GLOSSARY_TERM_LENGTH } from "@learnt/protocol";
 
 const coord = { type: "number", minimum: -WORLD_LIMIT, maximum: WORLD_LIMIT };
 const size = { type: "number", exclusiveMinimum: 0, maximum: SIZE_MAX };
@@ -48,6 +49,15 @@ const assessmentPrompt = {
   hint: assessmentType, solution: assessmentType,
 };
 const tools = [
+  {
+    name: "save_glossary_term",
+    description: "Keep a term you explicitly define and illustrate in your current chat reply. Copy its short definition and concrete example verbatim from the reply you are about to send. The host links the entry to this reply after it completes. Skip terms merely mentioned or explained in an earlier exchange.",
+    inputSchema: shape({
+      term: { type: "string", minLength: 1, maxLength: GLOSSARY_TERM_LENGTH },
+      definition: { type: "string", minLength: 1, maxLength: GLOSSARY_EXCERPT_LENGTH },
+      example: { type: "string", minLength: 1, maxLength: GLOSSARY_EXCERPT_LENGTH },
+    }, ["term", "definition", "example"]),
+  },
   {
     name: "create_exploration",
     description: "Create an optional linked exploration from the current learner message when their curiosity develops into a distinct line of study. Answer brief asides in the current lesson. On success, tell the learner the linked lesson is available under Explorations and continue the conversation here. The learner decides whether to open it.",

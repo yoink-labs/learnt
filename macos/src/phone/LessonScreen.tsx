@@ -24,6 +24,7 @@ import {
   composerMode,
   equationAt,
   errorText,
+  glossaryExchanges,
   HttpError,
   Intents,
   insertAt,
@@ -50,6 +51,7 @@ import type { Session } from '../App.ios';
 import type { HostConnection } from '../host';
 import { PdfCitations } from '../PdfCitations';
 import { StudyTimer, useStudyTimer } from '../StudyTimer';
+import { LessonGlossary } from '../Glossary';
 import { useLessonFeed } from '../useLessonFeed';
 import { getJson, setJson } from './store';
 import { colors } from '../theme';
@@ -231,6 +233,8 @@ export function LessonScreen({ session, lessonId, messageId, onBack, onOpenLesso
       <View style={styles.panes}>
         <View style={[styles.pane, pane !== 'chat' && styles.hiddenPane]} pointerEvents={pane === 'chat' ? 'auto' : 'none'}
           accessibilityElementsHidden={pane !== 'chat'}>
+          <LessonGlossary exchanges={glossaryExchanges(state?.messages ?? [])}
+            onSource={(_, id) => reading.showMessage(id)} />
           <ScrollView
             ref={reading.scroller}
             style={styles.scroll}
