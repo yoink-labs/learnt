@@ -263,7 +263,7 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
   const branches = explorations?.branches ?? [];
   const openBranch = (id: string) => void exploreAction(`open:${id}`, () => openFromHere(id));
   const branchLinks = branches.map((branch) => (
-    <Action styles={styles} key={branch.lessonId} label={`${branch.title} · ${branch.saved ? 'Saved' : 'In progress'}`}
+    <Action styles={styles} key={branch.lessonId} label={`${branch.title} · ${branch.saved ? 'Saved' : branch.offeredByTutor ? 'Optional detour' : 'In progress'}`}
       link disabled={exploreBusy} onPress={() => openBranch(branch.lessonId)} />
   ));
   const acceptSlot = () => {

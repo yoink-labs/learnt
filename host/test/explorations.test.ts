@@ -1,8 +1,9 @@
 import { DemoAdapter } from "@learnt/bridge";
 import { studyDate } from "@learnt/protocol";
-import { expect, it } from "vitest";
-import { serverFrame } from "../src/protocol.ts";
+import { expect, it, vi } from "vitest";
+import { lessonEvent, serverFrame } from "../src/protocol.ts";
 import { nextStudyDay } from "../src/scheduleStudy.ts";
+import { FakeAdapter } from "./fakes.ts";
 import { cid, expectValid, startHost, tempDir } from "./harness.ts";
 
 const lesson = (id: string) => `/api/v1/lessons/${id}`;
@@ -95,7 +96,59 @@ it("forks the chosen exchange and its canvas, preserves the working lesson, and 
   expect((await restarted.snapshot(child)).messages[0]?.text).toBe("Continue the tangent.");
 });
 
-it("suggests a detour and moves only the pending session after explicit, revision-checked acceptance", async () => {
+it("creates one optional exploration at the learner message across repeated tools and a retried turn", async () => {
+  const directory = tempDir();
+  const tutor = new FakeAdapter({ auto: false });
+  const host = await startHost(directory, { tutor });
+  const parent = await host.createLesson();
+  const path = lesson(parent);
+  const object = { kind: "rect", x: 10, y: 20, width: 100, height: 100 };
+  await host.post(path + "/commands", { kind: "object.create", commandId: cid(), objectId: "box", object });
+  const { turnId } = (await host.send(parent, "How do pulley ratios work?")).json().result;
+  await vi.waitFor(() => expect(tutor.sinks.has(turnId)).toBe(true));
+  const anchor = (await host.snapshot(parent)).messages[0]!;
+  await host.post(path + "/commands", { kind: "object.update", commandId: cid(), objectId: "box", expectedRevision: 1, patch: { x: 50 } });
+  const reading = { clientId: "learner", draft: "Resume my original question", draftAt: 50,
+    anchor: { messageId: anchor.id, offset: 15, atEnd: false }, anchorAt: 50, opened: true };
+  await host.request("PUT", path + "/reading", { headers: { origin: host.origin }, body: reading });
+  const readBefore = (await host.get(path + "/reading?client=learner")).json();
+  const tool = tutor.sinks.get(turnId)!.tool!;
+  const call = { name: "create_exploration", actionId: "offer", args: { topic: "  Pulley ratios  " } };
+  expect(tool({ ...call, actionId: "invalid", args: { topic: "   " } })).toMatchObject({ ok: false, code: "bad_request" });
+  const made = tool(call);
+  expect(made).toMatchObject({ ok: true, value: { title: "Pulley ratios" } });
+  if (!made.ok) throw new Error(made.message);
+  const { lessonId: child } = made.value as { lessonId: string };
+  expect(tool(call)).toEqual(made);
+  expect(tool({ ...call, actionId: "fresh-action" })).toEqual(made);
+  expect(tool({ ...call, actionId: "reworded", args: { topic: "Pulley leverage" } })).toEqual(made);
+  expect((await host.snapshot(child)).objects).toEqual([expect.objectContaining({ x: 10, revision: 1 })]);
+  expect((await host.get(lesson(child) + "/explorations")).json().origin)
+    .toMatchObject({ anchor, parentId: parent, offeredByTutor: true, saved: false });
+  expect((await host.get(path + "/reading?client=learner")).json()).toEqual(readBefore);
+  expect((await host.snapshot(parent)).objects[0]).toMatchObject({ x: 50, revision: 2 });
+  expect((await host.snapshot(parent)).turns[0]).toMatchObject({ id: turnId, status: "streaming" });
+  await host.post(path + "/commands", { kind: "turn.cancel", commandId: cid(), turnId });
+  const retry = (await host.post(path + "/commands", { kind: "turn.retry", commandId: cid(), turnId })).json().result;
+  await vi.waitFor(() => expect(tutor.sinks.has(retry.turnId)).toBe(true));
+  expect(tutor.sinks.get(retry.turnId)!.tool!({ ...call, actionId: "retry-offer" })).toEqual(made);
+  tutor.release(retry.turnId);
+  const thread = await host.waitSettled(parent);
+  const command = { kind: "exploration.start", messageId: thread.messages.at(-1)!.id, commandId: cid() };
+  expect((await host.post(path + "/explorations", command)).json().result).toEqual({ lessonId: child, parentId: parent });
+  expect((await host.post(path + "/explorations", { ...command, commandId: cid() })).json().result.lessonId).toBe(child);
+  const events = host.host.store.eventsAfter(parent, 0).filter(({ type }) => type === "exploration.changed");
+  expect(events).toHaveLength(1);
+  expectValid(lessonEvent, events[0]);
+
+  await host.stop();
+  const restarted = await startHost(directory);
+  expect((await restarted.get(path + "/explorations")).json().branches).toEqual([
+    expect.objectContaining({ lessonId: child, offeredByTutor: true, saved: false }),
+  ]);
+});
+
+it("keeps a study detour optional and moves only the pending session after explicit, revision-checked acceptance", async () => {
   const host = await startHost(tempDir(), { tutor: new DemoAdapter(0) });
   const study = "/api/v1/study";
   const commands = study + "/commands";
@@ -110,9 +163,14 @@ it("suggests a detour and moves only the pending session after explicit, revisio
   await host.send(parent, "Tangent: How do hash tables fit into this?");
   const thread = await host.waitSettled(parent);
   const path = lesson(parent) + "/explorations";
-  expect((await host.get(path)).json().suggestions[thread.messages.at(-2)!.id]).toBe("How do hash tables fit into this?");
+  const beforeOpening = (await host.get(path)).json();
+  expect(beforeOpening.pending).toBeNull();
+  expect(beforeOpening.branches).toEqual([expect.objectContaining({
+    title: "How do hash tables fit into this?", offeredByTutor: true, saved: false,
+  })]);
   const made = await host.post(path, { kind: "exploration.start", commandId: cid(), messageId: thread.messages.at(-1)!.id });
   expect(made.status, made.text).toBe(200);
+  expect(made.json().result.lessonId).toBe(beforeOpening.branches[0].lessonId);
   const child = lesson(made.json().result.lessonId);
   const pending = (await host.get(child + "/explorations")).json().pending;
   expect(pending).toMatchObject({ goalId: goal, date: today, suggestedDate: deadline, activityId: "retries" });
