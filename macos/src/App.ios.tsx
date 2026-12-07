@@ -143,7 +143,7 @@ export default function App() {
     </>;
   } else if (lessonId) {
     body = <LessonScreen key={lessonId + (messageId ?? '')} session={phase.session} lessonId={lessonId} messageId={messageId}
-      onBack={() => setLessonId(null)} onRevoked={revoked} />;
+      onBack={() => setLessonId(null)} onOpenLesson={openLesson} onRevoked={revoked} />;
   } else if (study) {
     body = <StudySharingScreen conn={phase.session.conn} scale={TEXT_SIZES[appearance.textSize]} onBack={() => setStudy(false)} onRevoked={revoked} />;
   } else {

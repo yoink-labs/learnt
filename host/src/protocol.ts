@@ -224,7 +224,11 @@ const attachmentList: Check = (v, p) =>
     ? arr(obj({ ...attachmentSource, hash: pattern(/^[a-f0-9]{64}$/, "a SHA-256 hash") }))(v, p)
     : `${p}: expected 1 to ${MAX_ATTACHMENT_PAGES} attachments`;
 
-const message = obj({ id: str(), lessonId: str(), turnId: str(), author, text: str(), attachments: optional(attachmentList), purpose: optional(lit("math_answer")), createdAt: str(), selection: optional((v, p) => selectionAttachment(v, p)) });
+const message = obj({
+  id: str(), lessonId: str(), turnId: str(), author, text: str(), attachments: optional(attachmentList),
+  purpose: optional(lit("math_answer")), createdAt: str(), selection: optional((v, p) => selectionAttachment(v, p)),
+  relatedLesson: optional(obj({ lessonId: str(), lessonTitle: str(), messageId: str() })),
+});
 
 export const lessonSnapshot = obj({
   schemaVersion: lit(SCHEMA_VERSION),
@@ -1302,8 +1306,8 @@ const assessmentAction = union("kind", {
   ...Object.fromEntries(["advance", "skip", "revise", "pause", "resume", "finish"].map((kind) => [kind, obj({ kind: lit(kind) })])),
   draft: obj({ kind: lit("draft"), answer: assessmentAnswer }),
   submit: obj({ kind: lit("submit"), answer: assessmentAnswer }),
-  clarification: obj({ kind: lit("clarification"), text: assessmentText }),
-  collaboration: obj({ kind: lit("collaboration"), text: assessmentText }),
+  clarification: obj({ kind: lit("clarification"), text: assessmentText, index: optional(int({ min: 0 })) }),
+  collaboration: obj({ kind: lit("collaboration"), text: assessmentText, index: optional(int({ min: 0 })) }),
   reveal: obj({ kind: lit("reveal"), index: int({ min: 0 }) }),
   hint: obj({ kind: lit("hint"), index: int({ min: 0 }) }),
   note: obj({ kind: lit("note"), index: int({ min: 0 }), attemptId: nullable(objectIdCheck), note: assessmentNote }),
