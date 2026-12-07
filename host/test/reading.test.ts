@@ -4,6 +4,8 @@ import { makeAdapter } from "@learnt/bridge";
 import { clearSentLessonDraft, type ContinuePreview, type ReadingState, type TranscriptAnchor } from "@learnt/protocol";
 import { describe, expect, it } from "vitest";
 import { dbPath, makeSettings } from "../src/config.ts";
+import { Database, MIGRATIONS } from "../src/db.ts";
+import { Store } from "../src/store.ts";
 import { cid, type Running, startHost, tempDir } from "./harness.ts";
 
 const A = "web-a";
@@ -26,6 +28,50 @@ const sendFrom = (h: Running, lesson: string, text: string, clientId = A, comman
   h.post(`/api/v1/lessons/${lesson}/commands`, { commandId, kind: "message.send", text, clientId });
 
 describe("reading state", () => {
+  it("upgrades a populated lifecycle library and keeps draft selection through archive and restore", async () => {
+    const directory = tempDir();
+    const migration = "0046_draft_selection.sql";
+    const prior = new Database(dbPath({ dataDir: directory }));
+    let lesson: string;
+    let untouched: string;
+    try {
+      prior.migrate(MIGRATIONS.filter(([name]) => name < migration));
+      const store = new Store(prior);
+      lesson = store.createLesson(cid(), "Draft to manage").receipt.lessonId;
+      untouched = store.createLesson(cid(), "Other draft").receipt.lessonId;
+      for (const id of [lesson, untouched]) {
+        prior.run("INSERT INTO reading_state (client_id, lesson_id, draft, draft_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+          A, id, "A saved thought", 10, "2026-01-01T00:00:00.000Z");
+      }
+    } finally {
+      prior.close();
+    }
+
+    const host = await startHost(directory);
+    expect(await reading(host, lesson)).toMatchObject({ draft: "A saved thought", draftAt: 10, draftSelection: null });
+    const draftSelection = { start: 2, end: 7 };
+    expect((await put(host, lesson, { clientId: A, draft: "A saved thought", draftAt: 11, draftSelection })).status).toBe(200);
+    const saved = await reading(host, lesson);
+    for (const [expectedSequence, archived] of [true, false].entries()) {
+      const response = await host.post("/api/v1/settings/commands", {
+        kind: "learning.lesson_archive", commandId: cid(), expectedSequence, id: lesson, archived,
+      });
+      expect(response.status, response.text).toBe(200);
+      expect(await reading(host, lesson)).toEqual(saved);
+    }
+    expect(saved.draftSelection).toEqual(draftSelection);
+
+    const path = `/api/v1/library/data/lessons/${lesson}`;
+    const preview = await host.get(path);
+    expect(preview.status, preview.text).toBe(200);
+    const deleted = await host.request("DELETE", path, {
+      headers: { origin: host.origin, "if-match": `"${preview.json().confirmation}"` },
+    });
+    expect(deleted.status, deleted.text).toBe(200);
+    expect(host.host.db.get("SELECT 1 FROM reading_state WHERE lesson_id = ?", lesson)).toBeUndefined();
+    expect(await reading(host, untouched)).toMatchObject({ draft: "A saved thought", draftAt: 10, draftSelection: null });
+  });
+
   it("keeps a draft and transcript anchor per client and lesson across a host restart", async () => {
     const dir = tempDir();
     const first = await startHost(dir);

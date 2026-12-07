@@ -4,7 +4,7 @@ export const SECTIONS = {
   models: { label: "Models", title: "Models & routing", description: "Choose the tutor, reasoning effort and fallback order for the next turn.",
     terms: "provider sign in default tutor auto routing enabled models consultant consultation background connections reasoning effort fallback triggers recent routes" },
   learning: { label: "Learning", title: "Learning & tutoring", description: "Review the tutor’s observations and choose how it teaches.",
-    terms: "pace topic evidence observations edit revert reset coaching watch along hard pauses preferences strategy goals archive restore delete" },
+    terms: "pace topic evidence observations edit revert reset coaching watch along hard pauses preferences strategy goals focuses lessons archive restore delete" },
   "study-time": { label: "Study time", title: "Study time", description: "Review active study, correct recorded minutes and set review intervals.",
     terms: "tracking idle focus thresholds targets reminders time totals goal topic day corrections minutes weekly review intervals" },
   prompts: { label: "Prompts", title: "Prompts", description: "Edit reusable prompts and see the instructions the tutor receives.",
