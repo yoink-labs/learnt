@@ -128,7 +128,7 @@ export function createHostApi(opts: HostApiOptions = {}) {
       }),
     restoredLibraries: () => call<{ libraries: RestoredLibrary[] }>("/library/personal-backup/restored"),
     session: (signal?: AbortSignal) => call<SessionInfo>("/session", { signal }),
-    diagnostics: () => call<HostDiagnostics>("/diagnostics", { cache: "no-store" }),
+    diagnostics: () => call<HostDiagnostics>("/diagnostics"),
     tutor: () => call<TutorInfo>("/tutor"),
     practiceChoices: (goal: string, goalId?: string) =>
       call<{ goal: string; cards: PracticeChoice[] }>(`/practice?${new URLSearchParams({ goal, ...(goalId ? { goalId } : {}) })}`),
