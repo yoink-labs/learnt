@@ -2,15 +2,18 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { createHostApi, type ReadingState, type ReadingUpdate } from '@learnt/protocol';
+import { createHostApi, type ReadingState, type ReadingUpdate, type TranscriptAnchor } from '@learnt/protocol';
 import type { HostConnection } from '../src/host';
 import { saveLocalLessonDrafts, useLessonDraft } from '../src/useLessonDraft';
+import { useTranscriptPosition } from '../src/useTranscriptPosition';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 test('restores a matching Mac selection on return and accepts a newer legacy draft', async (t) => {
   const hostUrl = 'http://localhost:8123';
   const lessonId = 'lesson';
+  const writes: ReadingUpdate[] = [];
+  const positions = new Map<string, TranscriptAnchor | null>();
   let reading: ReadingState = {
     clientId: 'macos', lessonId, draft: 'Check these units', draftAt: 10, draftSelection: { start: 6, end: 11 },
     anchor: null, anchorAt: 0, openedAt: null, anchorFromOtherClient: false,
@@ -18,6 +21,7 @@ test('restores a matching Mac selection on return and accepts a newer legacy dra
   const api = createHostApi({ baseUrl: hostUrl, fetch: async (_url, init) => {
     if (init?.method === 'PUT') {
       const update = JSON.parse(String(init.body)) as ReadingUpdate;
+      writes.push(update);
       if (update.draft !== undefined && update.draftAt !== undefined && update.draftAt > reading.draftAt) {
         reading = { ...reading, draft: update.draft, draftAt: update.draftAt, draftSelection: update.draftSelection ?? null };
       }
@@ -29,8 +33,10 @@ test('restores a matching Mac selection on return and accepts a newer legacy dra
     imageSource: () => { throw new Error('Unexpected image'); },
   };
   let composer: ReturnType<typeof useLessonDraft>;
+  let transcript: ReturnType<typeof useTranscriptPosition>;
   function Composer() {
     composer = useLessonDraft(conn, lessonId, true);
+    transcript = useTranscriptPosition(conn, lessonId, 'window', positions);
     return null;
   }
   let tree: ReactTestRenderer;
@@ -43,7 +49,14 @@ test('restores a matching Mac selection on return and accepts a newer legacy dra
   assert.deepEqual(composer!.selectionOverride, { start: 6, end: 11 });
   await act(async () => composer.select({ start: 12, end: 17 }, true));
   assert.equal(composer!.selectionOverride, undefined);
-  await composer!.savePlace({ messageId: null, offset: 0, atEnd: true });
+  const anchor = { messageId: null, offset: 20, atEnd: false };
+  transcript!.note(anchor);
+  transcript!.flush();
+  await saveLocalLessonDrafts(conn);
+  assert.deepEqual(writes.map(({ clientId, anchor, draftSelection }) => ({ clientId, anchor, draftSelection })), [
+    { clientId: 'macos_window', anchor, draftSelection: undefined },
+    { clientId: 'macos', anchor: undefined, draftSelection: { start: 12, end: 17 } },
+  ]);
   assert.deepEqual(reading.draftSelection, { start: 12, end: 17 });
   await leave();
   await open();
