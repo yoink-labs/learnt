@@ -215,6 +215,7 @@ spec/     PRD and design mockups
 | `GET /auth/bootstrap?token=…` | Redeem the launcher's one-time token. Sets `learnt_session` (HttpOnly, SameSite=Strict) and redirects to `/`. |
 | `POST /auth/native` | Native client only: `Authorization: Bearer <launch token>`, no `Origin`. Returns `{token, expiresIn}`, a bearer session held in memory (12 h idle). |
 | `GET /session`, `GET /tutor` | Session check; adapter readiness and catalog. |
+| `GET /health`, `GET /diagnostics` | Authenticated liveness and local readiness checks. Diagnostics reports host reachability, SQLite library readability, and configured tutor readiness (including demo mode) independently. A `200` means the host answered, even if a check failed. |
 | `GET /lessons`, `POST /lessons` | List lessons; create one (`{commandId, title}`, idempotent). |
 | `POST /assets`, `GET /assets/{hash}` | Store or retrieve photo bytes with a session. Send the upload as a raw image body. |
 | `GET /equations?q=…` | Find equations across the library. |

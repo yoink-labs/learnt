@@ -64,6 +64,13 @@ export interface TutorInfo {
   routingVersion?: string | null;
 }
 
+/** Independent results from a reachable, authenticated local host. */
+export interface HostDiagnostics {
+  host: { reachable: true };
+  database: { readable: boolean };
+  provider: { ready: boolean; demo: boolean };
+}
+
 export interface HostApiOptions {
   /** Origin of the host, e.g. "http://127.0.0.1:8765"; "" for same-origin (web). */
   baseUrl?: string;
@@ -121,6 +128,7 @@ export function createHostApi(opts: HostApiOptions = {}) {
       }),
     restoredLibraries: () => call<{ libraries: RestoredLibrary[] }>("/library/personal-backup/restored"),
     session: (signal?: AbortSignal) => call<SessionInfo>("/session", { signal }),
+    diagnostics: () => call<HostDiagnostics>("/diagnostics"),
     tutor: () => call<TutorInfo>("/tutor"),
     practiceChoices: (goal: string, goalId?: string) =>
       call<{ goal: string; cards: PracticeChoice[] }>(`/practice?${new URLSearchParams({ goal, ...(goalId ? { goalId } : {}) })}`),

@@ -1,4 +1,6 @@
 import { once } from "node:events";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { createHostApi } from "@learnt/protocol";
 import { WebSocket } from "ws";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cid, rawRequest, startHost, tempDir, WsClient } from "./harness.ts";
@@ -25,6 +27,80 @@ afterEach(() => {
 });
 
 describe("local request diagnostics", () => {
+  it("reports separate readiness checks to an authenticated local client", async () => {
+    const host = await startHost(tempDir(), { adapter: "demo", signedIn: false });
+    const path = "/api/v1/diagnostics";
+    expect((await host.get(path)).status).toBe(401);
+    const device = host.host.devices.create("Test phone");
+    expect((await host.get(path, { authorization: `Bearer ${device.token}` })).status).toBe(403);
+    expect(host.fake.calls).toEqual([]);
+
+    await host.signIn();
+    expect((await host.post(path, {})).status).toBe(405);
+    const response = await host.get(path);
+    expect(response.status).toBe(200);
+    expect(response.headers["cache-control"]).toBe("no-store");
+    expect(response.json()).toEqual({
+      host: { reachable: true }, database: { readable: true }, provider: { ready: true, demo: true },
+    });
+    expect(host.fake.calls.map(([method]) => method)).toEqual(["readiness"]);
+  });
+
+  it.each(["missing", "corrupt"])("leaves liveness and tutor readiness intact with a %s library file", async (fault) => {
+    const host = await startHost(tempDir());
+    const launch = host.host.auth.issueBootstrap("native");
+    const exchange = await host.request("POST", "/api/v1/auth/native", { headers: { authorization: `Bearer ${launch}` } });
+    expect(exchange.status).toBe(200);
+    const headers = { authorization: `Bearer ${exchange.json().token}` };
+    const api = createHostApi({ baseUrl: host.origin, headers: () => headers });
+    const before = await host.get("/api/v1/health", headers);
+    const library = host.host.db.path;
+    const saved = `${library}.saved`;
+    const invalid = `not SQLite ${credential} ${learnerText}`;
+    // SQLite can read a valid library from its WAL even if the main file is damaged.
+    host.host.db.conn.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    renameSync(library, saved);
+    try {
+      if (fault === "corrupt") writeFileSync(library, invalid);
+      await expect(api.diagnostics()).resolves.toEqual({
+        host: { reachable: true }, database: { readable: false },
+        provider: { ready: true, demo: true },
+      });
+      const liveness = await host.get("/api/v1/health", headers);
+      expect(liveness.status).toBe(200);
+      expect(liveness.json()).toEqual(before.json());
+      if (fault === "corrupt") expect(readFileSync(library, "utf8")).toBe(invalid);
+      else expect(existsSync(library)).toBe(false);
+      expect(host.fake.calls.map(([method]) => method)).toEqual(["readiness"]);
+      expect(logged.mock.calls).toEqual([["[learnt] failure", {
+        requestId: expect.stringMatching(uuid), transport: "http", category: "database_unreadable",
+      }]]);
+    } finally {
+      renameSync(saved, library);
+    }
+  });
+
+  it("reports an unavailable provider with a readable library and redacts its details", async () => {
+    const host = await startHost(tempDir(), { adapter: "daex" });
+    const detail = `${credential} ${learnerText}`;
+    const readiness = vi.spyOn(host.adapter, "readiness")
+      .mockResolvedValueOnce({ ready: false, adapter: "daex", provider: detail, detail })
+      .mockRejectedValueOnce(new Error(detail));
+
+    for (let check = 0; check < 2; check++) {
+      const response = await host.get("/api/v1/diagnostics");
+      expect(response.status).toBe(200);
+      expect(response.json()).toEqual({
+        host: { reachable: true }, database: { readable: true }, provider: { ready: false, demo: false },
+      });
+      expect(logged).toHaveBeenNthCalledWith(check + 1, "[learnt] failure", {
+        requestId: response.headers["x-request-id"], transport: "http", category: "provider_unavailable",
+      });
+    }
+    expect(readiness).toHaveBeenCalledTimes(2);
+    expect(host.fake.calls).toEqual([]);
+  });
+
   it("correlates ordinary HTTP rejections and unexpected failures with response IDs", async () => {
     const host = await startHost(tempDir());
     const headers = { "x-request-id": forgedId };
