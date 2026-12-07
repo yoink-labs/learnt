@@ -126,15 +126,17 @@ export class StudyStore {
        OR lesson_id IN (SELECT lesson_id FROM study_sessions WHERE goal_id = ?)
        OR lesson_id IN (SELECT lesson_id FROM study_reviews WHERE goal_id = ?)`, goal.id, goal.id, goal.id,
     )?.total ?? 0);
+    const links = new Map(this.db.all(`SELECT l.activity_id, l.owner_id, l.owner_activity_id, l.lesson_id
+      FROM study_objective_links l JOIN study_goals g ON g.lesson_id = l.owner_id AND g.deleted_at IS NULL
+      WHERE l.goal_id = ?`, goal.id).map((row) => [String(row.activity_id), row]));
     const items = activities.map((activity): StudyItem => {
       const date = goal.dates[activity.id] ?? null;
       const localLesson = sessions.get(activity.id);
-      const booking = !date && !localLesson && goal.sharedSchedule !== "fixed"
-        ? sharedBooking(activity, activities, bookings, goal.deadline) : undefined;
+      const link = links.get(activity.id);
+      const booking = !date && link && bookings.find((entry) =>
+        entry.goalId === link.owner_id && entry.activityId === link.owner_activity_id && entry.date <= goal.deadline);
       const sharedWith = booking && { goalId: booking.goalId, goalTitle: booking.goalTitle, activityId: booking.activityId, date: booking.date };
-      const sharedSession = booking && this.db.get("SELECT lesson_id FROM study_sessions WHERE goal_id = ? AND activity_id = ?",
-        booking.goalId, booking.activityId);
-      const lessonId = localLesson ?? (sharedSession ? String(sharedSession.lesson_id) : null);
+      const lessonId = localLesson ?? (link?.lesson_id ? String(link.lesson_id) : null);
       const practice = lessonId ? this.questions.listIn(lessonId).questions : [];
       let evidence: StudyItem["evidence"] = { status: "unknown", lessonId: null, attemptId: null };
       for (const question of [...diagnostic, ...practice]) {
@@ -408,20 +410,24 @@ export class StudyStore {
           if (!goal.proposal || (command.activityId && !activity)) {
             throw new CommandRejected("study_not_ready", "This study activity is unavailable.", 409);
           }
-          const sharedWith = activity && this.planIn(goal).items.find((item) => item.id === id)?.sharedWith;
+          const item = activity && this.planIn(goal).items.find((entry) => entry.id === id);
+          const sharedWith = item?.sharedWith;
           const owner = sharedWith ? this.goal(sharedWith.goalId) : goal;
           if (sharedWith) {
             id = sharedWith.activityId;
             activity = owner.proposal!.activities.find((item) => item.id === id)!;
           }
           const session = this.db.get("SELECT lesson_id FROM study_sessions WHERE goal_id = ? AND activity_id = ?", owner.id, id);
-          if (session) {
-            sessionLessonId = String(session.lesson_id);
+          if (item?.lessonId || session) {
+            sessionLessonId = item?.lessonId ?? String(session!.lesson_id);
           } else {
             sessionLessonId = this.createLesson(activity?.title ?? `Diagnostic · ${goal.title}`, events);
             const turn = this.send(sessionLessonId, activity ? `Start practice on ${activity.title}.` : "Start my diagnostic.", events);
             this.db.run("INSERT INTO study_sessions (goal_id, activity_id, lesson_id, first_message_id) VALUES (?, ?, ?, ?)",
               owner.id, id, sessionLessonId, turn.messageId);
+            this.db.run("DELETE FROM study_objective_links WHERE goal_id = ? AND activity_id = ?", owner.id, id);
+            this.db.run("UPDATE study_objective_links SET lesson_id = ? WHERE owner_id = ? AND owner_activity_id = ?",
+              sessionLessonId, owner.id, id);
             this.db.run("UPDATE study_goals SET revision = revision + 1 WHERE lesson_id = ?", owner.id);
             pending = turn.pending;
             if (owner === goal) change = "started";
@@ -449,13 +455,25 @@ export class StudyStore {
   private fit(goalId: string, timing: StudyTiming, activities: readonly StudyActivity[], flexible: boolean, existing: readonly StudyItem[] = []) {
     const today = studyDate(timing.timezone);
     const bookings = this.otherBookings(goalId);
-    const local = new Map(existing.filter((item) => !item.sharedWith).map((item) => [item.id, item]));
-    const completed = [...local.values()].filter((item) => item.completed);
+    const previous = new Map(existing.map((item) => [item.id, item]));
+    const completed = existing.filter((item) => item.completed);
     const dates: Goal["dates"] = {};
     const pending = activities.filter((activity) => {
-      const item = local.get(activity.id);
+      const item = previous.get(activity.id);
       if (item?.completed) return false;
-      if (item?.lessonId || !sharedBooking(activity, activities, bookings, timing.deadline)) return true;
+      if (item?.lessonId) {
+        if (!item.sharedWith || item.sharedWith.date > timing.deadline) return true;
+      } else {
+        const booking = sharedBooking(activity, activities, bookings, timing.deadline);
+        this.db.run("DELETE FROM study_objective_links WHERE goal_id = ? AND activity_id = ?", goalId, activity.id);
+        if (!booking) return true;
+        this.db.run(`INSERT INTO study_objective_links (goal_id, activity_id, owner_id, owner_activity_id, lesson_id)
+          VALUES (?, ?, ?, ?, COALESCE(
+            (SELECT lesson_id FROM study_sessions WHERE goal_id = ? AND activity_id = ?),
+            (SELECT lesson_id FROM study_objective_links WHERE goal_id = ? AND activity_id = ?)
+          ))`, goalId, activity.id, booking.goalId, booking.activityId,
+          booking.goalId, booking.activityId, booking.goalId, booking.activityId);
+      }
       dates[activity.id] = null;
       return false;
     });

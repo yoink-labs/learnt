@@ -117,7 +117,7 @@ describe("study plans", () => {
         format: "learnt.study-plan", version: 1, timeline: { kind: "flexible" },
         target: { title: "Platform engineering interview", description: "A second backend interview", deadline: first.today, timezone: "UTC" },
         proposal: { ...first.proposal, activities: [
-          { ...shared, id: "retry-design" },
+          { ...shared, id: "retry-design", title: "Practice safe retries" },
           { ...distinct, id: shared.id, skillId: "platform.quota-policy" },
           { ...overflow, skillId: "platform.health-checks" },
         ] },
@@ -129,6 +129,7 @@ describe("study plans", () => {
     expect(second.items.map(({ id, date }) => [id, date])).toEqual([
       ["retry-design", null], [shared.id, first.today], [overflow.id, null],
     ]);
+    expect(second.items[2]?.sharedWith).toBeUndefined();
     expect(second.items[0]?.sharedWith).toMatchObject({ goalId: first.id, activityId: shared.id, date: first.today });
     expect(dueStudyItems(second).map(({ id }) => id)).toEqual([shared.id]);
     const firstAfterImport = await plan(h, first.id);
@@ -141,9 +142,31 @@ describe("study plans", () => {
     expect(edit.status, edit.text).toBe(200);
     expect((await plan(h, second.id)).items).toEqual(second.items);
 
-    const practice = await start(h, second.id, "retry-design");
-    expect(await start(h, first.id, shared.id)).toBe(practice);
+    const [practice, ownerPractice] = await Promise.all([
+      start(h, second.id, "retry-design"), start(h, first.id, shared.id),
+    ]);
+    expect(ownerPractice).toBe(practice);
+    const owner = await plan(h, first.id);
+    expect((await h.post(commands, {
+      kind: "study.edit", commandId: cid(), goalId: owner.id, expectedRevision: owner.revision,
+      timing: { ...timing, availability: Array(7).fill(0) },
+    })).status).toBe(200);
+    expect(await start(h, second.id, "retry-design")).toBe(practice);
+    expect((await h.post(commands, {
+      kind: "study.archive", commandId: cid(), goalId: owner.id, expectedRevision: owner.revision + 1,
+    })).status).toBe(200);
+    expect(await start(h, second.id, "retry-design")).toBe(practice);
     expect((await plan(h, second.id)).items[0]?.lessonId).toBe(practice);
+  });
+
+  it("keeps an existing unscheduled plan independent when another goal books its objective", async () => {
+    const h = await startHost(tempDir(), { tutor: new DemoAdapter(0) });
+    const existing = await ready(h, target({ availability: Array(7).fill(0) }));
+    const booked = await ready(h);
+    expect(booked.items[0]?.date).toBe(booked.today);
+    expect((await plan(h, existing.id)).items).toEqual(existing.items);
+    const activity = existing.items[0]!.id;
+    expect(await start(h, existing.id, activity)).not.toBe(await start(h, booked.id, activity));
   });
 
   it("starts a single diagnostic and uses versioned attempts, hints, and corrections as skill evidence", async () => {
