@@ -1,4 +1,4 @@
-import { HttpError, type HostApi, type SendMessageCommand } from "@learnt/protocol";
+import { HttpError, type DraftSelection, type HostApi, type PhotoAnswerTarget, type SelectionAttachment, type SendMessageCommand } from "@learnt/protocol";
 import type { PickedFile } from "./files.ts";
 
 export interface AttachmentIntent {
@@ -7,23 +7,36 @@ export interface AttachmentIntent {
   files: PickedFile[];
 }
 
+export interface PausedComposerDraft {
+  files: PickedFile[];
+  text: string;
+  selection: DraftSelection | null;
+  attachment: SelectionAttachment | null;
+  mathAnswer: boolean;
+  photoTarget?: PhotoAnswerTarget;
+}
+
 function openOutbox(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open("learnt-attachment-outbox", 1);
+    const request = indexedDB.open("learnt-attachment-outbox", 2);
     request.onupgradeneeded = () => {
-      request.result.createObjectStore("pending", { keyPath: "command.commandId" }).createIndex("lesson", "lessonId");
+      const db = request.result;
+      if (!db.objectStoreNames.contains("pending")) {
+        db.createObjectStore("pending", { keyPath: "command.commandId" }).createIndex("lesson", "lessonId");
+      }
+      db.createObjectStore("paused-composer");
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
 }
 
-async function transaction<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+async function transaction<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T>, name = "pending"): Promise<T> {
   const db = await openOutbox();
   try {
     return await new Promise((resolve, reject) => {
-      const tx = db.transaction("pending", mode);
-      const request = run(tx.objectStore("pending"));
+      const tx = db.transaction(name, mode);
+      const request = run(tx.objectStore(name));
       tx.oncomplete = () => resolve(request.result);
       tx.onabort = () => reject(tx.error);
       tx.onerror = () => reject(tx.error);
@@ -39,27 +52,46 @@ type StoredFile = Omit<PickedFile, "file"> & {
   lastModified: number;
 };
 type StoredIntent = Omit<AttachmentIntent, "files"> & { files: (PickedFile | StoredFile)[] };
+type StoredComposer = Omit<PausedComposerDraft, "files"> & { files: StoredFile[] };
+
+function storedFiles(files: PickedFile[]): Promise<StoredFile[]> {
+  // Private WebKit stores bytes in IndexedDB but can reject File values.
+  return Promise.all(files.map(async ({ file, ...metadata }) => ({
+    ...metadata, bytes: await file.arrayBuffer(), type: file.type, lastModified: file.lastModified,
+  })));
+}
+
+function restoreFile(stored: PickedFile | StoredFile): PickedFile {
+  if ("file" in stored) return stored;
+  const { bytes, type, lastModified, ...metadata } = stored;
+  return { ...metadata, file: new File([bytes], metadata.name, { type, lastModified }) };
+}
 
 export const attachmentOutbox = {
   async load(id: string): Promise<AttachmentIntent[]> {
     const entries = await transaction<StoredIntent[]>("readonly", (store) => store.index("lesson").getAll(id));
     return entries.map((entry) => ({
       ...entry,
-      files: entry.files.map((stored) => {
-        if ("file" in stored) return stored;
-        const { bytes, type, lastModified, ...metadata } = stored;
-        return { ...metadata, file: new File([bytes], metadata.name, { type, lastModified }) };
-      }),
+      files: entry.files.map(restoreFile),
     }));
   },
   async save(intent: AttachmentIntent) {
-    // Private WebKit stores bytes in IndexedDB but can reject File values.
-    const files = await Promise.all(intent.files.map(async ({ file, ...metadata }) => ({
-      ...metadata, bytes: await file.arrayBuffer(), type: file.type, lastModified: file.lastModified,
-    })));
+    const files = await storedFiles(intent.files);
     return transaction("readwrite", (store) => store.put({ ...intent, files }));
   },
   remove: (id: string) => transaction("readwrite", (store) => store.delete(id)),
+};
+
+export const pausedComposer = {
+  async load(id: string): Promise<PausedComposerDraft | undefined> {
+    const saved = await transaction<StoredComposer | undefined>("readonly", (store) => store.get(id), "paused-composer");
+    return saved && { ...saved, files: saved.files.map(restoreFile) };
+  },
+  async save(id: string, draft: PausedComposerDraft) {
+    const files = await storedFiles(draft.files);
+    return transaction("readwrite", (store) => store.put({ ...draft, files }, id), "paused-composer");
+  },
+  remove: (id: string) => transaction("readwrite", (store) => store.delete(id), "paused-composer"),
 };
 
 export async function deliverAttachments(api: Pick<HostApi, "uploadImage" | "command">, intent: AttachmentIntent) {

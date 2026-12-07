@@ -67,6 +67,7 @@ export class AnswerStore {
   private draftTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private draftWrites = new Map<string, Promise<void>>();
   private dirtyDrafts = new Map<string, string>();
+  private savedDraftTimes = new Map<string, string>();
   private listeners = new Set<(v: AnswerView) => void>();
   private loading: Promise<void> | null = null;
   private again = false;
@@ -117,6 +118,7 @@ export class AnswerStore {
         this.again = false;
         try {
           const { questions } = await this.transport.questions(this.lessonId);
+          for (const { question, draft } of questions) this.noteSavedDraft(question.id, draft);
           // Text still waiting to be saved is newer than the host's copy.
           const local = new Map(this.view.questions.map((q) => [q.question.id, q.draft]));
           this.set({ questions: questions.map((q) => (this.dirtyDrafts.has(q.question.id) ? { ...q, draft: local.get(q.question.id) ?? null } : q)) });
@@ -281,6 +283,16 @@ export class AnswerStore {
     return this.dirtyDrafts.has(questionId);
   }
 
+  savedDraftAt(questionId: string): string {
+    return this.savedDraftTimes.get(questionId) ?? "";
+  }
+
+  private noteSavedDraft(questionId: string, draft: QuestionDraft | null): void {
+    if (draft && draft.updatedAt > this.savedDraftAt(questionId)) {
+      this.savedDraftTimes.set(questionId, draft.updatedAt);
+    }
+  }
+
   async flushDraft(questionId: string): Promise<boolean> {
     this.cancelDraft(questionId);
     await this.savePendingDraft(questionId);
@@ -291,7 +303,8 @@ export class AnswerStore {
     while (this.draftWrites.has(questionId)) await this.draftWrites.get(questionId);
     const text = this.dirtyDrafts.get(questionId);
     if (text === undefined || !this.transport.saveDraft) return;
-    const write = this.transport.saveDraft(this.lessonId, questionId, text).then(() => {
+    const write = this.transport.saveDraft(this.lessonId, questionId, text).then(({ draft }) => {
+      this.noteSavedDraft(questionId, draft);
       if (this.dirtyDrafts.get(questionId) === text) this.dirtyDrafts.delete(questionId);
     }).catch(() => {
       // Preserve unsaved text across refreshes. The next edit or submission retries.

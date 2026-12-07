@@ -21,6 +21,7 @@ import { AttachButton, type AttachPicker } from "../attachments/AttachButton.tsx
 import { AssetsPanel, attachmentTitle } from "../attachments/AssetsPanel.tsx";
 import type { PickedFile } from "../attachments/files.ts";
 import { useAttachmentOutbox } from "../attachments/useAttachmentOutbox.ts";
+import { pausedComposer } from "../attachments/outbox.ts";
 import "../attachments/attachments.css";
 import { exchangeTop, keepReplyCommand, quotedPassage, replySelectionRange, selectionReference } from "../discussion.ts";
 import { useCanvas } from "../canvas/useCanvas.ts";
@@ -41,9 +42,8 @@ import { whyByTurn } from "../evidence/whyText.ts";
 import type { QuestionState, QuestionVersionRef } from "@learnt/protocol";
 
 const MESSAGE_LIMIT = 20_000;
-type PausedQuestion = QuestionState & { pendingDraft?: boolean; pausedAt?: number };
-type ComposerDraft = { files: PickedFile[]; text: string; selection: DraftSelection | null; attachment: SelectionAttachment | null };
-export type PracticeComposerDrafts = { photo?: ComposerDraft & { target: PhotoAnswerTarget }; conversation?: ComposerDraft };
+type PausedQuestion = QuestionState & { pendingDraft?: boolean; draftBaseAt?: string; composerId?: string; pausedAt?: number };
+export type PracticeComposerDrafts = { files: PickedFile[]; text: string; selection: DraftSelection | null; attachment: SelectionAttachment | null };
 type MacRequest = { mode: "attach" | "canvas" | "assets"; draft: string; id: number; objectId?: string };
 const macWindow = window as Window & { learntMacRequest?: MacRequest };
 
@@ -244,6 +244,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
     } catch { return null; }
   });
   const [resumedQuestion, setResumedQuestion] = useState<QuestionState | null>(null);
+  const [practiceTransition, setPracticeTransition] = useState(false);
   const openRevisionButton = useRef<HTMLButtonElement>(null);
   const freeformQuestion = pausedQuestion ? {
     questionId: pausedQuestion.question.id, questionVersion: pausedQuestion.question.version,
@@ -415,7 +416,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
   const items = state ? timeline(state) : [];
   const streaming = state ? activeTurn(state) : null;
   const retryable = state ? retryableTurn(state) : null;
-  const mode = composerMode({ sending, streaming: streaming !== null });
+  const mode = composerMode({ sending: sending || practiceTransition, streaming: streaming !== null });
   const lastItem = items.at(-1);
   const scrollKey = `${items.length}:${lastItem?.kind === "provisional" ? lastItem.text.length : 0}:${lastItem?.kind}`;
 
@@ -788,36 +789,59 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
     } else void send(text, answer, attachment, freeformQuestion);
   };
 
-  const pauseQuestion = (question: QuestionState) => {
-    const paused = { ...question, pendingDraft: work.answers.hasPendingDraft(question.question.id), pausedAt: Date.now() };
-    setPausedQuestion(paused);
-    setResumedQuestion(null);
-    if (photoTarget && files.length) {
-      const practice = composerDrafts.get(lessonId)?.conversation;
-      composerDrafts.set(lessonId, { photo: { files, text: draft, selection: keeper.selection, attachment, target: photoTarget } });
+  const pauseQuestion = async (question: QuestionState) => {
+    if (practiceTransition) return;
+    const keepComposer = (mathMode && (draft.trim() || files.length)) || (photoTarget && files.length);
+    const composerId = keepComposer ? newCommandId() : undefined;
+    if (composerId) {
+      setPracticeTransition(true);
+      try {
+        await pausedComposer.save(composerId, { files, text: draft, selection: keeper.selection, attachment,
+          mathAnswer: mathMode, photoTarget });
+      } catch {
+        setSendError("Could not save the question’s attachments or math answer on this device.");
+        setPracticeTransition(false);
+        return;
+      }
+      const practice = composerDrafts.get(lessonId);
       setFiles(() => practice?.files ?? []);
       setPhotoAnswer(undefined);
+      setAnswer(false);
       updateDraft(practice?.text ?? "", practice?.selection ?? undefined);
       attach(practice?.attachment ?? null);
     }
+    const paused = { ...question, composerId, pendingDraft: work.answers.hasPendingDraft(question.question.id),
+      draftBaseAt: work.answers.savedDraftAt(question.question.id), pausedAt: Date.now() };
     try { sessionStorage.setItem(pauseKey, JSON.stringify(paused)); } catch { /* Keep the pause in this view. */ }
+    setPausedQuestion(paused);
+    setResumedQuestion(null);
+    setPracticeTransition(false);
+    setSendError(null);
     void work.answers.flushDraft(question.question.id);
-    input.current?.focus();
+    requestAnimationFrame(() => input.current?.focus());
   };
 
   const resumeQuestion = async () => {
-    if (!pausedQuestion) return;
+    if (!pausedQuestion || practiceTransition) return;
+    setPracticeTransition(true);
+    const { composerId } = pausedQuestion;
+    const composer = composerId ? await pausedComposer.load(composerId).catch(() => undefined) : undefined;
+    if (composerId && !composer) {
+      setSendError("Could not open the saved question draft. Try returning again.");
+      setPracticeTransition(false);
+      return;
+    }
     await work.answers.refresh();
     const latest = work.answers.state.questions.find(({ question }) => question.id === pausedQuestion.question.id);
     const sameVersion = latest?.question.version === pausedQuestion.question.version;
-    const snapshot = JSON.stringify(pausedQuestion);
+    let snapshot = JSON.stringify(pausedQuestion);
     const clearPauseCache = () => {
       try {
         if (sessionStorage.getItem(pauseKey) === snapshot) sessionStorage.removeItem(pauseKey);
       } catch { /* Keep the new mode in this view. */ }
     };
-    const savedDraftIsNewer = !!(latest?.draft?.updatedAt && pausedQuestion.draft?.updatedAt
-      && latest.draft.updatedAt > pausedQuestion.draft.updatedAt);
+    const draftBaseAt = pausedQuestion.draftBaseAt ?? pausedQuestion.draft?.updatedAt ?? "";
+    const savedDraftIsNewer = !!latest?.draft && latest.draft.updatedAt > draftBaseAt;
     if (sameVersion && pausedQuestion.pendingDraft && !savedDraftIsNewer && latest?.draft?.text !== pausedQuestion.draft?.text) {
       work.answers.editDraft(pausedQuestion.question.id, pausedQuestion.draft?.text ?? "");
     }
@@ -827,14 +851,24 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
     work.history.returnToLive();
     setResumedQuestion(latest && !sameVersion ? pausedQuestion : null);
     setPausedQuestion(null);
-    const photo = composerDrafts.get(lessonId)?.photo;
-    if (photo) {
-      composerDrafts.set(lessonId, { conversation: { files, text: draft, selection: keeper.selection, attachment } });
-      setFiles(() => photo.files);
-      setPhotoAnswer(photo.target);
-      updateDraft(photo.text, photo.selection ?? undefined);
-      attach(photo.attachment);
+    if (composer && composerId) {
+      composerDrafts.set(lessonId, { files, text: draft, selection: keeper.selection, attachment });
+      setFiles(() => composer.files);
+      setPhotoAnswer(composer.photoTarget);
+      setAnswer(composer.mathAnswer);
+      updateDraft(composer.text, composer.selection ?? undefined);
+      attach(composer.attachment);
+      try {
+        if (sessionStorage.getItem(pauseKey) === snapshot) {
+          const restored = JSON.stringify({ ...pausedQuestion, composerId: undefined });
+          sessionStorage.setItem(pauseKey, restored);
+          snapshot = restored;
+        }
+      } catch { /* Keep the new mode in this view. */ }
+      void pausedComposer.remove(composerId).catch(() => {});
     }
+    setPracticeTransition(false);
+    setSendError(null);
     requestAnimationFrame(() => {
       const target = openRevisionButton.current ?? questionSlot?.querySelector<HTMLButtonElement>('[data-testid="practice-freeform"]');
       target?.focus({ preventScroll: true });
@@ -1016,7 +1050,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
       <div className="question-slot" ref={setQuestionSlot} />
       {pausedQuestion && <div className="chat__banner freeform-practice">
         <span role="status"><strong>Freeform practice</strong> · Question paused</span>
-        <button type="button" className="btn btn--secondary btn--small" disabled={!work.answerView.questions.length || outbox.working || sending}
+        <button type="button" className="btn btn--secondary btn--small" disabled={!work.answerView.questions.length || outbox.working || sending || practiceTransition}
           onClick={() => void resumeQuestion()}>Return to question</button>
       </div>}
       {!pausedQuestion && earlierQuestion && <div className="chat__banner freeform-practice">
@@ -1088,7 +1122,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
           <textarea
             ref={input}
             className="composer__input"
-            disabled={!restored}
+            disabled={!restored || practiceTransition}
             rows={2}
             maxLength={MESSAGE_LIMIT}
             value={draft}
@@ -1107,7 +1141,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
           />
           {showPreview && <div className="math-preview"><span className="math-preview__label">Preview</span><MathText text={previewText} provisional /></div>}
           <div className="composer__bar">
-            <AttachButton ref={composerPicker} label="Add photo" showLabel onPick={addFiles} disabled={!!outbox.first || outbox.working || !outbox.loaded}
+            <AttachButton ref={composerPicker} label="Add photo" showLabel onPick={addFiles} disabled={!!outbox.first || outbox.working || !outbox.loaded || practiceTransition}
               openRequest={attachRequest} />
             <span className="composer__hint" role={sendError ? "alert" : undefined}>
               {sendError ? (
@@ -1211,7 +1245,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
       questionSlot={questionSlot}
       questionPaused={!!pausedQuestion}
       pausedCriteria={pausedQuestion?.question.criteria}
-      onPauseQuestion={mode === "ready" && !outbox.first && !outbox.working ? pauseQuestion : undefined}
+      onPauseQuestion={mode === "ready" && !outbox.first && !outbox.working ? (question) => void pauseQuestion(question) : undefined}
       earlierQuestion={earlierQuestion}
       onAsk={askAbout}
       askShortcut={appearance.shortcuts.ask}

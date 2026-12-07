@@ -13,16 +13,27 @@ test("pauses versioned classroom work, retries freeform practice, and restores b
   const returnToQuestion = page.getByRole("button", { name: "Return to question", exact: true });
   const writtenDraft = "I rewrote both fractions in twelfths.";
   const practice = "Three twelfths and eight twelfths count the same-sized pieces. What is a common denominator?";
-  let rejectDraft = true;
+  let rejectDraft = false;
   await page.route("**/questions/fraction-addition/draft", (route) => rejectDraft ? route.abort() : route.continue());
   await expect(card).toContainText("v2");
   await card.getByTestId("typed-answer").fill("11/12");
+  const working = card.getByTestId("question-say");
+  for (const text of ["I have fourths and thirds.", "I can convert both to twelfths."]) {
+    const saved = page.waitForResponse((response) => response.url().endsWith("/fraction-addition/draft") && response.ok());
+    await working.fill(text);
+    await saved;
+  }
+  await page.getByRole("button", { name: "Math answer", exact: true }).click();
+  const mathDraft = "3/12 + 8/12";
+  await page.getByRole("textbox", { name: "Math answer", exact: true }).fill(mathDraft);
+  rejectDraft = true;
   await card.getByTestId("question-say").fill(writtenDraft);
   await card.getByRole("button", { name: "Practice freeform", exact: true }).click();
   await expect(returnToQuestion).toBeVisible();
   await expect(card).toBeHidden();
   await expect(page.getByRole("button", { name: "Math answer", exact: true })).toHaveCount(0);
   await expect(message).toBeFocused();
+  await expect(message).toHaveValue("");
   await message.fill(practice);
   await message.press("Enter");
   await expect(page.getByTestId("turn-status").last()).toContainText("The practice reply timed out");
@@ -59,7 +70,7 @@ test("pauses versioned classroom work, retries freeform practice, and restores b
   expect(questions).toHaveLength(1);
   expect(questions[0]).toMatchObject({
     question: { id: "fraction-addition", version: 2 },
-    attempts: [], evidence: [], status: { status: "unknown" }, draft: null,
+    attempts: [], evidence: [], status: { status: "unknown" }, draft: { text: "I can convert both to twelfths." },
   });
 
   rejectDraft = false;
@@ -69,6 +80,7 @@ test("pauses versioned classroom work, retries freeform practice, and restores b
   await expect(card.getByTestId("typed-answer")).toHaveValue("11/12");
   await expect(card.getByTestId("question-say")).toHaveValue(writtenDraft);
   await expect.poll(async () => (await load<LessonQuestions>("questions")).questions[0]?.draft?.text).toBe(writtenDraft);
+  await expect(page.getByRole("textbox", { name: "Math answer", exact: true })).toHaveValue(mathDraft);
   if (process.env.LEARNT_E2E_PROOF === "1") {
     await page.screenshot({ path: testInfo.outputPath("resumed-question.png") });
   }
@@ -78,6 +90,7 @@ test("pauses versioned classroom work, retries freeform practice, and restores b
   expect(graded[0]?.attempts).toHaveLength(1);
   expect(graded[0]?.attempts[0]).toMatchObject({ questionVersion: 2, answer: "11/12" });
 
+  await page.getByRole("button", { name: "Use message", exact: true }).click();
   await card.getByTestId("typed-answer").fill("12/12");
   await message.fill("Revise the fraction exercise");
   await message.press("Enter");
@@ -130,6 +143,8 @@ test("keeps a staged photo answer and diagram marks through freeform chat and tr
   await card.getByTestId("practice-freeform").click();
   await expect(message).toHaveValue("");
   await expect(page.getByRole("list", { name: "Attachments" })).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Return to question", exact: true })).toBeVisible();
   const toolbar = page.getByRole("toolbar", { name: "Canvas tools" });
   await expect(toolbar.getByRole("button", { name: "Mark", exact: true })).toBeDisabled();
   await expect(toolbar.getByRole("button", { name: "Undo", exact: true })).toBeDisabled();
