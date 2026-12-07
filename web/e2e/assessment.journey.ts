@@ -1,4 +1,5 @@
 import { expect } from "@playwright/test";
+import { studyDate, type AssessmentDraft, type AssessmentRun } from "@learnt/protocol";
 import { test } from "./fixtures.ts";
 
 test("asks the interviewer for clarification and keeps the exchange in the debrief", async ({ page, host }) => {
@@ -38,3 +39,162 @@ test("asks the interviewer for clarification and keeps the exchange in the debri
   await expect(page.getByText(question, { exact: true })).toBeVisible();
   await expect(page.getByText(reply, { exact: true })).toBeVisible();
 });
+
+for (const format of ["pair", "independent"] as const) {
+  test(`previews and enforces item help in the ${format} round`, async ({ page, host }, testInfo) => {
+    await page.goto(host.signIn);
+    const api = `${host.origin}/api/v1`;
+    function post(path: string, body: Record<string, unknown>) {
+      return page.request.post(api + path, {
+        headers: { Origin: host.origin }, data: { commandId: crypto.randomUUID(), ...body },
+      });
+    }
+    const goal = await post("/study/commands", {
+      kind: "study.create",
+      target: {
+        title: "Backend interview", description: "Practice safe API retries.",
+        deadline: studyDate("UTC", new Date(Date.now() + 7 * 86_400_000)), timezone: "UTC", availability: Array(7).fill(90),
+      },
+    });
+    expect(goal.ok(), await goal.text()).toBe(true);
+    const { result: { goalId } } = await goal.json();
+    await host.finishResearch(1, "succeed");
+
+    const prompt = "Choose a retry policy for a payment request.";
+    const openPrompt = "Describe when the client should stop retrying.";
+    const hint = "Think about what identifies the logical payment.";
+    const solution = "The original idempotency key ties retries to the same payment.";
+    const rubric = "Explain a bounded retry budget and which failures are retryable.";
+    const correctOption = "Reuse the original request identifier";
+    const title = format === "pair" ? "Pair API interview" : "Independent API interview";
+    const questionnaire: AssessmentDraft = {
+      title, objective: "Practice designing safe retries for a payments API.", format, goalId,
+      items: [
+        {
+          kind: "single", prompt, skill: { id: "backend.idempotency", label: "Safe retries" },
+          options: [correctOption, "Generate a fresh request identifier"], key: [0], hint, solution,
+        },
+        { kind: "text", prompt: openPrompt, skill: { id: "retry-budget", label: "Retry budgets" }, rubric },
+      ],
+    };
+    const saved = await post("/assessments/commands", { kind: "save", questionnaire });
+    expect(saved.ok(), await saved.text()).toBe(true);
+    const library = await page.request.get(api + "/assessments");
+    expect(library.ok()).toBe(true);
+    const publicLibrary = await library.json();
+    const [version] = publicLibrary.questionnaires;
+    expect(version.items).toMatchObject([{ hintCount: 1, canReveal: true }, { hintCount: 0, canReveal: false }]);
+    const privateFields = /"(?:key|criteria|hints|solution)"/;
+    const libraryText = JSON.stringify(publicLibrary);
+    expect(libraryText).not.toMatch(privateFields);
+    for (const content of [hint, solution, rubric]) expect(libraryText).not.toContain(content);
+
+    await page.goto(`${host.origin}/#/assessments`);
+    await page.getByRole("button", { name: "Preview", exact: true }).click();
+    const preview = page.locator(".assessment-preview--start");
+    const timing = format === "pair" ? "during the question or in the debrief" : "in the debrief";
+    const helped = preview.getByRole("listitem").filter({ hasText: prompt });
+    const unhelped = preview.getByRole("listitem").filter({ hasText: openPrompt });
+    await expect(helped.getByText(`1 hint ${timing}`)).toBeVisible();
+    await expect(helped.getByText(`Solution reveal ${timing}`)).toBeVisible();
+    await expect(unhelped.getByText("No hints", { exact: true })).toBeVisible();
+    await expect(unhelped.getByText("No solution to reveal")).toBeVisible();
+    for (const content of [hint, solution, rubric]) await expect(preview).not.toContainText(content);
+    const proof = process.env.LEARNT_E2E_PROOF === "1";
+    if (proof) {
+      await page.screenshot({ path: testInfo.outputPath("help-preview.png") });
+      await page.waitForTimeout(1700);
+    }
+
+    await preview.getByRole("button", { name: "Start round" }).click();
+    await expect(page).toHaveURL(/#\/assessments\/runs\/[^/]+$/);
+    const id = page.url().split("/").at(-1)!;
+    async function snapshot(): Promise<AssessmentRun> {
+      const response = await page.request.get(`${api}/assessments/runs/${id}`);
+      expect(response.ok()).toBe(true);
+      return response.json();
+    }
+    async function rejectHelp(index: number, kind: "hint" | "reveal", message: string) {
+      const { revision } = await snapshot();
+      const response = await post("/assessments/commands", { kind: "act", id, expectedRevision: revision, action: { kind, index } });
+      expect(response.status()).toBe(409);
+      expect(await response.text()).toContain(message);
+      expect((await snapshot()).revision).toBe(revision);
+    }
+    const active = await snapshot();
+    expect(active.questionnaire).toEqual(version);
+    const activeText = JSON.stringify(active);
+    expect(activeText).not.toMatch(privateFields);
+    for (const content of [hint, solution, rubric]) expect(activeText).not.toContain(content);
+
+    await page.getByText("Ask the interviewer", { exact: true }).click();
+    const showHint = page.getByRole("button", { name: "Show hint" });
+    const reveal = page.getByRole("button", { name: "Reveal solution" });
+    if (format === "pair") {
+      await showHint.click();
+      await expect(page.getByText(hint, { exact: true })).toBeVisible();
+      await reveal.click();
+      await expect(page.getByText(solution, { exact: true })).toBeVisible();
+      await rejectHelp(0, "hint", "There are no more hints");
+    } else {
+      await expect(showHint).toHaveCount(0);
+      await expect(reveal).toHaveCount(0);
+      await rejectHelp(0, "hint", "held until the debrief");
+      await rejectHelp(0, "reveal", "held until the debrief");
+    }
+    if (proof) await page.waitForTimeout(1200);
+    await page.getByRole("radio", { name: correctOption }).check();
+    await page.getByRole("button", { name: "Submit answer" }).click();
+    if (format === "independent") {
+      await expect(page.getByText("Answer recorded. Feedback is held for the debrief.")).toBeVisible();
+      const submitted = await snapshot();
+      expect(submitted.responses[0]?.attempts[0]?.grade).toBeUndefined();
+      expect(JSON.stringify(submitted)).not.toContain(solution);
+      expect(JSON.stringify(submitted)).not.toContain(hint);
+    }
+    await page.getByRole("button", { name: "Next question" }).click();
+    await expect(page.getByText(openPrompt, { exact: true })).toBeVisible();
+    await page.getByText("Ask the interviewer", { exact: true }).click();
+    await expect(showHint).toHaveCount(0);
+    await expect(reveal).toHaveCount(0);
+    if (format === "pair") {
+      await rejectHelp(1, "hint", "There are no more hints");
+      await rejectHelp(1, "reveal", "There is no authored solution");
+    }
+    await page.getByRole("button", { name: "Skip question" }).click();
+    await expect(page.getByRole("heading", { name: "Debrief" })).toBeVisible();
+    const beforeReview = await snapshot();
+    expect(beforeReview.skills[0]?.status).toBe(format === "pair" ? "with_help" : "independent");
+    expect(beforeReview.readiness?.judgment).toBe(format === "pair" ? "Needs more practice" : "On track");
+    expect(beforeReview.readiness?.missing).toContain("Cursor pagination");
+    expect(beforeReview.readiness?.missing).not.toContain("Safe retries and idempotency");
+    expect(beforeReview.responses[0]?.attempts[0]?.support).toEqual(format === "pair"
+      ? [{ kind: "hint", text: hint }, { kind: "reveal", text: solution }] : []);
+
+    if (format === "independent") {
+      const beforeText = JSON.stringify(beforeReview);
+      expect(beforeText).not.toContain(hint);
+      expect(beforeText).not.toContain(solution);
+      await showHint.click();
+      await expect(page.getByText(hint, { exact: true })).toBeVisible();
+      await reveal.click();
+      await expect(page.getByText(solution, { exact: true })).toBeVisible();
+      const reviewed = await snapshot();
+      expect(reviewed.responses[0]?.support).toEqual([{ kind: "hint", text: hint }, { kind: "reveal", text: solution }]);
+      expect(reviewed.responses[0]?.attempts).toEqual(beforeReview.responses[0]?.attempts);
+      expect(reviewed.skills).toEqual(beforeReview.skills);
+      expect(reviewed.readiness).toEqual(beforeReview.readiness);
+      expect(JSON.stringify(reviewed.questionnaire)).not.toMatch(privateFields);
+      expect(JSON.stringify(reviewed.questionnaire)).not.toContain(solution);
+      await expect(page.getByRole("button", { name: /Solved on your own/ })).toBeVisible();
+      if (proof) await page.waitForTimeout(1800);
+      await page.reload();
+      await expect(page.getByText(solution, { exact: true })).toBeVisible();
+      expect((await snapshot()).responses[0]?.attempts).toEqual(beforeReview.responses[0]?.attempts);
+    }
+    await expect(showHint).toHaveCount(0);
+    await expect(reveal).toHaveCount(0);
+    await rejectHelp(1, "hint", "There are no more hints");
+    await rejectHelp(1, "reveal", "There is no authored solution");
+  });
+}
