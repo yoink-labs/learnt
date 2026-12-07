@@ -321,11 +321,12 @@ describe("daex adapter in-process", () => {
       const completed = new Promise<void>((resolve, reject) => {
         h.adapter.send({ threadId, turnId: "t1", text: "Label this", context: {
           selection: { kind: "object", objectId: "box", revision: 1, preview: "Box · rev 1" },
-          selectedObject: null, changes: [],
+          selectedObject: null, changes: [], attachments: [{ name: "Worksheet.pdf", page: 4 }],
         } }, { tool, delta() {}, completed: () => resolve(), cancelled: () => reject(new Error("Cancelled")), error: reject });
       });
       await vi.waitFor(() => expect(thread.sent).toHaveLength(1));
       expect(thread.sent[0]).toContain('"objectId":"box","revision":1');
+      expect(thread.sent[0]).toContain("call cite_pdf_page after reading it with read_photo");
       expect(thread.sent[0]).toContain("save_glossary_term");
       const config = thread.mcpServers!.classroom!;
       if (config.type !== "http") throw new Error("Expected Streamable HTTP");
@@ -333,7 +334,7 @@ describe("daex adapter in-process", () => {
         fetch(config.url, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: 3, method, params }) });
       const listed = await (await rpc("tools/list")).json() as { result: { tools: { name: string }[] } };
       expect(listed.result.tools.map((entry) => entry.name)).toEqual([
-        "save_glossary_term", "create_exploration", "read_notebook", "compose_notebook", "read_photo", "place_photo", "write_transcription", "read_selection", "read_current_objects", "create_object", "update_object", "add_label", "highlight", "move_view",
+        "save_glossary_term", "create_exploration", "read_notebook", "compose_notebook", "read_photo", "cite_pdf_page", "place_photo", "write_transcription", "read_selection", "read_current_objects", "create_object", "update_object", "add_label", "highlight", "move_view",
         "set_teaching_guidance", "propose_study_plan", "read_questions", "read_skills", "record_evidence", "ask_question", "read_learner_context", "record_observation", "correct_observation", "list_saved_questions", "save_questionnaire", "save_to_bank",
       ]);
       expect(listed.result.tools.find((entry) => entry.name === "create_object")).toMatchObject({
@@ -350,6 +351,8 @@ describe("daex adapter in-process", () => {
       expect(await (await rpc("tools/call", { name: "read_photo" })).json()).toMatchObject({
         result: { content: [{ type: "text", text: "Selected photo" }, { type: "image", mimeType: "image/png", data: "cGhvdG8=" }] },
       });
+      await rpc("tools/call", { name: "cite_pdf_page", arguments: { attachment: 1 } });
+      expect(tool).toHaveBeenLastCalledWith({ name: "cite_pdf_page", actionId: "3", args: { attachment: 1 } });
       thread.emit({ type: "done", status: "completed", turnId: "turn-1" });
       await completed;
       expect((await rpc("tools/call", params)).status).toBe(401);
