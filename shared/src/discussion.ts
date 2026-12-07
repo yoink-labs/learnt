@@ -1,7 +1,7 @@
 import type { CanvasObject, ObjectGeometry } from "./canvas.ts";
 import type { CodeRun } from "./codeRuns.ts";
 
-import type { Attempt, Evidence, Question, QuestionSkill, SkillStatus, StatusBasis } from "./questions.ts";
+import type { AnswerCriteria, Attempt, Evidence, Question, QuestionSkill, SkillStatus, StatusBasis } from "./questions.ts";
 
 export interface ObjectReference {
   objectId: string;
@@ -53,6 +53,7 @@ export interface TutorCanvasContext {
    */
   exercise?: {
     question: Question;
+    gradingCriteria?: AnswerCriteria;
     recentAttempts: (Pick<Attempt, "id" | "number" | "answer" | "selected" | "result" | "questionVersion"> & Partial<Pick<Attempt, "assistance" | "revisionOf">>)[];
     evidence?: Evidence[];
     status?: StatusBasis;

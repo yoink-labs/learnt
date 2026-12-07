@@ -1,6 +1,6 @@
 import {
-  assessmentReadiness, glossaryExchanges, gradeNumericAnswer, gradeRingAnswer, parseNumberAnswer, ringCircle, strongest,
-  type AnswerCriteria, type AssessmentAction, type AssessmentAnswer, type AssessmentCommand, type AssessmentDraft,
+  assessmentReadiness, glossaryExchanges, gradeNumericAnswer, gradeRingAnswer, parseNumberAnswer, questionOptions, ringCircle, strongest,
+  type NumericCriteria, type RingIntersectionCriteria, type AssessmentAction, type AssessmentAnswer, type AssessmentCommand, type AssessmentDraft,
   type AssessmentItem, type AssessmentLibrary, type AssessmentResponse, type AssessmentResult,
   type AssessmentRun, type AssessmentRunSummary, type AssessmentSkill, type AssessmentVersion,
   type AuthoredQuestion, type Circle, type Point, type SkillStatus,
@@ -8,14 +8,14 @@ import {
 import type { TutorAdapter, TutorPrompt } from "@learnt/bridge";
 import type { CanvasStore } from "./canvas.ts";
 import { utcnow, type Database, type Row } from "./db.ts";
-import { hintsOf, toQuestion } from "./questions.ts";
+import { choiceKey, criteriaOf, hintsOf, toQuestion } from "./questions.ts";
 import { CommandRejected, newId, payloadHash, toMessage } from "./store.ts";
 import type { StudyStore } from "./study.ts";
 import type { TutorRouter } from "./routing.ts";
 
 interface Item {
   question: AssessmentItem;
-  criteria: AnswerCriteria | { kind: "choice"; key: number[] } | { kind: "rubric"; rubric: string };
+  criteria: NumericCriteria | RingIntersectionCriteria | { kind: "choice"; key: number[] } | { kind: "rubric"; rubric: string };
   hints: string[];
   solution: string | null;
 }
@@ -339,24 +339,31 @@ export class AssessmentStore {
       `SELECT q.* FROM bank_cards c JOIN questions q
          ON q.id = c.question_id AND q.version = c.question_version WHERE c.id = ?`, cardId,
     ) ?? missing("Saved question not found.");
-    const { lessonId, prompt, skill, version, criteria, turnId } = toQuestion(row);
+    const { lessonId, prompt, skill, version, criteria: presentation, turnId, canReveal } = toQuestion(row);
+    const criteria = criteriaOf(row);
     const sequence = Number(row.sequence);
     const messageId = turnId ? this.db.get(
       "SELECT id FROM messages WHERE turn_id = ? AND author = 'tutor' ORDER BY position LIMIT 1", turnId,
     )?.id : null;
     const hints = hintsOf(row);
-    const item: Item = {
-      question: { prompt, skill, kind: criteria.kind === "numeric" ? "numeric" : "diagram", hintCount: hints.length, canReveal: true,
-        source: { cardId, lessonId, questionVersion: version, messageId: messageId ? String(messageId) : null },
-      },
-      criteria, hints, solution: row.solution ? String(row.solution) : null,
+    const question = {
+      prompt, skill, hintCount: hints.length, canReveal: canReveal ?? true,
+      source: { cardId, lessonId, questionVersion: version, messageId: messageId ? String(messageId) : null },
     };
-    if (criteria.kind === "numeric") item.question.unit = criteria.unit;
-    else {
-      item.question.diagram = { sequence, objects: this.canvas.objectsAtIn(lessonId, sequence).filter(({ kind }) => kind !== "mark") };
+    const common = { hints, solution: row.solution ? String(row.solution) : null };
+    if (criteria.kind === "ring_intersection") {
+      const diagram = { sequence, objects: this.canvas.objectsAtIn(lessonId, sequence).filter(({ kind }) => kind !== "mark") };
+      const item: Item = { ...common, question: { ...question, kind: "diagram", diagram }, criteria };
       diagramRings(item, criteria.ringIds);
+      return item;
     }
-    return item;
+    if (criteria.kind === "numeric") return { ...common, question: { ...question, kind: "numeric", unit: criteria.unit }, criteria };
+    if ("key" in criteria) {
+      return { ...common, question: { ...question, kind: criteria.kind === "multiple_choice" ? "multiple" : "single",
+        options: [...questionOptions(presentation)!] }, criteria: { kind: "choice", key: choiceKey(criteria) } };
+    }
+    return { ...common, question: { ...question, kind: criteria.kind === "code" ? "code" : "text" },
+      criteria: { kind: "rubric", rubric: criteria.rubric } };
   }
 
   private freeze(input: AuthoredQuestion, prior: Definition | null): Item {

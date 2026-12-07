@@ -60,7 +60,7 @@ function Item({ item, conn, turn, explore, suggestion, openLesson, styles }: {
         <View style={styles.learner} testID="learner-message">
           <Text style={styles.meta}>{m.purpose === 'math_answer' ? 'You · Math answer' : 'You'} · {time(m.createdAt)}</Text>
           <View style={styles.bubble}>
-            {!!m.text && <MathText style={styles.body} text={m.text} />}
+            {!!m.text && <MathText style={styles.body} text={m.text} copy />}
             {m.attachments?.map((attachment, index) => <View key={attachment.hash + ":" + index} style={styles.attachment}>
               <Image source={conn.imageSource(attachment.hash)} style={styles.photo} resizeMode="contain"
                 accessibilityLabel={attachment.name} testID="chat-attachment" />
@@ -82,7 +82,7 @@ function Item({ item, conn, turn, explore, suggestion, openLesson, styles }: {
           <Text style={styles.badge}>{turn?.route?.active.label ?? turn?.model ?? 'Tutor'}</Text>
           <Text style={styles.meta}>{time(m.createdAt)}</Text>
         </View>
-        <Prose style={styles.tutorText} text={m.text} />
+        <Prose style={styles.tutorText} text={m.text} copy />
         {!!m.pdfCitations?.length && <PdfCitations citations={m.pdfCitations} imageSource={conn.imageSource} textStyle={styles.retry} />}
         {related && <View>
           <Action styles={styles} link label={`Earlier material · ${related.lessonTitle}`} onPress={() => openLesson(related.lessonId, related.messageId)} />
@@ -673,8 +673,8 @@ function WatchNote({ conn, lessonId, note, connected, replying, styles }: {
         <Text style={styles.body}>{paused ? 'Hard pause' : 'Nudge'}</Text>
         <Text style={styles.meta}>Line {note.anchor.line} · Revision {note.anchor.revision}</Text>
       </View>
-      <MathText style={styles.watchQuote} text={note.anchor.quote} />
-      <Prose style={styles.tutorText} text={note.message} />
+      <MathText style={styles.watchQuote} text={note.anchor.quote} copy />
+      <Prose style={styles.tutorText} text={note.message} copy />
       {paused || showReply ? (
         <View style={styles.composerRow}>
           <TextInput style={styles.input} value={text} onChangeText={setText} maxLength={2000}

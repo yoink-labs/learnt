@@ -97,6 +97,21 @@ class JourneyTutor extends DemoAdapter {
       sink.completed(reply, DEMO_MODEL);
       return;
     }
+    if (params.text === "Give me a short Python quiz") {
+      const questions = [
+        { id: "boolean", prompt: "A Python tuple can be changed in place.", criteria: { kind: "true_false", key: false } },
+        { id: "single", prompt: "Which type stores key-value pairs?", criteria: { kind: "single_choice", options: ["List", "Dictionary", "Tuple"], key: [1] } },
+        { id: "multiple", prompt: "Which expressions create a list?", criteria: { kind: "multiple_choice", options: ["[]", "()", "list()"], key: [0, 2] } },
+        { id: "text", prompt: "When would you use a tuple?", criteria: { kind: "open_text", rubric: "Explains why a fixed sequence is useful." } },
+        { id: "code", prompt: "Write a function that returns the square of a number.", criteria: { kind: "code", rubric: "Returns the input multiplied by itself." } },
+      ];
+      for (const { id, prompt, criteria } of questions) {
+        const result = sink.tool!({ name: "ask_question", actionId: id, args: { questionId: id, prompt, criteria } });
+        if (!result.ok) throw new Error(result.message);
+      }
+      sink.completed("Work through the five Python questions in the classroom.", DEMO_MODEL);
+      return;
+    }
     if (params.text === MARKDOWN_PROMPT) {
       const reply = "**Check the units** before you submit.\n\n- Compare both sides.\n- Try `check()`.";
       sink.delta(0, reply);

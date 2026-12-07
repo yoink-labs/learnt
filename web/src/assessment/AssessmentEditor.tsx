@@ -1,7 +1,7 @@
 import { Prose } from "../markdown/Prose.tsx";
 import { useEffect, useState } from "react";
 import {
-  ASSESSMENT_FORMATS, type AssessmentDraft, type AssessmentFormat, type AssessmentItem,
+  ASSESSMENT_FORMATS, QUESTION_KIND_LABEL, type AssessmentDraft, type AssessmentFormat, type AssessmentItem,
   type AssessmentVersion, type AuthoredQuestion, type BankEntry, type StudyGoalSummary, type StudyItem,
 } from "@learnt/protocol";
 import { api } from "../api.ts";
@@ -117,8 +117,9 @@ function Preview({ entry: { item, question }, cards }: { entry: Entry; cards: Ba
   if (item.kind === "bank") {
     const saved = cards.find(({ card }) => card.id === item.cardId);
     if (!saved) return null;
+    const kindLabels = { ...QUESTION_KIND_LABEL, numeric: "Number or fraction", diagram_selection: "Diagram selection" };
     return <div className="assessment-preview">
-      <p>{saved.question.skill.label} · {saved.question.kind === "numeric" ? "Number or fraction" : "Diagram selection"} · Question revision {saved.question.version}</p>
+      <p>{saved.question.skill.label} · {kindLabels[saved.question.kind]} · Question revision {saved.question.version}</p>
       <a className="study-link" href={`#/bank/${encodeURIComponent(saved.card.id)}`} target="_blank" rel="noreferrer">Preview source card and correction ↗</a>
     </div>;
   }

@@ -7,6 +7,7 @@ export const TextInput = 'NativeTextInput';
 export const Pressable = 'NativePressable';
 export const Switch = 'NativeSwitch';
 export const Image = 'NativeImage';
+export const requireNativeComponent = (name: string) => name;
 let savedLessons: string | null = null;
 export const NativeModules = {
   LearntLaunch: {

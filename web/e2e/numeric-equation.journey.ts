@@ -52,6 +52,13 @@ test("a phone-width question grades and preserves one fraction entered with math
   await expect(answer).toHaveValue(latex);
   await expect(card.getByTestId("answer-result")).toHaveCount(0);
 
+  const lessonPath = new URL(page.url()).hash.slice(1).split("?")[0];
+  const questionsUrl = `${host.origin}/api/v1${lessonPath}/questions`;
+  const responseBeforeSubmit = await page.request.get(questionsUrl);
+  expect(responseBeforeSubmit.ok()).toBe(true);
+  const beforeSubmit = await responseBeforeSubmit.json() as LessonQuestions;
+  expect(beforeSubmit.questions.flatMap(({ attempts }) => attempts)).toHaveLength(0);
+
   const submission = page.waitForResponse((response) =>
     response.url().endsWith("/commands") && response.request().postDataJSON()?.kind === "question.submit");
   await check.tap();
@@ -61,8 +68,7 @@ test("a phone-width question grades and preserves one fraction entered with math
   await expect(card.getByTestId("answer-result")).toContainText("Correct");
   const openAttempt = card.getByRole("button", { name: "Open attempt 1 as submitted" });
   await expect(openAttempt).toBeVisible();
-  const lessonPath = new URL(page.url()).hash.slice(1).split("?")[0];
-  const response = await page.request.get(`${host.origin}/api/v1${lessonPath}/questions`);
+  const response = await page.request.get(questionsUrl);
   expect(response.ok()).toBe(true);
   const { questions } = await response.json() as LessonQuestions;
   expect(questions.flatMap(({ attempts }) => attempts)).toEqual([
