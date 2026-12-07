@@ -20,7 +20,7 @@ import type { CodeRun, CodeRunHistory, StartCodeRun } from "./codeRuns.ts";
 import type { AssessmentCommand, AssessmentLibrary, AssessmentResult, AssessmentRun } from "./assessment.ts";
 import type { ExplorationCommand, ExplorationResult, LessonExplorations } from "./exploration.ts";
 import type { ImageAsset, LessonAsset } from "./assets.ts";
-import type { CanvasAtSequence, CanvasHistory, CanvasObject, ObjectRevision, SaveViewStateRequest, ViewState } from "./canvas.ts";
+import type { CanvasAtSequence, CanvasHistory, CanvasObject, ObjectRevision, SaveViewStateRequest, UndoPreview, ViewState } from "./canvas.ts";
 import type { OPEN_TEXT_PRACTICE_V1, PracticeChoice, PracticeDownload, PracticeFeedback, PracticeUpload } from "./offlinePractice.ts";
 import { LessonSync } from "./lessonSync.ts";
 import type { EquationMatch, LibraryEquationMatch } from "./math.ts";
@@ -51,6 +51,7 @@ export class HttpError extends Error {
     readonly code: string,
     message: string,
     readonly current?: CanvasObject,
+    readonly undoPreview?: UndoPreview,
   ) {
     super(message);
   }
@@ -105,7 +106,8 @@ export function createHostApi(opts: HostApiOptions = {}) {
     const res = await request(path, init);
     if (!res.ok) {
       const body = (await res.json().catch(() => null)) as ApiError | null;
-      throw new HttpError(res.status, body?.error?.code ?? "http_error", body?.error?.message ?? res.statusText, body?.error?.current);
+      throw new HttpError(res.status, body?.error?.code ?? "http_error", body?.error?.message ?? res.statusText,
+        body?.error?.current, body?.error?.undoPreview);
     }
     try {
       return (await res.json()) as T;

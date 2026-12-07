@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import type { ReadingUpdate } from "@learnt/protocol";
+import type { CanvasObject, ReadingUpdate } from "@learnt/protocol";
 import { test } from "./fixtures.ts";
 
 const lesson = "How do I add fractions?";
@@ -288,6 +288,91 @@ test("a related opening answers from prior work and offers an explicit resume", 
   await startLesson(page, "How does a pulley system work?");
   await expect(chat.getByTestId("tutor-message")).toContainText("A pulley changes the direction of a pull");
   await expect(chat.getByRole("link", { name: "Resume lesson", exact: true })).toHaveCount(0);
+});
+
+test("previews a conflicting undo of the learner's label edit", async ({ page, host }, testInfo) => {
+  const proof = process.env.LEARNT_E2E_PROOF === "1";
+  await page.goto(host.signIn);
+  await startLesson(page, "Why does a compass point north?");
+  await page.getByRole("tab", { name: "Canvas", exact: true }).click();
+  const canvas = page.getByRole("region", { name: "Canvas", exact: true });
+  const label = canvas.locator('[data-object-id^="demo-label-"]');
+  const original = "r = signal time × c";
+  const learnerText = "Distance estimate";
+  const tutorText = "Estimated signal distance";
+  const updatedText = "Measured signal distance";
+  const lessonPath = `${host.origin}/api/v1${new URL(page.url()).hash.slice(1)}`;
+  const id = await label.getAttribute("data-object-id");
+  const liveLabel = async () => {
+    const response = await page.request.get(`${lessonPath}/objects`);
+    expect(response.ok()).toBe(true);
+    return ((await response.json()).objects as CanvasObject[]).find((object) => object.id === id);
+  };
+  await expect(label).toContainText(original);
+  await label.focus();
+  await expect(label).toHaveAttribute("aria-current", "true");
+  await label.press("F2");
+  const editor = canvas.getByRole("textbox", { name: "Label for note" });
+  await editor.fill(learnerText);
+  await editor.press("Enter");
+  await expect.poll(liveLabel).toMatchObject({ text: learnerText, author: "learner", revision: 2 });
+  await expect(label).toContainText(learnerText);
+
+  await canvas.getByRole("button", { name: "Ask about this" }).click();
+  const chat = conversation(page);
+  const composer = chat.getByRole("textbox", { name: "Message", exact: true });
+  await composer.fill(`Rename this label to ${tutorText}`);
+  await composer.press("Enter");
+  await expect(chat.getByTestId("tutor-message").last()).toContainText(`I renamed the label to “${tutorText}”`);
+  await expect(label).toContainText(tutorText);
+
+  const undo = canvas.getByRole("button", { name: "Undo", exact: true });
+  const review = canvas.getByRole("region", { name: "Review your undo" });
+  const confirm = review.getByRole("button", { name: "Confirm undo", exact: true });
+  await label.focus();
+  await label.press("F2");
+  await editor.fill("Unsent label draft");
+  await undo.click();
+  await expect(review).toContainText(`“${tutorText}” → “${original}”`);
+  await expect(review.getByText("Canvas after undo")).toBeFocused();
+  await expect(label).toContainText(original);
+  if (proof) {
+    await page.screenshot({ path: testInfo.outputPath("learner-undo-preview.png") });
+    await page.waitForTimeout(1100);
+  }
+  await review.getByRole("button", { name: "Show current" }).click();
+  await expect(label).toContainText(tutorText);
+  await review.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(review).toHaveCount(0);
+  await expect(editor).toHaveValue("Unsent label draft");
+  expect(await liveLabel()).toMatchObject({ text: tutorText, author: "tutor", revision: 3 });
+
+  await undo.click();
+  await expect(label).toContainText(original);
+  // The demo tutor handles another request while the first client reviews the undo.
+  const edit = await page.request.post(`${lessonPath}/commands`, {
+    headers: { Origin: host.origin },
+    data: { commandId: crypto.randomUUID(), kind: "message.send", text: `Rename this label to ${updatedText}`,
+      selection: { kind: "object", objectId: id, revision: 3 } },
+  });
+  expect(edit.ok(), await edit.text()).toBe(true);
+  await expect(chat.getByTestId("tutor-message").last()).toContainText(`I renamed the label to “${updatedText}”`);
+  await confirm.click();
+  await expect(review).toHaveCount(0);
+  await expect(canvas.getByRole("alert")).toContainText("The canvas changed. Press Undo to review the latest step.");
+  expect(await liveLabel()).toMatchObject({ text: updatedText, author: "tutor", revision: 4 });
+  await expect(editor).toHaveValue("Unsent label draft");
+  if (proof) await page.waitForTimeout(1100);
+
+  await undo.click();
+  await expect(review).toContainText(`“${updatedText}” → “${original}”`);
+  await confirm.click();
+  await expect(review).toHaveCount(0);
+  expect(await liveLabel()).toMatchObject({ text: original, author: "learner", revision: 5 });
+  await expect(editor).toHaveValue("Unsent label draft");
+  await editor.press("Escape");
+  await expect(label).toContainText(original);
+  if (proof) await page.waitForTimeout(900);
 });
 
 test("reviews a selected tutor edit again when an affected revision changes", async ({ page, host }) => {
