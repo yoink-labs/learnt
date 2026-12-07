@@ -965,7 +965,7 @@ export class CanvasStore {
       if (view.clientId === resume || (/^web_[a-f0-9]{32}$/.test(resume) && view.clientId.startsWith(`${resume}_`))) {
         return { ...view, clientId, selectedObjectId };
       }
-      // Across clients only the live selection is needed to seed the default layout.
+      // Carry the selections to a new client and adapt the layout to its screen.
       const bounds = object && placedBounds(object);
       const viewport = bounds ? panBy(DEFAULT_VIEWPORT, -bounds.x, -bounds.y) : DEFAULT_VIEWPORT;
       return { ...view, clientId, viewport, selectedObjectId, split: null };
@@ -979,11 +979,12 @@ export class CanvasStore {
   saveViewIn(lessonId: string, clientId: string, req: SaveViewStateRequest): ViewState {
     this.store.lessonRow(lessonId);
     this.db.run(
-      `INSERT INTO view_states (client_id, lesson_id, viewport_x, viewport_y, viewport_zoom, selected_object_id, split, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO view_states (client_id, lesson_id, viewport_x, viewport_y, viewport_zoom, selected_object_id, split, updated_at, selected_question_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (client_id, lesson_id) DO UPDATE SET
          viewport_x = excluded.viewport_x, viewport_y = excluded.viewport_y, viewport_zoom = excluded.viewport_zoom,
-         selected_object_id = excluded.selected_object_id, split = excluded.split, updated_at = excluded.updated_at`,
+         selected_object_id = excluded.selected_object_id, split = excluded.split, updated_at = excluded.updated_at,
+         selected_question_id = CASE WHEN ? THEN excluded.selected_question_id ELSE view_states.selected_question_id END`,
       clientId,
       lessonId,
       req.viewport.x,
@@ -992,6 +993,8 @@ export class CanvasStore {
       req.selectedObjectId,
       req.split,
       utcnow(),
+      req.selectedQuestionId ?? null,
+      req.selectedQuestionId === undefined ? 0 : 1,
     );
     return toView(this.db.get("SELECT * FROM view_states WHERE client_id = ? AND lesson_id = ?", clientId, lessonId)!);
   }
@@ -1003,6 +1006,7 @@ function toView(row: Row): ViewState {
     lessonId: s(row.lesson_id),
     viewport: { x: Number(row.viewport_x), y: Number(row.viewport_y), zoom: Number(row.viewport_zoom) },
     selectedObjectId: sn(row.selected_object_id),
+    selectedQuestionId: sn(row.selected_question_id),
     split: nn(row.split),
     updatedAt: s(row.updated_at),
   };
