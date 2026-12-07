@@ -37,3 +37,17 @@ export function moveAppToBackground() {
 }
 export const Platform = { OS: 'macos', select: (options: { macos?: unknown; default?: unknown }) => options.macos ?? options.default };
 export const Clipboard = { setString() {} };
+
+export const Appearance = { setColorScheme() {} };
+const nativeListeners = new Map<string, Set<(body: unknown) => void>>();
+export class NativeEventEmitter {
+  addListener(event: string, listener: (body: unknown) => void) {
+    const listeners = nativeListeners.get(event) ?? new Set();
+    nativeListeners.set(event, listeners);
+    listeners.add(listener);
+    return { remove: () => listeners.delete(listener) };
+  }
+}
+export function nativeEvent(event: string, body: unknown) {
+  nativeListeners.get(event)?.forEach((listener) => listener(body));
+}

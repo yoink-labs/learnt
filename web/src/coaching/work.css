@@ -98,16 +98,8 @@ button.segmented__item { border: 0; font-family: inherit; cursor: pointer; white
 button.segmented__item:not(.segmented__item--active) { background: transparent; }
 .work__dot { width: 6px; height: 6px; border-radius: 50%; background: var(--tutor-ink); }
 .work__anchor-link { padding: 0; border: 0; background: transparent; font: inherit; font-size: 12.5px; color: var(--tutor-ink); cursor: pointer; text-decoration: underline; }
-.classroom__mobile-work { display: none; }
 @media (max-width: 700px) {
-  .classroom__mobile-work { display: inline-flex; align-items: center; gap: 4px; }
   .work__source, .work__field input, .work__reply input { font-size: 16px; }
-}
-@media (max-width: 480px) {
-  .classroom .topbar { height: auto; flex-wrap: wrap; }
-  .classroom .topbar .crumbs { flex: 1 0 100%; }
-  .classroom .topbar .crumb--current { max-width: none; }
-  .classroom .topbar > .btn { padding-inline: 8px; }
 }
 
 .work__runner, .work__run-detail { display: grid; gap: 10px; min-width: 0; }

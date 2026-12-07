@@ -12,7 +12,7 @@ import { QuestionBank } from "./bank/QuestionBank.tsx";
 import type { PickedFile } from "./attachments/files.ts";
 import { Catalog } from "./catalog/Catalog.tsx";
 import { LibraryPage } from "./search/LibraryPage.tsx";
-import { APPEARANCE_KEY, applyAppearance, readAppearance, useShortcut, type Appearance } from "./settings/appearance.ts";
+import { APPEARANCE_KEY, applyAppearance, embeddedMac, useAppearance, useShortcut } from "./settings/appearance.ts";
 import { Settings } from "./settings/Settings.tsx";
 import { SECTIONS } from "./settings/sections.ts";
 import { OfflineLessons } from "./offline/OfflineLessons.tsx";
@@ -23,14 +23,15 @@ type SessionState = { kind: "loading" } | { kind: "ok"; session: SessionInfo } |
 
 export function App() {
   const { route, navigation } = useRoute();
-  const [appearance, setAppearance] = useState(() => readAppearance(localStorage));
-  const updateAppearance = (patch: Partial<Appearance>) => setAppearance((value) => ({ ...value, ...patch }));
-  useShortcut(appearance.shortcuts.settings, () => { if (route.name !== "settings") navigate("/settings"); });
+  const [appearance, updateAppearance] = useAppearance();
+  useShortcut(embeddedMac ? undefined : appearance.shortcuts.settings, () => { if (route.name !== "settings") navigate("/settings"); });
   useEffect(() => {
     const media = matchMedia("(prefers-color-scheme: dark)");
     const apply = () => applyAppearance(appearance, document.documentElement, media.matches);
     apply();
-    try { localStorage.setItem(APPEARANCE_KEY, JSON.stringify(appearance)); } catch { /* Storage may be unavailable. */ }
+    if (!embeddedMac) {
+      try { localStorage.setItem(APPEARANCE_KEY, JSON.stringify(appearance)); } catch { /* Storage may be unavailable. */ }
+    }
     media.addEventListener("change", apply);
     return () => media.removeEventListener("change", apply);
   }, [appearance]);

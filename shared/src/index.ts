@@ -1,5 +1,6 @@
 export * from "./notebook.ts";
 export * from "./host.ts";
+export * from "./glossary.ts";
 export * from "./tutor.ts";
 export * from "./reconcile.ts";
 export * from "./canvas.ts";

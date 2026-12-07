@@ -45,6 +45,13 @@ class JourneyTutor extends DemoAdapter {
       send({ kind: "research-ready", attempt: this.nextAttempt++, turnId: params.turnId });
       return;
     }
+    if (params.text === "What is idempotency?") {
+      sink.question?.({
+        questionId: "retry-charge-count", prompt: "Two requests use the same idempotency key. How many charges should result?",
+        criteria: { kind: "numeric", value: 1, tolerance: 0 }, skill: { id: "safe-retry", label: "Safe retries" },
+        solution: "One charge. Reusing the key tells the service these requests are the same operation.",
+      });
+    }
     if (params.text === "How does a pulley system work?") {
       sink.completed("A pulley changes the direction of a pull. A moving pulley can reduce the force needed to lift a load.", DEMO_MODEL);
       return;
