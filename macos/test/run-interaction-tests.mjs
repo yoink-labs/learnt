@@ -6,7 +6,7 @@ import { build } from 'esbuild';
 await mkdir('build', { recursive: true });
 const directory = await mkdtemp('build/interaction-tests-');
 const home = process.argv.includes('--home');
-const suites = home ? ['home'] : ['notebook', 'profile-settings', 'assessment', 'lesson-draft', 'appearance', 'learning-settings', 'offline-lessons', 'math-copy', 'transcript-position', 'pdf-citations'];
+const suites = home ? ['home'] : ['notebook', 'profile-settings', 'assessment', 'lesson-draft', 'appearance', 'learning-settings', 'offline-lessons', 'math-copy', 'transcript-position', 'pdf-citations', 'offline-practice'];
 try {
   const entryPoints = Object.fromEntries(suites.map((suite) => [`${suite}.test`, `test/${suite}.test.tsx`]));
   if (home) entryPoints['mac-home-app'] = 'src/App.tsx';

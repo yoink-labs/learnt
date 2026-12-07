@@ -4,7 +4,7 @@ import type { Readable, Writable } from "node:stream";
 import WebSocket from "ws";
 import {
   activeQuestion, HttpError, markBox, MARK_SIZE, newCommandId, openLessonFeed, questionOptions, WORLD_LIMIT,
-  type Lesson, type LessonCommand, type LessonFeedState, type LessonSnapshot, type QuestionState, type ReadingState,
+  type Lesson, type LessonCommand, type LessonFeedState, type LessonQuestions, type LessonSnapshot, type QuestionState, type ReadingState,
   type SubmitAnswerResult, type Turn,
 } from "@learnt/protocol";
 import { MAX_MESSAGE } from "./protocol.ts";
@@ -45,6 +45,7 @@ function turnLine(turn: Turn): string {
 interface OpenLesson {
   snapshot: LessonSnapshot;
   question: QuestionState | null;
+  questions: LessonQuestions["questions"];
   draft: Pick<ReadingState, "draft" | "draftAt">;
 }
 
@@ -109,7 +110,7 @@ export async function runTerminal(
 
   async function review(lessonId: string, draft: OpenLesson["draft"]): Promise<OpenLesson> {
     const [snapshot, questions] = await Promise.all([api.snapshot(lessonId), api.questions(lessonId)]);
-    return { snapshot, question: activeQuestion(questions.questions), draft };
+    return { snapshot, question: activeQuestion(questions.questions), questions: questions.questions, draft };
   }
 
   function display(view: OpenLesson): void {
@@ -123,6 +124,16 @@ export async function runTerminal(
     const last = snapshot.turns.at(-1);
     if (last && last.status !== "completed") write(turnLine(last));
     write("\n" + questionDescription(question));
+    for (const row of view.questions) {
+      for (const attempt of row.attempts) {
+        if (!attempt.offline?.feedback) continue;
+        const version = `Version ${attempt.questionVersion} · Attempt ${attempt.number}`;
+        if (attempt.questionVersion === row.question.version) write(proseBlock(version, row.question.prompt));
+        else write(version);
+        write(textBlock("Your downloaded answer", (attempt.answer ?? "").replaceAll("\t", "    ")));
+        write(proseBlock("Tutor feedback", attempt.offline.feedback));
+      }
+    }
     write(textBlock("\nMessage draft", draft.draft || "Empty."));
     write("\n" + diagramDescription(snapshot.objects, question) + "\n");
   }
@@ -192,7 +203,7 @@ export async function runTerminal(
       codeLines.push(line);
       return true;
     }
-    if (await practice?.command(verb, arg)) return true;
+    if (await practice?.command(verb, arg, line) || !verb) return true;
     if (verb?.startsWith(":study") && await study(verb, line.trim().slice(verb.length).trim())) return true;
     switch (verb) {
       case ":quit": return false;
@@ -303,10 +314,6 @@ export async function runTerminal(
     flushUpdates();
     prompt();
     for await (const line of { [Symbol.asyncIterator]: () => lines }) {
-      if (!codeLines && !line.trim()) {
-        prompt();
-        continue;
-      }
       busy = true;
       try {
         if (!await command(line)) break;

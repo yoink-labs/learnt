@@ -42,6 +42,7 @@ import { EquationTools, type EquationEditorHandle } from './math/EquationTools';
 import { MathText } from './math/MathText';
 import { LessonGlossary } from './Glossary';
 import { PdfCitations } from './PdfCitations';
+import { PracticeHistory } from './PracticeHistory';
 
 const MESSAGE_LIMIT = 20_000;
 type LessonStyles = ReturnType<typeof makeStyles>;
@@ -646,6 +647,8 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
           );
 
         })}
+        {state && <PracticeHistory key={lessonId} api={conn.api} lessonId={lessonId} sequence={state.sequence}
+          textStyle={styles.tutorText} labelStyle={styles.retry} />}
       </ScrollView>}
       {note && <WatchNote styles={styles} key={note.id} {...{ conn, lessonId, note }} connected={connection === 'live'} replying={!!streaming} />}
       <View style={styles.composer}>
