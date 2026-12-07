@@ -8,6 +8,7 @@ export const Pressable = 'NativePressable';
 export const Switch = 'NativeSwitch';
 export const Image = 'NativeImage';
 export const NativeModules = {};
+export const requireNativeComponent = (name: string) => name;
 export const StyleSheet = {
   create: <T>(styles: T) => styles,
   flatten: <T>(style: T) => style,

@@ -3,11 +3,13 @@ import { test, type TestContext } from 'node:test';
 import React, { type ReactElement } from 'react';
 import { Clipboard, Platform } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import type { SavedPractice } from '@learnt/protocol';
+import { createHostApi, type LessonSnapshot, type ReadingState, type ReadingUpdate, type SavedPractice } from '@learnt/protocol';
+import { LessonView } from '../src/LessonView';
 import { PracticeView } from '../src/PracticeView';
 import { practiceShelf } from '../src/practiceStorage';
 import { Prose } from '../src/markdown/Prose';
 import { MathText } from '../src/math/MathText';
+import { colors } from '../src/theme';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -71,6 +73,69 @@ test('a wide block keeps its copy action outside the horizontal viewport', async
   assert.equal(viewport.findAllByType('NativePressable').length, 0);
   await act(async () => buttons()[0]!.props.onPress());
   assert.deepEqual(clipboard, [wideBlock]);
+});
+
+test('a Mac opening reply offers equation copy alongside both earlier-lesson actions', async (t) => {
+  const lessonId = 'opening';
+  const stamp = '2026-12-07T12:00:00.000Z';
+  const relatedLesson = { lessonId: 'earlier', lessonTitle: 'Fractions', messageId: 'prior-message' };
+  const snapshot: LessonSnapshot = {
+    schemaVersion: 1, latestSequence: 4, objects: [],
+    lesson: { id: lessonId, title: 'Adding fractions', createdAt: stamp, updatedAt: stamp, latestSequence: 4 },
+    turns: [{ id: 'first', lessonId, status: 'completed', learnerMessageId: 'question',
+      adapter: 'demo', model: null, createdAt: stamp, completedAt: stamp }],
+    messages: [
+      { id: 'question', lessonId, turnId: 'first', author: 'learner', text: 'How do I add fractions?', createdAt: stamp },
+      { id: 'reply', lessonId, turnId: 'first', author: 'tutor', text: source, relatedLesson, createdAt: stamp },
+    ],
+  };
+  const reading: ReadingState = {
+    lessonId, clientId: 'macos', draft: 'My next question', draftAt: 1, anchor: null, anchorAt: 0,
+    openedAt: stamp, anchorFromOtherClient: false,
+  };
+  const hostUrl = 'http://127.0.0.1:8000';
+  const opened: [string, string | undefined][] = [];
+  const saved: ReadingUpdate[] = [];
+  const api = createHostApi({ baseUrl: hostUrl, fetch: async (url, init) => {
+    switch (new URL(String(url)).pathname) {
+      case '/api/v1/lessons/opening/snapshot': return Response.json(snapshot);
+      case '/api/v1/lessons/opening/explorations':
+        return Response.json({ origin: null, branches: [], suggestions: {}, pending: null });
+      case '/api/v1/lessons/opening/reading':
+        if (init?.method === 'PUT') saved.push(JSON.parse(String(init.body)) as ReadingUpdate);
+        return Response.json(reading);
+      default: throw new Error(`Unexpected request ${url}`);
+    }
+  } });
+  const conn = {
+    hostUrl, api,
+    openSocket: () => ({ onopen: null, onmessage: null, onclose: null, send() {}, close() {} }),
+    imageSource: () => { throw new Error('Unexpected image'); },
+  };
+  const { tree, clipboard } = await mount(t, <LessonView conn={conn} lessonId={lessonId}
+    onOpen={(id, messageId) => opened.push([id, messageId])} onStudy={() => {}}
+    colors={colors} scale={1} reducedMotion settingsOpen />);
+  const reply = tree.root.findByProps({ testID: 'tutor-message' });
+  const actions = reply.findAllByType('NativePressable');
+  const copyButtons = actions.filter((node) => node.props.accessibilityLabel === 'Copy LaTeX');
+  assert.equal(copyButtons.length, 2);
+  for (const button of copyButtons) await act(async () => button.props.onPress());
+  assert.deepEqual(clipboard, [inline, block]);
+  assert.deepEqual(opened, []);
+  assert.deepEqual(saved, []);
+
+  const earlier = actions.find((node) => node.findByType('NativeText').children.join('') === 'Earlier material · Fractions');
+  const resume = actions.find((node) => node.findByType('NativeText').children.join('') === 'Resume lesson');
+  assert.ok(earlier);
+  assert.ok(resume);
+  assert.equal(earlier.props.accessibilityRole, 'link');
+  await act(async () => earlier.props.onPress());
+  await act(async () => resume.props.onPress());
+  assert.deepEqual(opened, [['earlier', 'prior-message'], ['earlier', undefined]]);
+  assert.deepEqual(saved.map(({ draft, anchor }) => [draft, anchor]), [
+    [reading.draft, { messageId: null, offset: 0, atEnd: true }],
+    [reading.draft, { messageId: null, offset: 0, atEnd: true }],
+  ]);
 });
 
 test('copy feedback expires and resets immediately on source replacement', async (t) => {
