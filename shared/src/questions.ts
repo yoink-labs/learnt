@@ -136,10 +136,12 @@ export interface PhotoAnswerResult {
   attachments: Attachment[];
 }
 
-export interface PhotoAnswerTarget {
+export interface QuestionVersionRef {
   questionId: string;
   questionVersion: number;
 }
+
+export type PhotoAnswerTarget = QuestionVersionRef;
 
 export interface ChoiceAnswerResult {
   kind: "choice";

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { AnswerStore, type AnswerTransport, type AnswerView, type CanvasState } from "@learnt/protocol";
-import { api, HttpError, eventsUrl, newCommandId } from "../api.ts";
+import { api, HttpError, eventsUrl, libraryApi, newCommandId } from "../api.ts";
 import { canvasApi } from "./canvasApi.ts";
 import { CanvasSync, type CanvasTransport } from "./canvasSync.ts";
 import { HistoryStore, type HistoryTransport, type HistoryView } from "./historyStore.ts";
@@ -47,7 +47,7 @@ const answerTransport: AnswerTransport = {
 };
 
 /** The lesson canvas: committed objects, this client's pending edits and kept drafts, plus its history. */
-export function useCanvas(lessonId: string) {
+export function useCanvas(lessonId: string, library?: string) {
   const sync = useMemo(() => new CanvasSync(lessonId, browserTransport), [lessonId]);
   const history = useMemo(
     () => new HistoryStore(lessonId, historyTransport, () => sync.idle(), (objects) => sync.adopt(objects), () => sync.pendingGesture),
@@ -56,10 +56,18 @@ export function useCanvas(lessonId: string) {
   // `beforeSubmit` lets the pane commit a pending keyboard move before the canvas is graded.
   const beforeSubmit = useMemo(() => ({ current: () => {} }), [lessonId]);
   const answers = useMemo(
-    () =>
-      new AnswerStore(
+    () => {
+      const host = library ? libraryApi(library) : undefined;
+      return new AnswerStore(
         lessonId,
-        answerTransport,
+        host ? {
+          ...answerTransport,
+          questions: host.questions,
+          saveAnswerDraft: host.saveAnswerDraft,
+          submit: (id, command) => host.command(id, command),
+          record: (id, command) => host.command(id, command),
+          saveDraft: host.saveQuestionDraft,
+        } : answerTransport,
         async () => {
           beforeSubmit.current();
           await sync.idle();
@@ -69,8 +77,9 @@ export function useCanvas(lessonId: string) {
 
         },
         history,
-      ),
-    [lessonId, sync, history, beforeSubmit],
+      );
+    },
+    [lessonId, library, sync, history, beforeSubmit],
   );
   const [state, setState] = useState<CanvasState>(sync.state);
   const [answerView, setAnswerView] = useState<AnswerView>(answers.state);

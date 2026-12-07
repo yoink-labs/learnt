@@ -12,7 +12,7 @@ import type { CoachingChangedEvent, CoachingCommand, CoachingState } from "./coa
 import type { Attachment, PdfCitation } from "./assets.ts";
 import type { BridgeErrorBody, TutorRoute } from "./tutor.ts";
 import type { CanvasObject, HistoryCommand, ObjectCommand, ObjectEvent } from "./canvas.ts";
-import type { Attempt, PhotoAnswerTarget, QuestionCommand, QuestionEvent } from "./questions.ts";
+import type { Attempt, PhotoAnswerTarget, QuestionCommand, QuestionEvent, QuestionVersionRef } from "./questions.ts";
 import type { ObservationCommand, ObservationRecordedEvent } from "./observations.ts";
 import type { BankCommand, CardSavedEvent } from "./bank.ts";
 import type { PackLessonMaterial } from "./packages.ts";
@@ -70,6 +70,7 @@ export interface Message {
   text: string;
   glossary?: GlossaryTerm[];
   purpose?: "math_answer";
+  freeformQuestion?: QuestionVersionRef;
   selection?: SelectionAttachment;
   attachments?: Attachment[];
   relatedLesson?: RelatedLesson;
@@ -107,6 +108,8 @@ export interface SendMessageCommand {
   attachments?: Attachment[];
   /** Submit these attachments as the answer to a specific version of a question. */
   photoAnswer?: PhotoAnswerTarget;
+  /** Practice conversationally while this structured question is paused. */
+  freeformQuestion?: QuestionVersionRef;
   /** A reply to an anchored Watch along intervention. */
   coachingNoteId?: string;
 }

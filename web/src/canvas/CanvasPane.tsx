@@ -41,6 +41,8 @@ import {
   type Viewport,
   type SelectionAttachment,
   type TutorViewEvent,
+  type QuestionState,
+  type Question,
 } from "@learnt/protocol";
 import { api, assetUrl, HttpError, newCommandId } from "../api.ts";
 import { AttachButton, type AttachPicker } from "../attachments/AttachButton.tsx";
@@ -178,6 +180,11 @@ export interface CanvasPaneProps {
   onSelect(id: string | null): void;
   /** Where the question card renders (above the composer in the chat column); inside the canvas when absent. */
   questionSlot?: HTMLElement | null;
+  questionPaused?: boolean;
+  draftScope?: string;
+  pausedCriteria?: Question["criteria"];
+  onPauseQuestion?(question: QuestionState): void;
+  earlierQuestion?: QuestionState | null;
   askShortcut?: string;
   onConnect(object: CanvasObject): void;
   onAsk(attachment: SelectionAttachment): void;
@@ -194,6 +201,7 @@ export interface CanvasPaneProps {
 export function CanvasPane({
   lessonId, connection, work, notebookLinks, viewport: workViewport, selectedObjectId, searchTarget, onViewport: saveViewport, onPan, onSelect, onTranscribe, canTranscribe,
   onAsk, onConnect, askShortcut, onOpenReply, onKeptReplies, onAttemptPreview, tutorFocus, tutorHighlight, restored, questionSlot, attemptTarget, onWhy, savedCards, onSaveQuestion, savingQuestion, workDraftId,
+  questionPaused, draftScope, pausedCriteria, onPauseQuestion, earlierQuestion,
 }: CanvasPaneProps) {
   const [follow, setFollow] = useState<TutorFollow>({ mode: "idle" });
   const handledFocus = useRef(0);
@@ -297,7 +305,12 @@ export function CanvasPane({
       setCitationView({ sequence: preview.sequence, viewport: centerOn(workViewport, placedBounds(cited), size) });
     }
   });
-  const selected = selectedObjectId && !readOnly ? (byId.get(selectedObjectId) ?? null) : null;
+  const diagramPaused = pausedCriteria?.kind === "ring_intersection";
+  const protectsDraft = (id: string) => !!diagramPaused
+    && (state.objects[id]?.kind === "mark" || pausedCriteria.ringIds.includes(id));
+  const undoLocked = !!historyView.history?.undo?.objectIds.some(protectsDraft);
+  const redoLocked = !!historyView.history?.redo?.objectIds.some(protectsDraft);
+  const selected = selectedObjectId && !readOnly && !protectsDraft(selectedObjectId) ? (byId.get(selectedObjectId) ?? null) : null;
   const askSelected = () => {
     if (selected && selected.revision > 0) {
       onAsk({ kind: "object", objectId: selected.id, revision: selected.revision, preview: objectPreview(selected) });
@@ -310,7 +323,7 @@ export function CanvasPane({
   const markNames = new Map(marks.map((m, i) => [m.id, `P${i + 1}`]));
   const crossings = useMemo(() => ringCrossings(rings), [rings.map((r) => `${r.id}:${r.x}:${r.y}:${r.width}`).join("|")]); // eslint-disable-line react-hooks/exhaustive-deps
   const ringIndex = new Map(rings.map((r, i) => [r.id, i]));
-  const conflicts = Object.values(state.conflicts);
+  const conflicts = Object.values(state.conflicts).filter(({ objectId }) => !protectsDraft(objectId));
   const deleted = sync.lastDeleted ? state.objects[sync.lastDeleted] : undefined;
 
   useLayoutEffect(() => {
@@ -534,7 +547,7 @@ export function CanvasPane({
   };
 
   const startEditing = (o: PlacedObject) => {
-    if (readOnly || o.kind === "arrow" || o.kind === "pen" || o.kind === "mark") return;
+    if (readOnly || protectsDraft(o.id) || o.kind === "arrow" || o.kind === "pen" || o.kind === "mark") return;
     flushNudge();
     setEditing({ id: o.id, kind: o.kind, text: o.text, original: o.text, base: sync.baseRevision(o.id), box: placedBounds(o) });
   };
@@ -568,6 +581,7 @@ export function CanvasPane({
   };
 
   const remove = (id: string) => {
+    if (protectsDraft(id)) return;
     flushNudge();
     setEditing(null);
     sync.delete(id, { gestureId: gesture() });
@@ -577,6 +591,7 @@ export function CanvasPane({
 
   /** A candidate mark at a world point: one gesture. */
   const placeMark = (p: Point) => {
+    if (diagramPaused) return;
     flushNudge();
     history.returnToLive();
     sync.create("mark", markBox({ x: r1(p.x), y: r1(p.y) }), "", {}, gesture());
@@ -601,7 +616,7 @@ export function CanvasPane({
 
   /** Keyboard: Enter on a crossing marks it, or removes the mark that is there. */
   const toggleCrossing = (p: Point) => {
-    if (readOnly) return;
+    if (readOnly || diagramPaused) return;
     const there = markAt(p);
     if (there) {
       flushNudge();
@@ -614,7 +629,7 @@ export function CanvasPane({
   /** Check my answer: commit any pending edit, then submit the marks on the canvas. */
   const checkAnswer = () => {
     const q = answers.current;
-    if (!q) return;
+    if (!q || questionPaused || earlierQuestion) return;
     if (editingRef.current) commitEditing();
     flushNudge();
     void answers.submit(q.question.id, q.question.version, () =>
@@ -626,7 +641,7 @@ export function CanvasPane({
   };
 
   const chooseTool = (t: Tool) => {
-    if (preview?.attempt) return;
+    if (preview?.attempt || (diagramPaused && t === "mark")) return;
     if (readOnly) history.returnToLive();
     commitEditing();
     flushNudge();
@@ -648,7 +663,7 @@ export function CanvasPane({
       startNewText(w, o);
       return;
     }
-    if (!readOnly && tool === "mark") {
+    if (!readOnly && !diagramPaused && tool === "mark") {
       // Click a mark to remove it; anywhere else places one (snapped to a nearby crossing).
       // Keep keyboard focus on the canvas so shortcuts (V, Esc, ⌘Z) still work.
       e.currentTarget.focus({ preventScroll: true });
@@ -668,7 +683,7 @@ export function CanvasPane({
       return;
     }
     const raw = o ? rawById.get(o.id) : undefined;
-    if (o && raw && !readOnly) {
+    if (o && raw && !readOnly && !protectsDraft(o.id)) {
       onSelect(o.id);
       target!.focus({ preventScroll: true });
       setDrag({ kind: "move", id: o.id, start: w, origin: { x: raw.x, y: raw.y }, base: sync.baseRevision(o.id), moved: false, pointerId: e.pointerId });
@@ -713,7 +728,7 @@ export function CanvasPane({
     if (drag.kind === "move" && drag.moved) {
       const off = offsets[drag.id];
       // One drag = one gesture = one history step.
-      if (!cancelled && off && (off.x || off.y)) {
+      if (!cancelled && !protectsDraft(drag.id) && off && (off.x || off.y)) {
         sync.update(drag.id, { x: drag.origin.x + off.x, y: drag.origin.y + off.y }, { gestureId: gesture(), baseRevision: drag.base });
       }
       setOffsets(({ [drag.id]: _done, ...rest }) => rest);
@@ -745,6 +760,7 @@ export function CanvasPane({
     if (typing && !(e.target as HTMLElement).matches("input[type=range]")) return;
     if (mod && (e.key === "z" || e.key === "Z")) {
       e.preventDefault();
+      if (e.shiftKey ? redoLocked : undoLocked) return;
       if (editing) commitEditing();
       flushNudge();
       void (e.shiftKey ? history.redo() : history.undo());
@@ -752,6 +768,7 @@ export function CanvasPane({
     }
     if (mod && (e.key === "y" || e.key === "Y")) {
       e.preventDefault();
+      if (redoLocked) return;
       flushNudge();
       void history.redo();
       return;
@@ -1033,7 +1050,7 @@ export function CanvasPane({
               crossings={crossings}
               names={rings.map((r) => r.text.trim() || "a ring")}
               marked={(p) => !!markAt(p)}
-              interactive={!readOnly}
+              interactive={!readOnly && !diagramPaused}
               onToggle={toggleCrossing}
               onFocus={() => {
                 flushNudge();
@@ -1206,7 +1223,9 @@ export function CanvasPane({
             <button type="button" className="btn btn--secondary btn--small" disabled={historyView.busy} onClick={() => history.cancelTutorUndo()}>
               Cancel
             </button>
-            <button type="button" className="btn btn--primary btn--small" disabled={historyView.busy} onClick={() => void history.confirmTutorUndo()}>
+            <button type="button" className="btn btn--primary btn--small"
+              disabled={historyView.busy || tutorUndo.changes.some(({ current }) => protectsDraft(current.id))}
+              onClick={() => void history.confirmTutorUndo()}>
               Confirm undo
             </button>
           </div>
@@ -1257,7 +1276,7 @@ export function CanvasPane({
               Deleted {nameOf(deleted).toLowerCase()}
               {deleted.text ? ` “${deleted.text}”` : ""}.
             </span>
-            <button type="button" className="link-btn" onClick={() => void history.undo()}>
+            <button type="button" className="link-btn" disabled={undoLocked} onClick={() => void history.undo()}>
               Undo
             </button>
           </div>
@@ -1280,9 +1299,9 @@ export function CanvasPane({
           <button
             key={t.id}
             type="button"
-            className={`tool${tool === t.id && !readOnly ? " tool--active" : ""}`}
-            aria-pressed={tool === t.id && !readOnly}
-            disabled={!!preview?.attempt}
+            className={`tool${tool === t.id && !readOnly && !(diagramPaused && t.id === "mark") ? " tool--active" : ""}`}
+            aria-pressed={tool === t.id && !readOnly && !(diagramPaused && t.id === "mark")}
+            disabled={!!preview?.attempt || (diagramPaused && t.id === "mark")}
             aria-keyshortcuts={t.key}
             title={`${t.label} (${t.key}) — ${t.hint}`}
             onClick={() => chooseTool(t.id)}
@@ -1301,7 +1320,7 @@ export function CanvasPane({
           <span aria-hidden="true">◯</span>
         </button>
         <span className="tool-sep" aria-hidden="true" />
-        <UndoButtons history={history} view={historyView} flushNudge={flushNudge} />
+        <UndoButtons history={history} view={historyView} flushNudge={flushNudge} undoLocked={undoLocked} redoLocked={redoLocked} />
       </div>
 
       <HistoryScrubber history={history} view={historyView} />
@@ -1309,7 +1328,7 @@ export function CanvasPane({
       {(() => {
         const card = (
           <QuestionCard
-            view={answerView}
+            view={earlierQuestion && !attemptPreview ? { ...answerView, questions: [earlierQuestion], selected: earlierQuestion.question.id } : answerView}
             answers={answers}
             markCount={source.filter((o) => o.kind === "mark").length}
             marking={tool === "mark" && !readOnly}
@@ -1321,6 +1340,10 @@ export function CanvasPane({
             savedCards={savedCards}
             onSave={onSaveQuestion}
             saving={savingQuestion}
+            onPause={onPauseQuestion}
+            draftScope={`learnt:numeric-drafts:${draftScope ?? lessonId}`}
+            hidden={questionPaused && !attemptPreview}
+            readOnly={!!earlierQuestion && !attemptPreview}
           />
         );
         return questionSlot ? createPortal(card, questionSlot) : <div className="canvas__question">{card}</div>;
@@ -1353,7 +1376,9 @@ function Tether({ label, anchor }: { label: PlacedObject; anchor: PlacedObject }
   return <line x1={b.x} y1={b.y} x2={a.x} y2={a.y} className="cobj__tether" />;
 }
 
-function UndoButtons({ history, view, flushNudge }: { history: HistoryStore; view: HistoryView; flushNudge(): void }) {
+function UndoButtons({ history, view, flushNudge, undoLocked, redoLocked }: {
+  history: HistoryStore; view: HistoryView; flushNudge(): void; undoLocked: boolean; redoLocked: boolean;
+}) {
   const undo = view.history?.undo;
   const redo = view.history?.redo;
   return (
@@ -1361,7 +1386,7 @@ function UndoButtons({ history, view, flushNudge }: { history: HistoryStore; vie
       <button
         type="button"
         className="tool"
-        disabled={!undo || view.busy || !!view.preview?.attempt || !!view.tutorUndo}
+        disabled={undoLocked || !undo || view.busy || !!view.preview?.attempt || !!view.tutorUndo}
         aria-keyshortcuts="Meta+Z Control+Z"
         title={undo ? `Undo: ${undo.summary} (⌘Z)` : "Nothing to undo"}
         onClick={() => { flushNudge(); void history.undo(); }}
@@ -1375,7 +1400,7 @@ function UndoButtons({ history, view, flushNudge }: { history: HistoryStore; vie
       <button
         type="button"
         className="tool"
-        disabled={!redo || view.busy || !!view.preview?.attempt || !!view.tutorUndo}
+        disabled={redoLocked || !redo || view.busy || !!view.preview?.attempt || !!view.tutorUndo}
         aria-keyshortcuts="Meta+Shift+Z Control+Y"
         title={redo ? `Redo: ${redo.summary} (⇧⌘Z)` : "Nothing to redo"}
         onClick={() => { flushNudge(); void history.redo(); }}
