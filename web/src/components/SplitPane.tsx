@@ -4,13 +4,11 @@ const MIN_PX = 300;
 const TUTOR_CHAT_SHARE = 0.26;
 
 /**
- * Horizontal resizable split. The learner's share is kept per storage key
- * and can also be restored from and reported to per-client view state.
+ * Horizontal resizable split controlled by the classroom's view state.
  */
 export function SplitPane({
   left,
   right,
-  storageKey,
   initial = 0.34,
   compactChat = false,
   value,
@@ -21,21 +19,16 @@ export function SplitPane({
 }: {
   left: ReactNode;
   right: ReactNode;
-  storageKey: string;
   initial?: number;
   compactChat?: boolean;
-  value?: number | null;
-  onChange?: (fraction: number) => void;
+  value: number | null;
+  onChange: (fraction: number) => void;
   widerCanvasRequest?: number;
   canvasActive: boolean;
   isCanvasInteracting: () => boolean;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const handle = useRef<HTMLDivElement>(null);
-  const [fraction, setFraction] = useState<number | null>(() => {
-    const saved = Number(localStorage.getItem(storageKey));
-    return saved > 0 && saved < 1 ? saved : null;
-  });
   const [width, setWidth] = useState(0);
   const [widened, setWidened] = useState(false);
   const handledRequest = useRef(0);
@@ -66,7 +59,7 @@ export function SplitPane({
     const min = Math.min(0.45, MIN_PX / available);
     return Math.min(1 - min, Math.max(min, f));
   };
-  const preferred = value && value > 0 && value < 1 ? value : fraction ?? initial;
+  const preferred = value ?? initial;
   const visibleFraction = widened && canvasActive && width
     ? Math.min(preferred, clamp(TUTOR_CHAT_SHARE, width))
     : preferred;
@@ -75,9 +68,7 @@ export function SplitPane({
     lastResize.current = performance.now();
     const saved = Number(clamp(next, container.current?.clientWidth || 1000).toFixed(4));
     setWidened(false);
-    setFraction(saved);
-    localStorage.setItem(storageKey, saved.toFixed(4));
-    onChange?.(saved);
+    onChange(saved);
   };
 
   const release = (pointerId: number) => {

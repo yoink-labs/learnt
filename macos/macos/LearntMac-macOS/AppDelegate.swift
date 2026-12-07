@@ -12,9 +12,9 @@ struct LearntMacApp: App {
 
   var body: some Scene {
     WindowGroup("learnt") {
-      Group {
+      LessonWindow { windowId in
         if let properties = appDelegate.properties {
-          ReactNativeView(factory: appDelegate.reactNativeFactory, properties: properties)
+          ReactNativeView(factory: appDelegate.reactNativeFactory, properties: properties, windowId: windowId)
         } else {
           ProgressView("Opening your library…")
         }
@@ -479,7 +479,7 @@ class ReactNativeDelegate: RCTDefaultReactNativeFactoryDelegate {
 struct ReactNativeView: NSViewRepresentable {
   let factory: RCTReactNativeFactory
   let properties: [AnyHashable: Any]
-  @SceneStorage("learnt.windowId") private var windowId = UUID().uuidString
+  let windowId: String
 
   func makeNSView(context: Context) -> NSView {
     var initial = properties

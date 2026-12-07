@@ -136,8 +136,13 @@ test("a related opening answers from prior work and offers an explicit resume", 
   }
   const selected = (client: Page) => client.locator(".cobj--selected");
   const select = async (client: Page, label: string) => {
-    await client.getByRole("button", { name: `Box, “${label}”`, exact: true }).focus();
+    const object = client.getByRole("button", { name: `Box, “${label}”`, exact: true });
+    const id = await object.getAttribute("data-object-id");
+    const saved = client.waitForResponse((response) => response.ok() && response.request().method() === "PUT" &&
+      response.url().startsWith(`${sourceApi}/views/`) && response.request().postDataJSON()?.selectedObjectId === id);
+    await object.focus();
     await expect(selected(client)).toHaveText(label);
+    await saved;
   };
   await select(page, "Equal pieces");
 
@@ -482,7 +487,8 @@ test("phone-width chat preserves its reading position and draft through pane swi
 
   // A fresh tab has no session anchor. Remove the local draft mirror too so
   // both restored values must come from the restarted host.
-  await page.evaluate(() => localStorage.removeItem(`learnt:draft:${location.hash.split("/").at(-1)}`));
+  const { fingerprint } = await (await page.request.get(`${host.origin}/api/v1/session`)).json();
+  await page.evaluate((library) => localStorage.removeItem(`learnt:draft:${library}:${location.hash.split("/").at(-1)}`), fingerprint);
   await page.close();
   await host.restart();
   const reopened = await context.newPage();

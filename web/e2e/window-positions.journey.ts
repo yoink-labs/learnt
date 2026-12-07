@@ -6,24 +6,26 @@ const chat = (page: Page) => page.getByRole("region", { name: "Conversation" });
 const composer = (page: Page) => chat(page).getByRole("textbox", { name: "Message", exact: true });
 const canvas = (page: Page) => page.getByRole("region", { name: "Canvas", exact: true });
 const selected = (page: Page) => canvas(page).locator(".cobj--selected");
+const split = (page: Page) => page.getByRole("separator", { name: "Resize chat and canvas" });
 const relativeTop = (node: Element) => node.getBoundingClientRect().top - node.closest(".chat__scroll")!.getBoundingClientRect().top;
 const marker = (page: Page, turn: number) => chat(page).getByTestId("learner-message").nth(turn);
 const position = (page: Page, turn: number) => marker(page, turn).evaluate(relativeTop);
 
-async function scrollToTurn(page: Page, turn: number) {
+async function scrollToTurn(page: Page, turn: number, status = 200) {
   const message = marker(page, turn);
   const id = await message.getAttribute("data-message-id");
   const saved = page.waitForResponse((response) => {
     const request = response.request();
-    return response.ok() && request.method() === "PUT" && response.url().endsWith("/reading") &&
+    return response.status() === status && request.method() === "PUT" && response.url().endsWith("/reading") &&
       request.postDataJSON()?.anchor?.messageId === id;
   });
   await message.evaluate((node) => {
     const scroller = node.closest<HTMLElement>(".chat__scroll")!;
     scroller.scrollTop += node.getBoundingClientRect().top - scroller.getBoundingClientRect().top + 8;
   });
-  await saved;
+  const response = await saved;
   await expect.poll(() => position(page, turn)).toBeCloseTo(-8, 0);
+  return response.request().postDataJSON();
 }
 
 test("two tabs keep their transcript spots and canvas selections while a turn commits in both", async ({ page: first, context, host }, info) => {
@@ -66,6 +68,8 @@ test("two tabs keep their transcript spots and canvas selections while a turn co
   });
   expect(legacyView.ok()).toBe(true);
   await scrollToTurn(first, 0);
+  const firstSplit = await split(first).getAttribute("aria-valuenow");
+  expect(firstSplit).toBeTruthy();
   if (process.env.LEARNT_E2E_PROOF === "1") console.log("Proof flow begins", (Date.now() - started) / 1000);
   await second.goto(url);
   await expect(selected(second)).toHaveAttribute("data-object-id", near);
@@ -81,6 +85,12 @@ test("two tabs keep their transcript spots and canvas selections while a turn co
   const firstWriter = await select(first, near);
   const secondWriter = await select(second, far);
   expect(firstWriter).not.toBe(secondWriter);
+  const savedSplit = second.waitForResponse((response) => response.ok() && response.url() === secondWriter &&
+    response.request().method() === "PUT" && response.request().postDataJSON()?.split > 0.5);
+  await split(second).press("ArrowRight");
+  await savedSplit;
+  const secondSplit = await split(second).getAttribute("aria-valuenow");
+  expect(secondSplit).not.toBe(firstSplit);
   await scrollToTurn(second, 2);
   await expect.poll(() => position(first, 0)).toBeCloseTo(-8, 0);
 
@@ -105,6 +115,8 @@ test("two tabs keep their transcript spots and canvas selections while a turn co
   await second.reload();
   await expect(selected(first)).toHaveAttribute("data-object-id", near);
   await expect(selected(second)).toHaveAttribute("data-object-id", far);
+  await expect(split(first)).toHaveAttribute("aria-valuenow", firstSplit!);
+  await expect(split(second)).toHaveAttribute("aria-valuenow", secondSplit!);
   await expect.poll(() => position(first, 0)).toBeCloseTo(-8, 0);
   await expect.poll(() => position(second, 2)).toBeCloseTo(-8, 0);
 
@@ -114,4 +126,63 @@ test("two tabs keep their transcript spots and canvas selections while a turn co
     console.log("First tab video", await first.video()?.path());
     console.log("Second tab video", await second.video()?.path());
   }
+
+  const reading = `${lessonPath}/reading`;
+  await first.route(reading, async (route) => {
+    if (route.request().method() === "PUT" && route.request().postDataJSON()?.anchor) {
+      await route.fulfill({ status: 503 });
+    } else {
+      await route.continue();
+    }
+  });
+  const failed = await scrollToTurn(first, 1, 503);
+  const later = await scrollToTurn(second, 3);
+  expect(later.anchorAt).toBeGreaterThan(failed.anchorAt);
+  await first.unroute(reading);
+  const retry = first.waitForResponse((response) => response.ok() && response.url() === reading &&
+    response.request().method() === "PUT" && response.request().postDataJSON()?.anchorAt === failed.anchorAt);
+  await first.reload();
+  const retried = (await retry).request().postDataJSON();
+  expect(retried.anchor).toEqual(failed.anchor);
+  await expect.poll(() => position(first, 1)).toBeCloseTo(-8, 0);
+  const latest = await first.request.get(`${reading}?client=fresh_window`);
+  expect((await latest.json()).anchor).toEqual(later.anchor);
+});
+
+test("composer reading and draft writes require the verified library", async ({ page, host }) => {
+  await page.goto(host.signIn);
+  await page.getByRole("textbox", { name: "Your question", exact: true }).fill(title);
+  await page.getByRole("button", { name: "Start lesson", exact: true }).click();
+  await expect(chat(page).getByTestId("tutor-message")).toHaveCount(1);
+  const reading = `${host.origin}/api/v1${new URL(page.url()).hash.slice(1)}/reading`;
+  const profile = await page.evaluate(() => localStorage.getItem("learnt:clientId"));
+  const { fingerprint } = await (await page.request.get(`${host.origin}/api/v1/session`)).json();
+  const saveDraft = (text: string, status: number) => page.waitForResponse((response) => response.url() === reading &&
+    response.status() === status && response.request().method() === "PUT" && response.request().postDataJSON()?.draft === text);
+
+  const draft = "My notes for this lesson";
+  const saved = saveDraft(draft, 200);
+  await composer(page).fill(draft);
+  expect((await saved).request().headers()["x-learnt-library"]).toBe(fingerprint);
+
+  const staleFingerprint = "previous-library";
+  await page.route(`${host.origin}/api/v1/session`, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), fingerprint: staleFingerprint } });
+  });
+  const deniedRead = page.waitForResponse((response) => response.url() === `${reading}?client=${profile}` &&
+    response.request().method() === "GET" && response.status() === 409);
+  const deniedOpened = page.waitForResponse((response) => response.url() === reading && response.status() === 409 &&
+    response.request().method() === "PUT" && response.request().postDataJSON()?.opened);
+  await page.reload();
+  for (const rejected of await Promise.all([deniedRead, deniedOpened])) {
+    expect(rejected.request().headers()["x-learnt-library"]).toBe(staleFingerprint);
+  }
+  await expect(composer(page)).toHaveValue("");
+  const staleDraft = "Must stay with the previous library";
+  const deniedDraft = saveDraft(staleDraft, 409);
+  await composer(page).fill(staleDraft);
+  expect((await deniedDraft).request().headers()["x-learnt-library"]).toBe(staleFingerprint);
+  const current = await page.request.get(`${reading}?client=${profile}`);
+  expect((await current.json()).draft).toBe(draft);
 });
