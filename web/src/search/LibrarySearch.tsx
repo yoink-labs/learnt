@@ -59,10 +59,11 @@ export function openLabel(result: SearchResult): string {
     case "lesson":
       return "Open lesson";
     case "message":
+      return result.kind === "asset" ? "Go to attachment in chat" : "Go to exchange";
     case "question":
       return "Go to exchange";
     case "object":
-      return `Go to diagram (rev ${result.location.revision})`;
+      return result.location.revision === undefined ? "Go to photo on canvas" : `Go to diagram (rev ${result.location.revision})`;
     case "card":
       return "Revisit card";
     case "notebook":

@@ -72,6 +72,11 @@ it("restores the original card diagram, saved notebook and historical image in a
   const { page } = await commit(live, lesson, { kind: "notebook.compose", pageId: "gps-notes", title: "GPS field notes",
     blocks: [{ kind: "passage", id: "updated-ring", text: "The latest ring is farther east." }] });
   await api.saveReading(lesson, { clientId: "macos", draft: "My next question", draftAt: Date.now() });
+  const { view } = await api.saveCanvasView(lesson, "macos", {
+    viewport: { x: 40, y: -20, zoom: 1.25 }, selectedQuestionId: step.id, selectedObjectId: ring.id, split: 0.4,
+  });
+  const caption = "Field sketch of the receiver";
+  await api.captionAsset(lesson, hash, caption);
   const snapshot = await api.snapshot(lesson);
   const notebook = await api.notebookRevision(lesson, page.id, page.revision);
   const backup = join(tempDir(), "GPS library.learntbackup");
@@ -109,6 +114,9 @@ it("restores the original card diagram, saved notebook and historical image in a
   expect(await restoredApi.revisitCard(lesson, card.id)).toEqual(frozen);
   expect(await restoredApi.notebookRevision(lesson, page.id, page.revision)).toEqual(notebook);
   expect((await restoredApi.reading(lesson, "macos")).draft).toBe("My next question");
+  expect((await restoredApi.canvasView(lesson, "macos")).view).toEqual(view);
+  expect((await restoredApi.lessonAssets(lesson)).assets).toMatchObject([{ hash, caption }]);
+  expect((await restoredApi.search("field sketch")).results).toContainEqual(expect.objectContaining({ kind: "asset", lessonId: lesson }));
   const restoredBytes = await restored.request("GET", `/api/v1/assets/${hash}`, {
     headers: { authorization: `Bearer ${restored.host.auth.redeemNativeLaunch(restored.host.auth.issueBootstrap("native"))!.token}` },
   });

@@ -2,6 +2,100 @@ import { expect } from "@playwright/test";
 import { studyDate, type AssessmentDraft, type AssessmentRun } from "@learnt/protocol";
 import { test } from "./fixtures.ts";
 
+test("Study Plan opens the cited assessment submission and its help after reload", async ({ page, host }, testInfo) => {
+  await page.goto(host.signIn);
+  const api = `${host.origin}/api/v1`;
+  async function post(path: string, body: Record<string, unknown>) {
+    const response = await page.request.post(api + path, {
+      headers: { Origin: host.origin }, data: { commandId: crypto.randomUUID(), ...body },
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+    return response.json();
+  }
+  const { result: { goalId } } = await post("/study/commands", {
+    kind: "study.create",
+    target: {
+      title: "Backend interview", description: "Practice safe API retries.",
+      deadline: studyDate("UTC", new Date(Date.now() + 7 * 86_400_000)), timezone: "UTC", availability: Array(7).fill(90),
+    },
+  });
+  await host.finishResearch(1, "succeed");
+
+  const firstAnswer = "Reuse the original request identifier";
+  const revisedAnswer = "Generate a fresh request identifier";
+  const clarification = "Should I include network timeouts?";
+  const hint = "Think about what identifies the logical payment.";
+  const questionnaire: AssessmentDraft = {
+    title: "API reliability interview", objective: "Practice designing safe retries for a payments API.", format: "pair", goalId,
+    items: [{
+      kind: "single", prompt: "Choose a retry policy for a payment request. Consider only network timeouts.",
+      skill: { id: "backend.idempotency", label: "Safe retries" },
+      options: [firstAnswer, revisedAnswer], key: [0], hint,
+    }],
+  };
+  const saved = await post("/assessments/commands", { kind: "save", questionnaire });
+  const { id: runId } = await post("/assessments/commands", { kind: "start", id: saved.id, version: saved.version });
+  const round = `#/assessments/runs/${runId}`;
+  await page.goto(host.origin + "/" + round);
+  const answer = (name: string) => page.getByRole("radio", { name, exact: true });
+  const submit = page.getByRole("button", { name: "Submit answer" });
+  await page.getByText("Ask the interviewer", { exact: true }).click();
+  await page.getByRole("textbox", { name: "Question about the requirements" }).fill(clarification);
+  await page.getByRole("button", { name: "Ask interviewer" }).click();
+  await expect(page.getByText("The question specifies: Consider only network timeouts.", { exact: true })).toBeVisible();
+  await answer(firstAnswer).check();
+  await submit.click();
+  await page.getByRole("button", { name: "Revise answer" }).click();
+  await page.getByText(/^Ask the interviewer/).click();
+  await page.getByRole("button", { name: "Show hint" }).click();
+  await expect(page.getByText(hint, { exact: true })).toBeVisible();
+  await answer(revisedAnswer).check();
+  await submit.click();
+  await page.getByRole("button", { name: "Finish and debrief" }).click();
+  await expect(page.getByRole("heading", { name: "Debrief" })).toBeVisible();
+
+  const response = await page.request.get(api + `/assessments/runs/${runId}`);
+  expect(response.ok()).toBe(true);
+  const run: AssessmentRun = await response.json();
+  const [first, revised] = run.responses[0]!.attempts;
+  expect(revised?.revisionOf).toBe(first?.id);
+  const cited = `${round}?attempt=${first!.id}`;
+
+  await page.getByRole("link", { name: "Open study plan" }).click();
+  const link = page.getByRole("link", { name: "View assessment submission" });
+  await expect(link).toHaveAttribute("href", cited);
+  const proof = process.env.LEARNT_E2E_PROOF === "1";
+  if (proof) await page.waitForTimeout(1100);
+  await link.click();
+  await expect(page).toHaveURL(host.origin + "/" + cited);
+
+  const submission = page.getByRole("group", { name: "Submission 1", exact: true });
+  async function expectCitedSubmission() {
+    await expect(submission).toBeFocused();
+    await expect(submission).toBeInViewport();
+    await expect(submission).toContainText(firstAnswer);
+    await expect(submission).toContainText("Help at submission");
+    await expect(submission).toContainText(clarification);
+    await expect(submission).not.toContainText(hint);
+  }
+  await expectCitedSubmission();
+  if (proof) await page.waitForTimeout(1800);
+  await page.reload();
+  await expectCitedSubmission();
+  if (proof) {
+    await page.screenshot({ path: testInfo.outputPath("cited-submission.png") });
+    await page.waitForTimeout(1800);
+  }
+
+  await page.evaluate((hash) => { location.hash = hash; }, `${round}?attempt=${revised!.id}`);
+  const revision = page.getByRole("group", { name: "Submission 2 · Revision", exact: true });
+  await expect(revision).toBeFocused();
+  await expect(revision).toContainText(revisedAnswer);
+  await expect(revision).toContainText(hint);
+  await page.goBack();
+  await expectCitedSubmission();
+});
+
 test("asks the interviewer for clarification and keeps the exchange in the debrief", async ({ page, host }) => {
   await page.goto(host.signIn);
   const commands = `${host.origin}/api/v1/assessments/commands`;

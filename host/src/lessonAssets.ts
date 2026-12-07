@@ -1,17 +1,21 @@
 import { type AssetReference, type Attachment, type ImageAsset, type LessonAsset } from "@learnt/protocol";
 import { type Database, type Row, utcnow } from "./db.ts";
+import { indexAssetCaption } from "./search.ts";
 import { CommandRejected, payloadHash, type Store } from "./store.ts";
 
 export function registerAsset(db: Database, lessonId: string, attachment: Attachment, addedAt = utcnow()) {
   if (!db.get("SELECT 1 FROM assets WHERE hash = ?", attachment.hash)) {
     throw new CommandRejected("not_found", "The attachment could not be found. Add it again.", 404);
   }
-  db.run(`INSERT INTO lesson_assets (lesson_id, asset_hash, name, source, page, added_at) VALUES (?, ?, ?, ?, ?, ?)
+  const page = attachment.page ?? 0;
+  const registered = db.get(`INSERT INTO lesson_assets (lesson_id, asset_hash, name, source, page, added_at) VALUES (?, ?, ?, ?, ?, ?)
     ON CONFLICT(lesson_id, asset_hash, page) DO UPDATE SET
       name = CASE WHEN excluded.source <> 'unknown' AND (lesson_assets.removed_at IS NOT NULL OR lesson_assets.source = 'unknown') THEN excluded.name ELSE lesson_assets.name END,
       source = CASE WHEN excluded.source <> 'unknown' AND (lesson_assets.removed_at IS NOT NULL OR lesson_assets.source = 'unknown') THEN excluded.source ELSE lesson_assets.source END,
-      removed_at = NULL`,
-  lessonId, attachment.hash, attachment.name, attachment.source, attachment.page ?? 0, addedAt);
+      removed_at = NULL
+    RETURNING caption`,
+  lessonId, attachment.hash, attachment.name, attachment.source, page, addedAt);
+  if (registered?.caption) indexAssetCaption(db, lessonId, attachment.hash, page);
 }
 
 function references(db: Database, lessonId: string, hash: string, page: number): AssetReference[] {
@@ -93,7 +97,7 @@ function toLessonAsset(db: Database, lessonId: string, row: Row): LessonAsset {
   const hash = String(row.hash);
   const refs = references(db, lessonId, hash, Number(row.page));
   return {
-    hash, name: String(row.name), source: row.source as LessonAsset["source"],
+    hash, name: String(row.name), caption: String(row.caption), source: row.source as LessonAsset["source"],
     ...(Number(row.page) === 0 ? {} : { page: Number(row.page) }),
     mime: row.mime as ImageAsset["mime"], width: Number(row.width), height: Number(row.height),
     size: Number(row.size), createdAt: String(row.created_at), addedAt: String(row.added_at), references: refs,
@@ -104,7 +108,7 @@ function toLessonAsset(db: Database, lessonId: string, row: Row): LessonAsset {
 export function lessonAssets(store: Store, lessonId: string): LessonAsset[] {
   return store.db.read(() => {
     store.lessonRow(lessonId);
-    return store.db.all(`SELECT a.*, la.name, la.source, la.page, la.added_at FROM lesson_assets la
+    return store.db.all(`SELECT a.*, la.name, la.caption, la.source, la.page, la.added_at FROM lesson_assets la
       JOIN assets a ON a.hash = la.asset_hash WHERE la.lesson_id = ? AND la.removed_at IS NULL
       ORDER BY la.added_at DESC, la.name COLLATE NOCASE, la.page, la.asset_hash`, lessonId).map((row) => toLessonAsset(store.db, lessonId, row));
   });
@@ -122,13 +126,17 @@ export function removeLessonAsset(store: Store, lessonId: string, hash: string, 
       throw new CommandRejected("asset_referenced", "Review where this asset is used before deleting it.", 409);
     }
     store.db.run("UPDATE lesson_assets SET removed_at = ? WHERE lesson_id = ? AND asset_hash = ? AND page = ?", utcnow(), lessonId, hash, page);
+    indexAssetCaption(store.db, lessonId, hash, page);
   });
 }
 
-export function renameLessonAsset(store: Store, lessonId: string, hash: string, page: number, name: string) {
+export function updateLessonAsset(store: Store, lessonId: string, hash: string, page: number, { name, caption }: { name?: string; caption?: string }) {
   store.db.write(() => {
-    const result = store.db.conn.prepare("UPDATE lesson_assets SET name = ? WHERE lesson_id = ? AND asset_hash = ? AND page = ? AND removed_at IS NULL")
-      .run(name, lessonId, hash, page);
+    const result = store.db.conn.prepare(`
+      UPDATE lesson_assets SET name = COALESCE(?, name), caption = COALESCE(?, caption)
+      WHERE lesson_id = ? AND asset_hash = ? AND page = ? AND removed_at IS NULL`)
+      .run(name ?? null, caption ?? null, lessonId, hash, page);
     if (!result.changes) throw new CommandRejected("not_found", "Asset not found in this lesson.", 404);
+    indexAssetCaption(store.db, lessonId, hash, page);
   });
 }
