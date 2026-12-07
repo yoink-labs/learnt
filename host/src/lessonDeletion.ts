@@ -22,13 +22,20 @@ function deletionDetails(db: Database, id: string): LessonDeletionPreview {
       OR EXISTS (SELECT 1 FROM study_reviews WHERE lesson_id = l.id)
       OR EXISTS (SELECT 1 FROM study_objective_links WHERE lesson_id = l.id) AS study,
     EXISTS (SELECT 1 FROM events WHERE type = 'exploration.origin'
-      AND (lesson_id = l.id OR json_extract(result_json, '$.parentId') = l.id)) AS explorations
+      AND (lesson_id = l.id OR json_extract(result_json, '$.parentId') = l.id)) AS explorations,
+    EXISTS (SELECT 1 FROM questions q JOIN observations o ON o.id = q.target_observation_id
+      WHERE o.lesson_id = l.id AND q.lesson_id <> l.id)
+      OR EXISTS (SELECT 1 FROM questions q JOIN questions original ON original.id = q.fresh_for
+        WHERE original.lesson_id = l.id AND q.lesson_id <> l.id)
+      OR EXISTS (SELECT 1 FROM observations correction JOIN observations original ON original.id = correction.supersedes_id
+        WHERE original.lesson_id = l.id AND correction.lesson_id <> l.id) AS linked_work
     FROM lessons l WHERE id = ?`, id);
   if (!row) throw new CommandRejected("not_found", "Lesson not found.", 404);
   const blocked = row.busy ? "Wait for the tutor to finish this lesson’s active turn." :
     row.cards ? "This lesson contains saved question cards. Keep the lesson to preserve their frozen evidence." :
       row.study ? "This lesson belongs to a study plan. Archive it to keep the planning history." :
-        row.explorations ? "This lesson is linked to an exploration. Keep it to preserve its return point." : null;
+        row.explorations ? "This lesson is linked to an exploration. Keep it to preserve its return point." :
+          row.linked_work ? "Another lesson uses this lesson’s work. Archive it to preserve the linked evidence." : null;
   const result = {
     id, title: String(row.title), messages: Number(row.messages), canvasObjects: Number(row.canvas_objects),
     notebookPages: Number(row.notebook_pages), attempts: Number(row.attempts), cards: Number(row.cards),

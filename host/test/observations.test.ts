@@ -611,10 +611,19 @@ describe("pilot acceptance in demo: solve part, hint on the next step, fresh exe
     const opened = u.sink.tool!(ask);
     expect(opened).toMatchObject({ ok: true, value: { id: "q-plain", version: 1 } });
     expect(u.sink.tool!(ask)).toEqual(opened);
+    const deletionPath = `/api/v1/library/data/lessons/${a}`;
+    const earlierPreview = (await host.get(deletionPath)).json();
+    expect(earlierPreview.blocked).toBeNull();
     expect(u.sink.question!({ ...q, topic: "algebra", questionId: "q-fresh-3", target: { observationId: o.id, step: "x" } })).toMatchObject({
       ok: true,
       question: { target: { observationId: o.id, step: "x", freshFor: null }, kind: "numeric" },
     });
+    expect((await host.get(deletionPath)).json().blocked).toMatch(/another lesson/i);
+    const deletion = await host.request("DELETE", deletionPath, {
+      headers: { origin: host.origin, "if-match": `"${earlierPreview.confirmation}"` },
+    });
+    expect(deletion.status).toBe(409);
+    expect(deletion.json().error.code).toBe("lesson_in_use");
     expect(u.sink.question!({ ...q, topic: "algebra", questionId: "q-fresh-bad", target: { observationId: o.id, step: "x", freshFor: "q-missing" } })).toMatchObject({
       ok: false,
       code: "question_not_found",
