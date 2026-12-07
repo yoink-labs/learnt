@@ -529,6 +529,49 @@ describe("pilot acceptance in demo: solve part, hint on the next step, fresh exe
     turn.finish();
   });
 
+  it("resolves followUpTo through a cross-lesson correction", async () => {
+    const host = await startHost(tempDir(), { tutor: new FakeAdapter() });
+    const lessonA = await host.createLesson("Fractions A");
+    const lessonB = await host.createLesson("Fractions B");
+    const skill = { id: "fractions.add", label: "Add fractions" };
+    const turnA = await heldTurn(host, lessonA, "Help me add fractions");
+    expect(turnA.sink.tool!({
+      name: "ask_question", actionId: "q-a",
+      args: { questionId: "q-a", prompt: "Add 1/2 + 1/3", skill, criteria: { kind: "numeric", value: 5 / 6, tolerance: 0.01 } },
+    }).ok).toBe(true);
+    const attemptA = await submitAnswer(host, lessonA, await byQuestion(host, lessonA, "q-a"), "2/5");
+    const obsA = observe(turnA.sink, {
+      topic: "fractions", skill, questionId: "q-a", interpretation: "Added denominators.",
+      status: "difficulty", unresolvedStep: "Find a common denominator",
+      evidence: [{ kind: "attempt", id: attemptA.id }],
+    });
+    if (!obsA.ok) throw new Error(obsA.message);
+    turnA.finish();
+    await host.waitSettled(lessonA);
+
+    const said = "I knew the common denominator, I just mis-added the numerators";
+    const turnB = await heldTurn(host, lessonB, said);
+    expect(turnB.sink.tool!({
+      name: "ask_question", actionId: "q-b-seed",
+      args: { questionId: "q-b-seed", prompt: "Warmup", skill, criteria: { kind: "numeric", value: 1, tolerance: 0 } },
+    }).ok).toBe(true);
+    const corrected = turnB.sink.tool!({
+      name: "correct_observation", actionId: "corr-b",
+      args: { observationId: obsA.observation.id, said, status: "difficulty", unresolvedStep: "Add the numerators" },
+    });
+    expect(corrected.ok).toBe(true);
+    const correctedId = (corrected as { ok: true; value: { id: string } }).value.id;
+    expect(turnB.sink.tool!({
+      name: "ask_question", actionId: "q-b-follow",
+      args: {
+        questionId: "q-b-follow", prompt: "Try 1/4 + 1/6", skill,
+        criteria: { kind: "numeric", value: 5 / 12, tolerance: 0.01 },
+        followUpTo: { kind: "attempt", id: attemptA.id },
+      },
+    })).toMatchObject({ ok: true, value: { target: { observationId: correctedId, step: "Add the numerators", freshFor: "q-a" } } });
+    turnB.finish();
+  });
+
   it("practises the first unresolved skill when the learner needs help on step one", async () => {
     const host = await startHost(tempDir(), { tutor: new SpyDemo() });
     for (const intro of ["How does GPS work?", "How do I add fractions?"]) {

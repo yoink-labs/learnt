@@ -826,17 +826,17 @@ export class QuestionStore {
     if (!topic || !cmd.skill) return null;
     const table = ref.kind === "attempt" ? "attempts" : "question_evidence";
     const source = this.db.get(`SELECT q.id, q.lesson_id FROM ${table} e
-      JOIN questions q ON q.id = e.question_id AND q.version = e.question_version
+      JOIN questions q ON q.id = e.question_id AND q.version = e.question_version AND q.lesson_id = e.lesson_id
       WHERE e.id = ? AND q.topic = ? AND q.skill_id = ?`, ref.id, topic, cmd.skill.id);
     if (!source || source.id === cmd.questionId) return null;
     if (source.lesson_id !== lessonId && !this.hasTopic(lessonId, topic)) return null;
 
     const matches = this.db.all(`SELECT o.id, o.unresolved_step FROM observations o
-      WHERE o.lesson_id = ? AND o.topic = ? AND o.skill_id = ?
+      WHERE o.topic = ? AND o.skill_id = ?
         AND (o.question_id IS NULL OR o.question_id = ?) AND ${CURRENT_OBSERVATION}
         AND EXISTS (SELECT 1 FROM json_each(o.evidence_json) ref
           WHERE json_extract(ref.value, '$.kind') = ? AND json_extract(ref.value, '$.id') = ?)
-      LIMIT 2`, s(source.lesson_id), topic, cmd.skill.id, s(source.id), ref.kind, ref.id);
+      LIMIT 2`, topic, cmd.skill.id, s(source.id), ref.kind, ref.id);
     const match = matches[0];
     if (matches.length !== 1 || !match?.unresolved_step) return null;
     return { observationId: s(match.id), step: s(match.unresolved_step), freshFor: s(source.id) };
