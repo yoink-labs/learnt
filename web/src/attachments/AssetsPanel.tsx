@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { errorText, type AssetReference, type LessonAsset } from "@learnt/protocol";
+import { MAX_ASSET_CAPTION, errorText, type AssetReference, type LessonAsset } from "@learnt/protocol";
 import { api, assetUrl, HttpError } from "../api.ts";
 import { MathText } from "../math/MathText.tsx";
 
@@ -21,9 +21,13 @@ export function AssetsPanel({ lessonId, title, sequence, onClose, onReference, o
   const [selected, setSelected] = useState<string>();
   const [confirm, setConfirm] = useState<LessonAsset | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const [rename, setRename] = useState<string | null>(null);
+  const [editing, setEdit] = useState<{ key: string; field: "name" | "caption"; value: string } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [metadataVersion, setMetadataVersion] = useState(0);
+  const busy = saving || deleting;
   const [error, setError] = useState("");
   const asset = assets?.find((item) => assetKey(item) === selected) ?? assets?.[0];
+  const edit = asset && editing?.key === assetKey(asset) ? editing : null;
 
   useEffect(() => { dialog.current?.showModal(); }, []);
   useEffect(() => {
@@ -34,18 +38,36 @@ export function AssetsPanel({ lessonId, title, sequence, onClose, onReference, o
       if (active) setError(errorText(err));
     });
     return () => { active = false; };
-  }, [lessonId, sequence]);
+  }, [lessonId, sequence, metadataVersion]);
 
-  const saveName = async (target: LessonAsset) => {
-    const name = rename?.trim();
-    if (!name) return;
+  const editMetadata = (target: LessonAsset, field: "name" | "caption") => {
+    setConfirm(null);
+    const key = assetKey(target);
+    setSelected(key);
+    setEdit({ key, field, value: target[field] ?? "" });
+  };
+
+  const saveMetadata = async (target: LessonAsset) => {
+    if (!edit || busy) return;
+    const { field } = edit;
+    let value = edit.value.trim();
+    if (field === "name" && !value) return;
+    setSaving(true);
+    setError("");
     try {
-      await api.renameAsset(lessonId, target.hash, name, target.page);
-      setAssets((items) => items?.map((item) => assetKey(item) === assetKey(target) ? { ...item, name } : item));
-      setRename(null);
-      setError("");
+      if (field === "name") {
+        await api.renameAsset(lessonId, target.hash, value, target.page);
+      } else {
+        const saved = await api.captionAsset(lessonId, target.hash, value, target.page);
+        value = saved.caption;
+      }
+      setAssets((items) => items?.map((item) => assetKey(item) === assetKey(target) ? { ...item, [field]: value } : item));
+      setMetadataVersion((version) => version + 1);
+      setEdit(null);
     } catch (err) {
       setError(errorText(err));
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -72,10 +94,10 @@ export function AssetsPanel({ lessonId, title, sequence, onClose, onReference, o
   };
 
   return <dialog className="attachment-dialog assets-dialog" ref={dialog} aria-labelledby="assets-title"
-    onCancel={(event) => { event.preventDefault(); if (!deleting) confirm ? setConfirm(null) : onClose(); }}>
+    onCancel={(event) => { event.preventDefault(); if (!busy) confirm ? setConfirm(null) : onClose(); }}>
     <header>
       <div><h2 id="assets-title">Lesson assets</h2><p className="meta">{title}</p></div>
-      <button type="button" className="btn btn--secondary btn--small" aria-label="Close assets" onClick={onClose}>×</button>
+      <button type="button" className="btn btn--secondary btn--small" aria-label="Close assets" disabled={busy} onClick={onClose}>×</button>
     </header>
     {error && <p role="alert">{error}</p>}
     {!assets && !error && <p role="status">Loading assets…</p>}
@@ -84,7 +106,7 @@ export function AssetsPanel({ lessonId, title, sequence, onClose, onReference, o
       <ul className="asset-list" aria-label="Files">
         {assets.map((item) => <li key={assetKey(item)}>
           <button type="button" className="asset-row" aria-pressed={assetKey(asset) === assetKey(item)}
-            disabled={deleting} onClick={() => { setConfirm(null); setRename(null); setSelected(assetKey(item)); }}>
+            disabled={busy} onClick={() => { setConfirm(null); setEdit(null); setSelected(assetKey(item)); }}>
             <img src={assetUrl(item.hash, true)} alt="" loading="lazy" />
             <span><strong>{attachmentTitle(item)}</strong><small>{sourceName[item.source]} · {size(item.size)}</small>
               <span className="asset-chips">
@@ -100,19 +122,33 @@ export function AssetsPanel({ lessonId, title, sequence, onClose, onReference, o
         <h3>{attachmentTitle(asset)}</h3>
         <p className="meta">{sourceName[asset.source]} · {new Date(asset.addedAt).toLocaleDateString()} · {size(asset.size)} · {asset.width} × {asset.height}</p>
         <div className="asset-inspector__actions">
-          <button type="button" className="btn btn--secondary btn--small" onClick={() => onPlace(asset.hash, asset.page)}>Place on canvas</button>
-          <button type="button" className="btn btn--secondary btn--small" onClick={() => setRename(asset.name)}>Rename</button>
+          <button type="button" className="btn btn--secondary btn--small" disabled={busy} onClick={() => onPlace(asset.hash, asset.page)}>Place on canvas</button>
+          <button type="button" className="btn btn--secondary btn--small" disabled={busy} onClick={() => editMetadata(asset, "name")}>Rename</button>
           <a className="btn btn--secondary btn--small" href={assetUrl(asset.hash)} download={asset.page ? `page-${asset.page}.png` : asset.name}>Download</a>
         </div>
-        {rename !== null && <form className="asset-inspector__actions" onSubmit={(event) => { event.preventDefault(); void saveName(asset); }}>
-          <input aria-label="Asset name" value={rename} onChange={(event) => setRename(event.target.value)} maxLength={240} required />
-          <button className="btn btn--secondary btn--small" type="button" onClick={() => setRename(null)}>Cancel</button>
-          <button className="btn btn--primary btn--small" type="submit">Save name</button>
+        {edit?.field !== "caption" && <div className="asset-caption">
+          {asset.caption && <p>{asset.caption}</p>}
+          <button className="link-btn" type="button" disabled={busy} onClick={() => editMetadata(asset, "caption")}>
+            {asset.caption ? "Edit caption" : "Add caption"}
+          </button>
+        </div>}
+        {edit && <form className="asset-metadata-form" onSubmit={(event) => { event.preventDefault(); void saveMetadata(asset); }}>
+          <label>
+            {edit.field === "name" ? "Asset name" : "Caption"}
+            <input value={edit.value} onChange={(event) => setEdit({ ...edit, value: event.target.value })}
+              maxLength={edit.field === "name" ? 240 : MAX_ASSET_CAPTION} required={edit.field === "name"} disabled={busy} />
+          </label>
+          <div className="asset-inspector__actions">
+            <button className="btn btn--secondary btn--small" type="button" disabled={busy} onClick={() => setEdit(null)}>Cancel</button>
+            <button className="btn btn--primary btn--small" type="submit" disabled={busy}>
+              {saving ? "Saving…" : `Save ${edit.field}`}
+            </button>
+          </div>
         </form>}
         <h4>Referenced by ({asset.references.length})</h4>
         {asset.references.length > 0 ? <ul className="asset-references">
           {asset.references.map((ref) => <li key={ref.kind + ref.id}>
-            <button className="link-btn" type="button" onClick={() => onReference(ref)}><MathText text={ref.label} /> <span aria-hidden="true">↗</span></button>
+            <button className="link-btn" type="button" disabled={busy} onClick={() => onReference(ref)}><MathText text={ref.label} /> <span aria-hidden="true">↗</span></button>
           </li>)}
         </ul> : <p className="meta">No references in this lesson.</p>}
         {confirm && assetKey(confirm) === assetKey(asset) ? <div className="asset-warning" role="alert">
@@ -122,12 +158,12 @@ export function AssetsPanel({ lessonId, title, sequence, onClose, onReference, o
           </ul>
           <p>The file will leave this lesson’s Assets list. Existing references keep their copy.</p>
           <div className="asset-inspector__actions">
-            <button className="btn btn--secondary btn--small" type="button" disabled={deleting} onClick={() => setConfirm(null)}>Cancel</button>
-            <button className="btn btn--secondary btn--small asset-delete" type="button" disabled={deleting} onClick={() => void remove(confirm)}>
+            <button className="btn btn--secondary btn--small" type="button" disabled={busy} onClick={() => setConfirm(null)}>Cancel</button>
+            <button className="btn btn--secondary btn--small asset-delete" type="button" disabled={busy} onClick={() => void remove(confirm)}>
               {deleting ? "Deleting…" : "Delete anyway"}
             </button>
           </div>
-        </div> : <button type="button" className="btn btn--secondary btn--small asset-delete" disabled={deleting}
+        </div> : <button type="button" className="btn btn--secondary btn--small asset-delete" disabled={busy}
           onClick={() => asset.references.length ? setConfirm(asset) : void remove(asset)}>Delete</button>}
       </section>
     </div>}

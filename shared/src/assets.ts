@@ -13,6 +13,7 @@ export interface ImageAsset {
 }
 
 export const MAX_ATTACHMENT_PAGES = 30;
+export const MAX_ASSET_CAPTION = 500;
 
 export interface AttachmentSource {
   name: string;
@@ -36,6 +37,7 @@ export interface AssetReference {
 
 export interface LessonAsset extends ImageAsset, AttachmentSource {
   addedAt: string;
+  caption: string;
   references: AssetReference[];
   /** The delete confirmation applies only to the set of references it displayed. */
   confirmation: string;
