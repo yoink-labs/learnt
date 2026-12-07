@@ -3,6 +3,7 @@ import { ActivityIndicator, Linking, NativeModules, useColorScheme, Pressable, S
 import { ANNOTATION_INKS, pruneMissingRecentLessons, TEXT_SIZES, type Lesson, type LessonPackManifest, type SearchResult, type StudyPlan } from '@learnt/protocol';
 import { connect, connectRestoredLibrary, type MacHostConnection, type RestoredLibraryLaunch } from './host';
 import { LessonView } from './LessonView';
+import { HomeView } from './HomeView';
 import { StudyPlanView } from './StudyPlanView';
 import { AssessmentView } from './AssessmentView';
 import { syncPracticeInBackground } from './practiceStorage';
@@ -13,7 +14,8 @@ import { palette } from './theme';
 import { Settings } from './Settings';
 import { OfflineLessons } from './OfflineLessons';
 import { PACKAGED_LIBRARY, recentLessons } from './recentLessonStorage';
-import { saveLocalLessonDrafts } from './useLessonDraft';
+import { MAC_CLIENT, saveLocalLessonDrafts } from './useLessonDraft';
+import { openHomeWindow } from './homeQuestionStorage';
 import type { TranscriptAnchor } from '@learnt/protocol';
 import { useMacAppearance } from './useMacAppearance';
 import type { MacShortcut } from './appearance';
@@ -49,12 +51,18 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
   const [packsError, setPacksError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(lessonId ?? null);
   /** The active sidebar destination. */
-  const [panel, setPanel] = useState<'lesson' | 'bank' | 'search' | 'plan' | 'assessment' | 'practice'>('lesson');
+  const [panel, setPanel] = useState<'home' | 'lesson' | 'bank' | 'search' | 'plan' | 'assessment' | 'practice'>(lessonId ? 'lesson' : 'home');
+  const practiceBack = useRef<'home' | 'lesson'>('lesson');
+  const openPractice = () => {
+    practiceBack.current = panel === 'home' || !selected ? 'home' : 'lesson';
+    setSettings(null);
+    setPanel('practice');
+  };
   const [classroomShortcut, setClassroomShortcut] = useState<{ action: 'equation' | 'ask' | 'workspace'; id: number }>();
-  const canSearch = !!conn && !settingsOpen && (panel === 'lesson' || panel === 'search');
+  const canSearch = !!conn && !settingsOpen && (panel === 'home' || panel === 'lesson' || panel === 'search');
   const canUseClassroomShortcuts = !!conn && !settingsOpen && panel === 'lesson' && !!selected;
   const openSettings = () => {
-    if (panel === 'practice') setPanel('lesson');
+    if (panel === 'practice') setPanel(practiceBack.current);
     setSettings('default');
   };
   const onShortcut = (action: MacShortcut) => {
@@ -75,6 +83,8 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
     return () => NativeModules.LearntLaunch.setShortcuts(windowId, {});
   }, [windowId, shortcuts, canSearch, canUseClassroomShortcuts]);
 
+  useEffect(() => openHomeWindow(windowId), [windowId]);
+
   const scheme = useColorScheme();
   const dark = appearance.theme === 'dark' || (appearance.theme === 'system' && scheme === 'dark');
   const colors = palette(dark, ANNOTATION_INKS[appearance.annotation][dark ? 'dark' : 'light']);
@@ -85,7 +95,8 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
   const [selectedGoal, setSelectedGoal] = useState<string | null>(null);
   const [planView, setPlanView] = useState<{ conn: MacHostConnection; goalId: string | null; plan: StudyPlan | null; error?: string }>();
   const [planRefresh, setPlanRefresh] = useState(0);
-  const visiblePlan = planView?.conn === conn && planView?.goalId === selectedGoal ? planView : undefined;
+  const planGoal = panel === 'home' ? null : selectedGoal;
+  const visiblePlan = planView?.conn === conn && planView?.goalId === planGoal ? planView : undefined;
 
   const windowPositions = conn ? transcriptPositions.current.get(conn) ?? new Map<string, TranscriptAnchor | null>() : null;
   if (conn && windowPositions) transcriptPositions.current.set(conn, windowPositions);
@@ -114,6 +125,12 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
       setPanel('lesson');
     }
   };
+
+  useEffect(() => {
+    if (conn && panel === 'lesson' && selected && reachability === 'online') {
+      void conn.api.saveReading(selected, { clientId: MAC_CLIENT, opened: true }).catch(() => {});
+    }
+  }, [conn, panel, selected, reachability]);
 
   useEffect(() => {
     if (launchError) return setFatal(launchError);
@@ -186,7 +203,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
     setConceptError(null);
     setAssessmentTarget(null);
     setSearchResult(undefined);
-    setPanel('lesson');
+    setPanel('home');
     setRestoredTitle(title);
     setSettings(null);
     setReachability('online');
@@ -250,21 +267,21 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
   }, [conn, refreshLibrary]);
 
   useEffect(() => {
-    if (!conn || panel !== 'plan') return;
+    if (!conn || (panel !== 'plan' && panel !== 'home')) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     const load = async () => {
       let delay = 5000;
       try {
-        const plan = selectedGoal ? await conn.api.studyPlan(selectedGoal) : (await conn.api.studyLibrary()).active;
+        const plan = planGoal ? await conn.api.studyPlan(planGoal) : (await conn.api.studyLibrary()).active;
         if (!active || activeConnection.current !== conn) return;
-        setPlanView({ conn, goalId: selectedGoal, plan });
+        setPlanView({ conn, goalId: planGoal, plan });
         if (plan?.research === 'working') delay = 1000;
       } catch (err) {
         if (!active || activeConnection.current !== conn) return;
         setPlanView((previous) => ({
-          conn, goalId: selectedGoal,
-          plan: previous?.conn === conn && previous.goalId === selectedGoal ? previous.plan : null,
+          conn, goalId: planGoal,
+          plan: previous?.conn === conn && previous.goalId === planGoal ? previous.plan : null,
           error: err instanceof Error ? err.message : 'Could not open the study plan.',
         }));
       } finally {
@@ -273,7 +290,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
     };
     void load();
     return () => { active = false; clearTimeout(timer); };
-  }, [conn, panel, selectedGoal, planRefresh]);
+  }, [conn, panel, planGoal, planRefresh]);
 
   const viewingPractice = panel === 'practice';
   useEffect(() => {
@@ -282,7 +299,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
 
   if (panel === 'practice') {
     return <View style={styles.root}>
-      <PracticeView api={conn?.api} colors={colors} onClose={() => setPanel('lesson')} />
+      <PracticeView api={conn?.api} colors={colors} onClose={() => setPanel(practiceBack.current)} />
     </View>;
   }
 
@@ -292,7 +309,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
   if (offline && !settingsOpen && (recentScope || offlineLaunch)) {
     return <OfflineLessons key={recentScope?.slot ?? PACKAGED_LIBRARY} slot={recentScope?.slot ?? PACKAGED_LIBRARY}
       fingerprint={recentScope?.fingerprint} lessonId={selected} colors={colors} scale={scale}
-      openLesson={(id) => { if (id) openLesson(id); else { setSelected(null); setPanel('lesson'); } }} openPractice={() => setPanel('practice')} openSettings={() => setSettings('default')}
+      openLesson={(id) => { if (id) openLesson(id); else { setSelected(null); setPanel('home'); } }} openPractice={openPractice} openSettings={() => setSettings('default')}
       retry={conn ? () => setNetworkRetry((value) => value + 1) : undefined} />;
   }
   if ((fatal || reachability === 'denied') && !settingsOpen) {
@@ -300,7 +317,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
       <View style={[styles.root, styles.center]}>
         <Text style={styles.heading}>learnt</Text>
         <Text style={styles.muted} testID="fatal">{fatal ?? 'This library connection has expired. Open learnt from its launcher again.'}</Text>
-        <Pressable accessibilityRole="button" onPress={() => setPanel('practice')}><Text style={styles.link}>Offline practice</Text></Pressable>
+        <Pressable accessibilityRole="button" onPress={openPractice}><Text style={styles.link}>Offline practice</Text></Pressable>
         <Pressable accessibilityRole="button" onPress={() => setSettings('default')}><Text style={styles.link}>Settings</Text></Pressable>
       </View>
     );
@@ -310,7 +327,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
       <View style={[styles.root, styles.center]}>
         <ActivityIndicator />
         <Text style={styles.muted}>Connecting to learnt…</Text>
-        <Pressable accessibilityRole="button" onPress={() => setPanel('practice')}><Text style={styles.link}>Offline practice</Text></Pressable>
+        <Pressable accessibilityRole="button" onPress={openPractice}><Text style={styles.link}>Offline practice</Text></Pressable>
       </View>
     );
   }
@@ -324,6 +341,11 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
             <Text style={styles.link}>Refresh</Text>
           </Pressable>
         </View>
+        <Pressable accessibilityRole="button" testID="open-home" onPress={() => { setSettings(null); setPanel('home'); }}
+          accessibilityState={{ selected: panel === 'home' && !settingsOpen }}
+          style={[styles.lessonRow, panel === 'home' && !settingsOpen && styles.lessonRowActive]}>
+          <Text style={styles.lessonTitle}>Home</Text>
+        </Pressable>
         <Pressable onPress={() => { setSettings(null); setSelectedGoal(null); setPanel('plan'); refresh(); }} accessibilityRole="button" testID="open-study-plan"
           style={[styles.lessonRow, panel === 'plan' && !settingsOpen && styles.lessonRowActive]}>
           <Text style={styles.lessonTitle}>Study plan</Text>
@@ -359,7 +381,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
         }} style={[styles.lessonRow, panel === 'assessment' && !settingsOpen && styles.lessonRowActive]}>
           <Text style={styles.lessonTitle}>Assessments</Text>
         </Pressable>
-        <Pressable accessibilityRole="button" onPress={() => { setSettings(null); setPanel('practice'); }} style={styles.lessonRow}>
+        <Pressable accessibilityRole="button" onPress={openPractice} style={styles.lessonRow}>
           <Text style={styles.lessonTitle}>Offline practice</Text>
         </Pressable>
         <Text style={styles.sectionLabel}>Lessons</Text>
@@ -375,7 +397,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
               <Text style={styles.lessonTitle} numberOfLines={2}>{l.title}</Text>
             </Pressable>
           ))}
-          {lessons.length === 0 && !listError && <Text style={styles.mutedPad}>No lessons yet. Start one in the browser.</Text>}
+          {lessons.length === 0 && !listError && <Text style={styles.mutedPad}>No lessons yet.</Text>}
           {listError && <Text style={styles.errorPad}>{listError}</Text>}
           <View accessibilityRole="list" accessibilityLabel="Installed lesson packs" style={styles.packList}>
             <Text accessibilityRole="header" style={styles.libraryHeading}>Installed lesson packs</Text>
@@ -389,7 +411,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
             {packsError && <Text style={styles.errorPad}>{packsError}</Text>}
           </View>
         </ScrollView>
-        <Pressable accessibilityRole="button" accessibilityState={{ selected: settingsOpen }}
+        <Pressable accessibilityRole="button" testID="toggle-settings" accessibilityState={{ selected: settingsOpen }}
           onPress={() => setSettings((section) => section ? null : 'default')} style={[styles.lessonRow, settingsOpen && styles.lessonRowActive]}>
           <Text style={styles.lessonTitle}>{settingsOpen && !conn ? 'Close Settings' : 'Settings'}</Text>
         </Pressable>
@@ -401,7 +423,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
             <Text style={styles.link}>Library settings</Text>
           </Pressable>}
         </View>}
-        {settingsOpen && <Settings key={conn?.hostUrl} initialSection={settings === 'models' ? 'models' : undefined} conn={conn} appearance={appearance} change={change} colors={colors}
+        {settingsOpen && <Settings key={`settings-${conn?.hostUrl ?? ''}`} initialSection={settings === 'models' ? 'models' : undefined} conn={conn} appearance={appearance} change={change} colors={colors}
           macShortcuts={shortcuts} captureShortcut={capture}
           backup={{ available: personalBackupAvailable, restoredTitle, onOpen: openRestored, onReturn: returnToOriginal,
             onReturnToLesson: panel === 'lesson' && selected ? () => setSettings(null) : undefined }}
@@ -413,7 +435,12 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
             } else openLesson(id, message);
           }} />}
         {conn && reachability !== 'denied' && <View key={conn.hostUrl} style={[styles.main, settingsOpen && styles.hidden]}>
-          {panel === 'plan' ? (
+          {panel === 'home' ? (
+            <HomeView conn={conn} windowId={windowId} colors={colors} scale={scale} plan={visiblePlan?.plan} planError={visiblePlan?.error} revision={planRefresh} visible={!settingsOpen}
+              onOpen={(id) => { openLesson(id); refresh(); }}
+              onSaved={refresh}
+              onPlan={(id) => { setSelectedGoal(id); setPanel('plan'); refresh(); }} />
+          ) : panel === 'plan' ? (
           <>
             {visiblePlan?.error && <>
               <Text style={styles.errorPad} accessibilityRole="alert">{visiblePlan.error}</Text>

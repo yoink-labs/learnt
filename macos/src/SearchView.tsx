@@ -23,6 +23,7 @@ import type { HostConnection } from './host';
 import { Diagram } from './QuestionBankView';
 import { colors } from './theme';
 import { MathText } from './math/MathText';
+import { startLesson } from './startLesson';
 
 const FILTER_LABEL: Record<SearchFilter, string> = { all: 'All', lessons: 'Lessons', diagrams: 'Diagrams', cards: 'Cards' };
 
@@ -82,10 +83,9 @@ export function SearchView({ conn, onOpen, onAsked }: {
     setAsking(true);
     setError(null);
     try {
-      const created = await conn.api.createLesson(text.length > 80 ? `${text.slice(0, 79)}…` : text, ids.lesson);
-      await conn.api.command(created.lessonId, { commandId: ids.message, kind: 'message.send', text });
+      const lessonId = await startLesson(conn.api, text, ids);
       askIds.current = null;
-      onAsked(created.lessonId);
+      onAsked(lessonId);
     } catch (err) {
       setError(`${(err as Error).message} Your search is still here — try again.`);
     } finally {

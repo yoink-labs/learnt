@@ -9,6 +9,8 @@ RCT_EXTERN_METHOD(readPractice:(RCTPromiseResolveBlock)resolve rejecter:(RCTProm
 RCT_EXTERN_METHOD(writePractice:(NSString *)json expected:(NSString *)previous resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(readRecentLessons:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(writeRecentLessons:(NSString *)json expected:(NSString *)previous resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(readHomeQuestions:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(writeHomeQuestions:(NSString *)json expected:(NSString *)previous resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(writeAppearance:(NSString *)json)
 RCT_EXTERN_METHOD(setShortcuts:(NSString *)windowId values:(NSDictionary *)values)
 RCT_EXTERN_METHOD(captureShortcut:(NSString *)windowId active:(BOOL)active)

@@ -5,11 +5,14 @@ import { build } from 'esbuild';
 
 await mkdir('build', { recursive: true });
 const directory = await mkdtemp('build/interaction-tests-');
-const suites = ['notebook', 'profile-settings', 'assessment', 'lesson-draft', 'appearance', 'learning-settings', 'offline-lessons', 'math-copy', 'transcript-position'];
+const home = process.argv.includes('--home');
+const suites = home ? ['home'] : ['notebook', 'profile-settings', 'assessment', 'lesson-draft', 'appearance', 'learning-settings', 'offline-lessons', 'math-copy', 'transcript-position', 'pdf-citations'];
 try {
-  suites.push('pdf-citations');
+  const entryPoints = Object.fromEntries(suites.map((suite) => [`${suite}.test`, `test/${suite}.test.tsx`]));
+  if (home) entryPoints['mac-home-app'] = 'src/App.tsx';
+  if (home) entryPoints['home-question-storage'] = 'src/homeQuestionStorage.ts';
   await build({
-    entryPoints: suites.map((suite) => `test/${suite}.test.tsx`),
+    entryPoints,
     outdir: directory,
     outExtension: { '.js': '.mjs' },
     bundle: true,
