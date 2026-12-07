@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Linking, Appearance, NativeEventEmitter, NativeModules, useColorScheme, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { ANNOTATION_INKS, DEFAULT_APPEARANCE, parseDeviceAppearance, TEXT_SIZES, type DeviceAppearance, type Lesson, type LessonPackManifest, type SearchResult, type StudyPlan } from '@learnt/protocol';
+import { ActivityIndicator, Linking, NativeModules, useColorScheme, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ANNOTATION_INKS, TEXT_SIZES, type Lesson, type LessonPackManifest, type SearchResult, type StudyPlan } from '@learnt/protocol';
 import { connect, connectRestoredLibrary, type MacHostConnection, type RestoredLibraryLaunch } from './host';
 import { LessonView } from './LessonView';
 import { StudyPlanView } from './StudyPlanView';
@@ -12,6 +12,8 @@ import { SearchView } from './SearchView';
 import { palette } from './theme';
 import { Settings } from './Settings';
 import { saveLocalLessonDrafts } from './useLessonDraft';
+import { useMacAppearance } from './useMacAppearance';
+import type { MacShortcut } from './appearance';
 
 interface Props {
   /** From the launcher, via the app's initial properties (see AppDelegate.swift). */
@@ -24,34 +26,8 @@ interface Props {
 }
 
 export default function App({ hostUrl, lessonId, launchError, personalBackupAvailable = false }: Props) {
-  const [appearance, setAppearance] = useState(DEFAULT_APPEARANCE);
   const [settings, setSettings] = useState<'default' | 'models' | null>(null);
   const settingsOpen = settings !== null;
-  const scheme = useColorScheme();
-  const dark = appearance.theme === 'dark' || (appearance.theme === 'system' && scheme === 'dark');
-  const colors = palette(dark, ANNOTATION_INKS[appearance.annotation][dark ? 'dark' : 'light']);
-  const scale = TEXT_SIZES[appearance.textSize];
-  const styles = makeStyles(colors, scale);
-
-  useEffect(() => {
-    const native = NativeModules.LearntLaunch;
-    const menu = new NativeEventEmitter(native).addListener('LearntOpenSettings', () => setSettings('default'));
-    let live = true;
-    void native.readAppearance().then((json: string | null) => {
-      if (!live || !json) return;
-      try { setAppearance(parseDeviceAppearance(JSON.parse(json))); } catch { /* Keep the default. */ }
-    });
-    return () => { live = false; menu.remove(); };
-  }, []);
-  useEffect(() => {
-    Appearance.setColorScheme(appearance.theme === 'system' ? 'unspecified' : appearance.theme);
-  }, [appearance.theme]);
-  const change = (patch: Partial<DeviceAppearance>) => {
-    const next = { ...appearance, ...patch };
-    setAppearance(next);
-    NativeModules.LearntLaunch.writeAppearance(JSON.stringify(next));
-  };
-
   const [conn, setConn] = useState<MacHostConnection | null>(null);
   const activeConnection = useRef<MacHostConnection | null>(null);
   const originalConnection = useRef<MacHostConnection | null>(null);
@@ -65,6 +41,36 @@ export default function App({ hostUrl, lessonId, launchError, personalBackupAvai
   const [selected, setSelected] = useState<string | null>(lessonId ?? null);
   /** The active sidebar destination. */
   const [panel, setPanel] = useState<'lesson' | 'bank' | 'search' | 'plan' | 'assessment' | 'practice'>('lesson');
+  const [classroomShortcut, setClassroomShortcut] = useState<{ action: 'equation' | 'ask' | 'workspace'; id: number }>();
+  const canSearch = !!conn && !settingsOpen && (panel === 'lesson' || panel === 'search');
+  const canUseClassroomShortcuts = !!conn && !settingsOpen && panel === 'lesson' && !!selected;
+  const openSettings = () => {
+    if (panel === 'practice') setPanel('lesson');
+    setSettings('default');
+  };
+  const onShortcut = (action: MacShortcut) => {
+    if (action === 'settings') openSettings();
+    else if (action === 'search') {
+      if (canSearch) setPanel('search');
+    } else if (canUseClassroomShortcuts) {
+      setClassroomShortcut((previous) => ({ action, id: (previous?.id ?? 0) + 1 }));
+    }
+  };
+  const { appearance, change, capture } = useMacAppearance(openSettings, onShortcut);
+  const { shortcuts, ...deviceAppearance } = appearance;
+  useEffect(() => {
+    const { settings, search, equation, ask, workspace } = shortcuts;
+    NativeModules.LearntLaunch.setShortcuts({
+      settings, ...(canSearch ? { search } : {}), ...(canUseClassroomShortcuts ? { equation, ask, workspace } : {}),
+    });
+  }, [shortcuts, canSearch, canUseClassroomShortcuts]);
+
+  const scheme = useColorScheme();
+  const dark = appearance.theme === 'dark' || (appearance.theme === 'system' && scheme === 'dark');
+  const colors = palette(dark, ANNOTATION_INKS[appearance.annotation][dark ? 'dark' : 'light']);
+  const scale = TEXT_SIZES[appearance.textSize];
+  const styles = makeStyles(colors, scale);
+
   const [assessmentTarget, setAssessmentTarget] = useState<{ runId: string; index: number } | null>(null);
   const [selectedGoal, setSelectedGoal] = useState<string | null>(null);
   const [planView, setPlanView] = useState<{ conn: MacHostConnection; goalId: string | null; plan: StudyPlan | null; error?: string }>();
@@ -323,6 +329,7 @@ export default function App({ hostUrl, lessonId, launchError, personalBackupAvai
           </Pressable>}
         </View>}
         {settingsOpen && <Settings key={conn?.hostUrl} initialSection={settings === 'models' ? 'models' : undefined} conn={conn} appearance={appearance} change={change} colors={colors}
+          macShortcuts={shortcuts} captureShortcut={capture}
           backup={{ available: personalBackupAvailable, restoredTitle, onOpen: openRestored, onReturn: returnToOriginal,
             onReturnToLesson: panel === 'lesson' && selected ? () => setSettings(null) : undefined }}
           open={(id, message, goal) => {
@@ -371,7 +378,8 @@ export default function App({ hostUrl, lessonId, launchError, personalBackupAvai
             lessonId={selected}
             colors={colors}
             scale={scale}
-            reducedMotion={appearance.reducedMotion}
+            appearance={deviceAppearance}
+            shortcut={classroomShortcut}
             settingsOpen={settingsOpen}
             onOpen={openLesson}
             onStudy={() => { setPanel('plan'); refresh(); }}

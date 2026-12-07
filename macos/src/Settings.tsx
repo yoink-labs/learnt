@@ -8,13 +8,17 @@ import { LearningSettingsView } from './LearningSettings';
 import { PromptSettings } from './PromptSettings';
 import { ProfileSettings } from './ProfileSettings';
 import { LibraryBackup } from './LibraryBackup';
+import { ClassroomAppearance } from './ClassroomAppearance';
+import { DEFAULT_MAC_DEVICE_APPEARANCE, type MacShortcuts, type ChangeAppearance, type ShortcutCapture } from './appearance';
 import type { HostConnection } from './host';
 import type { colors } from './theme';
 
 interface Props {
   conn: HostConnection | null;
   appearance: DeviceAppearance;
-  change: (patch: Partial<DeviceAppearance>) => void;
+  change: ChangeAppearance;
+  macShortcuts?: MacShortcuts;
+  captureShortcut?: ShortcutCapture;
   colors: typeof colors;
   open: (lesson: string, message?: string, goal?: boolean) => void;
   initialSection?: keyof typeof headings;
@@ -33,7 +37,7 @@ const headings = {
   library: 'Library and data',
 };
 
-export function Settings({ conn, appearance, change, colors: palette, open, backup, initialSection }: Props) {
+export function Settings({ conn, appearance, change, macShortcuts, captureShortcut, colors: palette, open, backup, initialSection }: Props) {
   const [section, setSection] = useState<keyof typeof headings>(initialSection ?? (backup?.restoredTitle ? 'library' : 'models'));
   const [search, setSearch] = useState('');
   const [cache, setCache] = useState(() => conn ? lastSeenByHost.get(conn.hostUrl) : undefined);
@@ -130,7 +134,10 @@ export function Settings({ conn, appearance, change, colors: palette, open, back
   const showPrompts = 'prompts teaching focus import export'.includes(query);
   const showLearning = query.split(/\s+/).every((word) => 'learning tutoring topic pace observation evidence coaching preferences goals focuses lessons archive restore delete'.includes(word));
   const showTime = query.split(/\s+/).every((word) => 'study time tracking idle focus targets reminders minutes correction review intervals'.includes(word));
-  const showAppearance = 'appearance accessibility text size theme dark light annotation reduced motion keyboard'.includes(query);
+  const appearanceTerms = 'appearance accessibility text size theme dark light annotation reduced motion keyboard';
+  const showAppearance = macShortcuts ? query.split(/\s+/).every((word) =>
+    `${appearanceTerms} default chat and canvas split on-screen math shortcuts rebind reset equation editor notebook selection search library`.includes(word))
+    : appearanceTerms.includes(query);
   const showLibrary = !!backup && 'library and data personal backups save open restore'.includes(query);
 
   return <View style={styles.root}>
@@ -186,8 +193,11 @@ export function Settings({ conn, appearance, change, colors: palette, open, back
         <Row name="Tutor annotation color" by={localBy('annotation')} local>{(Object.keys(ANNOTATION_INKS) as (keyof typeof ANNOTATION_INKS)[]).map((annotation) =>
           <Button key={annotation} label={ANNOTATION_INKS[annotation].label} active={appearance.annotation === annotation} act={() => change({ annotation })} />)}</Row>
         <View style={styles.preview}><Text style={styles.ink}>Tutor · The two rings cross at this point.</Text></View>
-        <Row name="Open Settings" local><Text style={styles.text}>⌘ ,</Text></Row>
-        <Button label="Reset appearance" act={() => change(DEFAULT_APPEARANCE)} />
+        {macShortcuts && captureShortcut
+          ? <ClassroomAppearance split={appearance.split} mathKeyboard={appearance.mathKeyboard} shortcuts={macShortcuts}
+            change={change} capture={captureShortcut} palette={palette} scale={TEXT_SIZES[appearance.textSize]} />
+          : <Row name="Open Settings" local><Text style={styles.text}>⌘ ,</Text></Row>}
+        <Button label="Reset appearance" act={() => change(macShortcuts ? DEFAULT_MAC_DEVICE_APPEARANCE : DEFAULT_APPEARANCE)} />
       </> : snapshot && route ? <>
         {error !== '' && <Text style={styles.error} accessibilityRole="alert">{error}</Text>}
         {!catalog.length && !snapshot.tutor.routing ? <View style={styles.panel}>
