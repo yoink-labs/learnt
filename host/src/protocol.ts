@@ -22,6 +22,7 @@ import {
   NOTEBOOK_TITLE_LIMIT,
   OBJECT_KINDS,
   CHESS_MAX_PLIES,
+  CHESS_MAX_VARIATIONS,
   tokenizeMath,
   POINTS_MAX,
   SIZE_MAX,
@@ -338,6 +339,10 @@ const assetHash = optional(pattern(/^[a-f0-9]{64}$/, "a SHA-256 hash"));
 const transcription = optional(obj({ photoRevision: revisionNo, line: int({ min: 1 }), uncertainty: optional(str({ max: 200 })) }));
 const fen = str({ min: 1, max: 120 });
 const chessMove = pattern(/^[a-h][1-8][a-h][1-8][qrbn]?$(?![\s\S])/, "a chess move in UCI notation");
+const chessNavigate = optional(union("kind", {
+  undo: obj({ kind: lit("undo") }),
+  variation: obj({ kind: lit("variation"), index: int({ min: 0, max: CHESS_MAX_VARIATIONS - 1 }) }),
+}));
 const chessCitation = str({ min: 1, max: 240, nonBlank: "Enter the book, game or study reference" });
 const chessSource = optional(union("format", {
   standard: obj({ format: lit("standard") }),
@@ -348,6 +353,7 @@ const chessPosition = optional(obj({
   startingFen: fen, fen, source: obj({ format: lit("standard", "fen", "pgn"), citation: chessCitation }),
   moves: arr(chessMove, { max: CHESS_MAX_PLIES }),
   lastMove: nullable(str({ max: 16 })), outcome: nullable(str({ max: 100 })),
+  variations: optional(arr(obj({ moves: arr(chessMove, { min: 1, max: CHESS_MAX_PLIES }), lastMove: str({ min: 1, max: 16 }) }), { max: CHESS_MAX_VARIATIONS })),
 }));
 const chessAnalysisRequest = obj({ objectId: objectIdCheck, revision: revisionNo });
 export const parseChessAnalysisRequest = (body: unknown) =>
@@ -355,7 +361,8 @@ export const parseChessAnalysisRequest = (body: unknown) =>
 
 const objectBody = obj({ kind: objectKind, x: coord, y: coord, width: size, height: size, ...optionalProps, assetHash, transcription });
 const objectPatch = nonEmpty(
-  obj({ x: optional(coord), y: optional(coord), width: optional(size), height: optional(size), ...optionalProps, chessMove: optional(nullable(chessMove)) }),
+  obj({ x: optional(coord), y: optional(coord), width: optional(size), height: optional(size), ...optionalProps,
+    chessMove: optional(nullable(chessMove)), chessNavigate }),
 );
 
 export const objectCommands = {
@@ -1189,7 +1196,10 @@ const publicLink: Check = (value, path) => {
 
 const studyProposal = obj({
   summary: studyText(1800),
-  sources: listOf(obj({ title: studyText(200), url: publicLink, kind: lit(...STUDY_SOURCE_KINDS) }), 1, 12),
+  sources: listOf(obj({
+    title: studyText(200), url: publicLink, kind: lit(...STUDY_SOURCE_KINDS),
+    publishedOn: optional(calendarDate), updatedOn: optional(calendarDate), accessedOn: optional(calendarDate),
+  }), 1, 12),
   activities: listOf(obj({
     id: activityId, title: studyText(120), description: studyText(800),
     minutes: boundedInt(1, 1440), skillId: objectIdCheck,

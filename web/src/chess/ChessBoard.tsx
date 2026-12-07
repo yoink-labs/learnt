@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { type CanvasObject, type ChessLine, type ChessSource, type ObjectCommandResult, type SavedChessAnalysis } from "@learnt/protocol";
+import type { CanvasObject, ChessLine, ChessSource, ObjectCommandResult, SavedChessAnalysis, UpdateObjectCommand } from "@learnt/protocol";
 import { api, HttpError, newCommandId } from "../api.ts";
 import "./chess.css";
 
@@ -104,6 +104,9 @@ export function ChessBoard({ object, readOnly }: { object: CanvasObject & { ches
   const [commandObject, setCommandObject] = useState(object);
   const current = commandObject.revision > revision ? commandObject : object;
   const position = current.chess;
+  const variations = position.variations ?? [];
+  const activeVariation = variations.findIndex((variation) => variation.moves.length === position.moves.length
+    && position.moves.every((move, ply) => variation.moves[ply] === move));
   const [selection, setSelection] = useState<{ square: string; revision: number } | null>(null);
   const [pendingPromotion, setPendingPromotion] = useState<{ move: string; revision: number } | null>(null);
   const source = selection?.revision === current.revision ? selection.square : null;
@@ -151,25 +154,26 @@ export function ChessBoard({ object, readOnly }: { object: CanvasObject & { ches
     };
   }, [lessonId, id, readOnly, current.revision, historyRetry]);
 
-  const play = async (move: string | null) => {
+  const updatePosition = async (patch: UpdateObjectCommand["patch"]) => {
     setMoving(true);
     setError("");
     try {
       const { result: updated } = await api.command<ObjectCommandResult>(lessonId, {
         commandId: newCommandId(), kind: "object.update", objectId: id, expectedRevision: current.revision,
-        patch: { chessMove: move },
+        patch,
       });
       setCommandObject({ ...updated.object, chess: updated.object.chess! });
       setSelection(null);
       setPendingPromotion(null);
       setReplay(null);
+      setSavedRevision(null);
     } catch (cause) {
       if (cause instanceof HttpError && cause.code === "package_dependency_unavailable") {
         setCapabilityAvailable(false);
         setSelection(null);
         setPendingPromotion(null);
         setHistoryRetry((count) => count + 1);
-      } else setError(cause instanceof Error ? cause.message : "Could not play the move.");
+      } else setError(cause instanceof Error ? cause.message : "Could not update the chess position.");
     } finally { setMoving(false); }
   };
 
@@ -187,7 +191,7 @@ export function ChessBoard({ object, readOnly }: { object: CanvasObject & { ches
     const moving = board[board.findIndex((_, i) => square(i) === source)];
     const move = source + target;
     if (moving?.toLowerCase() === "p" && (target[1] === "8" || target[1] === "1")) setPendingPromotion({ move, revision: current.revision });
-    else void play(move);
+    else void updatePosition({ chessMove: move });
   };
 
   const analyze = async () => {
@@ -237,7 +241,24 @@ export function ChessBoard({ object, readOnly }: { object: CanvasObject & { ches
               Saved position · Read-only preview. <a href="#/catalog">Reinstall a compatible Chess tool</a> to play or analyze.
             </p>}
             {playable && promotion && !line && <div className="chess-actions" role="group" aria-label="Choose a promotion">
-              {promotions.map((piece) => <button key={piece} type="button" className="link-btn" disabled={moving} onClick={() => void play(promotion + piece)}>{names[piece]}</button>)}
+              {promotions.map((piece) => <button key={piece} type="button" className="link-btn" disabled={moving}
+                onClick={() => void updatePosition({ chessMove: promotion + piece })}>{names[piece]}</button>)}
+            </div>}
+            {variations.length > 0 && <label className="chess-history">
+              <span>Saved variations <span aria-hidden="true">({variations.length})</span></span>
+              <select value={activeVariation < 0 ? "" : activeVariation} disabled={!playable || moving || !!line}
+                onChange={(event) => void updatePosition({ chessNavigate: { kind: "variation", index: Number(event.target.value) } })}>
+                <option value="" disabled>{position.moves.length ? "Earlier in the line" : "Starting position"}</option>
+                {variations.map((variation, index) => <option key={index} value={index}>
+                  {`Variation ${index + 1} · ${variation.lastMove} · ${variation.moves.length} ${variation.moves.length === 1 ? "move" : "moves"}`}
+                </option>)}
+              </select>
+            </label>}
+            {playable && position.moves.length > 0 && !line && <div className="chess-actions">
+              <button type="button" className="link-btn" disabled={moving}
+                onClick={() => void updatePosition({ chessNavigate: { kind: "undo" } })}>Undo move</button>
+              <button type="button" className="link-btn" disabled={moving}
+                onClick={() => void updatePosition({ chessMove: null })}>Return to start</button>
             </div>}
             {error && <p className="chess-error" role="alert">{error}</p>}
             {historyError && <p className="chess-error" role="alert">Could not load saved analysis.{" "}
@@ -272,8 +293,6 @@ export function ChessBoard({ object, readOnly }: { object: CanvasObject & { ches
                 <button type="button" className="link-btn" onClick={() => setReplay(null)}>End replay</button>
               </div>}
             </div>}
-            {playable && position.moves.length > 0 && !line && <button type="button" className="link-btn chess-reset" disabled={moving}
-              onClick={() => void play(null)}>Return to start</button>}
           </>}
         </div>
       </div>

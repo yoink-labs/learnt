@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, NativeModules, useColorScheme, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { ANNOTATION_INKS, TEXT_SIZES, type Lesson, type LessonPackManifest, type SearchResult, type StudyPlan } from '@learnt/protocol';
+import { ANNOTATION_INKS, pruneMissingRecentLessons, TEXT_SIZES, type Lesson, type LessonPackManifest, type SearchResult, type StudyPlan } from '@learnt/protocol';
 import { connect, connectRestoredLibrary, type MacHostConnection, type RestoredLibraryLaunch } from './host';
 import { LessonView } from './LessonView';
 import { StudyPlanView } from './StudyPlanView';
@@ -11,6 +11,8 @@ import { QuestionBankView } from './QuestionBankView';
 import { SearchView } from './SearchView';
 import { palette } from './theme';
 import { Settings } from './Settings';
+import { OfflineLessons } from './OfflineLessons';
+import { PACKAGED_LIBRARY, recentLessons } from './recentLessonStorage';
 import { saveLocalLessonDrafts } from './useLessonDraft';
 import { useMacAppearance } from './useMacAppearance';
 import type { MacShortcut } from './appearance';
@@ -23,15 +25,19 @@ interface Props {
   /** Why the launch file was refused (see AppDelegate.swift). */
   launchError?: string;
   personalBackupAvailable?: boolean;
+  defaultPackagedLibrary?: boolean;
 }
 
-export default function App({ hostUrl, lessonId, launchError, personalBackupAvailable = false }: Props) {
+export default function App({ hostUrl, lessonId, launchError, personalBackupAvailable = false, defaultPackagedLibrary = false }: Props) {
   const [settings, setSettings] = useState<'default' | 'models' | null>(null);
   const settingsOpen = settings !== null;
   const [conn, setConn] = useState<MacHostConnection | null>(null);
   const activeConnection = useRef<MacHostConnection | null>(null);
   const originalConnection = useRef<MacHostConnection | null>(null);
   const [restoredTitle, setRestoredTitle] = useState<string | null>(null);
+  const [reachability, setReachability] = useState<'checking' | 'online' | 'offline' | 'denied'>('checking');
+  const [networkRetry, setNetworkRetry] = useState(0);
+  const checkedConnection = useRef<MacHostConnection | null>(null);
   const [fatal, setFatal] = useState<string | null>(null);
   const [lessons, setLessons] = useState<Lesson[]>([]);
   const [conceptError, setConceptError] = useState<string | null>(null);
@@ -104,12 +110,62 @@ export default function App({ hostUrl, lessonId, launchError, personalBackupAvai
 
   useEffect(() => {
     if (launchError) return setFatal(launchError);
-    connect(hostUrl).then((connection) => {
+    connect(hostUrl, defaultPackagedLibrary).then((connection) => {
       originalConnection.current = connection;
       activeConnection.current = connection;
       setConn(connection);
-    }, (err: Error) => setFatal(err.message));
-  }, [hostUrl, launchError]);
+      setReachability('online');
+    }, (err: Error & { status?: number }) => {
+      setFatal(err.message);
+      if (err.status === 0 && defaultPackagedLibrary) setReachability('offline');
+    });
+  }, [hostUrl, launchError, defaultPackagedLibrary]);
+
+  useEffect(() => {
+    if (!conn?.recentLibrary) return;
+    const { slot, fingerprint } = conn.recentLibrary;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let request: AbortController;
+    const check = async () => {
+      request = new AbortController();
+      const timeout = setTimeout(() => request.abort(), 4000);
+      try {
+        const current = await conn.api.session(request.signal);
+        if (!active) return;
+        if (current.fingerprint === fingerprint) {
+          if (checkedConnection.current !== conn) {
+            await recentLessons.bind(slot, fingerprint).catch(() => {});
+            await pruneMissingRecentLessons(recentLessons, slot, fingerprint, conn.api, request.signal).catch(() => {});
+            if (!active) return;
+            checkedConnection.current = conn;
+          }
+          setReachability('online');
+        } else {
+          checkedConnection.current = null;
+          await recentLessons.bind(slot, undefined).catch(() => {});
+          if (active) setReachability('denied');
+        }
+      } catch (error) {
+        if (!active) return;
+        const status = (error as { status?: number }).status;
+        checkedConnection.current = null;
+        if (status === 401 || status === 403) {
+          await recentLessons.bind(slot, undefined).catch(() => {});
+          if (active) setReachability('denied');
+        } else if (status === 0 || status === 502 || status === 503 || status === 504) {
+          setReachability((previous) => previous === 'denied' ? previous : 'offline');
+        } else {
+          setReachability('denied');
+        }
+      } finally {
+        clearTimeout(timeout);
+        if (active) timer = setTimeout(check, 3000);
+      }
+    };
+    void check();
+    return () => { active = false; request?.abort(); if (timer !== undefined) clearTimeout(timer); };
+  }, [conn, selected, networkRetry]);
 
   const switchLibrary = (connection: MacHostConnection, title: string | null) => {
     activeConnection.current = connection;
@@ -126,6 +182,7 @@ export default function App({ hostUrl, lessonId, launchError, personalBackupAvai
     setPanel('lesson');
     setRestoredTitle(title);
     setSettings(null);
+    setReachability('online');
     setConn(connection);
   };
 
@@ -222,11 +279,20 @@ export default function App({ hostUrl, lessonId, launchError, personalBackupAvai
     </View>;
   }
 
-  if (fatal && !settingsOpen) {
+  const offlineLaunch = !conn && defaultPackagedLibrary && !!fatal && (reachability === 'offline' || !!launchError);
+  const offline = reachability === 'offline' || offlineLaunch;
+  const recentScope = conn?.recentLibrary;
+  if (offline && !settingsOpen && (recentScope || offlineLaunch)) {
+    return <OfflineLessons key={recentScope?.slot ?? PACKAGED_LIBRARY} slot={recentScope?.slot ?? PACKAGED_LIBRARY}
+      fingerprint={recentScope?.fingerprint} lessonId={selected} colors={colors} scale={scale}
+      openLesson={(id) => { if (id) openLesson(id); else { setSelected(null); setPanel('lesson'); } }} openPractice={() => setPanel('practice')} openSettings={() => setSettings('default')}
+      retry={conn ? () => setNetworkRetry((value) => value + 1) : undefined} />;
+  }
+  if ((fatal || reachability === 'denied') && !settingsOpen) {
     return (
       <View style={[styles.root, styles.center]}>
         <Text style={styles.heading}>learnt</Text>
-        <Text style={styles.muted} testID="fatal">{fatal}</Text>
+        <Text style={styles.muted} testID="fatal">{fatal ?? 'This library connection has expired. Open learnt from its launcher again.'}</Text>
         <Pressable accessibilityRole="button" onPress={() => setPanel('practice')}><Text style={styles.link}>Offline practice</Text></Pressable>
         <Pressable accessibilityRole="button" onPress={() => setSettings('default')}><Text style={styles.link}>Settings</Text></Pressable>
       </View>
@@ -339,7 +405,7 @@ export default function App({ hostUrl, lessonId, launchError, personalBackupAvai
               setPanel('plan');
             } else openLesson(id, message);
           }} />}
-        {conn && <View key={conn.hostUrl} style={[styles.main, settingsOpen && styles.hidden]}>
+        {conn && reachability !== 'denied' && <View key={conn.hostUrl} style={[styles.main, settingsOpen && styles.hidden]}>
           {panel === 'plan' ? (
           <>
             {visiblePlan?.error && <>

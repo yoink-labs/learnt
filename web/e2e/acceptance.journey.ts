@@ -34,7 +34,8 @@ async function capture(page: Page, testInfo: TestInfo, name: string) {
 
 test("S16 replays a committed GPS answer after losing its receipt and event stream", async ({ page, host }, testInfo) => {
   let dropLiveFrames = false;
-  let restarted = false;
+  let signalRestarted!: () => void;
+  const restarted = new Promise<void>((resolve) => { signalRestarted = resolve; });
   const submissions = new Map<number, LessonEvent>();
   await page.routeWebSocket("**/api/v1/events", (socket) => {
     socket.connectToServer().onMessage((message) => {
@@ -66,7 +67,7 @@ test("S16 replays a committed GPS answer after losing its receipt and event stre
     if (body.kind !== "question.submit") return route.continue();
     bodies.push(body);
     if (bodies.length > 1) {
-      await expect.poll(() => restarted).toBe(true);
+      await restarted;
       return route.continue();
     }
 
@@ -81,12 +82,16 @@ test("S16 replays a committed GPS answer after losing its receipt and event stre
   const retryReceipt = page.waitForResponse((response) =>
     response.url() === lesson + "/commands" && response.ok() &&
     response.request().postDataJSON()?.kind === "question.submit");
+  const sessionUnavailable = page.waitForEvent("requestfailed", {
+    predicate: (request) => request.url() === host.origin + "/api/v1/session",
+  });
   await question.getByRole("button", { name: "Check my answer" }).click();
   await expect(chat(page).getByTestId("reconnecting")).toBeVisible();
   await capture(page, testInfo, "gps-reconnecting");
+  await sessionUnavailable;
   dropLiveFrames = false;
   await host.restart();
-  restarted = true;
+  signalRestarted();
   await expect(chat(page).getByTestId("reconnecting")).toBeHidden();
   expect(await (await retryReceipt).json()).toEqual(committed);
   const solved = question.getByRole("button", { name: "1 Solved on your own" });

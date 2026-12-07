@@ -132,6 +132,9 @@ const tools = [
         title: { type: "string", minLength: 1, maxLength: 200 },
         url: { type: "string", maxLength: 2048 },
         kind: { enum: STUDY_SOURCE_KINDS },
+        publishedOn: { type: "string", format: "date", description: "Publication date shown by the source (YYYY-MM-DD). Omit if unknown." },
+        updatedOn: { type: "string", format: "date", description: "Last update shown by the source (YYYY-MM-DD). Omit if unknown." },
+        accessedOn: { type: "string", format: "date", description: "Date you actually accessed the source (YYYY-MM-DD). Omit if unknown." },
       }, ["title", "url", "kind"]) },
       activities: { type: "array", minItems: 1, maxItems: 16, items: shape({
         id: { type: "string", pattern: "^[a-z0-9][a-z0-9-]{0,63}$" },

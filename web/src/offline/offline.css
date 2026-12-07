@@ -1,0 +1,25 @@
+.offline-lesson {
+  width: min(100% - 2rem, 52rem);
+  margin: 0 auto;
+  padding: 2rem 0 4rem;
+}
+.offline-lesson nav { display: flex; align-items: center; flex-wrap: wrap; gap: 1rem; }
+.offline-lesson__status {
+  margin: 1.75rem 0 0;
+  padding: .65rem .85rem;
+  border: 1px solid var(--border-default);
+  border-radius: .5rem;
+  background: var(--bg-surface);
+  font-weight: 600;
+}
+.offline-lesson__transcript {
+  position: relative;
+  max-height: min(65vh, 50rem);
+  overflow: auto;
+  border-block: 1px solid var(--border-default);
+}
+.offline-lesson article { padding: 1rem .85rem; }
+.offline-lesson article + article { border-top: 1px solid var(--border-default); }
+.offline-lesson article img { max-width: min(100%, 24rem); max-height: 20rem; object-fit: contain; display: block; }
+.offline-lesson li { margin-block: .65rem; }
+.offline-lesson .notebook-diagram__art { max-height: 24rem; }

@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { on, once } from "node:events";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test as base } from "@playwright/test";
@@ -19,6 +20,7 @@ interface JourneyHost extends Endpoints {
   stop(): Promise<void>;
   restart(): Promise<Endpoints>;
   startFreshLibrary(): Promise<Endpoints>;
+  removeLessonWhileStopped(id: string): void;
   finishResearch(attempt: number, outcome: ResearchResolution["outcome"]): Promise<void>;
 }
 
@@ -86,6 +88,15 @@ export const test = base.extend<{ host: JourneyHost; catalogUrl: string }>({
         ...endpoints,
         get dataDir() { return dataDir; },
         stop,
+        removeLessonWhileStopped(id) {
+          if (child && child.exitCode === null && child.signalCode === null) throw new Error("Stop the fixture host before editing its database.");
+          const db = new DatabaseSync(join(dataDir, "library.sqlite3"));
+          try {
+            db.prepare("DELETE FROM lessons WHERE id = ?").run(id);
+          } finally {
+            db.close();
+          }
+        },
         async restart() {
           await stop();
           return start(new URL(endpoints.origin).port);

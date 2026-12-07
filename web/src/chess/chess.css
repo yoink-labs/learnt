@@ -70,7 +70,6 @@ button.chess-square:focus-visible, .chess-square--selected { outline: 3px solid 
 }
 .chess-line[aria-pressed=true] { border-color: currentColor; }
 .chess-line span { display: block; }
-.chess-reset { margin-top: 4px; }
 .chess-error { color: var(--status-diff-text); }
 .chess-setup {
   position: absolute;
