@@ -864,6 +864,7 @@ export const bankCard = obj({
 const bankEntryShape = {
   card: bankCard,
   lessonTitle: str(),
+  goalTitles: optional(arr(str())),
   question,
   firstAttempt: nullable(attempt),
   attempts: int({ min: 0 }),
