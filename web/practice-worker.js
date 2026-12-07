@@ -18,7 +18,10 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (request.method !== "GET" || url.origin !== self.location.origin) return;
   if (request.mode === "navigate" && url.pathname === "/") {
-    event.respondWith(fetch(request).catch(async () => (await caches.open(key)).match("/")));
+    const fallback = async () => (await caches.open(key)).match("/");
+    event.respondWith(fetch(request).then(async (response) => {
+      return [502, 503, 504].includes(response.status) ? (await fallback()) ?? response : response;
+    }, fallback));
   } else if (url.pathname !== "/" && shell.includes(url.pathname)) {
     event.respondWith(caches.open(key).then(async (cache) => (await cache.match(request)) ?? fetch(request)));
   }

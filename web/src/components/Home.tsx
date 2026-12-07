@@ -43,36 +43,35 @@ function CanvasThumbnail({ lessonId }: { lessonId: string }) {
   );
 }
 
-const HOME_DRAFT = "learnt:draft:home";
-
-function readHomeDraft(): string {
+function readHomeDraft(key: string): string {
   try {
-    return localStorage.getItem(HOME_DRAFT) ?? "";
+    return localStorage.getItem(key) ?? "";
   } catch {
     return "";
   }
 }
 
-function writeHomeDraft(text: string): void {
+function writeHomeDraft(key: string, text: string): void {
   try {
-    if (text) localStorage.setItem(HOME_DRAFT, text);
-    else localStorage.removeItem(HOME_DRAFT);
+    if (text) localStorage.setItem(key, text);
+    else localStorage.removeItem(key);
   } catch {
     // Not fatal: the question just won't survive a closed tab.
   }
 }
 
-export function Home({ demo, searchShortcut }: { demo: boolean; searchShortcut?: string }) {
+export function Home({ demo, library, searchShortcut }: { demo: boolean; library?: string; searchShortcut?: string }) {
   const [searching, setSearching] = useState(false);
   useShortcut(searchShortcut, () => setSearching(true));
   const [showDevices, setShowDevices] = useState(false);
   const [lessons, setLessons] = useState<Lesson[] | null>(null);
   const [resume, setResume] = useState<ContinueCard | null>(null);
   // A question typed here survives a closed tab too (it has no lesson yet, so it stays in this browser).
-  const [question, setQuestionState] = useState(readHomeDraft);
+  const draftKey = `learnt:draft:${library ?? "legacy"}:home`;
+  const [question, setQuestionState] = useState(() => readHomeDraft(draftKey));
   const setQuestion = (text: string) => {
     setQuestionState(text);
-    writeHomeDraft(text);
+    writeHomeDraft(draftKey, text);
   };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -105,7 +104,7 @@ export function Home({ demo, searchShortcut }: { demo: boolean; searchShortcut?:
     setError(null);
     try {
       const lessonId = await startLesson(text, attempt);
-      if (readHomeDraft().trim() === text) setQuestion("");
+      if (readHomeDraft(draftKey).trim() === text) setQuestion("");
       setIds({ lesson: newCommandId(), message: newCommandId() });
       navigate(`/lessons/${lessonId}`);
     } catch (err) {

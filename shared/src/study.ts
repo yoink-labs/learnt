@@ -30,6 +30,20 @@ export interface StudySource {
   title: string;
   url: string;
   kind: StudySourceKind;
+  /** Source publication date as YYYY-MM-DD, when known. */
+  publishedOn?: string;
+  /** Last update shown by the source as YYYY-MM-DD, when known. */
+  updatedOn?: string;
+  /** Date the researcher accessed the source as YYYY-MM-DD, when known. */
+  accessedOn?: string;
+}
+
+export function studySourceDates({ publishedOn, updatedOn, accessedOn }: StudySource): string {
+  return [
+    publishedOn && `Published ${publishedOn}`,
+    updatedOn && `Updated ${updatedOn}`,
+    accessedOn && `Accessed ${accessedOn}`,
+  ].filter(Boolean).join(" · ");
 }
 
 export interface StudyActivity {

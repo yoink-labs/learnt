@@ -181,6 +181,7 @@ export interface CanvasPaneProps {
   /** Where the question card renders (above the composer in the chat column); inside the canvas when absent. */
   questionSlot?: HTMLElement | null;
   questionPaused?: boolean;
+  draftScope?: string;
   pausedCriteria?: Question["criteria"];
   onPauseQuestion?(question: QuestionState): void;
   earlierQuestion?: QuestionState | null;
@@ -200,7 +201,7 @@ export interface CanvasPaneProps {
 export function CanvasPane({
   lessonId, connection, work, notebookLinks, viewport: workViewport, selectedObjectId, searchTarget, onViewport: saveViewport, onPan, onSelect, onTranscribe, canTranscribe,
   onAsk, onConnect, askShortcut, onOpenReply, onKeptReplies, onAttemptPreview, tutorFocus, tutorHighlight, restored, questionSlot, attemptTarget, onWhy, savedCards, onSaveQuestion, savingQuestion, workDraftId,
-  questionPaused, pausedCriteria, onPauseQuestion, earlierQuestion,
+  questionPaused, draftScope, pausedCriteria, onPauseQuestion, earlierQuestion,
 }: CanvasPaneProps) {
   const [follow, setFollow] = useState<TutorFollow>({ mode: "idle" });
   const handledFocus = useRef(0);
@@ -1340,7 +1341,7 @@ export function CanvasPane({
             onSave={onSaveQuestion}
             saving={savingQuestion}
             onPause={onPauseQuestion}
-            draftScope={`learnt:numeric-drafts:${lessonId}`}
+            draftScope={`learnt:numeric-drafts:${draftScope ?? lessonId}`}
             hidden={questionPaused && !attemptPreview}
             readOnly={!!earlierQuestion && !attemptPreview}
           />

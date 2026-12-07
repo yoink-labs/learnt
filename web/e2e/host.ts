@@ -3,6 +3,7 @@ import { AdapterError, type TutorPrompt, type TurnSink } from "@learnt/bridge";
 import { DemoAdapter, DEMO_MODEL } from "../../bridge/src/adapters/demo/index.ts";
 import { createHost } from "../../host/src/app.ts";
 import { makeSettings } from "../../host/src/config.ts";
+import type { StudyProposal } from "@learnt/protocol";
 
 export type HostEvent =
   | { kind: "listening"; origin: string; signIn: string }
@@ -10,7 +11,23 @@ export type HostEvent =
 
 export type ResearchResolution = {
   turnId: string;
-  outcome: "fail" | "succeed";
+  outcome: "fail" | "succeed" | "dated";
+};
+
+const datedResearch: StudyProposal = {
+  summary: "Practice safe retries and pagination for a backend interview. The interview format is unconfirmed.",
+  sources: [
+    { title: "Pagination reference", url: "https://example.com/pagination", kind: "reference", accessedOn: "2025-03-12" },
+    { title: "Safe retry guide", url: "https://example.com/retries", kind: "official",
+      publishedOn: "2024-02-29", updatedOn: "2025-03-04", accessedOn: "2025-03-12" },
+    { title: "Idempotency example", url: "https://example.com/idempotency", kind: "reference" },
+  ],
+  activities: [
+    { id: "paging", title: "Cursor pagination", description: "Walk through page boundaries.",
+      skillId: "backend.pagination", minutes: 25, sourceIndexes: [0] },
+    { id: "retries", title: "Safe retries and idempotency", description: "Trace a retry after a lost response.",
+      skillId: "backend.idempotency", minutes: 30, sourceIndexes: [1, 2] },
+  ],
 };
 
 const [dataDir, webDist, port] = process.argv.slice(2);
@@ -165,6 +182,10 @@ class JourneyTutor extends DemoAdapter {
     this.research.delete(turnId);
     if (outcome === "fail") {
       research.sink.error(new AdapterError("fixture_timeout", "The research timed out. Try again.", true, "retry").toBody());
+    } else if (outcome === "dated") {
+      const result = research.sink.tool!({ name: "propose_study_plan", actionId: "dated-proposal", args: { ...datedResearch } });
+      if (!result.ok) throw new Error(result.message);
+      research.sink.completed("Your plan is ready. Each activity links to its research sources.", DEMO_MODEL);
     } else {
       super.send(research.params, research.sink);
     }

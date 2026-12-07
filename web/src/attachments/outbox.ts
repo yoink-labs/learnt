@@ -3,6 +3,7 @@ import type { PickedFile } from "./files.ts";
 
 export interface AttachmentIntent {
   lessonId: string;
+  library?: string;
   command: SendMessageCommand;
   files: PickedFile[];
 }

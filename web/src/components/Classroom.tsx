@@ -7,7 +7,7 @@ import { navigate, type LessonTarget } from "../router.ts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import type { DraftSelection } from "@learnt/protocol";
 import { MAX_ATTACHMENT_PAGES, WORLD_LIMIT, screenToWorld, type AssetReference, activeTurn, delimit, equationAt, handoffLabel, mathAnswer, retryableTurn, searchLink, timeline, tokenizeMath, type TimelineItem, type Turn, type SelectionAttachment, type ObjectCommandResult, type Viewport, type Attempt, type LessonObservations, type EffectiveInstructions, type Message, type PhotoAnswerTarget, type SkillStatus, type SaveCardResult, visibleObjects } from "@learnt/protocol";
-import { api, assetUrl, newCommandId, type HttpError, type TutorInfo } from "../api.ts";
+import { api, assetUrl, libraryApi, newCommandId, type HttpError, type TutorInfo } from "../api.ts";
 import { composerHint, composerMode, errorText, Intents, isSendKey, turnNotice, tutorLabel } from "../chat.ts";
 import { useLesson } from "../useLesson.ts";
 import { anchorScrollTop, captureAnchor, type MessageTop } from "../resume.ts";
@@ -226,8 +226,9 @@ function Item({ item, model, onAsk, onKeep, onConnect, citation, onPlace, kept, 
   return null; // status items render through TurnStatus
 }
 
-export function Classroom({ lessonId, demo, target, connections, files, setFiles, appearance, practiceDrafts }: {
+export function Classroom({ lessonId, library, demo, target, connections, files, setFiles, appearance, practiceDrafts }: {
   lessonId: string;
+  library?: string;
   demo: boolean;
   target?: LessonTarget;
   files: PickedFile[];
@@ -236,10 +237,11 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
   connections?: true;
   practiceDrafts?: Map<string, PracticeComposerDrafts>;
 }) {
-  const { state, error, connection } = useLesson(lessonId);
+  const { state, error, connection } = useLesson(lessonId, library);
   const view = useViewState(lessonId);
-  const work = useCanvas(lessonId);
-  const pauseKey = `learnt:freeform:${lessonId}`;
+  const work = useCanvas(lessonId, library);
+  const draftScope = `${library ?? "legacy"}:${lessonId}`;
+  const pauseKey = `learnt:freeform:${draftScope}`;
   const [pausedQuestion, setPausedQuestion] = useState<PausedQuestion | null>(() => {
     try {
       const saved = JSON.parse(sessionStorage.getItem(pauseKey) ?? "null") as PausedQuestion | null;
@@ -323,7 +325,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
   const [sending, setSending] = useState(false);
   /** Text whose send failed on the network: Retry resends it with the same command ID. */
   const [unsent, setUnsent] = useState<{ text: string; answer: boolean; attachment: SelectionAttachment | null; freeformQuestion?: QuestionVersionRef; key: string } | null>(null);
-  const attachmentKey = `learnt:selection:${lessonId}`;
+  const attachmentKey = `learnt:selection:${library ?? "legacy"}:${lessonId}`;
   const [attachment, setAttachment] = useState<SelectionAttachment | null>(() => {
     try { return JSON.parse(localStorage.getItem(attachmentKey) ?? "null"); } catch { return null; }
   });
@@ -354,7 +356,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
     el.setSelectionRange(start, end);
   }, [placement]);
   const pinned = useRef(true);
-  const { restored, keeper, noteAnchor } = useResume(lessonId);
+  const { restored, keeper, noteAnchor } = useResume(lessonId, library);
   /** The saved reading position has been applied; from now on scrolling is recorded. */
   const placed = useRef(false);
   const sendVersions = useRef(new Map<string, number>());
@@ -624,7 +626,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
     setSendError(null);
     try {
       const selection = selectionReference(photo);
-      await once(`transcribe:${JSON.stringify([selection, freeformQuestion])}`, (commandId) => api.command(lessonId, {
+      await once(`transcribe:${JSON.stringify([selection, freeformQuestion])}`, (commandId) => libraryApi(library).command(lessonId, {
         commandId, kind: "message.send", text: "Transcribe this handwritten work.", selection, freeformQuestion,
       }));
     } catch (error) {
@@ -680,7 +682,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
     const draftAt = sendVersions.current.get(key) ?? keeper.revision;
     sendVersions.current.set(key, draftAt);
     try {
-      const ran = await once(key, (commandId) => api.command(lessonId, { commandId, kind: "message.send", text, ...(isAnswer ? { purpose: "math_answer" } : {}), freeformQuestion: practice, clientId: CLIENT_ID, draftAt, selection }));
+      const ran = await once(key, (commandId) => libraryApi(library).command(lessonId, { commandId, kind: "message.send", text, ...(isAnswer ? { purpose: "math_answer" } : {}), freeformQuestion: practice, clientId: CLIENT_ID, draftAt, selection }));
       if (!ran) return;
       setUnsent(null);
       sendVersions.current.delete(key);
@@ -706,7 +708,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
     if (command.purpose === "math_answer") setAnswer(false);
     if (JSON.stringify(selectionReference(currentAttachment.current)) === JSON.stringify(command.selection)) attach(null);
     setSendError(null);
-  });
+  }, library);
   const placeAsset = (hash: string, page?: number) => {
     if (attemptPreview) return;
     const clamp = (n: number) => Math.max(-WORLD_LIMIT, Math.min(WORLD_LIMIT, n));
@@ -809,7 +811,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
         setPracticeTransition(false);
         return;
       }
-      const practice = composerDrafts.get(lessonId);
+      const practice = composerDrafts.get(draftScope);
       setFiles(() => practice?.files ?? []);
       setPhotoAnswer(undefined);
       setAnswer(false);
@@ -865,7 +867,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
       } catch { /* Keep the new mode in this view. */ }
     }
     if (composer) {
-      composerDrafts.set(lessonId, { files, text: draft, selection: keeper.selection, attachment });
+      composerDrafts.set(draftScope, { files, text: draft, selection: keeper.selection, attachment });
       setFiles(() => composer.files);
       setPhotoAnswer(composer.photoTarget);
       setAnswer(composer.mathAnswer);
@@ -891,7 +893,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
     const key = `retry:${turn.id}`;
     if (intents.current.busy(key)) return;
     setRetry({ busy: true, error: null });
-    once(key, (commandId) => api.command(lessonId, { commandId, kind: "turn.retry", turnId: turn.id }))
+    once(key, (commandId) => libraryApi(library).command(lessonId, { commandId, kind: "turn.retry", turnId: turn.id }))
       .then((ran) => {
         if (ran) setRetry({ busy: false, error: null });
       })
@@ -1249,6 +1251,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
       savingQuestion={savingQuestion}
       questionSlot={questionSlot}
       questionPaused={!!pausedQuestion}
+      draftScope={draftScope}
       pausedCriteria={pausedQuestion?.question.criteria}
       onPauseQuestion={mode === "ready" && !outbox.first && !outbox.working ? (question) => void pauseQuestion(question) : undefined}
       earlierQuestion={earlierQuestion}

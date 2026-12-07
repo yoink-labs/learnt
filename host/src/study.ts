@@ -272,7 +272,7 @@ export class StudyStore {
       const { title, description, deadline, timezone } = goal.target;
       const { activePromptId, prompts, guidance } = this.settings.focusSharing(goalId);
       const active = prompts.find(({ id }) => id === activePromptId);
-      // Older recipients reject fields that were added to the bundle format.
+      // The legacy export keeps its original activity shape.
       const activities = goal.proposal.activities.map(({ prerequisiteIds: _prerequisiteIds, ...activity }) => activity);
       return {
         format: "learnt.study-plan", version: 1, target: { title, description, deadline, timezone },
@@ -306,10 +306,7 @@ export class StudyStore {
       }
       const usedSources = new Set(selected.flatMap(({ sourceIndexes }) => sourceIndexes));
       const sourceIndexes = [...usedSources].sort((a, b) => a - b);
-      const sources = sourceIndexes.map((index) => {
-        const { title, url, kind } = goal.proposal!.sources[index]!;
-        return { title, url, kind };
-      });
+      const sources = sourceIndexes.map((index) => goal.proposal!.sources[index]!);
       const activities = selected.map(({ id, title, description, minutes, skillId, sourceIndexes: indexes, prerequisiteIds }) => {
         const retained = prerequisiteIds?.filter((id) => selectedIds.has(id)) ?? [];
         return { id, title, description, minutes, skillId, sourceIndexes: indexes.map((index) => sourceIndexes.indexOf(index)),

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect } from "@playwright/test";
 import { referencedPack } from "../../host/test/fixtures/referencedPack.ts";
 import { test } from "./fixtures.ts";
+import { cachedLessonSummary } from "./recent-lesson-cache.ts";
 
 test("reviews files, omits one, and imports the exact export into a fresh library", async ({ page, host }, testInfo) => {
   const { pack, shared, practice, missing, extra } = await referencedPack();
@@ -70,4 +71,14 @@ test("reviews files, omits one, and imports the exact export into a fresh librar
   await expect.poll(() => activity.getByRole("img", { name: shared.title })
     .evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
   if (proof) await page.waitForTimeout(1100);
+
+  const lessonId = decodeURIComponent(new URL(page.url()).hash.split("/").at(-1)!);
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+  await expect.poll(() => cachedLessonSummary(page, lessonId)).toMatchObject({ images: 1 });
+  await host.stop();
+  await page.reload();
+  await expect(page.getByText("Offline · Saved lesson")).toBeVisible();
+  const savedImage = activity.getByRole("img", { name: shared.title });
+  await expect(savedImage).toHaveAttribute("src", /^data:image\//);
+  await expect.poll(() => savedImage.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
 });

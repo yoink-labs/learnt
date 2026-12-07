@@ -1,6 +1,7 @@
 import { expect } from "@playwright/test";
 import type { LessonObservations, LessonQuestions, LessonSnapshot } from "@learnt/protocol";
 import { test } from "./fixtures.ts";
+import { cachedLessonSummary } from "./recent-lesson-cache.ts";
 
 test("pauses versioned classroom work, retries freeform practice, and restores both drafts", async ({ page, host }, testInfo) => {
   await page.goto(host.signIn);
@@ -157,7 +158,14 @@ test("keeps a staged photo answer and diagram marks through freeform chat and tr
   await card.getByTestId("practice-freeform").click();
   await expect(message).toHaveValue("");
   await expect(page.getByRole("list", { name: "Attachments" })).toHaveCount(0);
+  const lessonId = lessonPath.split("/").at(-1)!;
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+  await expect.poll(() => cachedLessonSummary(page, lessonId)).toEqual({ messages: 2, images: 0 });
+  await host.stop();
   await page.reload();
+  await expect(page.getByText("Offline · Saved lesson")).toBeVisible();
+  await host.restart();
+  await page.getByRole("button", { name: "Retry connection" }).click();
   await expect(page.getByRole("button", { name: "Return to question", exact: true })).toBeVisible();
   const popup = page.waitForEvent("popup");
   await page.evaluate(() => { window.open(location.href, "_blank"); });

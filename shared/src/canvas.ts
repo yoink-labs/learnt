@@ -8,7 +8,7 @@
  * edit payload. The host derives the author from the caller (a learner session
  * today, a tutor turn later) and never reads it from a command.
  */
-import type { ChessPosition, ChessSource } from "./chess.ts";
+import type { ChessNavigation, ChessPosition, ChessSource } from "./chess.ts";
 import type { SCHEMA_VERSION } from "./host.ts";
 
 /**
@@ -142,7 +142,7 @@ export interface UpdateObjectCommand extends ObjectCommandBase {
   objectId: string;
   expectedRevision: number;
   /** Move (x, y), resize (width, height) and/or relabel (text). */
-  patch: ObjectPatch & { chessMove?: string | null };
+  patch: ObjectPatch & { chessMove?: string | null; chessNavigate?: ChessNavigation };
 }
 
 /** Shorthand for a label-only update (the PRD's example command). */
