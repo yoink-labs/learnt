@@ -10,12 +10,12 @@ RCT_EXTERN_METHOD(writePractice:(NSString *)json expected:(NSString *)previous r
 RCT_EXTERN_METHOD(readRecentLessons:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(writeRecentLessons:(NSString *)json expected:(NSString *)previous resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(writeAppearance:(NSString *)json)
-RCT_EXTERN_METHOD(setShortcuts:(NSDictionary *)values)
-RCT_EXTERN_METHOD(captureShortcut:(BOOL)active)
+RCT_EXTERN_METHOD(setShortcuts:(NSString *)windowId values:(NSDictionary *)values)
+RCT_EXTERN_METHOD(captureShortcut:(NSString *)windowId active:(BOOL)active)
 RCT_EXTERN_METHOD(setBrowserSession:(NSString *)token hostUrl:(NSString *)hostUrl resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(choosePersonalBackup:(BOOL)save resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
-RCT_EXTERN_METHOD(startRestoredLibrary:(NSString *)dataDir resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
-RCT_EXTERN_METHOD(closeRestoredLibrary:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(startRestoredLibrary:(NSString *)dataDir windowId:(NSString *)windowId resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(closeRestoredLibrary:(NSString *)windowId resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 @end
 
 @interface RCT_EXTERN_MODULE(LearntClassroomManager, RCTViewManager)

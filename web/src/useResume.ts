@@ -25,7 +25,7 @@ const ANCHOR_DELAY_MS = 300;
 interface AnchorCheckpoint {
   anchor: TranscriptAnchor | null;
   at: number;
-  pending?: true;
+  pending?: boolean;
 }
 
 function readAnchor(key: string): AnchorCheckpoint | null {
@@ -81,7 +81,7 @@ export function useResume(lessonId: string, viewClient: string, library?: string
       clientId: viewClient, anchor: next.anchor, anchorAt: next.at,
     }, { keepalive }).then((saved) => {
       const current = readAnchor(anchorKey);
-      const accepted = { anchor: saved.anchor, at: saved.anchorAt };
+      const accepted = { anchor: saved.anchor, at: saved.anchorAt, pending: false };
       if (a.checkpoint === next) a.checkpoint = accepted;
       if (current?.pending && current.at === next.at && sameAnchor(current.anchor, next.anchor)) {
         rememberAnchor(anchorKey, accepted);
@@ -108,13 +108,16 @@ export function useResume(lessonId: string, viewClient: string, library?: string
       const saved = position.status === "fulfilled" ? position.value : null;
       const profile = draft.status === "fulfilled" ? draft.value : null;
       const legacy = !cached && profile?.anchorAt && saved ? readAnchor(legacyKey) : null;
-      const local = cached ?? (legacy && profile && legacy.at > profile.anchorAt
-        ? { ...legacy, pending: true as const }
-        : legacy);
+      let local = cached ?? legacy;
+      // The profile writer used both legacy keys before window-specific anchors.
+      // Retry a newer, unmarked local scroll only after verifying the library.
+      if (local && local.pending === undefined && saved && profile) {
+        local = { ...local, pending: local.anchor !== null && local.at > Math.max(saved.anchorAt, profile.anchorAt) };
+      }
       // A new tab seeds from the latest checkpoint without publishing a new position.
       a.checkpoint = local && (!saved || local.at >= saved.anchorAt)
         ? local
-        : { anchor: saved?.anchor ?? null, at: saved?.anchorAt ?? 0 };
+        : { anchor: saved?.anchor ?? null, at: saved?.anchorAt ?? 0, pending: false };
       if (saved) {
         if (rememberAnchor(anchorKey, a.checkpoint) && legacy) {
           try { sessionStorage.removeItem(legacyKey); } catch { /* The scoped position is available. */ }

@@ -4,9 +4,9 @@ import {
   DEFAULT_MAC_APPEARANCE, readMacAppearance, type ChangeAppearance, type MacAppearance, type MacShortcut, type ShortcutCapture,
 } from './appearance';
 
-type KeyboardEvent = { action?: MacShortcut; key?: string; cancel?: boolean };
+type KeyboardEvent = { windowId: string; action?: MacShortcut; key?: string; cancel?: boolean };
 
-export function useMacAppearance(onMenu: () => void, onShortcut: (action: MacShortcut) => void) {
+export function useMacAppearance(windowId: string, onMenu: () => void, onShortcut: (action: MacShortcut) => void) {
   const native = NativeModules.LearntLaunch;
   const [appearance, setAppearance] = useState(DEFAULT_MAC_APPEARANCE);
   const current = useRef(appearance);
@@ -17,8 +17,12 @@ export function useMacAppearance(onMenu: () => void, onShortcut: (action: MacSho
 
   useEffect(() => {
     const events = new NativeEventEmitter(native);
-    const menu = events.addListener('LearntOpenSettings', () => handlers.current.onMenu());
-    const shortcut = events.addListener('LearntKeyboard', ({ action, key, cancel }: KeyboardEvent) => {
+    const menu = events.addListener('LearntOpenSettings', (event: { windowId: string }) => {
+      if (event.windowId === windowId) handlers.current.onMenu();
+    });
+    const shortcut = events.addListener('LearntKeyboard', (event: KeyboardEvent) => {
+      if (event.windowId !== windowId) return;
+      const { action, key, cancel } = event;
       if (receiver.current) {
         if (!action) receiver.current(cancel ? null : key ?? '');
       } else if (action) handlers.current.onShortcut(action);
@@ -37,8 +41,9 @@ export function useMacAppearance(onMenu: () => void, onShortcut: (action: MacSho
       live = false;
       menu.remove();
       shortcut.remove();
+      if (receiver.current) native.captureShortcut(windowId, false);
     };
-  }, [native]);
+  }, [native, windowId]);
 
   useEffect(() => {
     Appearance.setColorScheme(appearance.theme === 'system' ? 'unspecified' : appearance.theme);
@@ -53,8 +58,8 @@ export function useMacAppearance(onMenu: () => void, onShortcut: (action: MacSho
   };
   const capture = useCallback<ShortcutCapture>((receive) => {
     receiver.current = receive;
-    native.captureShortcut(!!receive);
-  }, [native]);
+    native.captureShortcut(windowId, !!receive);
+  }, [native, windowId]);
 
   return { appearance, change, capture };
 }

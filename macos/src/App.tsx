@@ -65,14 +65,15 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
       setClassroomShortcut((previous) => ({ action, id: (previous?.id ?? 0) + 1 }));
     }
   };
-  const { appearance, change, capture } = useMacAppearance(openSettings, onShortcut);
+  const { appearance, change, capture } = useMacAppearance(windowId, openSettings, onShortcut);
   const { shortcuts, ...deviceAppearance } = appearance;
   useEffect(() => {
     const { settings, search, equation, ask, workspace } = shortcuts;
-    NativeModules.LearntLaunch.setShortcuts({
+    NativeModules.LearntLaunch.setShortcuts(windowId, {
       settings, ...(canSearch ? { search } : {}), ...(canUseClassroomShortcuts ? { equation, ask, workspace } : {}),
     });
-  }, [shortcuts, canSearch, canUseClassroomShortcuts]);
+    return () => NativeModules.LearntLaunch.setShortcuts(windowId, {});
+  }, [windowId, shortcuts, canSearch, canUseClassroomShortcuts]);
 
   const scheme = useColorScheme();
   const dark = appearance.theme === 'dark' || (appearance.theme === 'system' && scheme === 'dark');
@@ -194,14 +195,14 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
 
   const openRestored = async (directory: string, title: string) => {
     const native = NativeModules.LearntLaunch;
-    const launch: RestoredLibraryLaunch = await native.startRestoredLibrary(directory);
+    const launch: RestoredLibraryLaunch = await native.startRestoredLibrary(directory, windowId);
     try {
       const connection = await connectRestoredLibrary(launch);
       await connection.api.session();
       await connection.activateClassroom();
       switchLibrary(connection, title);
     } catch (err) {
-      await native.closeRestoredLibrary();
+      await native.closeRestoredLibrary(windowId);
       throw err;
     }
   };
@@ -212,7 +213,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
     await saveLocalLessonDrafts(conn);
     await original.activateClassroom();
     switchLibrary(original, null);
-    await NativeModules.LearntLaunch.closeRestoredLibrary();
+    await NativeModules.LearntLaunch.closeRestoredLibrary(windowId);
   };
 
   const refreshLibrary = useCallback(() => {

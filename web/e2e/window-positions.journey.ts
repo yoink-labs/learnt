@@ -144,6 +144,24 @@ test("two tabs keep their places through a shared turn and offline reconnect", a
   expect((await latest.json()).anchor).toEqual(later.anchor);
 
   const lessonId = new URL(url).hash.split("/").at(-1)!;
+  const { fingerprint } = await (await first.request.get(`${host.origin}/api/v1/session`)).json();
+  // #84 saved local positions without a pending marker, even when the host save failed.
+  const oldProfile = await first.request.put(reading, {
+    headers: { Origin: host.origin, "x-learnt-library": fingerprint },
+    data: { clientId: profileId, anchor: later.anchor, anchorAt: later.anchorAt },
+  });
+  expect(oldProfile.ok()).toBe(true);
+  const legacy = { anchor: failed.anchor, at: later.anchorAt + 1 };
+  await first.evaluate(({ key, checkpoint }) => sessionStorage.setItem(key, JSON.stringify(checkpoint)), {
+    key: `learnt:anchor:${fingerprint}:${lessonId}`, checkpoint: legacy,
+  });
+  const legacyRetry = first.waitForResponse((response) => response.ok() && response.url() === reading &&
+    response.request().method() === "PUT" && response.request().postDataJSON()?.anchorAt === legacy.at);
+  await first.reload();
+  expect((await legacyRetry).request().postDataJSON().anchor).toEqual(legacy.anchor);
+  const latestAfterUpgrade = await first.request.get(`${reading}?client=fresh_after_upgrade`);
+  expect((await latestAfterUpgrade.json()).anchor).toEqual(legacy.anchor);
+
   for (const page of [first, second]) await page.waitForFunction(() => !!navigator.serviceWorker.controller);
   await expect.poll(() => cachedLessonSummary(second, lessonId)).toEqual({ messages: 2 * (prompts.length + 2), images: 0 });
   const offlineDraft = "Would that apply to a longer seesaw?";
