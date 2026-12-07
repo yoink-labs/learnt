@@ -312,3 +312,67 @@ test('Mac Home persists isolated question retries, respects Settings, continues 
       }
     }
   });
+
+test('Home questions survive two windows, slow writes and a damaged file', async () => {
+  let file: string | null = null;
+  // Runs once between a window's read and its write, where another window's save can land.
+  let between: (() => Promise<unknown>) | undefined;
+  Object.assign(globalThis, { learntTestLaunch: {
+    token: null,
+    readHomeQuestions: async () => file,
+    writeHomeQuestions: async (json: string, expected: string | null) => {
+      const other = between;
+      between = undefined;
+      await other?.();
+      if (file !== expected) return false;
+      file = json;
+      return true;
+    },
+  } });
+  // Each bundle instance has its own write queue, as two app processes do.
+  const open = async (instance: string) =>
+    (await import(new URL(`./home-question-storage.mjs?window=${instance}`, import.meta.url).href)).homeQuestionStorage as
+      typeof import('../src/homeQuestionStorage').homeQuestionStorage;
+  const [first, second] = [await open('first'), await open('second')];
+  const saved = () => JSON.parse(file ?? '{}') as Record<string, { text: string; attempt?: HomeAttempt }>;
+  try {
+    const one = first('one', {});
+    const two = second('two', {});
+    between = () => two.edit('second');
+    await one.edit('first');
+    assert.equal(between, undefined);
+    assert.equal(saved()['library:one']?.text, 'first');
+    assert.equal(saved()['library:two']?.text, 'second');
+
+    const other = second('one', {});
+    let theirs: HomeAttempt | undefined;
+    between = async () => { theirs = await other.prepare('Why is the sky blue?'); };
+    const mine = await one.prepare('Why is the sky blue? ');
+    assert.ok(theirs);
+    assert.deepEqual(mine, theirs);
+    await other.edit('A newer question');
+    await one.clear(mine);
+    assert.equal(saved()['library:one']?.text, 'A newer question');
+    assert.deepEqual(await one.prepare('Why is the sky blue?'), mine);
+    await other.clear(mine);
+    assert.equal(saved()['library:one'], undefined);
+    assert.equal(saved()['library:two']?.text, 'second');
+
+    file = '{"library:one"';
+    assert.equal(await one.read(), undefined);
+    const retry = await one.prepare('Start again');
+    assert.deepEqual(saved(), { 'library:one': { text: 'Start again', attempt: retry } });
+    file = JSON.stringify({ 'library:one': { text: 'Kept', attempt: { text: 'Kept' } }, 'library:two': 7 });
+    assert.deepEqual(await one.read(), { text: 'Kept' });
+    assert.equal(await two.read(), undefined);
+
+    const [here, there] = [{}, {}];
+    file = null;
+    await first(undefined, here).edit('No verified library');
+    assert.equal((await first(undefined, here).read())?.text, 'No verified library');
+    assert.equal(await first(undefined, there).read(), undefined);
+    assert.equal(file, null);
+  } finally {
+    Reflect.deleteProperty(globalThis, 'learntTestLaunch');
+  }
+});

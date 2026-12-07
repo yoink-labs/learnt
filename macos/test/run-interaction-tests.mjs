@@ -10,6 +10,7 @@ const suites = home ? ['home'] : ['notebook', 'profile-settings', 'assessment', 
 try {
   const entryPoints = Object.fromEntries(suites.map((suite) => [`${suite}.test`, `test/${suite}.test.tsx`]));
   if (home) entryPoints['mac-home-app'] = 'src/App.tsx';
+  if (home) entryPoints['home-question-storage'] = 'src/homeQuestionStorage.ts';
   await build({
     entryPoints,
     outdir: directory,

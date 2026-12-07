@@ -20,11 +20,21 @@ const sessionQuestions = new WeakMap<object, HomeQuestion>();
 const clearListeners = new Map<string | object, Set<(text: string) => void>>();
 let writes: Promise<unknown> = Promise.resolve();
 
+/** A damaged file starts fresh. Refusing it would leave Home unable to start any lesson. */
 function parse(raw: string | null): Questions {
-  if (!raw) return {};
-  const parsed: unknown = JSON.parse(raw);
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Could not read saved Home questions.');
-  return parsed as Questions;
+  try {
+    const parsed: unknown = JSON.parse(raw ?? 'null');
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed as Questions;
+  } catch { /* Start fresh. */ }
+  return {};
+}
+
+function saved(questions: Questions, key: string): HomeQuestion | undefined {
+  const question: Partial<HomeQuestion> | undefined = questions[key];
+  if (typeof question?.text !== 'string') return undefined;
+  const attempt: Partial<HomeAttempt> | undefined = question.attempt;
+  const complete = typeof attempt?.text === 'string' && typeof attempt.lesson === 'string' && typeof attempt.message === 'string';
+  return complete ? question as HomeQuestion : { text: question.text };
 }
 
 export function homeQuestionStorage(fingerprint: string | undefined, connection: object) {
@@ -43,7 +53,7 @@ export function homeQuestionStorage(fingerprint: string | undefined, connection:
       for (let i = 0; i < 10; i++) {
         const raw: string | null = await native.readHomeQuestions();
         const questions = parse(raw);
-        const previous = questions[key];
+        const previous = saved(questions, key);
         const question = change(previous);
         if (question === previous) return question;
         if (question) questions[key] = question;
@@ -59,7 +69,7 @@ export function homeQuestionStorage(fingerprint: string | undefined, connection:
   return {
     async read() {
       await writes;
-      return key ? parse(await native.readHomeQuestions())[key] : sessionQuestions.get(connection);
+      return key ? saved(parse(await native.readHomeQuestions()), key) : sessionQuestions.get(connection);
     },
     edit(text: string) {
       return update((previous) => text ? { text, attempt: previous?.attempt } : undefined);
