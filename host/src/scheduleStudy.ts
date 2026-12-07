@@ -15,7 +15,7 @@ export function nextStudyDay(date: string): string {
   return new Date((calendarDay(date) + 1) * DAY_MS).toISOString().slice(0, 10);
 }
 
-type StudyBooking = { date: string | null; minutes: number };
+export type StudyBooking = { date: string | null; minutes: number };
 type Activity = { id: string; minutes: number; prerequisiteIds?: readonly string[] };
 
 type CalendarGoal = StudyTiming & {
