@@ -1,5 +1,6 @@
 import { STUDY_SOURCE_KINDS, type SharedStudyPlan, type StudyCommand, type StudyProposal } from "@learnt/protocol";
 import { MAX_ATTACHMENT_PAGES } from "@learnt/protocol";
+import { GLOSSARY_EXCERPT_LENGTH, GLOSSARY_TERM_LENGTH, GLOSSARY_TERMS_PER_REPLY, type GlossaryTerm } from "@learnt/protocol";
 /**
  * Runtime validation for the wire types in shared/src/host.ts.
  *
@@ -221,7 +222,16 @@ const attachmentList: Check = (v, p) =>
     ? arr(obj({ ...attachmentSource, hash: pattern(/^[a-f0-9]{64}$/, "a SHA-256 hash") }))(v, p)
     : `${p}: expected 1 to ${MAX_ATTACHMENT_PAGES} attachments`;
 
-const message = obj({ id: str(), lessonId: str(), turnId: str(), author, text: str(), attachments: optional(attachmentList), purpose: optional(lit("math_answer")), createdAt: str(), selection: optional((v, p) => selectionAttachment(v, p)) });
+const glossaryTerm = obj({
+  term: str({ max: GLOSSARY_TERM_LENGTH, nonBlank: "enter a term" }),
+  definition: str({ max: GLOSSARY_EXCERPT_LENGTH, nonBlank: "enter a definition" }),
+  example: str({ max: GLOSSARY_EXCERPT_LENGTH, nonBlank: "enter an example" }),
+});
+export function parseGlossaryTerm(value: unknown): GlossaryTerm {
+  return parse(glossaryTerm, value, "glossary term");
+}
+
+const message = obj({ id: str(), lessonId: str(), turnId: str(), author, text: str(), glossary: optional(arr(glossaryTerm, { max: GLOSSARY_TERMS_PER_REPLY })), attachments: optional(attachmentList), purpose: optional(lit("math_answer")), createdAt: str(), selection: optional((v, p) => selectionAttachment(v, p)) });
 
 export const lessonSnapshot = obj({
   schemaVersion: lit(SCHEMA_VERSION),

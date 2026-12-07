@@ -7,6 +7,7 @@ import {
   composerHint,
   composerMode,
   errorText,
+  glossaryExchanges,
   Intents,
   mathAnswer,
   retryableTurn,
@@ -29,6 +30,7 @@ import { StudyTimer, useStudyTimer } from './StudyTimer';
 import { NotebookView } from './NotebookView';
 import { EquationTools, type Selection } from './math/EquationTools';
 import { MathText } from './math/MathText';
+import { LessonGlossary } from './Glossary';
 
 const MESSAGE_LIMIT = 20_000;
 type LessonStyles = ReturnType<typeof makeStyles>;
@@ -156,7 +158,7 @@ function targetMessage(target: SearchLocation | undefined): string | null {
 export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPreview, colors, scale, reducedMotion, settingsOpen }: {
   conn: HostConnection;
   lessonId: string;
-  onOpen: (id: string) => void;
+  onOpen: (id: string, messageId?: string) => void;
   onStudy: () => void;
   target?: SearchLocation;
   diagramPreview?: DiagramPreview;
@@ -434,6 +436,7 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
         </View>
       )}
       {exploreError && <Text accessibilityRole="alert" style={styles.sendErrorText}>{exploreError}</Text>}
+      <LessonGlossary exchanges={glossaryExchanges(state?.messages ?? [])} onSource={onOpen} colors={colors} scale={scale} />
       {draftState.initialAnchor !== undefined && (state || error) && <ScrollView
         onScrollBeginDrag={studyTimer.activity}
         ref={scroller}

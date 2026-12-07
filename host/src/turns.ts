@@ -7,6 +7,7 @@ import type { AssetStore } from "./assets.ts";
  */
 import { consultantChoices, type HandoffReason, type TutorRoute, type BridgeErrorBody, type CanvasObject, type LessonEvent, type TutorCanvasContext, type TutorLearnerContext, type ObjectCommand, type ObjectCommandResult, type OpenQuestionCommand, type OpenQuestionResult, type ServerFrame } from "@learnt/protocol";
 import { CONCEPT_RELATIONS, type ConceptComparison } from "@learnt/protocol";
+import { GLOSSARY_TERMS_PER_REPLY, type GlossaryTerm } from "@learnt/protocol";
 import {
   AdapterError,
   type TurnSink,
@@ -29,7 +30,7 @@ import type { QuestionStore } from "./questions.ts";
 import type { CoachingService } from "./coaching.ts";
 import type { ObservationStore } from "./observations.ts";
 import type { BankStore } from "./bank.ts";
-import { InvalidPayload } from "./protocol.ts";
+import { InvalidPayload, parseGlossaryTerm } from "./protocol.ts";
 import { CommandRejected, newId, payloadHash } from "./store.ts";
 import type { EventBus } from "./bus.ts";
 import type { Store } from "./store.ts";
@@ -52,7 +53,7 @@ interface Live {
 }
 
 type AttemptOutcome =
-  | { status: "completed"; text: string; model: string }
+  | { status: "completed"; text: string; model: string; glossary: GlossaryTerm[] }
   | { status: "cancelled" }
   | { status: "failed"; error: BridgeErrorBody };
 
@@ -60,6 +61,8 @@ const errorBody = (err: unknown): BridgeErrorBody =>
   err instanceof AdapterError
     ? err.toBody()
     : { code: "internal", message: err instanceof Error ? err.message : String(err), recoverable: true };
+
+const excerpt = (text: string) => text.normalize("NFC").trim().replace(/\s+/gu, " ");
 
 /** Bound on opening a thread, as the old bridge bounded its requests. */
 export const OPEN_TIMEOUT_MS = 30_000;
@@ -167,7 +170,7 @@ export class TurnService {
       if (live.abort.signal.aborted) return;
       this.guard(() => {
         if (result.status === "completed") {
-          const events = this.store.completeTurn(turnId, result.text, result.model);
+          const events = this.store.completeTurn(turnId, result.text, result.model, result.glossary);
           if (events.length && live.attempt && live.baseline) this.baselines.set(live.attempt.threadId, live.baseline);
           this.settle(turnId, events);
         } else if (result.status === "failed") {
@@ -373,6 +376,8 @@ export class TurnService {
       const cancelled = () => finish({ status: "cancelled" });
       const fail = (error: BridgeErrorBody) => finish({ status: "failed", error });
       const sink = this.sinkFor(turnId, valid, prompt.turnId);
+      // Stage glossary entries per attempt. A failed or superseded reply has no source to link.
+      const glossary = new Map<string, GlossaryTerm>();
       live.abort.signal.addEventListener("abort", cancelled, { once: true });
       live.idleTimer = setTimeout(() => {
         fail(new AdapterError("tutor_timeout", "The tutor stopped responding.", true, "retry").toBody());
@@ -387,7 +392,29 @@ export class TurnService {
           coachingReply: this.coaching?.replyContext(live.lessonId, learnerMessageId),
         }, {
           ...(consultant ? { delta: () => {} } : sink),
-          completed: (text, model) => finish({ status: "completed", text, model }),
+          ...(!consultant && {
+            tool: (call: TutorToolCall) => {
+              if (!valid() || call.name !== "save_glossary_term") return sink.tool!(call);
+              try {
+                const entry = parseGlossaryTerm(call.args);
+                const term = excerpt(entry.term);
+                const key = term.toLowerCase();
+                if (!glossary.has(key) && glossary.size >= GLOSSARY_TERMS_PER_REPLY) {
+                  return { ok: false, code: "glossary_full", message: "This reply has reached its glossary limit." };
+                }
+                glossary.set(key, { term, definition: entry.definition.trim(), example: entry.example.trim() });
+                return { ok: true, value: { term, pending: true } };
+              } catch (error) {
+                if (!(error instanceof InvalidPayload)) throw error;
+                return { ok: false, code: "bad_request", message: error.message };
+              }
+            },
+          }),
+          completed: (text, model) => {
+            const source = excerpt(text);
+            finish({ status: "completed", text, model, glossary: [...glossary.values()].filter(({ term, definition, example }) =>
+              source.toLowerCase().includes(term.toLowerCase()) && source.includes(excerpt(definition)) && source.includes(excerpt(example))) });
+          },
           error: fail,
           cancelled,
         })).catch((error: unknown) => fail(errorBody(error)));

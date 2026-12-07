@@ -28,6 +28,7 @@ import notebookSearch0029 from "./migrations/0029_notebook_search.sql";
 import codeRuns0034 from "./migrations/0034_code_runs.sql";
 import studyObjectives0036 from "./migrations/0036_study_objectives.sql";
 import chessAnalysis0043 from "./migrations/0043_chess_analysis.sql";
+import lessonGlossary0047 from "./migrations/0047_lesson_glossary.sql";
 import codeRunPrediction0035 from "./migrations/0035_code_run_prediction.sql";
 import { rebuildSearchIndex } from "./search.ts";
 import sharedFocus0023 from "./migrations/0023_shared_focus.sql";
@@ -87,6 +88,7 @@ export const MIGRATIONS: ReadonlyArray<Migration> = [
   ["0035_code_run_prediction.sql", codeRunPrediction0035],
   ["0036_study_objectives.sql", studyObjectives0036],
   ["0043_chess_analysis.sql", chessAnalysis0043],
+  ["0047_lesson_glossary.sql", lessonGlossary0047],
 ];
 
 /**

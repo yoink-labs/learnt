@@ -2,6 +2,7 @@ import type { CanvasObject } from "./canvas.ts";
 import type { QuestionSkill, SkillStatus } from "./questions.ts";
 import type { Point } from "./viewport.ts";
 import type { StudyPlan } from "./study.ts";
+import type { GlossaryExchange } from "./glossary.ts";
 
 export const ASSESSMENT_FORMATS = {
   independent: { label: "Independent round", rules: "Clarify requirements during the round. Feedback, hints and solutions are held for the debrief." },
@@ -83,6 +84,7 @@ export interface AssessmentResponse {
   support: AssessmentSupport[];
   notes: AssessmentExchange[];
   rubric?: string;
+  glossary?: GlossaryExchange;
 }
 
 export interface AssessmentRunSummary {
