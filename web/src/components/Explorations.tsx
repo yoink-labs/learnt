@@ -1,12 +1,11 @@
 import { Prose } from "../markdown/Prose.tsx";
 import { useEffect, useRef, useState } from "react";
 import { errorText, Intents, type LessonExplorations, type RevisedSlot, type SaveViewStateRequest } from "@learnt/protocol";
-import { api } from "../api.ts";
+import { api, libraryApi } from "../api.ts";
 import { MathText } from "../math/MathText.tsx";
 import { navigate } from "../router.ts";
-import { CLIENT_ID } from "../useResume.ts";
 
-export function useExplorations(lessonId: string, sequence: number) {
+export function useExplorations(lessonId: string, sequence: number, viewClient: string, library?: string) {
   const [data, setData] = useState<LessonExplorations | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -41,7 +40,7 @@ export function useExplorations(lessonId: string, sequence: number) {
   };
 
   const start = (messageId: string, view: SaveViewStateRequest) => run(`explore:${messageId}`, async (commandId) => {
-    const { result } = await api.explorationCommand(lessonId, { kind: "exploration.start", commandId, messageId, clientId: CLIENT_ID, view });
+    const { result } = await libraryApi(library).explorationCommand(lessonId, { kind: "exploration.start", commandId, messageId, clientId: viewClient, view });
     navigate(`/lessons/${result.lessonId}`);
   });
 

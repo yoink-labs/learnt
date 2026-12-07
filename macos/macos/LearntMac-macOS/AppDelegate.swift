@@ -11,7 +11,7 @@ struct LearntMacApp: App {
   @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
 
   var body: some Scene {
-    Window("learnt", id: "main") {
+    WindowGroup("learnt") {
       Group {
         if let properties = appDelegate.properties {
           ReactNativeView(factory: appDelegate.reactNativeFactory, properties: properties)
@@ -23,8 +23,6 @@ struct LearntMacApp: App {
     }
     .defaultSize(width: 1100, height: 720)
     .commands {
-      // One lesson window; the standard app, Edit (copy/paste in the composer) and Window menus stay.
-      CommandGroup(replacing: .newItem) {}
       CommandGroup(after: .appInfo) {
         Button("Settings…") {
           NotificationCenter.default.post(name: LearntLaunch.openSettings, object: nil)
@@ -165,8 +163,9 @@ final class LearntLaunch: RCTEventEmitter {
     }
   }
 
-  fileprivate static var browserSession: String?
-  fileprivate static var hostUrl: String?
+  fileprivate static var browserSessions: [String: String] = [:]
+  fileprivate static var originalOrigin: String?
+  fileprivate static var restoredWebData = WKWebsiteDataStore.nonPersistent()
   private static var handoff: LaunchHandoff?
   private static var restoredHost: PackagedHost?
 
@@ -183,8 +182,8 @@ final class LearntLaunch: RCTEventEmitter {
   @objc(setBrowserSession:hostUrl:resolver:rejecter:)
   func setBrowserSession(_ token: String, hostUrl: String, resolve: @escaping RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
     DispatchQueue.main.async {
-      Self.hostUrl = hostUrl
-      Self.browserSession = token
+      if Self.originalOrigin == nil { Self.originalOrigin = hostUrl }
+      Self.browserSessions[hostUrl] = token
       resolve(nil)
     }
   }
@@ -251,6 +250,8 @@ final class LearntLaunch: RCTEventEmitter {
   fileprivate static func stopRestoredHost(completion: @escaping () -> Void) -> Bool {
     let host = restoredHost
     restoredHost = nil
+    browserSessions = browserSessions.filter { $0.key == originalOrigin }
+    restoredWebData = WKWebsiteDataStore.nonPersistent()
     return host?.stop(completion: completion) ?? false
   }
 }
@@ -272,13 +273,14 @@ final class LearntClassroom: NSView, WKNavigationDelegate, WKUIDelegate, WKDownl
   }
 
   private func openClassroom() {
-    guard let request, let rawOrigin = LearntLaunch.hostUrl,
+    guard let request, let rawOrigin = request["hostUrl"] as? String,
           let origin = URL(string: rawOrigin), origin.scheme == "http",
           origin.host == "127.0.0.1" || origin.host == "localhost",
           origin.port != nil, (origin.path.isEmpty || origin.path == "/"), origin.user == nil, origin.password == nil,
           origin.query == nil, origin.fragment == nil,
           let lesson = request["lessonId"] as? String,
-          let credential = LearntLaunch.browserSession else { return }
+          let windowId = request["windowId"] as? String, let uuid = UUID(uuidString: windowId),
+          let credential = LearntLaunch.browserSessions[rawOrigin] else { return }
     if web != nil {
       if ready { publishRequest() }
       return
@@ -291,7 +293,18 @@ final class LearntClassroom: NSView, WKNavigationDelegate, WKUIDelegate, WKDownl
     var navigation = URLRequest(url: endpoint)
     navigation.setValue("Bearer " + credential, forHTTPHeaderField: "Authorization")
 
-    let view = WKWebView()
+    let configuration = WKWebViewConfiguration()
+    if rawOrigin != LearntLaunch.originalOrigin {
+      configuration.websiteDataStore = LearntLaunch.restoredWebData
+    }
+    let viewId = "macview_" + uuid.uuidString.lowercased()
+    let script = """
+      if (location.origin === '\(origin.absoluteString)' && new URLSearchParams(location.search).get('mac') === '1') {
+        window.learntMacViewId = '\(viewId)';
+      }
+      """
+    configuration.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    let view = WKWebView(frame: .zero, configuration: configuration)
     view.translatesAutoresizingMaskIntoConstraints = false
     view.navigationDelegate = self
     view.uiDelegate = self
@@ -466,9 +479,12 @@ class ReactNativeDelegate: RCTDefaultReactNativeFactoryDelegate {
 struct ReactNativeView: NSViewRepresentable {
   let factory: RCTReactNativeFactory
   let properties: [AnyHashable: Any]
+  @SceneStorage("learnt.windowId") private var windowId = UUID().uuidString
 
   func makeNSView(context: Context) -> NSView {
-    factory.rootViewFactory.view(withModuleName: "LearntMac", initialProperties: properties)
+    var initial = properties
+    initial["windowId"] = windowId
+    return factory.rootViewFactory.view(withModuleName: "LearntMac", initialProperties: initial)
   }
 
   func updateNSView(_ nsView: NSView, context: Context) {}

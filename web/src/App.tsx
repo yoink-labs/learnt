@@ -105,7 +105,7 @@ export function App() {
   if (route.name === "library") return <LibraryPage key={navigation} query={route.query} filter={route.filter} demo={demo} />;
   if (route.name === "lesson") {
     const { lessonId, target } = route;
-    return <Classroom key={lessonId} lessonId={lessonId} target={target} connections={route.connections} demo={demo} appearance={appearance}
+    return <Classroom key={`${session.session.fingerprint}:${lessonId}`} lessonId={lessonId} library={session.session.fingerprint} target={target} connections={route.connections} demo={demo} appearance={appearance}
       files={stagedFiles.get(lessonId) ?? []}
       setFiles={(update) => setStagedFiles((current) => {
         const files = update(current.get(lessonId) ?? []);

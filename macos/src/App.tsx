@@ -12,10 +12,12 @@ import { SearchView } from './SearchView';
 import { palette } from './theme';
 import { Settings } from './Settings';
 import { saveLocalLessonDrafts } from './useLessonDraft';
+import type { TranscriptAnchor } from '@learnt/protocol';
 
 interface Props {
   /** From the launcher, via the app's initial properties (see AppDelegate.swift). */
   hostUrl?: string;
+  windowId: string;
   /** Lesson to open first (`--lesson <id>`). */
   lessonId?: string;
   /** Why the launch file was refused (see AppDelegate.swift). */
@@ -23,7 +25,7 @@ interface Props {
   personalBackupAvailable?: boolean;
 }
 
-export default function App({ hostUrl, lessonId, launchError, personalBackupAvailable = false }: Props) {
+export default function App({ hostUrl, windowId, lessonId, launchError, personalBackupAvailable = false }: Props) {
   const [appearance, setAppearance] = useState(DEFAULT_APPEARANCE);
   const [settings, setSettings] = useState<'default' | 'models' | null>(null);
   const settingsOpen = settings !== null;
@@ -52,6 +54,7 @@ export default function App({ hostUrl, lessonId, launchError, personalBackupAvai
     NativeModules.LearntLaunch.writeAppearance(JSON.stringify(next));
   };
 
+  const transcriptPositions = useRef(new WeakMap<MacHostConnection, Map<string, TranscriptAnchor | null>>());
   const [conn, setConn] = useState<MacHostConnection | null>(null);
   const activeConnection = useRef<MacHostConnection | null>(null);
   const originalConnection = useRef<MacHostConnection | null>(null);
@@ -70,6 +73,9 @@ export default function App({ hostUrl, lessonId, launchError, personalBackupAvai
   const [planView, setPlanView] = useState<{ conn: MacHostConnection; goalId: string | null; plan: StudyPlan | null; error?: string }>();
   const [planRefresh, setPlanRefresh] = useState(0);
   const visiblePlan = planView?.conn === conn && planView?.goalId === selectedGoal ? planView : undefined;
+
+  const windowPositions = conn ? transcriptPositions.current.get(conn) ?? new Map<string, TranscriptAnchor | null>() : null;
+  if (conn && windowPositions) transcriptPositions.current.set(conn, windowPositions);
 
   const openLesson = (id: string) => {
     setSelected(id);
@@ -371,6 +377,8 @@ export default function App({ hostUrl, lessonId, launchError, personalBackupAvai
             key={target && target.kind !== 'card' && target.lessonId === selected ? `${selected}-${jump}` : selected}
             conn={conn}
             lessonId={selected}
+            windowId={windowId}
+            positions={windowPositions!}
             colors={colors}
             scale={scale}
             reducedMotion={appearance.reducedMotion}

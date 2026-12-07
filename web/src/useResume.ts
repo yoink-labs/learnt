@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { TranscriptAnchor } from "@learnt/protocol";
-import { api } from "./api.ts";
+import { api, libraryApi } from "./api.ts";
 import { clientId, DraftKeeper, sameAnchor, type KeyValueStore } from "./resume.ts";
 
 function localStore(): KeyValueStore | null {
@@ -11,7 +11,7 @@ function localStore(): KeyValueStore | null {
   }
 }
 
-/** This browser's client ID for per-client view state. */
+/** The profile still owns the composer draft and Continue card. */
 export const CLIENT_ID = clientId(localStore());
 
 export interface Restored {
@@ -26,7 +26,8 @@ const ANCHOR_DELAY_MS = 300;
  * is null until the host answered (or failed: then the local draft and the end
  * of the transcript). Saves are flushed when the tab hides or closes.
  */
-export function useResume(lessonId: string) {
+export function useResume(lessonId: string, viewClient: string, library?: string) {
+  const positionApi = useMemo(() => libraryApi(library), [library]);
   const [restored, setRestored] = useState<Restored | null>(null);
   const keeper = useMemo(
     () =>
@@ -45,37 +46,46 @@ export function useResume(lessonId: string) {
     timer: null,
   });
 
-  const anchorKey = `learnt:anchor:${lessonId}`;
+  const anchorKey = `learnt:anchor:${library ?? "legacy"}:${viewClient.startsWith("macview_") ? "embedded:" : ""}${lessonId}`;
   useEffect(() => {
-    let cached: { anchor: TranscriptAnchor; at: number } | null = null;
-    try {
-      cached = JSON.parse(sessionStorage.getItem(anchorKey) ?? "null");
-    } catch { /* host copy is still available */ }
+    const readAnchor = (key: string): { anchor: TranscriptAnchor | null; at: number } | null => {
+      try { return JSON.parse(sessionStorage.getItem(key) ?? "null"); }
+      catch { return null; }
+    };
+    const cached = readAnchor(anchorKey);
+    const legacyKey = `learnt:anchor:${lessonId}`;
     let live = true;
     const a = anchor.current;
     a.saved = null;
     a.pending = null;
     setRestored(null);
-    api.reading(lessonId, CLIENT_ID).then(
-      (r) => {
-        if (!live) return;
-        // Each open window retains its own reading position, including a scroll
-        // just before a crash. The host supplies the fallback for a new window.
-        a.saved = cached?.anchor ?? r.anchor;
-        if (cached && cached.at > r.anchorAt) {
-          api.saveReading(lessonId, { clientId: CLIENT_ID, anchor: cached.anchor, anchorAt: cached.at }).catch(() => {});
-        }
-        a.at = Math.max(a.at, r.anchorAt, cached?.at ?? 0);
-        setRestored({ draft: keeper.restore(r), anchor: a.saved });
-      },
-      () => live && setRestored({ draft: keeper.restore(null), anchor: cached?.anchor ?? null }),
-    );
+    Promise.allSettled([
+      api.reading(lessonId, CLIENT_ID),
+      positionApi.reading(lessonId, viewClient),
+    ]).then(([draft, position]) => {
+      if (!live) return;
+      const saved = position.status === "fulfilled" ? position.value : null;
+      const profile = draft.status === "fulfilled" ? draft.value : null;
+      // Claim an old tab-local position only if this library has the profile's anchor.
+      const legacy = profile?.anchorAt && saved ? readAnchor(legacyKey) : null;
+      const local = cached ?? legacy;
+      // An untouched initial position still belongs to this tab on its next visit.
+      a.saved = local ? local.anchor : saved?.anchor ?? null;
+      a.at = Math.max(a.at, saved?.anchorAt ?? 0, local?.at ?? 0);
+      if (saved && !cached) {
+        try {
+          sessionStorage.setItem(anchorKey, JSON.stringify({ anchor: a.saved, at: a.at }));
+          if (legacy) sessionStorage.removeItem(legacyKey);
+        } catch { /* The host checkpoint is still available. */ }
+      }
+      setRestored({ draft: keeper.restore(profile), anchor: a.saved });
+    });
     // This visit makes the lesson the one Home offers to Continue.
     api.saveReading(lessonId, { clientId: CLIENT_ID, opened: true }).catch(() => {});
     return () => {
       live = false;
     };
-  }, [lessonId, keeper]);
+  }, [lessonId, keeper, viewClient, anchorKey, positionApi]);
 
   const flushAnchor = (keepalive: boolean) => {
     const a = anchor.current;
@@ -85,7 +95,7 @@ export function useResume(lessonId: string) {
     if (!next) return;
     a.pending = null;
     a.saved = next;
-    api.saveReading(lessonId, { clientId: CLIENT_ID, anchor: next, anchorAt: a.at }, { keepalive }).catch(() => {});
+    positionApi.saveReading(lessonId, { clientId: viewClient, anchor: next, anchorAt: a.at }, { keepalive }).catch(() => {});
   };
 
   useEffect(() => {

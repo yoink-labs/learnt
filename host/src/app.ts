@@ -453,6 +453,9 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     connection: Route = "loopback",
   ): Promise<void> {
     const principal = requireSession(req, connection);
+    const expectedLibrary = req.headers["x-learnt-library"];
+    if (expectedLibrary && expectedLibrary !== devices.fingerprint) return sendError(res, 409, "conflict", "Library changed");
+
     const route = path.slice(API.length);
     const get = method === "GET" || method === "HEAD";
     if (devicesRoute(principal, res, method, route)) return;

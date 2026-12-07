@@ -376,6 +376,50 @@ describe("view state", () => {
     expect((await host.snapshot(lesson)).latestSequence).toBe(1);
   });
 
+  it("seeds a new window from the live selection without copying another client's layout", async () => {
+    const host = await startHost(tempDir());
+    const lesson = await host.createLesson();
+    const path = `/api/v1/lessons/${lesson}`;
+    const headers = { origin: host.origin };
+    const created = await host.request("POST", `${path}/commands`, {
+      headers, body: {
+        commandId: "seed-object", kind: "object.create",
+        object: { kind: "rect", x: 340, y: 280, width: 60, height: 40, text: "Balance point" },
+      },
+    });
+    expect(created.status, created.text).toBe(200);
+    const selectedObjectId = created.json().result.objectId;
+    const put = (client: string, body: unknown) => host.request("PUT", `${path}/views/${client}`, { headers, body });
+    const get = async (client: string, resume: string) => (await host.get(`${path}/views/${client}?resume=${resume}`)).json().view;
+    const legacy = { viewport: { x: -180, y: -150, zoom: 2 }, selectedObjectId, split: 0.31 };
+    expect((await put("web_legacy", legacy)).status).toBe(200);
+    expect(await get("new_tab", "web_legacy")).toMatchObject({ ...legacy, clientId: "new_tab" });
+    expect(await get("macview_a", "mac_legacy")).toMatchObject({
+      clientId: "macview_a", viewport: { x: 260, y: 220, zoom: 1 }, selectedObjectId, split: null,
+    });
+    await put("macview_a", { ...legacy, selectedObjectId: null });
+    expect(await get("macview_a", "mac_legacy")).toMatchObject({ selectedObjectId: null, split: 0.31 });
+    expect((await host.get(`${path}/views/web_legacy`)).json().view).toMatchObject(legacy);
+    const movedLibrary = await host.request("PUT", `${path}/views/macview_a`, {
+      headers: { ...headers, "x-learnt-library": "a-different-library" }, body: legacy,
+    });
+    expect(movedLibrary.status).toBe(409);
+    expect(await get("macview_a", "mac_legacy")).toMatchObject({ selectedObjectId: null });
+
+    const label = await host.request("POST", `${path}/commands`, {
+      headers, body: {
+        commandId: "seed-label", kind: "object.create",
+        object: { kind: "text", x: 10, y: 20, width: 60, height: 30, text: "Pivot label", anchorId: selectedObjectId },
+      },
+    });
+    expect(label.status, label.text).toBe(200);
+    const labelId = label.json().result.objectId;
+    await put("macview_a", { ...legacy, selectedObjectId: labelId });
+    expect(await get("macview_b", "mac_legacy")).toMatchObject({
+      viewport: { x: 270, y: 240, zoom: 1 }, selectedObjectId: labelId,
+    });
+  });
+
   it("validates input and requires an Origin for writes", async () => {
     const host = await startHost(tempDir());
     const lesson = await host.createLesson();

@@ -39,7 +39,7 @@ import { whyByTurn } from "../evidence/whyText.ts";
 const MESSAGE_LIMIT = 20_000;
 type MacRequest = { mode: "attach" | "canvas" | "assets"; draft: string; id: number; objectId?: string };
 const embeddedMac = new URLSearchParams(location.search).get("mac") === "1";
-const macWindow = window as Window & { learntMacRequest?: MacRequest };
+const macWindow = window as Window & { learntMacRequest?: MacRequest; learntMacViewId?: string };
 
 function time(iso: string) {
   return new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -206,8 +206,12 @@ function Item({ item, model, onAsk, onKeep, onConnect, citation, onPlace, kept, 
   return null; // status items render through TurnStatus
 }
 
-export function Classroom({ lessonId, demo, target, connections, files, setFiles, appearance }: {
+// A duplicate tab may inherit sessionStorage, but it never inherits this writer ID.
+const viewClient = (embeddedMac ? macWindow.learntMacViewId : undefined) ?? `${CLIENT_ID.slice(0, 80)}_${newCommandId()}`;
+
+export function Classroom({ lessonId, library, demo, target, connections, files, setFiles, appearance }: {
   lessonId: string;
+  library?: string;
   demo: boolean;
   target?: LessonTarget;
   files: PickedFile[];
@@ -216,7 +220,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
   connections?: true;
 }) {
   const { state, error, connection } = useLesson(lessonId);
-  const view = useViewState(lessonId);
+  const view = useViewState(lessonId, viewClient, library);
   const work = useCanvas(lessonId);
   const canvasInteraction = useRef({ panning: false, lastStep: -Infinity });
   const noteCanvasInteraction = useCallback((phase: "start" | "end" | "step") => {
@@ -298,7 +302,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
   const scroller = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const pinned = useRef(true);
-  const { restored, keeper, noteAnchor } = useResume(lessonId);
+  const { restored, keeper, noteAnchor } = useResume(lessonId, viewClient, library);
   /** The saved reading position has been applied; from now on scrolling is recorded. */
   const placed = useRef(false);
   const sendVersions = useRef(new Map<string, number>());
@@ -361,7 +365,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
   };
 
   const sequence = state?.sequence ?? 0;
-  const explorations = useExplorations(lessonId, sequence);
+  const explorations = useExplorations(lessonId, sequence, viewClient, library);
   const items = state ? timeline(state) : [];
   const streaming = state ? activeTurn(state) : null;
   const retryable = state ? retryableTurn(state) : null;
@@ -846,7 +850,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
         onScroll={(e) => {
           const el = e.currentTarget;
           pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-          if (placed.current) noteAnchor(captureAnchor(el, messageTops()));
+          if (placed.current && el.clientHeight) noteAnchor(captureAnchor(el, messageTops()));
         }}
       >
         {error && <div className="turn-status turn-status--failed">{error}</div>}

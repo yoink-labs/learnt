@@ -49,6 +49,7 @@ vi.mock("../api.ts", async (original) => {
   const actual = await original<typeof import("../api.ts")>();
   return {
     ...actual,
+    libraryApi: () => ({ explorationCommand: mocks.explorationCommand }),
     api: {
       command: mocks.command,
       session: async () => ({ demo: true }),
