@@ -1,4 +1,5 @@
 import { expect, type Page } from "@playwright/test";
+import type { ReadingUpdate } from "@learnt/protocol";
 import { test } from "./fixtures.ts";
 
 const lesson = "How do I add fractions?";
@@ -161,6 +162,82 @@ test("a first lesson restores its transcript, ask, and graded progress after a h
   });
   // End the walkthrough on the recovered classroom, before fixture teardown stops the host.
   if (process.env.LEARNT_E2E_PROOF === "1") await page.close();
+});
+
+test("phone-width chat preserves its reading position and draft through pane switches and host restart", async ({ page, context, host }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(host.signIn);
+  await startLesson(page, "How does a seesaw balance?");
+
+  const prompts = [
+    "What changes when I move closer to the pivot?",
+    "How does the distance from the pivot affect balance?",
+    "Could a lighter person balance a heavier person?",
+    "How can I predict which side will go down?",
+  ];
+  const chat = conversation(page);
+  const composer = chat.getByRole("textbox", { name: "Message", exact: true });
+  for (const [index, prompt] of prompts.entries()) {
+    await composer.fill(prompt);
+    await composer.press("Enter");
+    await expect(chat.getByTestId("tutor-message")).toHaveCount(index + 2);
+  }
+
+  const marker = chat.getByTestId("learner-message").filter({ hasText: prompts[1] });
+  const markerPosition = (client: Page) => conversation(client).getByTestId("learner-message")
+    .filter({ hasText: prompts[1] }).evaluate((message) =>
+      message.getBoundingClientRect().top - message.closest(".chat__scroll")!.getBoundingClientRect().top);
+  const savedReading = (matches: (update: ReadingUpdate) => boolean) => page.waitForResponse((response) =>
+    response.ok() && response.url().endsWith("/reading") && response.request().method() === "PUT" &&
+    matches(response.request().postDataJSON() as ReadingUpdate));
+
+  const draft = "Would the same balance rule work on the Moon?";
+  const savedDraft = savedReading((update) => update.draft === draft);
+  await composer.fill(draft);
+  await savedDraft;
+
+  const markerId = await marker.getAttribute("data-message-id");
+  expect(markerId).toBeTruthy();
+  const savedAnchor = savedReading((update) => update.anchor?.messageId === markerId && !update.anchor.atEnd);
+  await marker.evaluate((message) => {
+    const scroller = message.closest<HTMLElement>(".chat__scroll")!;
+    scroller.scrollTop += message.getBoundingClientRect().top - scroller.getBoundingClientRect().top + 12;
+  });
+  await savedAnchor;
+  await expect.poll(() => markerPosition(page)).toBeCloseTo(-12, 0);
+
+  const canvas = page.getByRole("region", { name: "Canvas", exact: true });
+  const showCanvas = () => page.getByRole("button", { name: "Canvas", exact: true }).click();
+  const showChat = () => page.getByRole("button", { name: "Chat", exact: true }).click();
+  await showCanvas();
+  await expect(canvas).toBeVisible();
+  await expect(chat).toBeHidden();
+  await showChat();
+  await expect(canvas).toBeHidden();
+  await expect.poll(() => markerPosition(page)).toBeCloseTo(-12, 0);
+  await expect(composer).toHaveValue(draft);
+
+  await showCanvas();
+  await page.getByRole("link", { name: "Library", exact: true }).click();
+  await expect(page.getByTestId("continue-draft")).toContainText(draft);
+  await page.getByTestId("continue-button").click();
+  await expect(canvas).toBeVisible();
+  await showChat();
+  await expect.poll(() => markerPosition(page)).toBeCloseTo(-12, 0);
+  await expect(composer).toHaveValue(draft);
+
+  // A fresh tab has no session anchor. Remove the local draft mirror too so
+  // both restored values must come from the restarted host.
+  await page.evaluate(() => localStorage.removeItem(`learnt:draft:${location.hash.split("/").at(-1)}`));
+  await page.close();
+  await host.restart();
+  const reopened = await context.newPage();
+  await reopened.setViewportSize({ width: 390, height: 844 });
+  await reopened.goto(host.origin);
+  await expect(reopened.getByTestId("continue-draft")).toContainText(draft);
+  await reopened.getByTestId("continue-button").click();
+  await expect.poll(() => markerPosition(reopened)).toBeCloseTo(-12, 0);
+  await expect(conversation(reopened).getByRole("textbox", { name: "Message", exact: true })).toHaveValue(draft);
 });
 
 test("tutor Markdown renders as formatted content and survives reopening", async ({ page, host }) => {

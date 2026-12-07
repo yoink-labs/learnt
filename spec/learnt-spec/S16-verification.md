@@ -28,4 +28,10 @@ Haiku recognized the existing note and continued the same pending question with 
 
 Both live subjects accepted keyboard submission. In fractions, Tab visibly focused Check my answer before Enter submitted 12. The correct answer appeared in a status region, and invalid numeric input produced an alert with guidance. In GPS, Tab selected a ring, ArrowRight moved its center by 10 units, and the accessible label reported the geometry and edit attribution. The learner marked both intersections using the keyboard and submitted once. Both marks were correct and the attempt recorded no assistance. Reduced motion stayed enabled in the reopened classroom. [Fractions keyboard focus](https://github.com/user-attachments/assets/8200141a-7dec-4b01-8281-b80b43fb7e74), [Live GPS graded answer](https://github.com/yoink-labs/learnt/pull/32#issuecomment-7424173714)
 
-The live GPS recording failed during capture. The graded-answer screenshot and stored attempt provide the outcome. Native keyboard behavior, actual screen-reader speech, and narrow-screen pane switching and reading-position restoration remain unverified. Pilot exit remains a coordinator decision.
+The live GPS recording failed during capture. The graded-answer screenshot and stored attempt provide the outcome. Native keyboard behavior and actual screen-reader speech remain unverified. Pilot exit remains a coordinator decision.
+
+## Narrow web classroom
+
+At 390 × 844 CSS pixels in the DAEX browser, a five-exchange demo lesson retained a mid-transcript reading position and an unsent follow-up when switching between Chat and Canvas. After leaving on Canvas and restarting the host, Home showed the draft in Continue. The lesson reopened on Canvas, and switching back to Chat restored the same passage and editable draft. Continue in a fresh tab also opened Chat at the saved passage with the draft intact. The screenshot and video are attached to the verification PR.
+
+The Playwright journey checks the offset within a specific message before and after a pane switch, when reopening on Canvas in the same tab, and after restarting the host and opening a fresh tab. The fresh tab has no cached scroll position, and the test clears the browser's draft mirror before closing the original tab so both values must come from the host. Run it with `npm run test:e2e -- --grep phone-width`.

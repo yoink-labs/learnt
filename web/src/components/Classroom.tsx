@@ -366,13 +366,25 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
   useLayoutEffect(() => {
     const el = scroller.current;
     if (placed.current || !el || !state || !restored || !view.restored || !explorations.loaded) return;
-    if (target?.kind === "message") {
-      pinned.current = false;
-    } else {
-      el.scrollTop = anchorScrollTop(restored.anchor, el, messageTops());
-      pinned.current = !restored.anchor || restored.anchor.atEnd;
-    }
-    placed.current = true;
+    const place = () => {
+      // A narrow classroom can reopen on Canvas, with Chat hidden until selected.
+      if (placed.current || !el.clientHeight) return;
+      if (target?.kind === "message") {
+        pinned.current = false;
+      } else {
+        el.scrollTop = anchorScrollTop(restored.anchor, el, messageTops());
+        pinned.current = !restored.anchor || restored.anchor.atEnd;
+      }
+      placed.current = true;
+    };
+    place();
+    if (placed.current) return;
+    const resize = new ResizeObserver(() => {
+      place();
+      if (placed.current) resize.disconnect();
+    });
+    resize.observe(el);
+    return () => resize.disconnect();
   }, [state !== null, restored, view.restored, target?.kind, explorations.loaded]);
 
   useLayoutEffect(() => {
@@ -994,7 +1006,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
   };
   const handledTarget = useRef<LessonTarget>();
   useEffect(() => {
-    if (state && placed.current && handledTarget.current !== target) {
+    if (state && restored && view.restored && explorations.loaded && handledTarget.current !== target) {
       const previous = handledTarget.current;
       handledTarget.current = target;
       if (!connections) setConnectionsOpen(false);
