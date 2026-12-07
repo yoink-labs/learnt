@@ -1,4 +1,5 @@
 import type { CanvasObject } from "./canvas.ts";
+import type { CodeRun } from "./codeRuns.ts";
 
 import type { AnswerCriteria, Attempt, Evidence, Question, QuestionSkill, SkillStatus, StatusBasis } from "./questions.ts";
 
@@ -10,7 +11,8 @@ export interface ObjectReference {
 /** Passage offsets use the same UTF-16 indices as the browser selection and JS slice. */
 export type SelectionReference =
   | ({ kind: "object"; intent?: "transcribe" } & ObjectReference)
-  | { kind: "passage"; messageId: string; start: number; end: number };
+  | { kind: "passage"; messageId: string; start: number; end: number }
+  | { kind: "code_run"; runId: string };
 
 export type SelectionAttachment = SelectionReference & { preview: string };
 
@@ -55,5 +57,7 @@ export interface TutorCanvasContext {
   selection: SelectionAttachment | null;
   selectedObject: CanvasObject | null;
   passage?: string;
+  /** Exact saved attempt, including learner-authored source, tests and output. */
+  codeRun?: CodeRun;
   changes: CanvasObject[];
 }

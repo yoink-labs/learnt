@@ -10,6 +10,7 @@ import {
 import { MAX_MESSAGE } from "./protocol.ts";
 import type { connectTerminal } from "./terminalLaunch.ts";
 import { PRACTICE_HELP, terminalPractice } from "./terminalPractice.ts";
+import { STUDY_HELP, terminalStudy } from "./terminalStudy.ts";
 import { diagramDescription, proseBlock, questionDescription, terminalText, textBlock, transcriptLine } from "./terminalView.ts";
 
 const CLIENT_ID = "terminal";
@@ -28,6 +29,7 @@ const HELP = `Terminal classroom
   :check            Submit the candidate marks you last reviewed
   :retry            Retry a command whose receipt was lost
 ${PRACTICE_HELP}
+${STUDY_HELP}
   :help             Show commands
   :quit             Leave the classroom`;
 
@@ -59,6 +61,7 @@ export async function runTerminal(
   const interactive = Boolean(source.isTTY && output.isTTY);
   const write = (text: string) => output.write(text + "\n");
   const practice = practiceOptions && terminalPractice(practiceOptions.dataDir, practiceOptions.reconnect, write);
+  const study = terminalStudy(practiceOptions?.reconnect ?? (async () => api), write);
   const input = createInterface({ input: source, output, terminal: interactive, prompt: "learnt> ", crlfDelay: Infinity });
   const lines = input[Symbol.asyncIterator]();
   const prompt = () => { if (interactive) input.prompt(true); };
@@ -190,6 +193,7 @@ export async function runTerminal(
       return true;
     }
     if (await practice?.command(verb, arg)) return true;
+    if (verb?.startsWith(":study") && await study(verb, line.trim().slice(verb.length).trim())) return true;
     switch (verb) {
       case ":quit": return false;
       case ":help": write(HELP); return true;
