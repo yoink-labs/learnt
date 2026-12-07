@@ -222,7 +222,10 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   auth.devices = devices;
   const pairing = new PairingManager(devices, settings.pairingTtl);
   const bus = new EventBus();
-  const adapter = opts.adapter ?? loadAdapter(settings.adapter, settings.dataDir);
+  const adapterEnv = settings.daexRuntime
+    ? { ...process.env, LEARNT_DAEX_RUNTIME: settings.daexRuntime }
+    : process.env;
+  const adapter = opts.adapter ?? loadAdapter(settings.adapter, settings.dataDir, adapterEnv);
   const coaching = new CoachingService(canvas, questions, observations, bus, adapter, opts.workClock);
   const turns = new TurnService(store, bus, adapter, opts.openTimeoutMs, opts.idleTimeoutMs);
   const concepts = new ConceptStore(store, turns);
