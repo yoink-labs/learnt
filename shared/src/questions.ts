@@ -36,10 +36,37 @@ export interface NumericCriteria {
   unit?: string;
 }
 
-export type AnswerCriteria = RingIntersectionCriteria | NumericCriteria;
+export type ChoiceKind = "true_false" | "single_choice" | "multiple_choice";
+export type WrittenKind = "open_text" | "code";
+export type ChoiceCriteria =
+  | { kind: "true_false"; key: boolean }
+  | { kind: "single_choice" | "multiple_choice"; options: string[]; key: number[] };
 
-/** diagram_selection: mark positions on the canvas. numeric: type a number or fraction (S12). */
-export type QuestionKind = "diagram_selection" | "numeric";
+export type WrittenCriteria = { kind: WrittenKind; rubric: string };
+export type AnswerCriteria = RingIntersectionCriteria | NumericCriteria | ChoiceCriteria | WrittenCriteria;
+export type QuestionKind = "diagram_selection" | "numeric" | ChoiceKind | WrittenKind;
+
+/** Only the details needed to answer, with grading criteria held by the host. */
+export type QuestionPresentation =
+  | RingIntersectionCriteria
+  | Omit<NumericCriteria, "value">
+  | { kind: "true_false" | WrittenKind }
+  | { kind: "single_choice" | "multiple_choice"; options: string[] };
+
+export const QUESTION_KIND_LABEL: Record<QuestionKind, string> = {
+  diagram_selection: "Diagram",
+  numeric: "Typed answer",
+  true_false: "True or false",
+  single_choice: "Single choice",
+  multiple_choice: "Multiple choice",
+  open_text: "Open response",
+  code: "Code response",
+};
+
+export function questionOptions(criteria: QuestionPresentation): readonly string[] | undefined {
+  if (criteria.kind === "true_false") return ["True", "False"];
+  if ("options" in criteria) return criteria.options;
+}
 
 /**
  * A fresh exercise (S12): a new question aimed at the step an observation
@@ -68,7 +95,9 @@ export interface Question {
   version: number;
   kind: QuestionKind;
   prompt: string;
-  criteria: AnswerCriteria;
+  criteria: QuestionPresentation;
+  /** Absent on older cards, whose reveal was always available. */
+  canReveal?: boolean;
   author: "learner" | "tutor";
   /** The tutor turn that asked it. */
   turnId: string | null;
@@ -112,7 +141,24 @@ export interface PhotoAnswerTarget {
   questionVersion: number;
 }
 
-export type AnswerResult = RingAnswerResult | NumericAnswerResult | PhotoAnswerResult;
+export interface ChoiceAnswerResult {
+  kind: "choice";
+  status: "correct" | "incorrect";
+  correct: boolean;
+  /** Zero-based indices and display labels from the exact submitted version. */
+  choices: number[];
+  labels: string[];
+  feedback: string;
+}
+
+export interface WrittenAnswerResult {
+  kind: WrittenKind;
+  status: "ungraded";
+  correct: false;
+  feedback: string;
+}
+
+export type AnswerResult = RingAnswerResult | NumericAnswerResult | PhotoAnswerResult | ChoiceAnswerResult | WrittenAnswerResult;
 
 export function isNumericResult(r: AnswerResult): r is NumericAnswerResult {
   return (r as NumericAnswerResult).kind === "numeric";
@@ -148,7 +194,7 @@ export interface Attempt {
   objectRevisions: Record<string, number>;
   assistance: AssistanceSeen[];
   result: AnswerResult;
-  /** The typed answer (numeric questions); null for a diagram selection. */
+  /** The typed answer, with original whitespace for open responses and code. */
   answer: string | null;
   submittedAt: string;
   offline?: { downloadId: string; revealOrder: RevealOrder };
@@ -230,6 +276,8 @@ export interface QuestionDraft {
   updatedAt: string;
 }
 
+export type AnswerInput = { answer: string } | { choices: number[] };
+
 /** Why a status is what it is: the attempt it rests on and the correction applied to it, if any. */
 export interface StatusBasis {
   status: SkillStatus;
@@ -265,6 +313,7 @@ export interface QuestionState {
   /** This question's own status (before combining by skill). */
   status: StatusBasis;
   draft: QuestionDraft | null;
+  answerDraft?: AnswerInput;
 }
 
 export interface LessonQuestions {
@@ -311,8 +360,10 @@ export interface SubmitAnswerCommand {
   questionVersion: number;
   /** Diagram questions: the mark objects the learner is submitting (each must be a live mark in this lesson). */
   markIds?: string[];
-  /** Numeric questions: the typed answer. */
+  /** The typed answer for numeric, open text or code. */
   answer?: string;
+  /** Zero-based indices into this version's options (true = 0, false = 1). */
+  choices?: number[];
   /** Reject if any live object differs from the canvas the learner reviewed. */
   expectedRevisions?: Record<string, number>;
 }
@@ -418,7 +469,8 @@ export function activeQuestion<T extends Pick<QuestionState, "attempts" | "evide
   states: readonly T[],
 ): T | null {
   const open = (q: T) =>
-    !q.attempts.some((a) => a.questionVersion === q.question.version && a.result.correct) &&
+    !q.attempts.some((a) => a.questionVersion === q.question.version &&
+      (a.result.correct || ("kind" in a.result && (a.result.kind === "open_text" || a.result.kind === "code")))) &&
     !q.evidence.some((e) => e.questionVersion === q.question.version && e.kind === "skip");
   // A fresh exercise (S12) or a practice question (S13) is the newest thing the tutor offered: it comes first while open.
   return [...states].reverse().find((q) => (q.question.target || q.question.practiceOf) && open(q)) ?? states.find(open) ?? states.at(-1) ?? null;

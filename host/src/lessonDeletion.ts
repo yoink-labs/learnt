@@ -44,13 +44,19 @@ function deletionDetails(db: Database, id: string): LessonDeletionPreview {
     "SELECT client_id, draft FROM reading_state WHERE lesson_id = ? AND draft <> '' ORDER BY client_id",
     id,
   );
+  const answerDrafts = db.all(
+    `SELECT question_id, question_version, answer_json FROM question_answer_drafts
+     WHERE lesson_id = ? AND (json_extract(answer_json, '$.answer') <> '' OR json_array_length(answer_json, '$.choices') > 0)
+     ORDER BY question_id, question_version`,
+    id,
+  );
   const result = {
     id, title: String(row.title), messages: Number(row.messages), canvasObjects: Number(row.canvas_objects),
     notebookPages: Number(row.notebook_pages), attempts: Number(row.attempts), cards: Number(row.cards),
-    drafts: savedDrafts.length,
+    drafts: savedDrafts.length + answerDrafts.length,
     evidence: Number(row.evidence), conceptLinks: Number(row.concept_links), chessAnalyses: Number(row.chess_analyses), blocked,
   };
-  return { ...result, confirmation: payloadHash(id, { ...result, sequence: Number(row.last_sequence), savedDrafts }) };
+  return { ...result, confirmation: payloadHash(id, { ...result, sequence: Number(row.last_sequence), savedDrafts, answerDrafts }) };
 }
 
 export function deleteLibraryLesson(store: Store, id: string, confirmation: unknown) {
