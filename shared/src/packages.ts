@@ -189,10 +189,17 @@ export interface PackExportSelection {
   omitAssetIds?: string[];
 }
 
+export interface LessonPackExportSelection {
+  pageIds: string[];
+  title: string;
+  credit: Omit<PackSourceCredit, "id">;
+  omitAssetIds?: string[];
+}
+
 export interface PackExportPreview {
   manifest: LessonPackManifest;
   assets: (PackAssetReference & {
-    status: "included" | "omitted" | "missing" | "damaged";
+    status: "included" | "omitted" | "missing" | "damaged" | "pack_limit";
     activityTitles: string[];
   })[];
 }

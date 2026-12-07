@@ -3,14 +3,14 @@ import type { PackActivity, PackAsset, PackLessonMaterial, PackSourceCredit } fr
 import { assetUrl } from "../api.ts";
 import "./catalog.css";
 
-export function ActivityContent({ activity }: { activity: PackActivity }) {
+export function ActivityContent({ activity, showExplanation }: { activity: PackActivity; showExplanation?: boolean }) {
   return <>
     <p>{activity.prompt}</p>
     {activity.diagram && <pre role="img" aria-label={activity.diagram.description}>{activity.diagram.rows.join("\n")}</pre>}
     {activity.position && <p className="catalog-meta">Position · {activity.position.value}</p>}
-    <details>
+    <details open={showExplanation || undefined}>
       <summary>Explanation</summary>
-      <p>{activity.explanation}</p>
+      <p className="catalog-prompt-text">{activity.explanation}</p>
     </details>
   </>;
 }

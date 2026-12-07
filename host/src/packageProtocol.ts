@@ -6,13 +6,14 @@ import {
   type CatalogManifest,
   type InstallPackageCommand,
   type LessonPackManifest,
+  type LessonPackExportSelection,
   type PackageManifest,
   type PackageSource,
   type PackActivitySelection,
   type PackExportSelection,
   type UninstallCapabilityCommand,
 } from "@learnt/protocol";
-import { arr, InvalidPayload, lit, obj, optional, parse, pattern, promptContent, str, union, type Check } from "./protocol.ts";
+import { arr, InvalidPayload, lit, obj, objectIdCheck, optional, parse, pattern, promptContent, str, union, type Check } from "./protocol.ts";
 import { compareVersions } from "./packageRelease.ts";
 import { int } from "./protocol.ts";
 
@@ -66,6 +67,13 @@ const capability = obj({
   })),
 });
 
+const creditFields = {
+  title: name(200),
+  author: name(120),
+  url: optional(httpsUrl),
+  license: optional(name(200)),
+};
+
 const lessonPack = obj({
   ...summary,
   kind: lit("lesson-pack"),
@@ -92,10 +100,7 @@ const lessonPack = obj({
   }), { min: 1, max: 64 })),
   sources: arr(obj({
     id: materialId,
-    title: name(200),
-    author: name(120),
-    url: optional(httpsUrl),
-    license: optional(name(200)),
+    ...creditFields,
   }), { min: 1, max: 64 }),
 });
 
@@ -211,6 +216,18 @@ export function parsePackExport(value: unknown): PackExportSelection {
     omitAssetIds: optional(arr(materialId, { max: 64 })),
   }), value, "body");
   unique(selection.activityIds, "body.activityIds");
+  unique(selection.omitAssetIds ?? [], "body.omitAssetIds");
+  return selection;
+}
+
+export function parseLessonPackExport(value: unknown): LessonPackExportSelection {
+  const selection = parse<LessonPackExportSelection>(obj({
+    pageIds: arr(objectIdCheck, { min: 1, max: 64 }),
+    title: summary.title,
+    credit: obj(creditFields),
+    omitAssetIds: optional(arr(materialId, { max: 64 })),
+  }), value, "body");
+  unique(selection.pageIds, "body.pageIds");
   unique(selection.omitAssetIds ?? [], "body.omitAssetIds");
   return selection;
 }

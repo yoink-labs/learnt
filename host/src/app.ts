@@ -51,7 +51,7 @@ import { NotebookStore, notebookRoute } from "./notebook.ts";
 import { QuestionStore, questionRoute } from "./questions.ts";
 import { ObservationStore, observationRoute } from "./observations.ts";
 import { BankStore, bankRoute } from "./bank.ts";
-import { parseInstallPackage, parsePackActivity, parsePackExport, parsePackageSource, parseUninstallCapability } from "./packageProtocol.ts";
+import { parseInstallPackage, parseLessonPackExport, parsePackActivity, parsePackExport, parsePackageSource, parseUninstallCapability } from "./packageProtocol.ts";
 import { PackageStore } from "./packages.ts";
 import { CuratedCatalog } from "./packageCatalog.ts";
 import { ChessAnalyzer } from "./stockfish.ts";
@@ -748,6 +748,12 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     if (bankResult) return sendJson(res, bankResult.status, bankResult.body);
     const notebookResult = await notebookRoute(notebook, method, route, query, () => readJson(req));
     if (notebookResult) return sendJson(res, notebookResult.status, notebookResult.body);
+    const lessonExportRoute = /^\/lessons\/([^/]+)\/pack-export-preview$/.exec(route);
+    if (lessonExportRoute && method === "POST") {
+      const lessonId = decodeURIComponent(lessonExportRoute[1]!);
+      const preview = packages.previewLessonExport(lessonId, parseLessonPackExport(await readJson(req)));
+      return sendJson(res, 200, preview, { "cache-control": "no-store" });
+    }
     const lessonAssetRoute = /^\/lessons\/([^/]+)\/assets(?:\/([a-f0-9]{64}))?$/.exec(route);
     if (lessonAssetRoute) {
       const lessonId = decodeURIComponent(lessonAssetRoute[1]!);

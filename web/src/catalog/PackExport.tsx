@@ -4,6 +4,8 @@ import { api } from "../api.ts";
 import { downloadJson } from "../downloadJson.ts";
 import { ActivityContent, SourceCredits } from "./PackMaterial.tsx";
 
+const unavailableFile = { missing: "Missing file", damaged: "Damaged file", pack_limit: "Exceeds pack limits" };
+
 export function PackExport({ pack }: { pack: LessonPackManifest }) {
   const [activityIds, setActivityIds] = useState(() => pack.activities.map(({ id }) => id));
   const [omitted, setOmitted] = useState<string[]>([]);
@@ -24,8 +26,6 @@ export function PackExport({ pack }: { pack: LessonPackManifest }) {
     }
   }
 
-  const share = preview?.manifest;
-
   return <details className="catalog-section catalog-export">
     <summary>Export lesson pack</summary>
     <fieldset disabled={busy}>
@@ -44,26 +44,41 @@ export function PackExport({ pack }: { pack: LessonPackManifest }) {
     {!preview && <button className="btn btn--secondary" type="button" disabled={busy || activityIds.length === 0} onClick={() => void review()}>
       {busy ? "Preparing…" : "Preview export"}
     </button>}
-    {preview && share && <section className="catalog-export__preview" aria-label="Export preview" aria-busy={busy}>
+    {preview && <PackExportReview preview={preview} omitted={omitted} busy={busy} error={error}
+      onOmit={(id, include) => void review(include ? omitted.filter((key) => key !== id) : [...omitted, id])}
+      onRetry={() => void review(omitted)} />}
+  </details>;
+}
+
+export function PackExportReview({ preview, omitted, busy, error, onOmit, onRetry, showPassages = false }: {
+  preview: PackExportPreview;
+  omitted: string[];
+  busy: boolean;
+  error: string | null;
+  onOmit(id: string, include: boolean): void;
+  onRetry(): void;
+  showPassages?: boolean;
+}) {
+  const share = preview.manifest;
+  return <section className="catalog-export__preview" aria-label="Export preview" aria-busy={busy}>
       <h3>What the recipient receives</h3>
       <p><strong>{share.title}</strong> · By {share.author} · v{share.version}</p>
       <p>{share.description}</p>
-      {share.activities.map((activity) => <details key={activity.id} className="catalog-activity">
+      {share.activities.map((activity) => <details key={activity.id} className="catalog-activity" open={showPassages || undefined}>
         <summary>{activity.title}</summary>
-        <ActivityContent activity={activity} />
+        <ActivityContent activity={activity} showExplanation={showPassages} />
       </details>)}
       {preview.assets.length > 0 && <fieldset disabled={busy}>
         <legend>Referenced files</legend>
         {preview.assets.map(({ id, title, activityTitles, status }) => {
-          const available = status === "included" || status === "omitted";
           const file = share.assets?.find((asset) => asset.id === id);
           return <div key={id} className="pack-file">
-            {available ? <label>
+            {status === "included" || status === "omitted" ? <label>
               <input type="checkbox" checked={!omitted.includes(id)} aria-label={`Include ${title}`}
-                onChange={(event) => void review(event.currentTarget.checked ? omitted.filter((key) => key !== id) : [...omitted, id])} />
+                onChange={(event) => onOmit(id, event.currentTarget.checked)} />
               {title}
               {status === "omitted" && <span className="catalog-meta">· Omitted</span>}
-            </label> : <p><strong>{title}</strong> · {status === "missing" ? "Missing file" : "Damaged file"} · Excluded</p>}
+            </label> : <p><strong>{title}</strong> · {unavailableFile[status]} · Excluded</p>}
             <p className="catalog-meta">Used by {activityTitles.join(", ")}</p>
             {file?.data && <img alt={title} src={`data:${file.mime};base64,${file.data}`} />}
           </div>;
@@ -75,8 +90,6 @@ export function PackExport({ pack }: { pack: LessonPackManifest }) {
         : "None"}</p>
       <button className="btn btn--primary" type="button" disabled={busy || Boolean(error)}
         onClick={() => downloadJson(`${share.id}-${share.version}.json`, share, 0)}>Download export</button>
-      {error && <button className="btn btn--secondary" type="button" disabled={busy}
-        onClick={() => void review(omitted)}>Refresh preview</button>}
-    </section>}
-  </details>;
+      {error && <button className="btn btn--secondary" type="button" disabled={busy} onClick={onRetry}>Refresh preview</button>}
+    </section>;
 }

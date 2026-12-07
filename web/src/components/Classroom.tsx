@@ -1339,7 +1339,7 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
         {!notebook && notebookError && <div className="notebook-canvas-notice turn-status turn-status--failed" role="alert">{notebookError}</div>}
       </div>
       <div className="classroom__surface" hidden={!notebook}>
-        <NotebookPane active={notebook} lessonId={lessonId} pages={pages} objects={objects} target={notebookTarget}
+        <NotebookPane active={notebook} lessonId={lessonId} lessonTitle={state?.title ?? ""} pages={pages} objects={objects} target={notebookTarget}
           busy={notebookBusy} mathKeyboard={appearance.mathKeyboard} error={notebookError} run={notebookCommand} openCanvas={openCanvasObject}
           label={(objectId, expectedRevision, text) => notebookCommand({ kind: "object.label", objectId, expectedRevision, text })} />
       </div>

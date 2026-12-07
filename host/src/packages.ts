@@ -1,4 +1,5 @@
 import {
+  MAX_PACK_FILE_BYTES,
   PACKAGE_SCHEMA_VERSION,
   type CapabilityManifest,
   type CapabilityRequirement,
@@ -6,6 +7,7 @@ import {
   type InstallPackageCommand,
   type InstalledPackage,
   type LessonPackManifest,
+  type LessonPackExportSelection,
   type PackageEvents,
   type PackageInstalledEvent,
   type PackageLibrary,
@@ -14,6 +16,7 @@ import {
   type PackageReceipt,
   type PackageSource,
   type PackActivitySelection,
+  type PackAssetReference,
   type PackAsset,
   type PackExportPreview,
   type PackExportSelection,
@@ -24,6 +27,8 @@ import {
 import { hashImage, type AssetStore, type PreparedImage } from "./assets.ts";
 import { type Database, utcnow } from "./db.ts";
 import { registerAsset } from "./lessonAssets.ts";
+import { notebookPages } from "./notebook.ts";
+import { parsePackageManifest } from "./packageProtocol.ts";
 import { bundledPackages } from "./packageCatalog.ts";
 import { compareVersions, releaseContentHash, releaseIssues } from "./packageRelease.ts";
 import { resolveRuntime } from "./packageRuntime.ts";
@@ -92,11 +97,113 @@ export class PackageStore {
     const activities = pack.activities.filter((activity) => selected.has(activity.id));
     if (activities.length !== selected.size) throw new CommandRejected("not_found", "A selected activity is unavailable.", 404);
 
+    const preview = this.prepareExport(pack, activities, omitAssetIds);
+    const share = preview.manifest;
+    if (canonicalJson({ ...share, contentHash: pack.contentHash }) !== canonicalJson(pack)) {
+      const suffix = payloadHash("package.export", { ...share }).slice(0, 24);
+      share.id = `share-${suffix}`;
+    }
+    if (pack.contentHash !== undefined) share.contentHash = releaseContentHash(share);
+    return preview;
+  }
+
+  previewLessonExport(lessonId: string, { pageIds, title, credit, omitAssetIds = [] }: LessonPackExportSelection): PackExportPreview {
+    return this.db.read(() => {
+      if (!this.db.get("SELECT 1 FROM lessons WHERE id = ?", lessonId)) {
+        throw new CommandRejected("not_found", "Lesson not found.", 404);
+      }
+      const selected = new Set(pageIds);
+      const pages = notebookPages(this.db, lessonId).filter((page) => selected.has(page.id));
+      if (pages.length !== selected.size) throw new CommandRejected("not_found", "A selected Notebook page is unavailable.", 404);
+
+      // The export reads only selected current pages and their live image placements.
+      const objectIds = pages.flatMap((page) => page.blocks.flatMap((block) => block.kind === "diagram" ? block.objectIds : []));
+      const images = new Map<string, PackAssetReference>();
+      const rows = this.db.all(`
+        SELECT o.id, a.hash, a.mime, json_extract(o.state_json, '$.text') AS label
+          FROM canvas_objects o JOIN assets a ON a.hash = json_extract(o.state_json, '$.assetHash')
+          WHERE o.lesson_id = ? AND o.deleted = 0 AND o.kind = 'image'
+            AND o.id IN (SELECT value FROM json_each(?))`, lessonId, JSON.stringify(objectIds));
+      const source = { ...credit, id: "teaching-material" };
+      for (const row of rows) {
+        const hash = String(row.hash);
+        images.set(String(row.id), {
+          id: `image-${hash}`, title: String(row.label ?? "").trim().slice(0, 200) || "Notebook image",
+          hash, mime: row.mime as PackAssetReference["mime"], sourceIds: [source.id],
+        });
+      }
+
+      const files = new Map<string, PackAssetReference>();
+      const activities = pages.map((page, index) => {
+        const passages: string[] = [];
+        const assetIds = new Set<string>();
+        for (const block of page.blocks) {
+          if (block.kind === "passage") passages.push(block.text);
+          else for (const objectId of block.objectIds) {
+            const image = images.get(objectId);
+            if (!image) continue;
+            assetIds.add(image.id);
+            if (!files.has(image.id)) files.set(image.id, image);
+          }
+        }
+        const explanation = passages.join("\n\n");
+        if (!explanation.trim()) {
+          throw new CommandRejected("invalid_export_material", `Add a saved passage to “${page.title}” before sharing it.`, 400);
+        }
+        if (page.title.length > 120 || explanation.length > 8000) {
+          throw new CommandRejected("invalid_export_material", `“${page.title}” exceeds the pack limit of 120 characters for a page title or 8,000 for its passages.`, 400);
+        }
+        return {
+          id: `page-${index + 1}`, title: page.title,
+          prompt: `Review ${page.title}.`, explanation,
+          capabilities: [], sourceIds: [source.id], ...(assetIds.size && { assetIds: [...assetIds] }),
+        };
+      });
+      const pack: LessonPackManifest = {
+        schemaVersion: PACKAGE_SCHEMA_VERSION, kind: "lesson-pack",
+        id: "share-000000000000000000000000", version: "1.0.0", title, author: source.author,
+        description: "Teaching material from a lesson notebook.",
+        permissions: [], requires: [], activities, sources: [source],
+        ...(files.size && { assets: [...files.values()] }),
+      };
+      const preview = this.prepareExport(pack, activities, omitAssetIds, true);
+      preview.manifest.id = `share-${payloadHash("package.export", { ...preview.manifest }).slice(0, 24)}`;
+      parsePackageManifest(preview.manifest);
+      return preview;
+    });
+  }
+
+  private prepareExport(
+    pack: LessonPackManifest, activities: LessonPackManifest["activities"], omitAssetIds: string[], limitImages = false,
+  ): PackExportPreview {
     const referenced = new Set(activities.flatMap((activity) => activity.assetIds ?? []));
     const omitted = new Set(omitAssetIds);
     if (omitAssetIds.some((assetId) => !referenced.has(assetId))) {
       throw new CommandRejected("not_found", "An omitted file is not referenced by the selected activities.", 404);
     }
+    const capabilities = new Set(activities.flatMap((activity) => activity.capabilities));
+    const manifestFor = (assets: PackAsset[]): LessonPackManifest => {
+      const included = new Set(assets.map((asset) => asset.id));
+      const credits = new Set([...activities, ...assets].flatMap((material) => material.sourceIds));
+      return {
+        schemaVersion: pack.schemaVersion,
+        kind: "lesson-pack",
+        id: pack.id,
+        version: pack.version,
+        title: pack.title,
+        author: pack.author,
+        description: pack.description,
+        ...(pack.compatibleHost && { compatibleHost: pack.compatibleHost }),
+        permissions: [],
+        activities: activities.map(({ assetIds, ...activity }) => {
+          const references = assetIds?.filter((assetId) => included.has(assetId));
+          return { ...activity, ...(references?.length && { assetIds: references }) };
+        }),
+        requires: pack.requires.filter((requirement) => capabilities.has(requirement.id)),
+        sources: pack.sources.filter((source) => credits.has(source.id)),
+        ...(assets.length && { assets }),
+      };
+    };
     const assets: PackAsset[] = [];
     const items: PackExportPreview["assets"] = [];
     for (const { data: _, ...asset } of pack.assets ?? []) {
@@ -107,42 +214,23 @@ export class PackageStore {
         const bytes = this.exportBytes(asset);
         if (!bytes) status = "missing";
         else if (omitted.has(asset.id)) status = "omitted";
+        else if (limitImages && bytes.length > MAX_PACK_FILE_BYTES * 3 / 4) status = "pack_limit";
         else {
-          status = "included";
-          assets.push({ ...asset, data: bytes.toString("base64") });
+          const file = { ...asset, data: bytes.toString("base64") };
+          const candidate = limitImages ? manifestFor([...assets, file]) : null;
+          if (candidate && (assets.length >= 64 || candidate.activities.some((item) => (item.assetIds?.length ?? 0) > 32)
+            || Buffer.byteLength(JSON.stringify(candidate)) > MAX_PACK_FILE_BYTES)) status = "pack_limit";
+          else {
+            status = "included";
+            assets.push(file);
+          }
         }
       } catch {
         status = "damaged";
       }
       items.push({ ...asset, activityTitles, status });
     }
-    const included = new Set(assets.map((asset) => asset.id));
-    const capabilities = new Set(activities.flatMap((activity) => activity.capabilities));
-    const credits = new Set([...activities, ...assets].flatMap((material) => material.sourceIds));
-    const share: LessonPackManifest = {
-      schemaVersion: pack.schemaVersion,
-      kind: "lesson-pack",
-      id: pack.id,
-      version: pack.version,
-      title: pack.title,
-      author: pack.author,
-      description: pack.description,
-      ...(pack.compatibleHost && { compatibleHost: pack.compatibleHost }),
-      permissions: [],
-      activities: activities.map(({ assetIds, ...activity }) => {
-        const references = assetIds?.filter((assetId) => included.has(assetId));
-        return { ...activity, ...(references?.length && { assetIds: references }) };
-      }),
-      requires: pack.requires.filter((requirement) => capabilities.has(requirement.id)),
-      sources: pack.sources.filter((source) => credits.has(source.id)),
-      ...(assets.length && { assets }),
-    };
-    if (canonicalJson({ ...share, contentHash: pack.contentHash }) !== canonicalJson(pack)) {
-      const suffix = payloadHash("package.export", { ...share }).slice(0, 24);
-      share.id = `share-${suffix}`;
-    }
-    if (pack.contentHash !== undefined) share.contentHash = releaseContentHash(share);
-    return { manifest: share, assets: items };
+    return { manifest: manifestFor(assets), assets: items };
   }
 
   openActivity(store: Store, { id, version, activityId }: PackActivitySelection) {
