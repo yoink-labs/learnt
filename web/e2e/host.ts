@@ -32,6 +32,12 @@ class JourneyTutor extends DemoAdapter {
   private failFreeform = true;
 
   override send(params: TutorPrompt, sink: TurnSink): void {
+    if (params.text === "Transcribe this handwritten work." && params.freeformQuestion) {
+      const mark = sink.canvas!({
+        kind: "object.create", object: { kind: "mark", x: 40, y: 40, width: 20, height: 20 },
+      });
+      if (mark.ok || mark.code !== "forbidden") throw new Error("The tutor could modify a diagram draft during freeform practice.");
+    }
     if (params.text === "Revise the fraction exercise" || params.text === "Revise the fraction exercise again") {
       const prompt = params.text.endsWith("again") ? "Use a common denominator and explain why." : "Use twelfths and show the addition.";
       const opened = sink.question!({ ...FREEFORM_QUESTION, prompt });
@@ -61,6 +67,11 @@ class JourneyTutor extends DemoAdapter {
       if ([changed, opened, skipped].some((result) => result.ok || result.code !== "question_paused")) {
         throw new Error("A freeform reply could change the paused question.");
       }
+      const guidance = sink.tool!({
+        name: "set_teaching_guidance", actionId: "freeform-guidance",
+        args: { scope: "exercise", instruction: "Three twelfths and eight twelfths count the same-sized pieces." },
+      });
+      if (guidance.ok) throw new Error("A freeform reply could change guidance on the paused exercise.");
       if (this.failFreeform) {
         this.failFreeform = false;
         sink.error(new AdapterError("fixture_timeout", "The practice reply timed out. Try again.", true, "retry").toBody());

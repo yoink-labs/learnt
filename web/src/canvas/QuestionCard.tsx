@@ -62,7 +62,12 @@ export function QuestionCard({ view, answers, markCount, marking, viewing, submi
   /** Typed answers being written, per question (S12). */
   const [typed, setTyped] = useState<Record<string, string>>(() => {
     if (!draftScope) return {};
-    try { return JSON.parse(sessionStorage.getItem(draftScope) ?? "{}"); } catch { return {}; }
+    try {
+      const saved: unknown = JSON.parse(sessionStorage.getItem(draftScope) ?? "{}");
+      return saved && typeof saved === "object" && !Array.isArray(saved)
+        ? Object.fromEntries(Object.entries(saved).filter(([, draft]) => typeof draft === "string"))
+        : {};
+    } catch { return {}; }
   });
   useEffect(() => {
     if (!draftScope) return;

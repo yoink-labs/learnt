@@ -300,7 +300,7 @@ export class LibrarySettings {
   /** Keep only the learner's exact words. A tool cannot write guidance from a quote or invent text. */
   captureGuidanceIn(lessonId: string, message: Message, args: Record<string, unknown>) {
     const { scope, instruction } = args;
-    if (message.purpose || message.selection || Object.keys(args).length !== 2
+    if (message.purpose || message.selection || message.freeformQuestion || Object.keys(args).length !== 2
       || (scope !== "focus" && scope !== "exercise") || typeof instruction !== "string"
       || !instruction.trim() || [...instruction].length > 12000 || !message.text.includes(instruction)) {
       return invalid("Use the learner’s exact teaching preference from their current message.");

@@ -235,7 +235,13 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
   const work = useCanvas(lessonId);
   const pauseKey = `learnt:freeform:${lessonId}`;
   const [pausedQuestion, setPausedQuestion] = useState<PausedQuestion | null>(() => {
-    try { return JSON.parse(sessionStorage.getItem(pauseKey) ?? "null"); } catch { return null; }
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(pauseKey) ?? "null") as PausedQuestion | null;
+      const question = saved?.question;
+      return question?.lessonId === lessonId && typeof question.id === "string" && Number.isInteger(question.version)
+        && typeof question.prompt === "string" && question.criteria && question.skill && saved?.status
+        && Array.isArray(saved.attempts) && Array.isArray(saved.evidence) ? saved : null;
+    } catch { return null; }
   });
   const [resumedQuestion, setResumedQuestion] = useState<QuestionState | null>(null);
   const openRevisionButton = useRef<HTMLButtonElement>(null);
@@ -1069,7 +1075,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
               <button type="button" className="link-btn" aria-label="Remove selection" onClick={() => attach(null)}>×</button>
             </div>
           )}
-          {guidanceOpen && !answer && !attachment && <section className="composer-guidance" aria-label="Teaching guidance">
+          {guidanceOpen && !pausedQuestion && !answer && !attachment && <section className="composer-guidance" aria-label="Teaching guidance">
             {guidanceError ? <p role="alert">{guidanceError}</p> : guidance ? guidance.parts
               .filter((part) => part.source === "library prompt" || part.source === "focus override" || part.source === "exercise override")
               .map((part) => <div key={part.source}><strong>{part.title}</strong><div>{part.text}</div></div>)
@@ -1118,7 +1124,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
               )}
             </span>
             <div className="math-composer__actions">
-              {!answer && !attachment && <button className="btn btn--secondary btn--small" type="button"
+              {!pausedQuestion && !answer && !attachment && <button className="btn btn--secondary btn--small" type="button"
                 aria-expanded={guidanceOpen} onClick={() => setGuidanceOpen(!guidanceOpen)}>Guidance</button>}
               <button className="btn btn--secondary btn--small" type="button" disabled={!restored} title="Edit the equation at the cursor" onClick={openEditor}>Equation</button>
               {!pausedQuestion && attachment?.kind !== "code_run" && <button className="btn btn--secondary btn--small" type="button"
