@@ -29,6 +29,13 @@ function itemDate(item: StudyItem, today: string): string {
   return item.date < today ? `Overdue · ${dateLabel(item.date)}` : dateLabel(item.date);
 }
 
+function StudyPrerequisites({ item, titles }: { item: StudyItem; titles: ReadonlyMap<string, string> }) {
+  if (!item.completed && item.prerequisiteIds?.length) {
+    return <div className="meta">Schedule after {item.prerequisiteIds.map((id) => titles.get(id)).join(", ")}</div>;
+  }
+  return null;
+}
+
 function useStudy(goalId?: string) {
   const [library, setLibrary] = useState<StudyLibrary | null>(null);
   const [selected, setSelected] = useState<StudyPlan | null>(null);
@@ -242,6 +249,7 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
       && plan.research === "retry" && plan.revision === failedCommand.expectedRevision))
     && (failedCommand.kind !== "turn.cancel" || plan?.researchTurnId === failedCommand.turnId);
   const overflow = plan?.items.filter((item) => !item.date && !item.completed && !item.sharedWith) ?? [];
+  const activityTitles = new Map(plan?.items.map(({ id, title }) => [id, title]));
   const readiness = plan ? assessmentReadiness(plan) : null;
   const remaining = readiness?.remainingMinutes ?? 0;
   const sharedItems = plan?.items.filter((item) => item.sharedWith) ?? [];
@@ -426,7 +434,11 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                   {active && <button className="btn btn--secondary btn--small" onClick={() => setEditing(plan)}>Change deadline or study time</button>}
                 </div>
                 {overflow.map((item) => <div className="study-row" key={item.id}>
-                  <div><strong><Prose compact text={item.title} /></strong><div className="meta">{item.minutes} min{plan.milestoneIds?.includes(item.id) && " · Milestone"}</div></div>
+                  <div>
+                    <strong><Prose compact text={item.title} /></strong>
+                    <div className="meta">{item.minutes} min{plan.milestoneIds?.includes(item.id) && " · Milestone"}</div>
+                    <StudyPrerequisites item={item} titles={activityTitles} />
+                  </div>
                   <StartPractice item={item} busy={action.busy} archived={!active} start={() => start(plan, item.id)} />
                 </div>)}
               </section>}
@@ -455,6 +467,7 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                     <div>
                       <div className="meta">{itemDate(item, plan.today)} · {item.minutes} min{plan.milestoneIds?.includes(item.id) && " · Milestone"}</div>
                       <strong><Prose compact text={item.title} /></strong>
+                      <StudyPrerequisites item={item} titles={activityTitles} />
                       <div className="study-item-description"><Prose text={item.description} /></div>
                       <div className="study-item-sources">
                         {item.sourceIndexes.map((index) => <a key={index} className="study-link"

@@ -1,8 +1,57 @@
 import { describe, expect, it } from "vitest";
 import { studyDate } from "@learnt/protocol";
-import { fitStudy, reserveStudyReviews, studyCapacity } from "../src/scheduleStudy.ts";
+import { fitSharedStudy, fitStudy, reserveStudyReviews, studyCapacity } from "../src/scheduleStudy.ts";
 
 describe("study capacity", () => {
+  it("fits a chain and its extra prerequisite before higher-priority dependent practice", () => {
+    const activities = [
+      { id: "drill", minutes: 10, prerequisiteIds: ["practice", "reading"] },
+      { id: "practice", minutes: 20, prerequisiteIds: ["basics"] },
+      { id: "reading", minutes: 10 },
+      { id: "basics", minutes: 20 },
+    ];
+    const availability = Array(7).fill(60);
+    const bookings = [{ date: "2026-03-09", minutes: 60 }];
+    expect(fitStudy(activities, "2026-03-08", "2026-03-13", availability, bookings)).toEqual({
+      basics: "2026-03-08", practice: "2026-03-10", reading: "2026-03-08", drill: "2026-03-11",
+    });
+    expect(fitSharedStudy(activities, "2026-03-08", "2026-03-13", availability, bookings)).toEqual({
+      basics: "2026-03-11", practice: "2026-03-12", reading: "2026-03-12", drill: "2026-03-13",
+    });
+  });
+
+  it("keeps unfittable chains unscheduled and fits unrelated activities and work after completion", () => {
+    const activities = [
+      { id: "drill", minutes: 10, prerequisiteIds: ["basics"] },
+      { id: "basics", minutes: 90 },
+      { id: "unrelated", minutes: 15 },
+    ];
+    for (const fit of [fitStudy, fitSharedStudy]) {
+      const args = ["2026-03-08", "2026-03-08", Array(7).fill(60)] as const;
+      expect(fit(activities, ...args)).toEqual({ basics: null, drill: null, unrelated: "2026-03-08" });
+      expect(fit([activities[0]!], ...args, [], new Set(["basics"]))).toEqual({ drill: "2026-03-08" });
+    }
+  });
+
+  it("propagates review displacement through a prerequisite chain and releases it when the review is completed", () => {
+    const today = "2026-03-08";
+    const deadline = "2026-03-10";
+    const review = { activityId: "earlier", title: "Review earlier skill", step: 0, due: today, lessonId: null,
+      needsFresh: false, attemptId: null, status: "due" as const };
+    const goal = { id: "goal", today, deadline, timezone: "UTC", fixed: false, ordered: false, availability: Array(7).fill(20),
+      practices: [
+        { id: "extension", date: deadline, minutes: 10, completed: false, prerequisiteIds: ["practice"] },
+        { id: "practice", date: "2026-03-09", minutes: 10, completed: false, prerequisiteIds: ["basics"] },
+        { id: "basics", date: today, minutes: 20, completed: false },
+      ] };
+    expect(Object.fromEntries(reserveStudyReviews([{ ...goal, reviews: [review] }]).dates.get(goal.id)!)).toEqual({
+      basics: "2026-03-09", practice: deadline, extension: null,
+    });
+    expect(Object.fromEntries(reserveStudyReviews([{ ...goal, reviews: [{ ...review, status: "completed" }] }]).dates.get(goal.id)!)).toEqual({
+      basics: today, practice: "2026-03-09", extension: deadline,
+    });
+  });
+
   it("fills available days by priority, using spare minutes for shorter work", () => {
     const availability = Object.freeze([0, 45, 20, 0, 0, 0, 0]);
     const activities = Object.freeze([
