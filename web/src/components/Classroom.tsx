@@ -567,6 +567,12 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
     requestAnimationFrame(() => input.current?.focus());
   };
 
+  const discussRun = (value: SelectionAttachment) => {
+    setAnswer(false);
+    setPhotoAnswer(undefined);
+    askAbout(value);
+  };
+
   const transcribe = async (photo: SelectionAttachment) => {
     if (mode !== "ready" || notReady) return;
     setSending(true);
@@ -929,7 +935,7 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
                 }}>×</button>}
             </li>)}
           </ul>}
-          {!outbox.first && !!files.length && !answer && !!work.answerView.questions.length && (
+          {!outbox.first && !!files.length && !answer && attachment?.kind !== "code_run" && !!work.answerView.questions.length && (
             <label className="composer__selection composer-photo-target">
               <span>Send photos to</span>
               <select value={photoAnswer?.questionId ?? ""} onChange={(event) => {
@@ -953,7 +959,9 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
           </div>}
           {attachment && (
             <div className="composer__selection">
-              <div><strong>Ask about this</strong><div className="composer__preview">{attachment.preview}</div></div>
+              <div><strong>{attachment.kind === "code_run" ? "Discuss this run" : "Ask about this"}</strong>
+                <div className="composer__preview">{attachment.preview}</div>
+              </div>
               <button type="button" className="link-btn" aria-label="Remove selection" onClick={() => attach(null)}>×</button>
             </div>
           )}
@@ -1003,8 +1011,9 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
               {!answer && !attachment && <button className="btn btn--secondary btn--small" type="button"
                 aria-expanded={guidanceOpen} onClick={() => setGuidanceOpen(!guidanceOpen)}>Guidance</button>}
               <button className="btn btn--secondary btn--small" type="button" disabled={!restored} title="Edit the equation at the cursor" onClick={openEditor}>Equation</button>
-              <button className="btn btn--secondary btn--small" type="button" disabled={!restored || sending} aria-pressed={answer}
-                onClick={() => { setAnswer(!answer); input.current?.focus(); }}>{answer ? "Use message" : "Math answer"}</button>
+              {attachment?.kind !== "code_run" && <button className="btn btn--secondary btn--small" type="button"
+                disabled={!restored || sending} aria-pressed={answer}
+                onClick={() => { setAnswer(!answer); input.current?.focus(); }}>{answer ? "Use message" : "Math answer"}</button>}
               {streaming ? (
                 <button type="button" className="btn btn--secondary btn--small" onClick={onStop} data-testid="stop">
                   <span className="stop-square" aria-hidden="true" /> Stop
@@ -1109,7 +1118,7 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
       </div>
       {workVisited && <div className="classroom__work-slot" hidden={!workOpen}>
         <WorkPane lessonId={lessonId} coaching={state?.coaching} draft={state?.coachingDraft}
-          connected={connection === "live"} replying={!!streaming} />
+          connected={connection === "live"} replying={!!streaming} onDiscuss={discussRun} />
       </div>}
     </div>
   );

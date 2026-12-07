@@ -20,6 +20,7 @@ import {
   CHESS_CAPABILITY,
   DEFAULT_VIEWPORT,
   panBy,
+  codeRunPreview,
   learnerGestureKey,
   layoutObjects,
   placedBounds,
@@ -33,6 +34,7 @@ import {
   isObjectCommand,
   type CanvasHistory,
   type CanvasObject,
+  type CodeRun,
   type EditAuthor,
   type HistoryCommand,
   type HistoryCommandResult,
@@ -49,6 +51,7 @@ import {
   type TutorUndoPreview,
   type ViewState,
 } from "@learnt/protocol";
+import { getCodeRun } from "./codeRuns.ts";
 import { utcnow, type Row } from "./db.ts";
 import { InvalidPayload, objectIdCheck, parseLessonCommand, parseSaveViewState, clientIdCheck } from "./protocol.ts";
 import { canonicalJson, CommandRejected, newId, payloadHash, type Outcome, type Receipt, type Store } from "./store.ts";
@@ -84,7 +87,15 @@ export function resolveSelection(store: Store, lessonId: string, ref: SelectionR
   attachment: SelectionAttachment;
   selectedObject: CanvasObject | null;
   passage?: string;
+  codeRun?: CodeRun;
 } {
+  if (ref.kind === "code_run") {
+    const codeRun = getCodeRun(store, lessonId, ref.runId);
+    if (codeRun.status === "running") {
+      throw new CommandRejected("run_in_progress", "Wait for this run to finish before discussing it.", 409);
+    }
+    return { attachment: { ...ref, preview: codeRunPreview(codeRun) }, selectedObject: null, codeRun };
+  }
   if (ref.kind === "passage") {
     const { text } = store.tutorReply(lessonId, ref.messageId);
     const passage = text.slice(ref.start, ref.end);

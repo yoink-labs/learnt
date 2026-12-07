@@ -19,6 +19,69 @@ async function startLesson(page: Page, question: string) {
   await expect(conversation(page).getByTestId("tutor-message")).toHaveCount(1);
 }
 
+test("discusses the selected saved code run and keeps both references on reopen", async ({ page, host }, testInfo) => {
+  const title = "How do I test a JavaScript function?";
+  await page.goto(host.signIn);
+  await startLesson(page, title);
+  const workTab = page.getByRole("tab", { name: "Independent work", exact: true });
+  await workTab.click();
+  const work = page.getByRole("region", { name: "Independent work" });
+  await work.getByRole("radio", { name: "Code", exact: true }).check();
+  await work.getByRole("textbox", { name: "Learning objective" }).fill("Check that add returns the sum");
+  await work.getByRole("button", { name: "Start Watch along" }).click();
+  await work.getByRole("button", { name: "Watch along on" }).click();
+  const draft = work.getByRole("textbox", { name: "Code draft" });
+  await draft.fill("function add(a, b) { return a - b; }");
+  const tests = work.locator("summary").filter({ hasText: /^Tests/ });
+  await tests.click();
+  await work.getByRole("textbox", { name: "JavaScript tests" }).fill('test("adds positives", () => assert.equal(add(2, 3), 5));');
+  const run = work.getByRole("button", { name: "Run code and tests", exact: true });
+  const history = work.getByLabel("Code run history");
+  await run.click();
+  await expect(history.getByRole("status")).toHaveText("Failed · Revision 2");
+  await draft.fill("function add(a, b) { return a + b; }");
+  await run.click();
+  await expect(history.getByRole("status")).toHaveText("Passed · Revision 3");
+  await tests.click();
+
+  const chat = conversation(page);
+  const input = chat.getByRole("textbox", { name: "Message", exact: true });
+  const selection = history.getByRole("combobox", { name: "Saved code attempt" });
+  const askAbout = async (index: number, status: string, question: string) => {
+    await selection.selectOption({ index });
+    await history.getByRole("button", { name: "Discuss this run" }).click();
+    await expect(input).toBeFocused();
+    await expect(chat.locator(".composer__preview")).toContainText(status);
+    await expect(chat.getByRole("button", { name: "Math answer" })).toHaveCount(0);
+    await input.fill(question);
+    if (index === 1 && process.env.LEARNT_E2E_PROOF === "1") {
+      await page.screenshot({ path: testInfo.outputPath("selected-code-run.png"), scale: "css" });
+      await page.waitForTimeout(800);
+    }
+    await input.press("Enter");
+    await expect(chat.getByTestId("learner-message").last()).toContainText(status);
+    await expect(chat.getByTestId("tutor-message").last()).toContainText(status);
+    if (process.env.LEARNT_E2E_PROOF === "1") await page.waitForTimeout(800);
+  };
+
+  await askAbout(1, "Revision 2 · Failed", "Why did the test fail on this run?");
+  await askAbout(0, "Revision 3 · Passed", "What changed in this run?");
+  await home(page).click();
+  await lessonLink(page, title).click();
+  await expect(chat.getByTestId("learner-message").filter({ hasText: "Why did the test fail on this run?" }))
+    .toContainText("Revision 2 · Failed");
+  await expect(chat.getByTestId("learner-message").filter({ hasText: "What changed in this run?" }))
+    .toContainText("Revision 3 · Passed");
+  await workTab.click();
+  await selection.selectOption({ index: 1 });
+  await expect(history.getByLabel("Submitted code")).toHaveText("function add(a, b) { return a - b; }");
+  await expect(history.getByLabel("Run output")).toContainText("FAIL · adds positives");
+  if (process.env.LEARNT_E2E_PROOF === "1") {
+    await page.waitForTimeout(1200);
+    await page.close();
+  }
+});
+
 test("a tutor detour stays optional and returning restores the learner's draft", async ({ page, host }) => {
   await page.goto(host.signIn);
   await startLesson(page, lesson);

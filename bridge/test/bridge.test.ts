@@ -55,6 +55,27 @@ describe("demo adapter (in-process TutorAdapter contract)", () => {
     expect(joined).toBe(demoReply("Why is the sky blue?", 1));
   });
 
+  it("discusses the saved run when the learner also attaches a photo", async () => {
+    const adapter = new DemoAdapter(0);
+    const { threadId } = await adapter.openThread({ lessonId: "lesson", model: null, history: [] });
+    const r = recorder();
+    adapter.send({
+      threadId, turnId: "turn", text: "Why did this fail?", context: {
+        selection: { kind: "code_run", runId: "run", preview: "Failed run" },
+        selectedObject: null, changes: [], attachments: [{ name: "notes.png" }],
+        codeRun: {
+          id: "run", revision: { objectId: "draft", revision: 2 }, status: "failed",
+          source: "const sum = -1;", tests: "test('sum', () => assert.equal(sum, 5));",
+          prediction: null, updates: [{ type: "test", result: { name: "sum", passed: false } }],
+          startedAt: "2026-01-01T00:00:00Z", finishedAt: "2026-01-01T00:00:01Z",
+        },
+      },
+    }, { ...r.sink, tool: () => { throw new Error("Unexpected tool call"); } });
+    const done = await r.waitFor((m) => m.type === "completed");
+    expect(done).toMatchObject({ text: expect.stringContaining("Revision 2 · Failed") });
+    expect(done).toMatchObject({ text: expect.stringContaining("attachment here in chat") });
+  });
+
   it("a follow-up on a thread reopened from saved history builds on the earlier question", async () => {
     const adapter = new DemoAdapter(0);
     const history = [
