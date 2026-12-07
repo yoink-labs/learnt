@@ -30,9 +30,10 @@ import type { CardRevisit, QuestionBank } from "./bank.ts";
 import type { ConceptGraph, ConnectConcepts } from "./concepts.ts";
 import type { SearchFilter, SearchResponse } from "./search.ts";
 import type {
-  InstallPackageCommand, LessonPackManifest, PackageEvents, PackageLibrary, PackagePreview, PackageReceipt, PackageSource,
-  PackageSummary, PackActivitySelection, PackExportSelection,
+  InstallPackageCommand, PackageEvents, PackageLibrary, PackagePreview, PackageReceipt, PackageSource,
+  PackageSummary, PackActivitySelection, PackExportPreview, PackExportSelection,
 } from "./packages.ts";
+import type { PackageUninstalledEvent, UninstallCapabilityCommand } from "./packages.ts";
 import type { ContinuePreview, ReadingState, ReadingUpdate } from "./reading.ts";
 import type { LessonViewState } from "./reconcile.ts";
 import type { FocusBundleOptions, FocusBundleSelection, SharedFocusBundle, SharedStudyPlan, StudyShare, StudySchedule, StudyCommand, StudyCommandResult, StudyLibrary, StudyPlan } from "./study.ts";
@@ -178,14 +179,16 @@ export function createHostApi(opts: HostApiOptions = {}) {
     installPackage: (command: InstallPackageCommand) =>
       call<PackageReceipt>("/catalog/install", { method: "POST", body: JSON.stringify(command) }),
     chessAnalyses: (lessonId: string, objectId: string) =>
-      call<{ analyses: SavedChessAnalysis[] }>(`/lessons/${encodeURIComponent(lessonId)}/chess-analysis?objectId=${encodeURIComponent(objectId)}`),
+      call<{ analyses: SavedChessAnalysis[]; capabilityAvailable: boolean }>(`/lessons/${encodeURIComponent(lessonId)}/chess-analysis?objectId=${encodeURIComponent(objectId)}`),
     analyzeChess: (lessonId: string, objectId: string, revision: number) =>
       call<SavedChessAnalysis>(`/lessons/${encodeURIComponent(lessonId)}/chess-analysis`, {
         method: "POST", body: JSON.stringify({ objectId, revision }),
       }),
     installedPackages: () => call<PackageLibrary>("/library/packages"),
+    uninstallCapability: (command: UninstallCapabilityCommand) =>
+      call<PackageUninstalledEvent>("/library/packages/uninstall", { method: "POST", body: JSON.stringify(command) }),
     previewPackExport: (selection: PackExportSelection) =>
-      call<LessonPackManifest>("/library/packages/export", { method: "POST", body: JSON.stringify(selection) }),
+      call<PackExportPreview>("/library/packages/export-preview", { method: "POST", body: JSON.stringify(selection) }),
     openPackActivity: (selection: PackActivitySelection) =>
       call<{ lessonId: string }>("/library/packages/open-activity", { method: "POST", body: JSON.stringify(selection) }),
     packageEvents: (after: number) => call<PackageEvents>(`/library/package-events?after=${after}`),

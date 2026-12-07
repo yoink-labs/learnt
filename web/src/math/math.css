@@ -66,24 +66,12 @@
 .canvas__equation-entry .math-preview { margin: 0; }
 
 @media (max-width: 700px) {
-  .classroom .split__pane { flex: 1 1 0 !important; }
-  .classroom .split__handle, .classroom .topbar > .segmented { display: none; }
-  .classroom--chat .split__pane--fill,
-  .classroom--canvas .split__pane:not(.split__pane--fill) { display: none; }
-  .classroom__pane-switch { display: inline-flex; }
-  .app-shell--rail > .rail { display: none; }
-  .classroom .topbar { gap: .45rem; padding: .5rem; }
-  .classroom__find { white-space: nowrap; }
-  .classroom .model-chip { display: none; }
   .classroom .composer__bar { flex-wrap: wrap; gap: .25rem; }
   .classroom .composer__hint { flex: 1 0 100%; }
   .classroom .composer-wrap { padding: .4rem; }
   .classroom .composer__input, .equation-dialog__lines textarea, .equation-search input { font-size: 16px; }
   .math-keyboard { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .math-keyboard button { min-height: 2.3rem; }
-}
-@media (min-width: 701px) {
-  .classroom__pane-switch { display: none; }
 }
 .canvas__edit-form { position: absolute; z-index: 3; }
 .canvas__edit-form .canvas__editor { position: static; width: 100%; display: block; }

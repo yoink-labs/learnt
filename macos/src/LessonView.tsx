@@ -7,12 +7,14 @@ import {
   composerHint,
   composerMode,
   errorText,
+  glossaryExchanges,
   Intents,
   mathAnswer,
   retryableTurn,
   searchLink,
   timeline,
   turnNotice,
+  type DeviceAppearance,
   type LessonExplorations,
   type DiagramPreview,
   type SearchLocation,
@@ -27,8 +29,9 @@ import { Diagram } from './QuestionBankView';
 import { useLessonFeed } from './useLessonFeed';
 import { StudyTimer, useStudyTimer } from './StudyTimer';
 import { NotebookView } from './NotebookView';
-import { EquationTools } from './math/EquationTools';
+import { EquationTools, type EquationEditorHandle } from './math/EquationTools';
 import { MathText } from './math/MathText';
+import { LessonGlossary } from './Glossary';
 
 const MESSAGE_LIMIT = 20_000;
 type LessonStyles = ReturnType<typeof makeStyles>;
@@ -145,6 +148,8 @@ interface ClassroomRequest {
 /** The legacy AppKit view takes layout styles. Interaction belongs to the RN wrapper. */
 export interface NativeClassroomProps {
   request: ClassroomRequest & { lessonId: string };
+  deviceAppearance: DeviceAppearance;
+  shortcut?: { action: 'equation' | 'ask'; id: number };
   pointerEvents?: never;
   style?: StyleProp<Omit<ViewStyle, 'pointerEvents'> & { pointerEvents?: never }>;
 }
@@ -161,7 +166,7 @@ function targetMessage(target: SearchLocation | undefined): string | null {
  * `target` (S14): a search result in this lesson. Its message is highlighted and scrolled to; a
  * diagram is shown at the revision found and links to its canvas location.
  */
-export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPreview, colors, scale, reducedMotion, settingsOpen }: {
+export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPreview, colors, scale, appearance, shortcut, settingsOpen }: {
   conn: HostConnection;
   lessonId: string;
   onOpen: (id: string, messageId?: string) => void;
@@ -170,10 +175,12 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
   diagramPreview?: DiagramPreview;
   colors: typeof import('./theme').colors;
   scale: number;
-  reducedMotion: boolean;
+  appearance: DeviceAppearance;
+  shortcut?: { action: 'equation' | 'ask' | 'workspace'; id: number };
   settingsOpen: boolean;
 }) {
   const styles = makeStyles(colors, scale);
+  const { reducedMotion, mathKeyboard } = appearance;
   const wasLoaded = useRef(false);
   const { state, error, connection } = useLessonFeed(conn, lessonId);
   const draftState = useLessonDraft(conn, lessonId, connection === 'live');
@@ -207,6 +214,26 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
     if (!objectId) setNotebook(false);
     setEmbedded(true);
   };
+  const composerEditor = useRef<EquationEditorHandle>(null);
+  const notebookEditor = useRef<EquationEditorHandle>(null);
+  const lastShortcut = useRef(shortcut?.id);
+  const [embeddedShortcut, setEmbeddedShortcut] = useState<NativeClassroomProps['shortcut']>();
+  useEffect(() => {
+    if (!shortcut || shortcut.id === lastShortcut.current) return;
+    lastShortcut.current = shortcut.id;
+    if (settingsOpen || !state) return;
+    const { action, id } = shortcut;
+    if (action === 'workspace') {
+      if (embedded) {
+        setEmbedded(false);
+        setNotebook(true);
+      } else openClassroom('canvas');
+    } else if (embedded) {
+      setEmbeddedShortcut({ action, id });
+    } else if (action === 'equation') {
+      (notebook ? notebookEditor : composerEditor).current?.open();
+    }
+  });
   const [sending, setSending] = useState(false);
   /** Text whose send failed on the network: Retry resends it with the same command ID. */
   const [unsent, setUnsent] = useState<{ text: string; answer: boolean; key: string } | null>(null);
@@ -402,6 +429,7 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
       <View style={notebook && !embedded ? styles.workspace : styles.hidden} accessibilityElementsHidden={!notebook || embedded}>
         <NotebookView conn={conn} lessonId={lessonId} pages={state?.notebook} objects={notebookObjects}
           active={notebook && !embedded} target={target?.kind === 'notebook' ? target : undefined}
+          mathKeyboard={mathKeyboard} equationEditor={notebookEditor}
           openCanvas={(id) => openClassroom('canvas', id)} />
       </View>
       <View style={[styles.nativeChat, embedded && styles.concealed, notebook && styles.hidden]} accessibilityElementsHidden={embedded} pointerEvents={embedded ? 'none' : 'auto'}>
@@ -441,6 +469,7 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
         </View>
       )}
       {exploreError && <Text accessibilityRole="alert" style={styles.sendErrorText}>{exploreError}</Text>}
+      <LessonGlossary exchanges={glossaryExchanges(state?.messages ?? [])} onSource={onOpen} colors={colors} scale={scale} />
       {draftState.initialAnchor !== undefined && (state || error) && <ScrollView
         onScrollBeginDrag={studyTimer.activity}
         ref={scroller}
@@ -549,7 +578,7 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
             <Text style={styles.retry}>{answer ? 'Use message' : 'Math answer'}</Text>
           </Pressable>
         </View>
-        <EquationTools text={draft} selection={selection} limit={MESSAGE_LIMIT} previewStyle={styles.body}
+        <EquationTools ref={composerEditor} mathKeyboard={mathKeyboard} text={draft} selection={selection} limit={MESSAGE_LIMIT} previewStyle={styles.body}
           onChange={draftState.change} onClose={() => input.current?.focus()} disabled={mode !== 'ready'} />
         <View style={styles.composerRow}>
           <TextInput
@@ -598,7 +627,7 @@ export function LessonView({ conn, lessonId, onOpen, onStudy, target, diagramPre
       </View>
       {state && <View style={[styles.embedded, !embedded && styles.concealed]}
         accessibilityElementsHidden={!embedded} pointerEvents={embedded ? 'auto' : 'none'}>
-        <EmbeddedClassroom style={styles.content} request={{ ...request, lessonId }} />
+        <EmbeddedClassroom style={styles.content} deviceAppearance={appearance} shortcut={embeddedShortcut} request={{ ...request, lessonId }} />
       </View>}
       </View>
     </View>

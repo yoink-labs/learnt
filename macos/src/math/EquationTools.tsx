@@ -1,4 +1,4 @@
-import React, { useRef, useState, type RefObject } from 'react';
+import React, { useImperativeHandle, useRef, useState, type Ref, type RefObject } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, type StyleProp, type TextStyle } from 'react-native';
 import { delimit, equationAt, insertAt, readDerivation, structures, writeDerivation } from '@learnt/protocol';
 import { colors } from '../theme';
@@ -6,7 +6,11 @@ import { MathText } from './MathText';
 
 export type Selection = { start: number; end: number };
 
-export function EquationTools({ text, selection, limit, onChange, onClose, disabled, previewStyle }: {
+export interface EquationEditorHandle { open: () => void }
+
+export function EquationTools({ ref, text, selection, limit, onChange, onClose, disabled, previewStyle, mathKeyboard = true }: {
+  ref?: Ref<EquationEditorHandle>;
+  mathKeyboard?: boolean;
   text: string;
   selection: RefObject<Selection | null>;
   limit: number;
@@ -16,6 +20,12 @@ export function EquationTools({ text, selection, limit, onChange, onClose, disab
   previewStyle?: StyleProp<TextStyle>;
 }) {
   const [target, setTarget] = useState<(ReturnType<typeof equationAt> & { text: string }) | null>(null);
+  const open = () => {
+    if (disabled || target) return;
+    const { start, end } = selection.current ?? { start: text.length, end: text.length };
+    setTarget({ ...equationAt(text, Math.min(start, text.length), Math.min(end, text.length)), text });
+  };
+  useImperativeHandle(ref, () => ({ open }));
   const close = () => {
     setTarget(null);
     onClose();
@@ -24,22 +34,20 @@ export function EquationTools({ text, selection, limit, onChange, onClose, disab
     {text.includes('$') && !target && <ScrollView style={styles.preview}>
       <MathText text={text} style={previewStyle} provisional />
     </ScrollView>}
-    {target ? <Editor latex={target.latex} display={target.display}
+    {target ? <Editor latex={target.latex} display={target.display} mathKeyboard={mathKeyboard}
       limit={limit - target.text.length + target.end - target.start}
       disabled={disabled || target.text !== text}
       onCancel={close} onSave={(equation) => {
         onChange(insertAt(text, target.start, target.end, equation).text);
         close();
       }} />
-      : <Key label="Equation editor" disabled={disabled} onPress={() => {
-        const { start, end } = selection.current ?? { start: text.length, end: text.length };
-        setTarget({ ...equationAt(text, Math.min(start, text.length), Math.min(end, text.length)), text });
-      }} />}
+      : <Key label="Equation editor" disabled={disabled} onPress={open} />}
   </>;
 }
 
-function Editor({ latex, display, limit, disabled, onCancel, onSave }: {
+function Editor({ latex, display, limit, disabled, mathKeyboard, onCancel, onSave }: {
   latex: string;
+  mathKeyboard: boolean;
   display: boolean;
   limit: number;
   disabled?: boolean;
@@ -69,7 +77,7 @@ function Editor({ latex, display, limit, disabled, onCancel, onSave }: {
   };
 
   return <View style={styles.editor} accessibilityLabel="Equation editor">
-    <View style={styles.row}>
+    {mathKeyboard && <View accessibilityLabel="On-screen math keyboard" style={styles.row}>
       {structures.map(({ label, glyph, latex: template, slot }) => (
         <Key key={label} label={label} glyph={glyph} onPress={() => {
           const { start, end } = caret.current ?? { start: line.length, end: line.length };
@@ -80,7 +88,7 @@ function Editor({ latex, display, limit, disabled, onCancel, onSave }: {
           field.current?.focus();
         }} />
       ))}
-    </View>
+    </View>}
     {multi && <ScrollView style={styles.lines}>
       {lines.map((value, index) => <Key key={index} label={`Line ${index + 1}`}
         glyph={`Line ${index + 1} · ${value || 'Empty'}`} selected={index === active} onPress={() => select(index, value)} />)}

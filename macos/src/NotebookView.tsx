@@ -9,7 +9,7 @@ import {
 } from '@learnt/protocol';
 import type { HostConnection } from './host';
 import { Prose } from './markdown/Prose';
-import { EquationTools, type Selection } from './math/EquationTools';
+import { EquationTools, type EquationEditorHandle, type Selection } from './math/EquationTools';
 import { NotebookDiagram } from './NotebookDiagram';
 import { NotebookScroll } from './NotebookScroll';
 import { colors } from './theme';
@@ -28,7 +28,7 @@ const outlineKeys = [
 ];
 const EMPTY_PAGES: NotebookPage[] = [];
 
-export function NotebookView({ conn, lessonId, pages: loadedPages, objects, target, active, openCanvas }: {
+export function NotebookView({ conn, lessonId, pages: loadedPages, objects, target, active, openCanvas, mathKeyboard, equationEditor }: {
   conn: HostConnection;
   lessonId: string;
   pages?: NotebookPage[];
@@ -36,6 +36,8 @@ export function NotebookView({ conn, lessonId, pages: loadedPages, objects, targ
   target?: Target;
   active: boolean;
   openCanvas: (id: string) => void;
+  mathKeyboard?: boolean;
+  equationEditor?: React.Ref<EquationEditorHandle>;
 }) {
   const { initial, save: savePosition } = useNotebookPosition(conn, lessonId, active);
   const pages = loadedPages ?? EMPTY_PAGES;
@@ -325,7 +327,7 @@ export function NotebookView({ conn, lessonId, pages: loadedPages, objects, targ
                     maxLength={NOTEBOOK_PASSAGE_LIMIT} value={draft.text}
                     onSelectionChange={({ nativeEvent }) => { selection.current = nativeEvent.selection; }}
                     onChangeText={(text) => setDraft({ ...draft, text })} />
-                  <EquationTools key={draft.id} text={draft.text} selection={selection} limit={NOTEBOOK_PASSAGE_LIMIT}
+                  <EquationTools key={draft.id} ref={equationEditor} mathKeyboard={mathKeyboard} text={draft.text} selection={selection} limit={NOTEBOOK_PASSAGE_LIMIT}
                     previewStyle={styles.body} disabled={busy || draftPageMissing}
                     onChange={(text) => setDraft({ ...draft, text })} onClose={() => input.current?.focus()} />
                 </>

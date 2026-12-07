@@ -1,3 +1,5 @@
+import type { ImageAsset } from "./assets.ts";
+
 /** Catalog packages share material and host tools. Learner history has its own library records. */
 export const PACKAGE_SCHEMA_VERSION = 1 as const;
 export const MAX_PACK_FILE_BYTES = 512 * 1024;
@@ -55,6 +57,20 @@ export interface PackActivity {
   /** Every capability an activity uses must appear in the pack requirements. */
   capabilities: string[];
   sourceIds: string[];
+  assetIds?: string[];
+}
+
+export interface PackAssetReference {
+  id: string;
+  title: string;
+  sourceIds: string[];
+  hash: string;
+  mime: ImageAsset["mime"];
+}
+
+export interface PackAsset extends PackAssetReference {
+  /** Inline, canonical base64. An incomplete input may declare a file without providing its bytes. */
+  data?: string;
 }
 
 export interface PackSourceCredit {
@@ -71,6 +87,7 @@ export interface LessonPackManifest extends ReleaseManifest {
   requires: CapabilityRequirement[];
   activities: PackActivity[];
   sources: PackSourceCredit[];
+  assets?: PackAsset[];
 }
 
 export type PackageManifest = CapabilityManifest | LessonPackManifest;
@@ -124,6 +141,23 @@ export interface PackageReceipt {
   result: { installed: InstalledPackage[] };
 }
 
+export interface UninstallCapabilityCommand {
+  kind: "capability.uninstall";
+  commandId: string;
+  id: string;
+  version: string;
+  /** Sequence of the installed package list in which this tool was selected. */
+  after: number;
+}
+
+export interface PackageUninstalledEvent {
+  schemaVersion: typeof PACKAGE_SCHEMA_VERSION;
+  type: "package.uninstalled";
+  sequence: number;
+  commandId: string;
+  result: { kind: "capability"; id: string; version: string; uninstalledAt: string };
+}
+
 export interface PackageInstalledEvent {
   schemaVersion: typeof PACKAGE_SCHEMA_VERSION;
   type: "package.installed";
@@ -139,7 +173,7 @@ export interface PackageLibrary {
 
 export interface PackageEvents {
   latestSequence: number;
-  events: PackageInstalledEvent[];
+  events: (PackageInstalledEvent | PackageUninstalledEvent)[];
 }
 
 export interface PackActivitySelection {
@@ -152,6 +186,15 @@ export interface PackExportSelection {
   id: string;
   version: string;
   activityIds: string[];
+  omitAssetIds?: string[];
+}
+
+export interface PackExportPreview {
+  manifest: LessonPackManifest;
+  assets: (PackAssetReference & {
+    status: "included" | "omitted" | "missing" | "damaged";
+    activityTitles: string[];
+  })[];
 }
 
 export interface PackLessonMaterial {
@@ -159,4 +202,5 @@ export interface PackLessonMaterial {
   packAuthor: string;
   activity: PackActivity;
   sources: PackSourceCredit[];
+  assets?: PackAssetReference[];
 }

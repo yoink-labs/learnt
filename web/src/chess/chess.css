@@ -39,6 +39,7 @@ button.chess-square:focus-visible, .chess-square--selected { outline: 3px solid 
 .chess-card p { margin: 8px 0; line-height: 1.4; font-size: 12px; }
 .chess-source { overflow-wrap: anywhere; }
 .chess-source strong { display: block; }
+.chess-source a { text-decoration: underline; text-underline-offset: 2px; }
 .chess-turn { font-weight: 600; }
 .chess-actions { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 8px 0; }
 .chess-history { display: grid; gap: 4px; margin: 8px 0; font-size: 12px; font-weight: 600; }
