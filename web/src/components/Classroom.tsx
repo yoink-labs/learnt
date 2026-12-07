@@ -182,7 +182,7 @@ function Item({ item, model, onAsk, onKeep, onConnect, citation, onPlace, kept, 
           {m.selection && <div className="msg__reference">{m.selection.preview}</div>}
           {m.text && <div ref={replyText}><MathText text={m.text} copy selectableSource /></div>}
           {m.attachments?.map((file, index) => <figure className="chat-attachment" key={file.hash + ":" + index}>
-            <a href={assetUrl(file.hash)} target="_blank" rel="noreferrer">
+            <a href={assetUrl(file.hash)} target="_blank" rel="noreferrer" data-attachment={`${file.hash}:${file.page ?? 0}`}>
               <img src={assetUrl(file.hash, true)} alt={attachmentTitle(file)} loading="lazy" />
             </a>
             <figcaption>
@@ -326,7 +326,7 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
     const target = connectionsOrigin.current;
     (target?.isConnected ? target : connectionsButton.current)?.focus({ preventScroll: true });
   };
-  const [messageTarget, setMessageTarget] = useState<string | null>(null);
+  const [messageTarget, setMessageTarget] = useState<Extract<LessonTarget, { kind: "message" }> | null>(null);
   const [glossaryOpen, setGlossaryOpen] = useState(false);
   const [mathMode, setAnswer] = useState(false);
   const answer = !pausedQuestion && mathMode;
@@ -986,16 +986,21 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
       }
       pinned.current = false;
       placed.current = true;
-      setMessageTarget(match.id);
+      setMessageTarget(match);
     }
   }
 
   useLayoutEffect(() => {
     if (!messageTarget || !view.restored) return;
     if (pane !== "chat" && !scroller.current?.clientWidth) return;
-    const message = scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageTarget)}"]`);
-    message?.scrollIntoView({ block: "center" });
-    message?.focus({ preventScroll: true });
+    const message = scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageTarget.id)}"]`);
+    const { attachment } = messageTarget;
+    const link = attachment && message?.querySelector<HTMLAnchorElement>(
+      `[data-attachment="${CSS.escape(`${attachment.hash}:${attachment.page}`)}"]`,
+    );
+    const destination = link || message;
+    destination?.scrollIntoView({ block: "center" });
+    destination?.focus({ preventScroll: true });
     setMessageTarget(null);
   }, [messageTarget, pane, view.restored]);
 

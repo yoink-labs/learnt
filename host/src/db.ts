@@ -42,6 +42,7 @@ import chess0022 from "./migrations/0022_chess.sql";
 import packages0021 from "./migrations/0021_packages.sql";
 import packLessons0026 from "./migrations/0026_pack_lessons.sql";
 import packageUninstall0053 from "./migrations/0053_package_uninstall.sql";
+import assetCaptions0059 from "./migrations/0059_asset_captions.sql";
 import offlinePractice0032 from "./migrations/0032_offline_practice.sql";
 import devices0024 from "./migrations/0024_devices.sql";
 
@@ -75,7 +76,7 @@ export const MIGRATIONS: ReadonlyArray<Migration> = [
   ["0015_question_bank.sql", questionBank0015],
   ["0016_notebook.sql", notebook0016],
   ["0017_lesson_assets.sql", lessonAssets0017],
-  ["0018_library_search.sql", librarySearch0018, (db) => rebuildSearchIndex(db, { includeNotebook: false })],
+  ["0018_library_search.sql", librarySearch0018, (db) => rebuildSearchIndex(db, { includeNotebook: false, includeAssetCaptions: false })],
   ["0019_settings.sql", settings0019],
   ["0020_coaching.sql", coaching0020],
   ["0021_packages.sql", packages0021],
@@ -85,7 +86,7 @@ export const MIGRATIONS: ReadonlyArray<Migration> = [
   ["0025_assessments.sql", assessments0025],
   ["0026_pack_lessons.sql", packLessons0026],
   ["0028_concept_connections.sql", conceptConnections0028],
-  ["0029_notebook_search.sql", notebookSearch0029, rebuildSearchIndex],
+  ["0029_notebook_search.sql", notebookSearch0029, (db) => rebuildSearchIndex(db, { includeAssetCaptions: false })],
   ["0030_study_tracking.sql", studyTracking0030],
   ["0032_offline_practice.sql", offlinePractice0032],
   ["0033_learning_settings.sql", learningSettings0033],
@@ -99,6 +100,7 @@ export const MIGRATIONS: ReadonlyArray<Migration> = [
   ["0048_classroom_answer_formats.sql", classroomAnswerFormats0048],
   ["0051_freeform_practice.sql", freeformPractice0051],
   ["0053_package_uninstall.sql", packageUninstall0053],
+  ["0059_asset_captions.sql", assetCaptions0059],
 ];
 
 /**

@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
-import { SEARCH_FILTERS, type SearchFilter } from "@learnt/protocol";
+import { MAX_ATTACHMENT_PAGES, SEARCH_FILTERS, type SearchFilter, type SearchLocation } from "@learnt/protocol";
 
 import { SECTIONS, type Section } from "./settings/sections.ts";
 
 /** Where to land in a lesson. A canvas target found by search names the revision it was found at (S14). */
 export type LessonTarget =
   | { kind: "canvas"; id: string; revision?: number; citation?: true }
-  | { kind: "message"; id: string; range?: { start: number; end: number }; canvasSequence?: number }
+  | { kind: "message"; id: string; range?: { start: number; end: number }; canvasSequence?: number; attachment?: Extract<SearchLocation, { kind: "message" }>["attachment"] }
   | { kind: "attempt"; id: string }
   | { kind: "notebook"; id: string; blockId?: string };
 
@@ -81,6 +81,8 @@ export function parseRoute(hash: string): Route {
   const object = query.get("object");
   const message = query.get("message");
   const attempt = query.get("attempt");
+  const assetHash = query.get("asset");
+  const page = Number(query.get("page"));
   const rev = Number(query.get("rev"));
   const start = Number(query.get("start") ?? NaN);
   const end = Number(query.get("end") ?? NaN);
@@ -91,6 +93,7 @@ export function parseRoute(hash: string): Route {
     ? { kind: "canvas", id: object, ...(Number.isSafeInteger(rev) && rev >= 1 ? { revision: rev, ...(query.get("citation") === "1" ? { citation: true as const } : {}) } : {}) }
     : notebook ? { kind: "notebook", id: notebook, ...(blockId ? { blockId } : {}) }
     : message ? { kind: "message", id: message,
+      ...(assetHash && /^[a-f0-9]{64}$/.test(assetHash) && Number.isSafeInteger(page) && page >= 0 && page <= MAX_ATTACHMENT_PAGES ? { attachment: { hash: assetHash, page } } : {}),
       ...(Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 0 && end > start ? { range: { start, end } } : {}),
       ...(at && Number.isSafeInteger(sequence) && sequence >= 0 ? { canvasSequence: sequence } : {}) }
     : undefined;

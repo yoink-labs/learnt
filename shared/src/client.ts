@@ -253,6 +253,10 @@ export function createHostApi(opts: HostApiOptions = {}) {
       call<{ renamed: true }>(`/lessons/${encodeURIComponent(lessonId)}/assets/${encodeURIComponent(hash)}?page=${page}`, {
         method: "PATCH", body: JSON.stringify({ name }),
       }),
+    captionAsset: (lessonId: string, hash: string, caption: string, page = 0) =>
+      call<{ caption: string }>(`/lessons/${encodeURIComponent(lessonId)}/assets/${encodeURIComponent(hash)}?page=${page}`, {
+        method: "PATCH", body: JSON.stringify({ caption }),
+      }),
     deleteAsset: (lessonId: string, hash: string, confirmation: string, page = 0) =>
       call<{ deleted: true }>(`/lessons/${encodeURIComponent(lessonId)}/assets/${encodeURIComponent(hash)}?page=${page}&confirmation=${encodeURIComponent(confirmation)}`, {
         method: "DELETE",
