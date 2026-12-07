@@ -192,12 +192,18 @@ export function createHostApi(opts: HostApiOptions = {}) {
     reading: (lessonId: string, client: string) =>
       call<ReadingState>(`/lessons/${encodeURIComponent(lessonId)}/reading?client=${encodeURIComponent(client)}`),
     /** keepalive lets the save finish while a browser tab closes. */
-    saveReading: (lessonId: string, update: ReadingUpdate, saveOpts: { keepalive?: boolean } = {}) =>
-      call<ReadingState>(`/lessons/${encodeURIComponent(lessonId)}/reading`, {
-        method: "PUT",
-        body: JSON.stringify(update),
-        keepalive: saveOpts.keepalive ?? false,
-      }),
+    saveReading: async (lessonId: string, update: ReadingUpdate, saveOpts: { keepalive?: boolean } = {}) => {
+      const put = (body: ReadingUpdate) => call<ReadingState>(`/lessons/${encodeURIComponent(lessonId)}/reading`, {
+        method: "PUT", body: JSON.stringify(body), keepalive: saveOpts.keepalive ?? false,
+      });
+      try {
+        return await put(update);
+      } catch (err) {
+        if (!(err instanceof HttpError && err.status === 400 && err.message === "body.draftSelection: unexpected field")) throw err;
+        const { draftSelection, ...legacy } = update;
+        return put(legacy);
+      }
+    },
     studyTime: (lessonId: string, client: string) =>
       call<StudyTime>(`/lessons/${encodeURIComponent(lessonId)}/study-time?client=${encodeURIComponent(client)}`),
     updateStudyTime: (lessonId: string, update: StudyTimeUpdate) =>

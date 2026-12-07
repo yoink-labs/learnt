@@ -492,7 +492,7 @@ export class Store {
         this.db.run(
           `INSERT INTO reading_state (client_id, lesson_id, draft_at, updated_at) VALUES (?, ?, ?, ?)
            ON CONFLICT(client_id, lesson_id) DO UPDATE SET
-             draft = '', draft_at = MAX(draft_at, excluded.draft_at), updated_at = excluded.updated_at
+             draft = '', draft_at = MAX(draft_at, excluded.draft_at), draft_selection_json = NULL, updated_at = excluded.updated_at
            WHERE ? IS NULL OR draft_at <= excluded.draft_at`,
           cmd.clientId, lessonId, cmd.draftAt ?? Date.now(), now, cmd.draftAt ?? null,
         );
