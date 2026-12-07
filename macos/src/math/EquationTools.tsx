@@ -34,7 +34,7 @@ export function EquationTools({ ref, text, selection, limit, onChange, onClose, 
     {text.includes('$') && !target && <ScrollView style={styles.preview}>
       <MathText text={text} style={previewStyle} provisional />
     </ScrollView>}
-    {target ? <Editor latex={target.latex} display={target.display} mathKeyboard={mathKeyboard}
+    {target ? <EquationEditor latex={target.latex} display={target.display} mathKeyboard={mathKeyboard}
       limit={limit - target.text.length + target.end - target.start}
       disabled={disabled || target.text !== text}
       onCancel={close} onSave={(equation) => {
@@ -45,12 +45,14 @@ export function EquationTools({ ref, text, selection, limit, onChange, onClose, 
   </>;
 }
 
-function Editor({ latex, display, limit, disabled, mathKeyboard, onCancel, onSave }: {
+export function EquationEditor({ latex, display, limit, disabled, saving, mathKeyboard = true, format = delimit, onCancel, onSave }: {
   latex: string;
-  mathKeyboard: boolean;
+  mathKeyboard?: boolean;
   display: boolean;
   limit: number;
   disabled?: boolean;
+  saving?: boolean;
+  format?: typeof delimit;
   onCancel: () => void;
   onSave: (equation: string) => void;
 }) {
@@ -65,7 +67,7 @@ function Editor({ latex, display, limit, disabled, mathKeyboard, onCancel, onSav
   const source = writeDerivation(original, lines);
   const multi = lines.length > 1 || !!original.prefix;
   const needsBlock = multi || /^\s|\s$|\n/.test(source);
-  const equation = delimit(source, block || needsBlock);
+  const equation = format(source, block || needsBlock);
   const tooLong = equation.length > limit;
   const change = (value: string) => setLines((previous) => previous.map((entry, index) => index === active ? value : entry));
 
@@ -79,7 +81,7 @@ function Editor({ latex, display, limit, disabled, mathKeyboard, onCancel, onSav
   return <View style={styles.editor} accessibilityLabel="Equation editor">
     {mathKeyboard && <View accessibilityLabel="On-screen math keyboard" style={styles.row}>
       {structures.map(({ label, glyph, latex: template, slot }) => (
-        <Key key={label} label={label} glyph={glyph} onPress={() => {
+        <Key key={label} label={label} glyph={glyph} disabled={saving} onPress={() => {
           const { start, end } = caret.current ?? { start: line.length, end: line.length };
           const edit = insertAt(line, start, end, template, slot);
           change(edit.text);
@@ -91,19 +93,19 @@ function Editor({ latex, display, limit, disabled, mathKeyboard, onCancel, onSav
     </View>}
     {multi && <ScrollView style={styles.lines}>
       {lines.map((value, index) => <Key key={index} label={`Line ${index + 1}`}
-        glyph={`Line ${index + 1} · ${value || 'Empty'}`} selected={index === active} onPress={() => select(index, value)} />)}
+        glyph={`Line ${index + 1} · ${value || 'Empty'}`} selected={index === active} disabled={saving} onPress={() => select(index, value)} />)}
     </ScrollView>}
     <TextInput ref={field} accessibilityLabel={multi ? `LaTeX for line ${active + 1}` : 'LaTeX'}
-      autoFocus multiline value={line} placeholder="Enter LaTeX" style={styles.source}
+      autoFocus multiline editable={!saving} value={line} placeholder="Enter LaTeX" style={styles.source}
       autoCorrect={false} spellCheck={false} autoCapitalize="none" maxLength={limit}
       selection={selectionOverride} onSelectionChange={({ nativeEvent }) => { caret.current = nativeEvent.selection; }}
       onChangeText={(value) => { setSelectionOverride(undefined); change(value); }} />
-    {!!source.trim() && <ScrollView style={styles.preview}><MathText text={equation} style={styles.text} provisional /></ScrollView>}
+    {!!source.trim() && <ScrollView style={styles.preview}><MathText text={delimit(source, block || needsBlock)} style={styles.text} provisional /></ScrollView>}
     {tooLong && <Text style={styles.error} accessibilityRole="alert">This equation is too long for the text field.</Text>}
     <View style={styles.row}>
-      <Key label="Add line" onPress={() => { setLines([...lines, '']); select(lines.length, ''); }} />
-      <Key label="Block equation" selected={block || needsBlock} disabled={needsBlock} onPress={() => setBlock(!block)} />
-      <Key label="Cancel equation" onPress={onCancel} />
+      <Key label="Add line" disabled={saving} onPress={() => { setLines([...lines, '']); select(lines.length, ''); }} />
+      <Key label="Block equation" selected={block || needsBlock} disabled={saving || needsBlock} onPress={() => setBlock(!block)} />
+      <Key label="Cancel equation" disabled={saving} onPress={onCancel} />
       <Key label={latex ? 'Save equation' : 'Insert equation'}
         disabled={disabled || tooLong || !lines.some((value) => value.trim())} onPress={() => onSave(equation)} />
     </View>
