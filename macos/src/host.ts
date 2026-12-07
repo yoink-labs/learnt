@@ -42,7 +42,12 @@ export function connect(hostUrl: string | undefined, defaultPackagedLibrary = fa
   if (!exchanged) {
     exchanged = (async () => {
       const launchToken: string | null = await NativeModules.LearntLaunch.takeToken();
-      const conn = await exchange(hostUrl, launchToken, defaultPackagedLibrary);
+      const conn = await exchange(hostUrl, launchToken, defaultPackagedLibrary).catch(async (error) => {
+        if (defaultPackagedLibrary && (error.status === 401 || error.status === 403)) {
+          await recentLessons.bind(PACKAGED_LIBRARY, undefined);
+        }
+        throw error;
+      });
       await conn.activateClassroom();
       return conn;
     })();
@@ -77,7 +82,7 @@ async function exchange(rawUrl: string | undefined, launchToken: string | null, 
   const api = createHostApi({ baseUrl: hostUrl, credentials: 'omit', headers: () => ({ authorization }) });
   const { fingerprint } = await api.session();
   const slot = defaultPackagedLibrary ? PACKAGED_LIBRARY : `library:${fingerprint}`;
-  if (fingerprint) await recentLessons.bind(slot, fingerprint).catch(() => {});
+  if (fingerprint || defaultPackagedLibrary) await recentLessons.bind(slot, fingerprint).catch(() => {});
   return {
     hostUrl,
     recentLibrary: fingerprint ? {

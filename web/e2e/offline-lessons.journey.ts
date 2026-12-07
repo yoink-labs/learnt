@@ -127,13 +127,43 @@ test("a different library at the same address cannot open the previous library's
   await page.waitForFunction(() => !!navigator.serviceWorker.controller);
   await expect.poll(() => cached(page, lessonId)).toEqual({ messages: 0, images: 0 });
 
+  const oldFingerprint = (await (await page.request.get(`${host.origin}/api/v1/session`)).json()).fingerprint;
+  await page.goto(host.origin);
+  await page.getByRole("textbox", { name: "Your question" }).fill("Private unsent question");
   const replacement = await host.replaceLibrary();
   await page.goto(replacement.signIn);
   await expect(page.getByRole("textbox", { name: "Your question" })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Your question" })).toHaveValue("");
+  const stale = await page.request.put(`${host.origin}/api/v1/lessons/${lessonId}/reading`, {
+    headers: { Origin: host.origin, "x-learnt-library": oldFingerprint }, data: { clientId: "browser", draft: "stale", draftAt: 1 },
+  });
+  expect(stale.status()).toBe(409);
   await host.stop();
   await page.reload();
   await expect(page.getByRole("heading", { name: "Recent lessons" })).toBeVisible();
   await expect(page.getByRole("link", { name: title })).toHaveCount(0);
   await page.goto(`${host.origin}/#/lessons/${lessonId}`);
   await expect(page.getByRole("heading", { name: "Lesson unavailable offline" })).toBeVisible();
+});
+
+test("an offline tab drops its open lesson when a second tab detects a revoked session", async ({ page, context, host }) => {
+  await page.goto(host.signIn);
+  const response = await page.request.post(`${host.origin}/api/v1/lessons`, {
+    headers: { Origin: host.origin }, data: { commandId: "cross-tab-private", title: "Private offline lesson" },
+  });
+  const { lessonId } = await response.json();
+  await page.goto(`${host.origin}/#/lessons/${lessonId}`);
+  await expect.poll(() => cached(page, lessonId)).toEqual({ messages: 0, images: 0 });
+  const other = await context.newPage();
+  await other.goto(host.origin);
+  await expect(other.getByRole("textbox", { name: "Your question" })).toBeVisible();
+  await page.route("**/api/v1/session", route => route.abort());
+  await expect(page.getByText("Offline · Saved lesson")).toBeVisible({ timeout: 10000 });
+  const denied = await other.request.post(`${host.origin}/api/v1/session/sign-out`, { headers: { Origin: host.origin } });
+  expect(denied.ok()).toBe(true);
+  await other.reload();
+  await expect(other.getByRole("heading", { name: "Open learnt from its launcher" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Open learnt from its launcher" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Private offline lesson" })).toHaveCount(0);
+  await expect.poll(() => cached(page, lessonId)).toBeNull();
 });

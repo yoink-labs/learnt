@@ -13,6 +13,8 @@ export interface RecentLesson {
 
 export interface RecentLessonData {
   version: 1;
+  revision?: number;
+  bindingRevision?: number;
   bindings: Record<string, string>;
   lessons: RecentLesson[];
   deleted?: { library: string; lessonId: string; at: number }[];
@@ -54,8 +56,11 @@ export class RecentLessonCache {
     return data.lessons.filter((entry) => entry.library === bound && entry.snapshot.schemaVersion === SCHEMA_VERSION);
   }
 
-  async bind(slot: string, library: string | undefined): Promise<void> {
+  async bind(slot: string, library: string | undefined, expectedRevision?: number): Promise<boolean> {
+    let accepted = false;
     await this.storage.update((data) => {
+      accepted = expectedRevision === undefined || expectedRevision === (data.bindingRevision ?? 0);
+      if (!accepted) return data;
       const previous = data.bindings[slot];
       if (previous === library) return data;
       const bindings = { ...data.bindings };
@@ -67,8 +72,19 @@ export class RecentLessonCache {
       const active = new Set(Object.values(bindings));
       const lessons = data.lessons.filter((entry) => active.has(entry.library));
       const deleted = data.deleted?.filter((entry) => active.has(entry.library));
-      return { ...data, bindings, lessons, deleted };
+      return { ...data, bindings, lessons, deleted, revision: (data.revision ?? 0) + 1, bindingRevision: (data.bindingRevision ?? 0) + 1 };
     });
+    return accepted;
+  }
+
+  async captureState(slot: string, library: string, lessonId: string) {
+    const data = await this.storage.read();
+    if (data.bindings[slot] !== library) return undefined;
+    return {
+      revision: data.revision ?? 0,
+      bindingRevision: data.bindingRevision ?? 0,
+      previous: data.lessons.find((entry) => entry.library === library && entry.snapshot.lesson.id === lessonId),
+    };
   }
 
   async find(slot: string, lessonId: string, library?: string): Promise<RecentLesson | undefined> {
@@ -79,14 +95,18 @@ export class RecentLessonCache {
     const at = Date.now();
     await this.storage.update((data) => data.bindings[slot] !== library ? data : {
       ...data,
+      revision: (data.revision ?? 0) + 1,
       lessons: data.lessons.filter((entry) => entry.library !== library || entry.snapshot.lesson.id !== lessonId),
       deleted: [{ library, lessonId, at }, ...(data.deleted ?? []).filter((entry) =>
         entry.library !== library || entry.lessonId !== lessonId)].slice(0, MAX_LESSONS * 2),
     });
   }
 
-  async save(slot: string, entry: RecentLesson): Promise<void> {
+  async save(slot: string, entry: RecentLesson, revision?: number): Promise<boolean> {
+    let saved = false;
     await this.storage.update((data) => {
+      saved = false;
+      if (revision !== undefined && revision !== (data.revision ?? 0)) return data;
       if (data.bindings[slot] !== entry.library || data.deleted?.some((deleted) =>
         deleted.library === entry.library && deleted.lessonId === entry.snapshot.lesson.id && deleted.at >= entry.visitedAt)) return data;
       const sameLesson = (candidate: RecentLesson) =>
@@ -104,8 +124,10 @@ export class RecentLessonCache {
         remaining -= bytes;
         return true;
       }).slice(0, MAX_LESSONS);
+      saved = lessons.includes(entry);
       return { ...data, lessons };
     });
+    return saved;
   }
 }
 
@@ -116,7 +138,7 @@ export async function pruneMissingRecentLessons(
   const entries = await cache.list(slot, library);
   await Promise.all(entries.map(async ({ snapshot }) => {
     const id = snapshot.lesson.id;
-    if (await api.lessonStatus(id, signal) === 404 && !signal.aborted) await cache.forget(slot, library, id);
+    if ([401, 403, 404].includes(await api.lessonStatus(id, signal)) && !signal.aborted) await cache.forget(slot, library, id);
   }));
 }
 
@@ -154,10 +176,16 @@ export function captureRecentLesson(opts: CaptureOptions) {
     const verify = verifyAssets;
     verifyAssets = false;
     visitedAt = Math.max(Date.now(), visitedAt + 1);
+    let bindingRevision: number | undefined;
     try {
+      const state = await cache.captureState(slot, library, lessonId);
+      if (!state || stopped) return;
+      bindingRevision = state.bindingRevision;
+      const revision = state.revision;
       if ((await api.session(abort.signal)).fingerprint !== library) return;
       const snapshot = await api.snapshot(lessonId);
-      const previous = lastSaved ?? await cache.find(slot, lessonId, library);
+      const previous = state.previous;
+      if (!previous || previous.visitedAt !== lastSaved?.visitedAt) lastSaved = undefined;
       const reading = await api.reading(lessonId, client).catch(() => previous?.reading ?? null);
       const assets: Record<string, string> = {};
       let remaining = (MAX_ENTRY_BYTES - JSON.stringify({ snapshot, reading }).length * 3) / 2;
@@ -194,15 +222,16 @@ export function captureRecentLesson(opts: CaptureOptions) {
         && JSON.stringify(reading) === JSON.stringify(lastSaved.reading)
         && Object.keys(assets).length === Object.keys(lastSaved.assets).length
         && Object.keys(assets).every((hash) => assets[hash] === lastSaved?.assets[hash])) return;
-      if (!stopped && (await api.session(abort.signal)).fingerprint === library) {
+      if (!stopped && (await api.session(abort.signal)).fingerprint === library && !abort.signal.aborted) {
         const entry = { library, snapshot, reading, assets, visitedAt };
-        await cache.save(slot, entry);
-        lastSaved = entry;
+        if (await cache.save(slot, entry, revision)) lastSaved = entry;
       }
     } catch (error) {
       verifyAssets ||= verify;
       const status = (error as { status?: number }).status;
-      if (!stopped && status === 404) {
+      if (!stopped && bindingRevision !== undefined && (status === 401 || status === 403)) {
+        await cache.bind(slot, undefined, bindingRevision).catch(() => {});
+      } else if (!stopped && status === 404) {
         lastSaved = undefined;
         await cache.forget(slot, library, lessonId).catch(() => {});
       }

@@ -335,7 +335,10 @@ test("phone-width chat preserves its reading position and draft through pane swi
 
   // A fresh tab has no session anchor. Remove the local draft mirror too so
   // both restored values must come from the restarted host.
-  await page.evaluate(() => localStorage.removeItem(`learnt:draft:${location.hash.split("/").at(-1)}`));
+  await page.evaluate(async () => {
+    const { fingerprint } = await (await fetch("/api/v1/session")).json();
+    localStorage.removeItem(`learnt:draft:${fingerprint}:${location.hash.split("/").at(-1)}`);
+  });
   await page.close();
   await host.restart();
   const reopened = await context.newPage();

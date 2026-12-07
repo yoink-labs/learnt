@@ -6,18 +6,23 @@ import { MathText } from "../math/MathText.tsx";
 import { DiagramArt } from "../notebook/Diagram.tsx";
 import { anchorScrollTop } from "../resume.ts";
 import type { LessonTarget } from "../router.ts";
-import { recentLessons, WEB_LIBRARY } from "./storage.ts";
+import { onRecentLessonsChanged, recentLessons, WEB_LIBRARY } from "./storage.ts";
 import "./offline.css";
 
 export function OfflineLessons({ lessonId, target, retry }: { lessonId: string | null; target?: LessonTarget; retry: () => void }) {
   const [lessons, setLessons] = useState<RecentLesson[]>();
   useEffect(() => {
-    let active = true;
-    void recentLessons.list(WEB_LIBRARY).then(
-      (entries) => { if (active) setLessons(entries); },
-      () => { if (active) setLessons([]); },
-    );
-    return () => { active = false; };
+    let generation = 0;
+    const refresh = () => {
+      const current = ++generation;
+      void recentLessons.list(WEB_LIBRARY).then(
+        (entries) => { if (current === generation) setLessons(entries); },
+        () => { if (current === generation) setLessons([]); },
+      );
+    };
+    const unsubscribe = onRecentLessonsChanged(refresh);
+    refresh();
+    return () => { generation++; unsubscribe(); };
   }, []);
   const lesson = lessons?.find((item) => item.snapshot.lesson.id === lessonId);
   return <main className="offline-lesson">

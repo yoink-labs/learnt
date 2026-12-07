@@ -10,6 +10,7 @@ export const Image = 'NativeImage';
 let savedLessons: string | null = null;
 export const NativeModules = {
   LearntLaunch: {
+    takeToken: async () => "test-launch-token",
     readRecentLessons: async () => savedLessons,
     writeRecentLessons: async (json: string, expected: string | null) => {
       if (savedLessons !== expected) return false;

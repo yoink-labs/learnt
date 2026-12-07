@@ -206,8 +206,9 @@ function Item({ item, model, onAsk, onKeep, onConnect, citation, onPlace, kept, 
   return null; // status items render through TurnStatus
 }
 
-export function Classroom({ lessonId, demo, target, connections, files, setFiles, appearance }: {
+export function Classroom({ lessonId, library, demo, target, connections, files, setFiles, appearance }: {
   lessonId: string;
+  library?: string;
   demo: boolean;
   target?: LessonTarget;
   files: PickedFile[];
@@ -215,7 +216,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
   setFiles: (update: (current: PickedFile[]) => PickedFile[]) => void;
   connections?: true;
 }) {
-  const { state, error, connection } = useLesson(lessonId);
+  const { state, error, connection } = useLesson(lessonId, library);
   const view = useViewState(lessonId);
   const work = useCanvas(lessonId);
   const canvasInteraction = useRef({ panning: false, lastStep: -Infinity });
@@ -278,7 +279,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
   const [sending, setSending] = useState(false);
   /** Text whose send failed on the network: Retry resends it with the same command ID. */
   const [unsent, setUnsent] = useState<{ text: string; answer: boolean; attachment: SelectionAttachment | null; key: string } | null>(null);
-  const attachmentKey = `learnt:selection:${lessonId}`;
+  const attachmentKey = `learnt:selection:${library ?? "legacy"}:${lessonId}`;
   const [attachment, setAttachment] = useState<SelectionAttachment | null>(() => {
     try { return JSON.parse(localStorage.getItem(attachmentKey) ?? "null"); } catch { return null; }
   });
@@ -298,7 +299,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
   const scroller = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const pinned = useRef(true);
-  const { restored, keeper, noteAnchor } = useResume(lessonId);
+  const { restored, keeper, noteAnchor } = useResume(lessonId, library);
   /** The saved reading position has been applied; from now on scrolling is recorded. */
   const placed = useRef(false);
   const sendVersions = useRef(new Map<string, number>());

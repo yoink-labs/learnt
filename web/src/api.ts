@@ -5,6 +5,10 @@ export { HttpError, newCommandId, type TutorInfo } from "@learnt/protocol";
 /** The host API on this origin, authenticated by the session cookie (shared/src/client.ts). */
 export const api = createHostApi({ credentials: "same-origin" });
 
+export function libraryApi(library: string | undefined) {
+  return library ? createHostApi({ credentials: "same-origin", headers: () => ({ "x-learnt-library": library }) }) : api;
+}
+
 export const assetUrl = (hash: string, preview = false) => API_PREFIX + "/assets/" + encodeURIComponent(hash) + (preview ? "?preview=1" : "");
 
 export function eventsUrl(): string {

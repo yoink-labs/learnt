@@ -12,9 +12,12 @@ export const recentLessons = new RecentLessonCache({
   },
   update: (change) => {
     const next = writes.then(async () => {
-      for (let attempt = 0; attempt < 10; attempt++) {
+      for (;;) {
         const previous: string | null = await native.readRecentLessons();
-        const json = JSON.stringify(change(readRecentLessonData(previous)));
+        const data = readRecentLessonData(previous);
+        const updated = change(data);
+        if (updated === data) return;
+        const json = JSON.stringify(updated);
         if (json === previous || await native.writeRecentLessons(json, previous)) return;
       }
     });

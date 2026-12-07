@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { connect } from '../src/host';
 import { OfflineLessons } from '../src/OfflineLessons';
 import { PACKAGED_LIBRARY, recentLessons } from '../src/recentLessonStorage';
 import { colors } from '../src/theme';
@@ -40,4 +41,11 @@ test('reopens a persisted Mac lesson with its image and distinguishes missing or
   assert.ok(has('Lesson unavailable offline'));
   assert.ok(!has('Cached transcript'));
   await act(async () => tree.unmount());
+});
+
+test('a denied packaged launch clears the shelf before a later cold offline launch', async (t) => {
+  await recentLessons.bind(PACKAGED_LIBRARY, 'old-library');
+  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 403 }));
+  await assert.rejects(connect('http://localhost:8765', true), { status: 403 });
+  assert.equal(await recentLessons.captureState(PACKAGED_LIBRARY, 'old-library', 'saved'), undefined);
 });

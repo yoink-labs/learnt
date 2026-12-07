@@ -53,6 +53,21 @@ describe("recent lessons", () => {
     expect((await cache.find("library:restored", "same-id"))?.snapshot.lesson.title).toBe("restored same-id");
   });
 
+  it("invalidates in-flight captures across rebinding and bounded tombstone eviction", async () => {
+    const cache = makeCache();
+    await cache.bind("browser", "first", 0);
+    const { revision } = (await cache.captureState("browser", "first", "gone"))!;
+    const pending = lesson("first", "gone", Date.now());
+    for (let i = 0; i < 26; i++) await cache.forget("browser", "first", i ? String(i) : "gone");
+    await cache.save("browser", pending, revision);
+    expect(await cache.list("browser")).toEqual([]);
+    await cache.bind("browser", undefined);
+    expect(await cache.bind("browser", "first", 1)).toBe(false);
+    await cache.bind("browser", "first");
+    await cache.save("browser", pending, revision);
+    expect(await cache.list("browser")).toEqual([]);
+  });
+
   it("rejects a stale write after a confirmed deletion and removes copies on sign-out", async () => {
     const cache = makeCache();
     await cache.bind("browser", "first");
