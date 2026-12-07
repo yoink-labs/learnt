@@ -2,7 +2,7 @@
  * learnt on iOS (S26): the same React Native app as the Mac client, at phone width. Pair with the Mac, then
  * Home (curiosity prompt, Continue, lessons) and the classroom chat.
  */
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, SafeAreaView, StyleSheet, Text, View } from 'react-native';
 import { DEFAULT_APPEARANCE, parseDeviceAppearance, parsePairingLink, type PairedHost, type PairingLink, type TutorInfo } from '@learnt/protocol';
 import { check, clearPaired, connection, loadPaired, phoneClientId, savePaired, type PhoneConnection } from './phone/connection';
@@ -102,6 +102,8 @@ export default function App() {
   }, []);
 
   const api = phase.kind === 'connected' ? phase.session.conn.api : undefined;
+  const hostKey = phase.kind === 'connected' ? phase.session.paired.fingerprint : undefined;
+  const settingsConn = useMemo(() => (api && hostKey ? { api, hostUrl: hostKey } : null), [api, hostKey]);
   useEffect(() => {
     if (api && !practice) return syncPracticeInBackground(api);
   }, [api, practice]);
@@ -143,7 +145,7 @@ export default function App() {
   } else if (settingsOpen) {
     body = <>
       <Pressable accessibilityRole="button" onPress={() => setSettingsOpen(false)}><Text style={styles.link}>‹ Home</Text></Pressable>
-      <Settings conn={phase.session.conn} appearance={appearance} colors={colors} open={openLesson} change={(patch) => {
+      <Settings conn={settingsConn} appearance={appearance} colors={colors} open={openLesson} change={(patch) => {
         const next = { ...appearance, ...patch };
         setAppearance(next);
         void setJson('learnt.appearance', next).catch(() => {});

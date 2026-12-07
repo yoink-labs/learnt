@@ -6,7 +6,7 @@ export const MAC_CLIENT = 'macos';
 const drafts = new Map<string, LessonDraft>();
 const pendingDrafts = new Map<string, LessonDraft>();
 
-async function savePendingDraft(conn: HostConnection, lessonId: string, key: string) {
+async function savePendingDraft(conn: Pick<HostConnection, 'api' | 'hostUrl'>, lessonId: string, key: string) {
   const draft = pendingDrafts.get(key);
   if (!draft) return;
   await conn.api.saveReading(lessonId, { clientId: MAC_CLIENT, draft: draft.text, draftAt: draft.at });
@@ -14,7 +14,7 @@ async function savePendingDraft(conn: HostConnection, lessonId: string, key: str
 }
 
 /** Wait for the Mac's debounced composer drafts to commit before a snapshot or switch. */
-export async function saveLocalLessonDrafts(conn: HostConnection) {
+export async function saveLocalLessonDrafts(conn: Pick<HostConnection, 'api' | 'hostUrl'>) {
   const prefix = `${conn.hostUrl}/`;
   await Promise.all([...pendingDrafts.keys()].filter((key) => key.startsWith(prefix)).map((key) =>
     savePendingDraft(conn, key.slice(prefix.length), key)));

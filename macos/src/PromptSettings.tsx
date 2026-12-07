@@ -8,7 +8,7 @@ import type { HostConnection } from './host';
 import type { colors as themeColors } from './theme';
 
 export function PromptSettings({ conn, snapshot, locked, colors, scale, save }: {
-  conn: HostConnection | null;
+  conn: Pick<HostConnection, 'api'> | null;
   snapshot: SettingsSnapshot;
   locked: boolean;
   colors: typeof themeColors;
