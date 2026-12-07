@@ -1,5 +1,5 @@
 import {
-  FOCUS_BUNDLE_PROMPT_LIMIT, STUDY_SHARE_MAX_BYTES, STUDY_SOURCE_KINDS,
+  FOCUS_BUNDLE_PROMPT_LIMIT, STUDY_ACTIVITY_MAX_MINUTES, STUDY_SHARE_MAX_BYTES, STUDY_SOURCE_KINDS,
   type FocusBundleSelection, type StudyCommand, type StudyProposal, type StudyShare,
 } from "@learnt/protocol";
 import { MAX_ASSET_CAPTION, MAX_ATTACHMENT_PAGES } from "@learnt/protocol";
@@ -1263,7 +1263,7 @@ const studyProposal = obj({
   }), 1, 12),
   activities: listOf(obj({
     id: activityId, title: studyText(120), description: studyText(800),
-    minutes: boundedInt(1, 1440), skillId: objectIdCheck,
+    minutes: boundedInt(1, STUDY_ACTIVITY_MAX_MINUTES), skillId: objectIdCheck,
     sourceIndexes: listOf(boundedInt(0, 11), 1, 12),
     prerequisiteIds: optional(listOf(activityId, 0, 15)),
   }), 1, 16),
@@ -1365,11 +1365,17 @@ export function parseSharedStudy(value: unknown): StudyShare {
   return share;
 }
 
+const editStudyTiming = studyCommand("study.edit", { goalId, expectedRevision: studyRevision, timing: obj(studyTiming) });
+const editStudyDuration = studyCommand("study.edit", {
+  goalId, expectedRevision: studyRevision, activity: obj({ id: activityId, minutes: boundedInt(1, STUDY_ACTIVITY_MAX_MINUTES) }),
+});
+
 const studyCommands = union("kind", {
   "study.import": studyCommand("study.import", { share: sharedStudy, timing: optional(obj(studyTiming)) }),
   "study.create": studyCommand("study.create", { target: obj({ ...studyTiming, title: studyText(120), description: studyText(2400) }) }),
   "study.research": studyCommand("study.research", { goalId, expectedRevision: optional(studyRevision) }),
-  "study.edit": studyCommand("study.edit", { goalId, expectedRevision: studyRevision, timing: obj(studyTiming) }),
+  "study.edit": (value, path) => isObject(value) && Object.hasOwn(value, "activity")
+    ? editStudyDuration(value, path) : editStudyTiming(value, path),
   "study.archive": studyCommand("study.archive", { goalId, expectedRevision: studyRevision }),
   "study.review": studyCommand("study.review", { goalId, activityId, step: boundedInt(0, 7), fresh: optional(bool) }),
   "study.review_intervals": studyCommand("study.review_intervals", {

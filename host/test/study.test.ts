@@ -466,6 +466,29 @@ describe("study plans", () => {
     expect(otherQuestions[0].question.skill.id).toBe(q.skill.id);
   });
 
+  it("refits a changed duration without moving overdue work", async () => {
+    const now = new Date();
+    vi.setSystemTime(new Date(now.getTime() - 86_400_000));
+    try {
+      const h = await startHost(tempDir(), { tutor: new DemoAdapter(0) });
+      const today = studyDate("UTC", now);
+      const original = await ready(h, target({ deadline: today, availability: Array(7).fill(30) }));
+      expect(original.items.map(({ date }) => date)).toEqual([original.today, today, null, null]);
+      vi.setSystemTime(now);
+      const response = await h.post(commands, {
+        kind: "study.edit", commandId: cid(), goalId: original.id, expectedRevision: original.revision,
+        activity: { id: "limits", minutes: 5 },
+      });
+      expect(response.status, response.text).toBe(200);
+      const changed = await plan(h, original.id);
+      expect(changed.items.map(({ date, minutes }) => [date, minutes])).toEqual([
+        [original.today, 30], [today, 25], [today, 5], [null, 45],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("starts practice immediately from due work, tracks completion, and leaves overflow visible", async () => {
     const h = await startHost(tempDir(), { tutor: new DemoAdapter(0) });
     const goal = await ready(h);
