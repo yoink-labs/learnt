@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { DraftSelection, TranscriptAnchor } from "@learnt/protocol";
-import { api } from "./api.ts";
+import { libraryApi } from "./api.ts";
 import { clientId, DraftKeeper, sameAnchor, type KeyValueStore } from "./resume.ts";
 
 function localStore(): KeyValueStore | null {
@@ -27,12 +27,13 @@ const ANCHOR_DELAY_MS = 300;
  * is null until the host answered (or failed: then the local draft and the end
  * of the transcript). Saves are flushed when the tab hides or closes.
  */
-export function useResume(lessonId: string) {
+export function useResume(lessonId: string, library?: string) {
+  const api = useMemo(() => libraryApi(library), [library]);
   const [restored, setRestored] = useState<Restored | null>(null);
   const keeper = useMemo(
     () =>
       new DraftKeeper({
-        lessonId,
+        lessonId: `${library ?? "legacy"}:${lessonId}`,
         clientId: CLIENT_ID,
         storage: localStore(),
         // Storage events only reach other documents. A receipt can arrive after
@@ -40,7 +41,7 @@ export function useResume(lessonId: string) {
         onSent: (key) => window.dispatchEvent(new StorageEvent("storage", { key })),
         save: (update, opts) => api.saveReading(lessonId, update, opts),
       }),
-    [lessonId],
+    [lessonId, library],
   );
   const anchor = useRef<{ saved: TranscriptAnchor | null; pending: TranscriptAnchor | null; at: number; timer: ReturnType<typeof setTimeout> | null }>({
     saved: null,
@@ -49,7 +50,7 @@ export function useResume(lessonId: string) {
     timer: null,
   });
 
-  const anchorKey = `learnt:anchor:${lessonId}`;
+  const anchorKey = `learnt:anchor:${library ?? "legacy"}:${lessonId}`;
   useEffect(() => {
     let cached: { anchor: TranscriptAnchor; at: number } | null = null;
     try {

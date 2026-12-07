@@ -7,7 +7,18 @@ export const TextInput = 'NativeTextInput';
 export const Pressable = 'NativePressable';
 export const Switch = 'NativeSwitch';
 export const Image = 'NativeImage';
-export const NativeModules = {};
+let savedLessons: string | null = null;
+export const NativeModules = {
+  LearntLaunch: {
+    takeToken: async () => "test-launch-token",
+    readRecentLessons: async () => savedLessons,
+    writeRecentLessons: async (json: string, expected: string | null) => {
+      if (savedLessons !== expected) return false;
+      savedLessons = json;
+      return true;
+    },
+  },
+};
 export const StyleSheet = {
   create: <T>(styles: T) => styles,
   flatten: <T>(style: T) => style,
