@@ -1,4 +1,4 @@
-import type { CanvasObject } from "./canvas.ts";
+import type { CanvasObject, ObjectGeometry } from "./canvas.ts";
 import type { CodeRun } from "./codeRuns.ts";
 
 import type { AnswerCriteria, Attempt, Evidence, Question, QuestionSkill, SkillStatus, StatusBasis } from "./questions.ts";
@@ -38,6 +38,12 @@ export function objectPreview(object: CanvasObject): string {
   return selectionPreview(`${name} · rev ${object.revision}${object.text.trim() ? ` · ${object.text}` : ""}`);
 }
 
+export interface TutorVisualRegion {
+  id: string;
+  bounds: ObjectGeometry;
+  objects: ObjectReference[];
+}
+
 export interface TutorCanvasContext {
   /**
    * The question the learner is on, with its recent submissions. S11 adds the
@@ -54,6 +60,7 @@ export interface TutorCanvasContext {
     skills?: { skill: QuestionSkill; status: SkillStatus; questionIds: string[] }[];
   };
   attachments?: { name: string; page?: number }[];
+  visualRegion?: TutorVisualRegion;
   selection: SelectionAttachment | null;
   selectedObject: CanvasObject | null;
   passage?: string;

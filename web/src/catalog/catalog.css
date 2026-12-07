@@ -34,6 +34,7 @@
 .catalog-actions { display: grid; gap: 10px; }
 .catalog-actions__row .btn { margin-left: auto; }
 .catalog-actions__row { flex-wrap: wrap; }
+.catalog-uninstall-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
 .catalog-download { color: var(--text-secondary); font-size: 13px; text-decoration: underline; text-underline-offset: 2px; }
 .catalog-notice { padding: 10px 12px; border-radius: var(--radius-md); }
 .catalog-notice--error { background: var(--status-diff-bg); color: var(--status-diff-text); }

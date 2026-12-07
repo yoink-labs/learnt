@@ -110,7 +110,7 @@ const tools = [
   },
   {
     name: "propose_study_plan",
-    description: "Save the researched study proposal for the current goal research turn. Use browsed sources and a short prioritized list of concrete activities, each citing sources by zero-based index. Identify which recommendations are your inference and which details of the interview round are confirmed. learnt schedules the activities.",
+    description: "Save the researched study proposal for the current goal research turn. Use browsed sources and a short prioritized list of concrete activities, each citing sources by zero-based index. List the activity IDs that must come first in prerequisiteIds. Use only IDs from this proposal and avoid circular dependencies. Identify which recommendations are your inference and which details of the interview round are confirmed. learnt schedules the activities.",
     inputSchema: shape({
       summary: { type: "string", minLength: 1, maxLength: 1800 },
       sources: { type: "array", minItems: 1, maxItems: 12, items: shape({
@@ -125,6 +125,7 @@ const tools = [
         minutes: { type: "integer", minimum: 1, maximum: 1440 },
         skillId: id,
         sourceIndexes: { type: "array", minItems: 1, maxItems: 12, items: { type: "integer", minimum: 0, maximum: 11 } },
+        prerequisiteIds: { type: "array", maxItems: 15, uniqueItems: true, items: { type: "string", pattern: "^[a-z0-9][a-z0-9-]{0,63}$" } },
       }, ["id", "title", "description", "minutes", "skillId", "sourceIndexes"]) },
     }, ["summary", "sources", "activities"]),
   },
