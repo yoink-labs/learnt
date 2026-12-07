@@ -119,7 +119,10 @@ it("restores the original card diagram, saved notebook and historical image in a
 it.each([
   { prior: "fresh library", migrations: MIGRATIONS },
   { prior: "library with 0047 ahead of 0046 and 0053", migrations: MIGRATIONS.filter(([name]) => name < "0046" || name === "0047_lesson_glossary.sql") },
-  { prior: "library with 0046 and 0053 ahead of 0047", migrations: MIGRATIONS.filter(([name]) => name !== "0047_lesson_glossary.sql") },
+  {
+    prior: "library with 0046 and 0053 ahead of 0047",
+    migrations: MIGRATIONS.filter(([name]) => name < "0047" || name === "0053_package_uninstall.sql"),
+  },
 ])("restores glossary, draft selection, and tool history from a $prior", async ({ migrations }) => {
   const dataDir = tempDir();
   const db = new Database(dbPath({ dataDir }));

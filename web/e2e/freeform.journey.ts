@@ -73,4 +73,27 @@ test("pauses versioned classroom work, retries freeform practice, and restores b
   const { questions: graded } = await load<LessonQuestions>("questions");
   expect(graded[0]?.attempts).toHaveLength(1);
   expect(graded[0]?.attempts[0]).toMatchObject({ questionVersion: 2, answer: "11/12" });
+
+  await card.getByTestId("typed-answer").fill("12/12");
+  await message.fill("Revise the fraction exercise");
+  await message.press("Enter");
+  await expect(card).toContainText("v3");
+  await expect(card.getByTestId("typed-answer")).toHaveValue("");
+  await expect(card.getByTestId("typed-answer")).toBeEditable();
+
+  await card.getByTestId("typed-answer").fill("5/12");
+  await card.getByTestId("practice-freeform").click();
+  const revised = await page.request.post(`${host.origin}/api/v1/lessons/${lessonId}/commands`, {
+    headers: { Origin: host.origin },
+    data: { commandId: crypto.randomUUID(), kind: "message.send", text: "Revise the fraction exercise again" },
+  });
+  expect(revised.ok(), await revised.text()).toBe(true);
+  await expect.poll(async () => (await load<LessonQuestions>("questions")).questions[0]?.question.version).toBe(4);
+  await returnToQuestion.click();
+  await expect(card).toContainText("v3");
+  await expect(card.getByTestId("typed-answer")).toHaveValue("5/12");
+  await expect(card).toHaveAttribute("inert", "");
+  await page.getByRole("button", { name: "Open revised question" }).click();
+  await expect(card).toContainText("v4");
+  await expect(card.getByTestId("typed-answer")).toHaveValue("");
 });

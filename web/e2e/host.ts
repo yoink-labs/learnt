@@ -32,6 +32,13 @@ class JourneyTutor extends DemoAdapter {
   private failFreeform = true;
 
   override send(params: TutorPrompt, sink: TurnSink): void {
+    if (params.text === "Revise the fraction exercise" || params.text === "Revise the fraction exercise again") {
+      const prompt = params.text.endsWith("again") ? "Use a common denominator and explain why." : "Use twelfths and show the addition.";
+      const opened = sink.question!({ ...FREEFORM_QUESTION, prompt });
+      if (!opened.ok) throw new Error(opened.message);
+      sink.completed("The next version is ready.", DEMO_MODEL);
+      return;
+    }
     if (params.text === "Can we practice adding fractions?") {
       for (const prompt of ["What is 1/4 plus 2/3?", FREEFORM_QUESTION.prompt]) {
         const opened = sink.question!({ ...FREEFORM_QUESTION, prompt });

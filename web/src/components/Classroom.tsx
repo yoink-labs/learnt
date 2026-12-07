@@ -783,11 +783,13 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
     input.current?.focus();
   };
 
-  const resumeQuestion = () => {
+  const resumeQuestion = async () => {
     if (!pausedQuestion) return;
+    await work.answers.refresh();
+    const latest = work.answers.state.questions.find(({ question }) => question.id === pausedQuestion.question.id);
     work.answers.select(pausedQuestion.question.id);
     work.history.returnToLive();
-    setResumedQuestion(pausedQuestion);
+    setResumedQuestion(latest && latest.question.version !== pausedQuestion.question.version ? pausedQuestion : null);
     setPausedQuestion(null);
     try { sessionStorage.removeItem(pauseKey); } catch { /* Keep the new mode in this view. */ }
     requestAnimationFrame(() => questionSlot?.querySelector<HTMLButtonElement>('[data-testid="practice-freeform"]')?.focus({ preventScroll: true }));
