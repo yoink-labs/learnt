@@ -230,7 +230,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   turns.study = study;
   const practice = new OfflinePractice(store, canvas, questions, assets, study, devices.fingerprint,
     adapter, turns.router, opts.practiceSelectionTimeoutMs);
-  const assessments = new AssessmentStore(db, canvas, study);
+  const assessments = new AssessmentStore(db, canvas, study, adapter, turns.router, opts.idleTimeoutMs);
   turns.assessments = assessments;
   const explorations = new ExplorationStore(store, canvas, study);
   const guard = new HostOriginGuard(loopbackHosts(settings.port, settings.extraHosts));
@@ -607,7 +607,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       return sendJson(res, 200, assessments.library(), { "cache-control": "private, no-store" });
     }
     if (route === "/assessments/commands" && method === "POST") {
-      return sendJson(res, 200, assessments.apply(parseAssessmentCommand(await readJson(req))), { "cache-control": "private, no-store" });
+      return sendJson(res, 200, await assessments.apply(parseAssessmentCommand(await readJson(req))), { "cache-control": "private, no-store" });
     }
     const assessmentRun = /^\/assessments\/runs\/([^/]+)$/.exec(route);
     if (assessmentRun && get) {
@@ -1041,6 +1041,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     },
     async close() {
       practice.close();
+      assessments.close();
       for (const client of wss.clients) client.terminate();
       wss.close();
       await new Promise<void>((done) => {

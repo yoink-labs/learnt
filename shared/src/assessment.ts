@@ -53,6 +53,8 @@ export type AssessmentSupportKind = "clarification" | "collaboration" | "hint" |
 export interface AssessmentSupport {
   kind: AssessmentSupportKind | "feedback";
   text: string;
+  /** Interviewer reply to text. Older entries may contain only a learner note. */
+  reply?: string;
 }
 
 export interface AssessmentAttempt {
@@ -136,7 +138,7 @@ export interface AssessmentLibrary {
 
 export type AssessmentAction =
   | { kind: "draft" | "submit"; answer: AssessmentAnswer }
-  | { kind: "clarification" | "collaboration"; text: string }
+  | { kind: "clarification" | "collaboration"; text: string; index?: number }
   | { kind: "reveal" | "hint"; index: number }
   | { kind: "note"; index: number; attemptId: string | null; note: AssessmentNote }
   | { kind: "advance" | "skip" | "revise" | "pause" | "resume" | "finish" };
