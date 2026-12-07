@@ -129,6 +129,7 @@ export function toMessage(row: Row): Message {
     author: s(row.author) as Message["author"],
     ...(row.selection_json ? { selection: JSON.parse(s(row.selection_json)) as SelectionAttachment } : {}),
     ...(row.attachments_json ? { attachments: JSON.parse(s(row.attachments_json)) as Message["attachments"] } : {}),
+    ...(row.freeform_question_json ? { freeformQuestion: JSON.parse(s(row.freeform_question_json)) as Message["freeformQuestion"] } : {}),
     text: s(row.text),
     ...(row.purpose === "math_answer" ? { purpose: row.purpose } : {}),
     createdAt: s(row.created_at),
@@ -413,12 +414,18 @@ export class Store {
   ): Outcome {
     const digest = payloadHash(`lesson:${lessonId}`, {
       commandId: cmd.commandId, kind: cmd.kind, text: cmd.text, purpose: cmd.purpose, selection: cmd.selection, attachments: cmd.attachments, coachingNoteId: cmd.coachingNoteId,
-      photoAnswer: cmd.photoAnswer,
+      photoAnswer: cmd.photoAnswer, freeformQuestion: cmd.freeformQuestion,
     });
     const existing = this.existingReceipt(cmd.commandId, digest);
     if (existing) return { receipt: existing, events: [], fresh: false };
     if (cmd.photoAnswer && !submitPhoto) throw new Error("Photo answer processing is unavailable.");
     this.lessonRow(lessonId);
+    if (cmd.freeformQuestion && !this.db.get(
+      "SELECT 1 FROM questions WHERE lesson_id = ? AND id = ? AND version = ?",
+      lessonId, cmd.freeformQuestion.questionId, cmd.freeformQuestion.questionVersion,
+    )) {
+      throw new CommandRejected("question_not_found", "The paused question version could not be found.", 404);
+    }
     if (this.db.get("SELECT id FROM turns WHERE lesson_id = ? AND status = 'streaming'", lessonId)) {
       throw new CommandRejected("turn_in_progress", "The tutor is still replying. Stop it or wait.", 409);
     }
@@ -450,6 +457,9 @@ export class Store {
       selection ? JSON.stringify(selection) : null,
       cmd.attachments ? JSON.stringify(cmd.attachments) : null,
     );
+    if (cmd.freeformQuestion) {
+      this.db.run("UPDATE messages SET freeform_question_json = ? WHERE id = ?", JSON.stringify(cmd.freeformQuestion), messageId);
+    }
     if (cmd.clientId) {
       // Commit the draft cutoff with the receipt. Replaying the receipt skips this write.
       const previous = cmd.draftAt === undefined

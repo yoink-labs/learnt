@@ -157,8 +157,9 @@
 .crossing--marked .crossing__dot { stroke: var(--mark); }
 
 /* The question card sits above the composer (chat column), as in the classroom mockup. */
-.question-slot:empty { display: none; }
+.question-slot:empty, .question-slot:has(.question-card[hidden]), .question-card[hidden] { display: none; }
 .question-slot { padding: 0 16px 8px; overflow-y: auto; }
+.freeform-practice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .canvas__question { position: absolute; left: 14px; bottom: 64px; z-index: 3; width: min(360px, calc(100% - 28px)); }
 .question-card { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; background: var(--bg-surface); border: 1px solid var(--border-default); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); font-size: 13.5px; }
 .question-card__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }

@@ -41,6 +41,7 @@ import {
   type Viewport,
   type SelectionAttachment,
   type TutorViewEvent,
+  type QuestionState,
 } from "@learnt/protocol";
 import { api, assetUrl, HttpError, newCommandId } from "../api.ts";
 import { AttachButton, type AttachPicker } from "../attachments/AttachButton.tsx";
@@ -178,6 +179,9 @@ export interface CanvasPaneProps {
   onSelect(id: string | null): void;
   /** Where the question card renders (above the composer in the chat column); inside the canvas when absent. */
   questionSlot?: HTMLElement | null;
+  questionPaused?: boolean;
+  onPauseQuestion?(question: QuestionState): void;
+  earlierQuestion?: QuestionState | null;
   askShortcut?: string;
   onConnect(object: CanvasObject): void;
   onAsk(attachment: SelectionAttachment): void;
@@ -194,6 +198,7 @@ export interface CanvasPaneProps {
 export function CanvasPane({
   lessonId, connection, work, notebookLinks, viewport: workViewport, selectedObjectId, searchTarget, onViewport: saveViewport, onPan, onSelect, onTranscribe, canTranscribe,
   onAsk, onConnect, askShortcut, onOpenReply, onKeptReplies, onAttemptPreview, tutorFocus, tutorHighlight, restored, questionSlot, attemptTarget, onWhy, savedCards, onSaveQuestion, savingQuestion, workDraftId,
+  questionPaused, onPauseQuestion, earlierQuestion,
 }: CanvasPaneProps) {
   const [follow, setFollow] = useState<TutorFollow>({ mode: "idle" });
   const handledFocus = useRef(0);
@@ -614,7 +619,7 @@ export function CanvasPane({
   /** Check my answer: commit any pending edit, then submit the marks on the canvas. */
   const checkAnswer = () => {
     const q = answers.current;
-    if (!q) return;
+    if (!q || questionPaused || earlierQuestion) return;
     if (editingRef.current) commitEditing();
     flushNudge();
     void answers.submit(q.question.id, q.question.version, () =>
@@ -1309,7 +1314,7 @@ export function CanvasPane({
       {(() => {
         const card = (
           <QuestionCard
-            view={answerView}
+            view={earlierQuestion && !attemptPreview ? { ...answerView, questions: [earlierQuestion], selected: earlierQuestion.question.id } : answerView}
             answers={answers}
             markCount={source.filter((o) => o.kind === "mark").length}
             marking={tool === "mark" && !readOnly}
@@ -1321,6 +1326,10 @@ export function CanvasPane({
             savedCards={savedCards}
             onSave={onSaveQuestion}
             saving={savingQuestion}
+            onPause={onPauseQuestion}
+            draftScope={`learnt:numeric-drafts:${lessonId}`}
+            hidden={questionPaused && !attemptPreview}
+            readOnly={!!earlierQuestion && !attemptPreview}
           />
         );
         return questionSlot ? createPortal(card, questionSlot) : <div className="canvas__question">{card}</div>;

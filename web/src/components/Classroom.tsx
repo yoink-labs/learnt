@@ -35,6 +35,7 @@ import { LessonConnections, type ConnectionSeed } from "../concepts/Concepts.tsx
 import { ModelRouting, RouteNotice } from "./ModelRouting.tsx";
 import { useShortcut, type Appearance } from "../settings/appearance.ts";
 import { whyByTurn } from "../evidence/whyText.ts";
+import type { QuestionState, QuestionVersionRef } from "@learnt/protocol";
 
 const MESSAGE_LIMIT = 20_000;
 type MacRequest = { mode: "attach" | "canvas" | "assets"; draft: string; id: number; objectId?: string };
@@ -218,6 +219,17 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
   const { state, error, connection } = useLesson(lessonId);
   const view = useViewState(lessonId);
   const work = useCanvas(lessonId);
+  const pauseKey = `learnt:freeform:${lessonId}`;
+  const [pausedQuestion, setPausedQuestion] = useState<QuestionState | null>(() => {
+    try { return JSON.parse(sessionStorage.getItem(pauseKey) ?? "null"); } catch { return null; }
+  });
+  const [resumedQuestion, setResumedQuestion] = useState<QuestionState | null>(null);
+  const freeformQuestion = pausedQuestion ? {
+    questionId: pausedQuestion.question.id, questionVersion: pausedQuestion.question.version,
+  } : undefined;
+  const earlierQuestion = resumedQuestion && work.answerView.selected === resumedQuestion.question.id
+    && work.answerView.questions.some(({ question }) => question.id === resumedQuestion.question.id && question.version !== resumedQuestion.question.version)
+    ? resumedQuestion : null;
   const canvasInteraction = useRef({ panning: false, lastStep: -Infinity });
   const noteCanvasInteraction = useCallback((phase: "start" | "end" | "step") => {
     if (phase === "step") canvasInteraction.current.lastStep = performance.now();
@@ -225,7 +237,8 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
   }, []);
   const isCanvasInteracting = useCallback(() =>
     canvasInteraction.current.panning || performance.now() - canvasInteraction.current.lastStep < 200, []);
-  const [photoAnswer, setPhotoAnswer] = useState<PhotoAnswerTarget>();
+  const [photoTarget, setPhotoAnswer] = useState<PhotoAnswerTarget>();
+  const photoAnswer = pausedQuestion ? undefined : photoTarget;
   const workspaceKey = `learnt:workspace:${lessonId}`;
   const [notebook, setNotebook] = useState(() => localStorage.getItem(workspaceKey) === "notebook");
   const [notebookTarget, setNotebookTarget] = useState<NotebookTarget | null>(null);
@@ -271,13 +284,14 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
     (target?.isConnected ? target : connectionsButton.current)?.focus({ preventScroll: true });
   };
   const [messageTarget, setMessageTarget] = useState<string | null>(null);
-  const [answer, setAnswer] = useState(false);
+  const [mathMode, setAnswer] = useState(false);
+  const answer = !pausedQuestion && mathMode;
   // The canvas renders its pending question card here, above the composer (as in the classroom mockup).
   const [attemptPreview, setAttemptPreview] = useState(false);
   const [questionSlot, setQuestionSlot] = useState<HTMLDivElement | null>(null);
   const [sending, setSending] = useState(false);
   /** Text whose send failed on the network: Retry resends it with the same command ID. */
-  const [unsent, setUnsent] = useState<{ text: string; answer: boolean; attachment: SelectionAttachment | null; key: string } | null>(null);
+  const [unsent, setUnsent] = useState<{ text: string; answer: boolean; attachment: SelectionAttachment | null; freeformQuestion?: QuestionVersionRef; key: string } | null>(null);
   const attachmentKey = `learnt:selection:${lessonId}`;
   const [attachment, setAttachment] = useState<SelectionAttachment | null>(() => {
     try { return JSON.parse(localStorage.getItem(attachmentKey) ?? "null"); } catch { return null; }
@@ -607,16 +621,16 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
     });
   };
 
-  const send = async (text: string, isAnswer: boolean, attached: SelectionAttachment | null) => {
+  const send = async (text: string, isAnswer: boolean, attached: SelectionAttachment | null, practice?: QuestionVersionRef) => {
     const selection = selectionReference(attached);
-    const key = `send:${JSON.stringify([text, isAnswer, selection])}`;
+    const key = `send:${JSON.stringify([text, isAnswer, selection, practice])}`;
     if (intents.current.busy(key)) return;
     setSending(true);
     setSendError(null);
     const draftAt = sendVersions.current.get(key) ?? keeper.revision;
     sendVersions.current.set(key, draftAt);
     try {
-      const ran = await once(key, (commandId) => api.command(lessonId, { commandId, kind: "message.send", text, ...(isAnswer ? { purpose: "math_answer" } : {}), clientId: CLIENT_ID, draftAt, selection }));
+      const ran = await once(key, (commandId) => api.command(lessonId, { commandId, kind: "message.send", text, ...(isAnswer ? { purpose: "math_answer" } : {}), freeformQuestion: practice, clientId: CLIENT_ID, draftAt, selection }));
       if (!ran) return;
       setUnsent(null);
       sendVersions.current.delete(key);
@@ -626,7 +640,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
     } catch (err) {
       if ((err as HttpError).status !== 0) sendVersions.current.delete(key);
       setSendError(errorText(err));
-      setUnsent((err as HttpError).status === 0 ? { text, answer: isAnswer, attachment: attached, key } : null);
+      setUnsent((err as HttpError).status === 0 ? { text, answer: isAnswer, attachment: attached, freeformQuestion: practice, key } : null);
     } finally {
       if (unsent && unsent.key !== key) {
         intents.current.ids.forget(unsent.key);
@@ -714,6 +728,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
         commandId: newCommandId(), kind: "message.send" as const, text,
         ...(answer ? { purpose: "math_answer" as const } : {}),
         ...(!answer && photoAnswer ? { photoAnswer } : {}),
+        freeformQuestion,
         clientId: CLIENT_ID, draftAt: keeper.revision, selection: selectionReference(attachment),
       };
       void outbox.queue({ lessonId, command, files }).then((queued) => {
@@ -724,7 +739,25 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
           setPhotoAnswer(undefined);
         }
       }).catch(() => setSendError("Could not save the attachment draft on this device."));
-    } else void send(text, answer, attachment);
+    } else void send(text, answer, attachment, freeformQuestion);
+  };
+
+  const pauseQuestion = (question: QuestionState) => {
+    setPausedQuestion(question);
+    setResumedQuestion(null);
+    try { sessionStorage.setItem(pauseKey, JSON.stringify(question)); } catch { /* Keep the pause in this view. */ }
+    void work.answers.flushDraft(question.question.id);
+    input.current?.focus();
+  };
+
+  const resumeQuestion = () => {
+    if (!pausedQuestion) return;
+    work.answers.select(pausedQuestion.question.id);
+    work.history.returnToLive();
+    setResumedQuestion(pausedQuestion);
+    setPausedQuestion(null);
+    try { sessionStorage.removeItem(pauseKey); } catch { /* Keep the new mode in this view. */ }
+    requestAnimationFrame(() => questionSlot?.querySelector<HTMLButtonElement>('[data-testid="practice-freeform"]')?.focus({ preventScroll: true }));
   };
 
   const onStop = () => {
@@ -895,6 +928,14 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
         )}
       </div>
       <div className="question-slot" ref={setQuestionSlot} />
+      {pausedQuestion && <div className="chat__banner freeform-practice">
+        <span><strong>Freeform practice</strong> · Question paused</span>
+        <button type="button" className="btn btn--secondary btn--small" disabled={!work.answerView.questions.length} onClick={resumeQuestion}>Return to question</button>
+      </div>}
+      {!pausedQuestion && earlierQuestion && <div className="chat__banner freeform-practice">
+        <span>The tutor revised this question in another turn.</span>
+        <button type="button" className="btn btn--secondary btn--small" onClick={() => setResumedQuestion(null)}>Open revised question</button>
+      </div>}
       <div className="composer-wrap">
         <form className={`composer composer--${mode}`} onSubmit={onSend} data-testid="composer" data-mode={mode}
           onPaste={(event) => {
@@ -917,7 +958,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
                 }}>×</button>}
             </li>)}
           </ul>}
-          {!outbox.first && !!files.length && !answer && !!work.answerView.questions.length && (
+          {!pausedQuestion && !outbox.first && !!files.length && !answer && !!work.answerView.questions.length && (
             <label className="composer__selection composer-photo-target">
               <span>Send photos to</span>
               <select value={photoAnswer?.questionId ?? ""} onChange={(event) => {
@@ -978,7 +1019,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
                 <span className="composer__error">
                   {sendError}
                   {unsent && mode === "ready" && (
-                    <button type="button" className="link-btn" onClick={() => void send(unsent.text, unsent.answer, unsent.attachment)}>
+                    <button type="button" className="link-btn" onClick={() => void send(unsent.text, unsent.answer, unsent.attachment, unsent.freeformQuestion)}>
                       Retry
                     </button>
                   )}
@@ -991,8 +1032,8 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
               {!answer && !attachment && <button className="btn btn--secondary btn--small" type="button"
                 aria-expanded={guidanceOpen} onClick={() => setGuidanceOpen(!guidanceOpen)}>Guidance</button>}
               <button className="btn btn--secondary btn--small" type="button" disabled={!restored} title="Edit the equation at the cursor" onClick={openEditor}>Equation</button>
-              <button className="btn btn--secondary btn--small" type="button" disabled={!restored || sending} aria-pressed={answer}
-                onClick={() => { setAnswer(!answer); input.current?.focus(); }}>{answer ? "Use message" : "Math answer"}</button>
+              {!pausedQuestion && <button className="btn btn--secondary btn--small" type="button" disabled={!restored || sending} aria-pressed={answer}
+                onClick={() => { setAnswer(!answer); input.current?.focus(); }}>{answer ? "Use message" : "Math answer"}</button>}
               {streaming ? (
                 <button type="button" className="btn btn--secondary btn--small" onClick={onStop} data-testid="stop">
                   <span className="stop-square" aria-hidden="true" /> Stop
@@ -1062,6 +1103,9 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
       onSaveQuestion={saveQuestion}
       savingQuestion={savingQuestion}
       questionSlot={questionSlot}
+      questionPaused={!!pausedQuestion}
+      onPauseQuestion={mode === "ready" && !outbox.first && !outbox.working ? pauseQuestion : undefined}
+      earlierQuestion={earlierQuestion}
       onAsk={askAbout}
       askShortcut={appearance.shortcuts.ask}
       onConnect={(object) => openConnections({

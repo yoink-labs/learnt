@@ -258,6 +258,9 @@ export class DemoAdapter implements TutorAdapter {
   private compose(thread: DemoThread, params: TutorPrompt, sink: TurnSink): string {
     if (params.conceptComparison) return JSON.stringify(demoConceptConnection(params.conceptComparison));
     if (params.study) return demoStudy(thread.lessonId, params.study, sink);
+    if (params.freeformQuestion) {
+      return demoReply(params.text, thread.learnerTurns + 1, thread.previous);
+    }
     // S13: keep exchanges worth revisiting in the question bank (first answer wrong, or solved only with help).
     const t = demoTools(sink, params.turnId);
     const saved = t ? demoAutoSave(t, t.ok<LessonQuestions>("read_questions")) : [];

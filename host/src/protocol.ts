@@ -221,7 +221,8 @@ const attachmentList: Check = (v, p) =>
     ? arr(obj({ ...attachmentSource, hash: pattern(/^[a-f0-9]{64}$/, "a SHA-256 hash") }))(v, p)
     : `${p}: expected 1 to ${MAX_ATTACHMENT_PAGES} attachments`;
 
-const message = obj({ id: str(), lessonId: str(), turnId: str(), author, text: str(), attachments: optional(attachmentList), purpose: optional(lit("math_answer")), createdAt: str(), selection: optional((v, p) => selectionAttachment(v, p)) });
+const questionVersionRef = obj({ questionId: str({ min: 1, max: 128 }), questionVersion: int({ min: 1 }) });
+const message = obj({ id: str(), lessonId: str(), turnId: str(), author, text: str(), attachments: optional(attachmentList), purpose: optional(lit("math_answer")), createdAt: str(), selection: optional((v, p) => selectionAttachment(v, p)), freeformQuestion: optional(questionVersionRef) });
 
 export const lessonSnapshot = obj({
   schemaVersion: lit(SCHEMA_VERSION),
@@ -253,6 +254,7 @@ const sendMessageShape = obj({
   text: str({ max: MAX_MESSAGE }),
   attachments: optional(attachmentList),
   photoAnswer: optional(obj({ questionId: objectIdCheck, questionVersion: int({ min: 1 }) })),
+  freeformQuestion: optional(questionVersionRef),
   purpose: optional(lit("math_answer")),
   // Optional, outside the payload hash: the sending client's saved draft is cleared on commit.
   clientId: optional(clientId),
@@ -265,6 +267,9 @@ export const sendMessageCommand: Check = (v, p) => {
   const error = sendMessageShape(v, p);
   if (error) return error;
   const message = v as SendMessageCommand;
+  if (message.freeformQuestion && (message.purpose || message.photoAnswer || message.coachingNoteId)) {
+    return `${p}.freeformQuestion: freeform practice requires a conversational message`;
+  }
   if (message.photoAnswer && (!message.attachments?.length || message.purpose || message.coachingNoteId)) {
     return `${p}.photoAnswer: a photo answer requires attachments and its own message`;
   }

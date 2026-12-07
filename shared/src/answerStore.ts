@@ -277,6 +277,11 @@ export class AnswerStore {
     }, delayMs));
   }
 
+  flushDraft(questionId: string): Promise<void> {
+    this.cancelDraft(questionId);
+    return this.savePendingDraft(questionId);
+  }
+
   private async savePendingDraft(questionId: string): Promise<void> {
     while (this.draftWrites.has(questionId)) await this.draftWrites.get(questionId);
     const text = this.dirtyDrafts.get(questionId);

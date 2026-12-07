@@ -7,7 +7,7 @@ import { Prose } from "../markdown/Prose.tsx";
  * answer, revisions and help used listed in plain language.
  */
 import { REVEAL_ORDER_LABEL } from "@learnt/protocol";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { currentQuestion, STATUS_TEXT, type AnswerStore, type AnswerView, type Attempt, type EvidenceInput, type Question } from "@learnt/protocol";
 import { MathText } from "../math/MathText.tsx";
 import { historyLines, statusLine } from "./evidenceText.ts";
@@ -23,6 +23,10 @@ export interface QuestionCardProps {
   submittedQuestion?: Question;
   onMarkTool(): void;
   onCheck(): void;
+  onPause?(question: NonNullable<ReturnType<typeof currentQuestion>>): void;
+  draftScope?: string;
+  hidden?: boolean;
+  readOnly?: boolean;
   /** Open “Why does the tutor think this?” on an observation (S12). */
   onWhy?(observationId: string): void;
   /** Saved cards by question ID (S13): a saved question shows Open in bank instead of Save. */
@@ -33,10 +37,17 @@ export interface QuestionCardProps {
   saving?: string | null;
 }
 
-export function QuestionCard({ view, answers, markCount, marking, viewing, submittedQuestion, onMarkTool, onCheck, onWhy, savedCards, onSave, saving }: QuestionCardProps) {
+export function QuestionCard({ view, answers, markCount, marking, viewing, submittedQuestion, onMarkTool, onCheck, onWhy, savedCards, onSave, saving, onPause, draftScope, hidden, readOnly }: QuestionCardProps) {
   const [confirmReveal, setConfirmReveal] = useState<string | null>(null);
   /** Typed answers being written, per question (S12). */
-  const [typed, setTyped] = useState<Record<string, string>>({});
+  const [typed, setTyped] = useState<Record<string, string>>(() => {
+    if (!draftScope) return {};
+    try { return JSON.parse(sessionStorage.getItem(draftScope) ?? "{}"); } catch { return {}; }
+  });
+  useEffect(() => {
+    if (!draftScope) return;
+    try { sessionStorage.setItem(draftScope, JSON.stringify(typed)); } catch { /* The draft remains in this card. */ }
+  }, [draftScope, typed]);
   const state = viewing ? view.questions.find((q) => q.question.id === viewing.questionId) : currentQuestion(view);
   if (!state) return null;
   if (viewing && !submittedQuestion) return null;
@@ -55,15 +66,18 @@ export function QuestionCard({ view, answers, markCount, marking, viewing, submi
   const steps = view.questions.length > 1 && !viewing;
   const stepIndex = view.questions.findIndex((q) => q.question.id === question.id);
   const numeric = question.kind === "numeric";
-  const typedAnswer = typed[question.id] ?? "";
+  const draftKey = `${question.id}:${question.version}`;
+  const typedAnswer = typed[draftKey] ?? "";
   const checkTyped = () => {
     void answers.submitTyped?.(question.id, question.version, typedAnswer).then((a) => {
-      if (a) setTyped((t) => t[question.id] === typedAnswer ? { ...t, [question.id]: "" } : t);
+      if (a) setTyped((t) => t[draftKey] === typedAnswer ? { ...t, [draftKey]: "" } : t);
     });
   };
 
   return (
-    <section className="question-card" aria-label="Question" data-testid="question-card">
+    <section className="question-card" aria-label="Question" data-testid="question-card" hidden={hidden} ref={(element) => {
+      if (element) element.inert = !!readOnly;
+    }}>
       {steps && (
         <ol className="question-steps" aria-label="Questions in this lesson">
           {view.questions.map((q, i) => (
@@ -166,7 +180,7 @@ export function QuestionCard({ view, answers, markCount, marking, viewing, submi
             placeholder="Your answer, e.g. 3/4"
             value={viewing ? viewing.answer ?? "" : typedAnswer}
             disabled={!!viewing}
-            onChange={(e) => setTyped((t) => ({ ...t, [question.id]: e.target.value }))}
+            onChange={(e) => setTyped((t) => ({ ...t, [draftKey]: e.target.value }))}
             data-testid="typed-answer"
           />
           {question.criteria.kind === "numeric" && question.criteria.unit && <span className="meta">{question.criteria.unit}</span>}
@@ -219,6 +233,10 @@ export function QuestionCard({ view, answers, markCount, marking, viewing, submi
           <button type="button" className="btn btn--secondary btn--small" disabled={busy || skipped} onClick={() => record({ kind: "skip" })} data-testid="skip-question">
             {skipped ? "Skipped" : "Skip"}
           </button>
+          {onPause && <button type="button" className="btn btn--secondary btn--small" disabled={busy} data-testid="practice-freeform" onClick={() => {
+            setConfirmReveal(null);
+            onPause(state);
+          }}>Practice freeform</button>}
         </div>
       )}
       {!viewing && (

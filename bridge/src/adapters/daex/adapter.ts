@@ -242,6 +242,12 @@ ${part.text}`),
 ${JSON.stringify(params.advice)}` : "",
         params.checkpoint?.length ? `Classroom actions already committed for this submission. Continue from these results and do not repeat the actions:
 ${JSON.stringify(params.checkpoint)}` : "",
+        params.freeformQuestion ? [
+          "The learner paused the structured question for freeform practice. Coach through conversation and use informal examples.",
+          "Keep the structured question and its diagram as they are. Leave its assessment and help history untouched.",
+          "Record useful learning observations with record_observation, citing the learner's message. Save terms you explain with the glossary tool when available.",
+          `Paused question and learner message IDs: ${JSON.stringify({ ...params.freeformQuestion, learnerMessageId: params.learnerMessageId })}`,
+        ].join("\n") : "",
       ].filter(Boolean);
       const { recorder, accepted } = session.startTurn(params.threadId, [...notes, prompt].join("\n\n"), params.effort);
       stream = recorder;

@@ -49,7 +49,7 @@ interface Live {
   text: string;
   chunks: Map<number, string>;
   baseline?: Map<string, number>;
-  teaching: Pick<TutorPrompt, "instructions" | "learner">;
+  teaching: Pick<TutorPrompt, "instructions" | "learner" | "freeformQuestion">;
 
 }
 
@@ -161,9 +161,10 @@ export class TurnService {
 
   private async run(live: Live, turnId: string, text: string): Promise<void> {
     try {
+      const message = this.store.learnerMessage(turnId);
       const learner = this.learnerContext(live.lessonId, turnId);
-      const effective = this.librarySettings?.effective(live.lessonId, undefined, learner, this.store.learnerMessage(turnId).id);
-      live.teaching = { learner, instructions: effective?.parts.filter((part) => part.source !== "tutor note") };
+      const effective = this.librarySettings?.effective(live.lessonId, undefined, learner, message.id);
+      live.teaching = { learner, instructions: effective?.parts.filter((part) => part.source !== "tutor note"), freeformQuestion: message.freeformQuestion };
       const config = this.router.config();
       const result = config ? await this.route(live, turnId, text, config) : await this.defaultTurn(live, turnId, text);
       if (live.abort.signal.aborted) return;
@@ -467,7 +468,7 @@ export class TurnService {
       && !(o.id === resolved?.selectedObject?.id && o.revision === resolved.selectedObject.revision),
     );
     live.baseline = new Map(current.filter((o) => !o.deleted || baseline?.has(o.id)).map((o) => [o.id, o.revision]));
-    const exercise = this.questions?.tutorExercise(live.lessonId, undefined, attachments?.length ? message.id : undefined);
+    const exercise = message.freeformQuestion ? undefined : this.questions?.tutorExercise(live.lessonId, undefined, attachments?.length ? message.id : undefined);
     if (!resolved && !changes.length && !exercise && !attachments?.length) return;
     return {
       ...(exercise ? { exercise } : {}),
@@ -482,6 +483,9 @@ export class TurnService {
   private classroomTool(turnId: string, call: TutorToolCall, attemptId: string): TutorToolOutcome {
     const live = this.live.get(turnId);
     if (this.closed || !live || !this.canvas) return { ok: false, code: "turn_ended", message: "This turn has ended." };
+    if (live.teaching.freeformQuestion && (call.name === "ask_question" || call.name === "record_evidence")) {
+      return { ok: false, code: "question_paused", message: "The learner is practicing in conversation. Keep the structured question paused." };
+    }
     try {
       const { result, events } = runClassroomTool(this.canvas, live.lessonId, turnId, call, this.questions, this.observations, attemptId, this.study, this.bank, this.notebook, this.librarySettings, this.assessments, this.explorations);
       if (result.ok && call.name === "set_teaching_guidance" && this.librarySettings) {
@@ -527,6 +531,9 @@ export class TurnService {
   private tutorQuestion(turnId: string, command: TutorQuestionCommand): TutorQuestionOutcome {
     const live = this.live.get(turnId);
     if (this.closed || !live || !this.questions) return { ok: false, code: "turn_ended", message: "This turn can no longer ask a question." };
+    if (live.teaching.freeformQuestion) {
+      return { ok: false, code: "question_paused", message: "The learner is practicing in conversation. Keep the structured question paused." };
+    }
     try {
       const cmd: OpenQuestionCommand = { ...command, kind: "question.open", commandId: command.commandId ?? newId("tcmd") };
       const outcome = this.questions.apply(live.lessonId, cmd, { author: "tutor", turnId });
