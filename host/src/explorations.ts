@@ -88,6 +88,7 @@ export class ExplorationStore {
     if (clientId && view) {
       this.canvas.saveViewIn(branch.lessonId, clientId, {
         ...view, selectedObjectId: view.selectedObjectId ? visible.get(view.selectedObjectId) ?? null : null,
+        selectedQuestionId: null,
       });
     }
     return {

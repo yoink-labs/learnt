@@ -448,12 +448,15 @@ export const canvasHistory = obj({
 const viewport = obj({ x: coord, y: coord, zoom: num({ min: ZOOM_MIN, max: ZOOM_MAX }) });
 const split = nullable(num({ gt: 0, max: 0.999 }));
 
-export const saveViewStateRequest = obj({ viewport, selectedObjectId: nullable(objectIdCheck), split });
+export const saveViewStateRequest = obj({
+  viewport, selectedObjectId: nullable(objectIdCheck), selectedQuestionId: optional(nullable(objectIdCheck)), split,
+});
 export const viewState = obj({
   clientId: str(),
   lessonId: str(),
   viewport,
   selectedObjectId: nullable(str()),
+  selectedQuestionId: optional(nullable(str())),
   split,
   updatedAt: str(),
 });

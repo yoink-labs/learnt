@@ -361,17 +361,25 @@ describe("view state", () => {
       (await host.get(`/api/v1/lessons/${lessonId}/views/${client}`)).json().view;
 
     expect(await get(lesson, "web_a")).toBeNull();
-    const saved = await put(lesson, "web_a", { viewport: { x: 100, y: -50, zoom: 2 }, selectedObjectId: null, split: 0.3 });
+    const saved = await put(lesson, "web_a", {
+      viewport: { x: 100, y: -50, zoom: 2 }, selectedObjectId: null, selectedQuestionId: "question-a", split: 0.3,
+    });
     expect(saved.status, saved.text).toBe(200);
     expectValid(viewState, saved.json().view);
-    await put(lesson, "web_b", { viewport: { x: 0, y: 0, zoom: 0.5 }, selectedObjectId: "ring-a", split: null });
+    await put(lesson, "web_b", {
+      viewport: { x: 0, y: 0, zoom: 0.5 }, selectedObjectId: "ring-a", selectedQuestionId: "question-b", split: null,
+    });
     await put(other, "web_a", { viewport: { x: 9, y: 9, zoom: 1 }, selectedObjectId: null, split: 0.6 });
-    // Latest save wins for the same client and lesson.
+    // An older client can save the layout without clearing the saved question.
     await put(lesson, "web_a", { viewport: { x: 120, y: -50, zoom: 2 }, selectedObjectId: null, split: 0.35 });
 
-    expect(await get(lesson, "web_a")).toMatchObject({ clientId: "web_a", lessonId: lesson, viewport: { x: 120, y: -50, zoom: 2 }, split: 0.35 });
-    expect(await get(lesson, "web_b")).toMatchObject({ viewport: { zoom: 0.5 }, selectedObjectId: "ring-a", split: null });
-    expect(await get(other, "web_a")).toMatchObject({ split: 0.6 });
+    expect(await get(lesson, "web_a")).toMatchObject({
+      clientId: "web_a", lessonId: lesson, viewport: { x: 120, y: -50, zoom: 2 }, selectedQuestionId: "question-a", split: 0.35,
+    });
+    expect(await get(lesson, "web_b")).toMatchObject({
+      viewport: { zoom: 0.5 }, selectedObjectId: "ring-a", selectedQuestionId: "question-b", split: null,
+    });
+    expect(await get(other, "web_a")).toMatchObject({ selectedQuestionId: null, split: 0.6 });
     // View state is not a lesson event.
     expect((await host.snapshot(lesson)).latestSequence).toBe(1);
   });

@@ -245,7 +245,9 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
 }) {
   const { state, error, connection } = useLesson(lessonId, library);
   const view = useViewState(lessonId, viewClient, library);
-  const work = useCanvas(lessonId, library);
+  const work = useCanvas(lessonId, library, {
+    questionId: view.view.selectedQuestionId, save: view.setSelectedQuestion,
+  });
   const draftScope = `${library ?? "legacy"}:${lessonId}`;
   const activeClassroom = useRef<object | null>(null);
   useLayoutEffect(() => {
