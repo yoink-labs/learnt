@@ -2,7 +2,7 @@ import { Prose } from "./markdown/Prose";
 import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
-  HttpError, MAX_PRACTICE_ANSWER, MAX_PRACTICE_CARDS, MAX_PRACTICE_MARKS, WORLD_LIMIT, newCommandId, practicePending, practicePoint,
+  HttpError, MAX_PRACTICE_ANSWER, MAX_PRACTICE_CARDS, MAX_PRACTICE_MARKS, OPEN_TEXT_PRACTICE_V1, WORLD_LIMIT, newCommandId, practicePending, practicePoint,
   practiceRemaining, REVEAL_ORDER_LABEL, type HostApi, type Point, type PracticeChoice, type PracticeQuestion, type SavedPractice, type StudyGoalSummary,
 } from '@learnt/protocol';
 import { practiceShelf as shelf } from './practiceStorage';
@@ -11,6 +11,7 @@ import { colors as defaultColors } from './theme';
 type Theme = typeof defaultColors;
 type ThemeStyles = ReturnType<typeof stylesFor>;
 const message = (error: unknown) => error instanceof Error ? error.message : 'Could not save offline practice.';
+const macCapability = Platform.OS === 'macos' ? OPEN_TEXT_PRACTICE_V1 : undefined;
 
 export function PracticeView({ api, fingerprint, colors = defaultColors, onClose, onPair }: {
   api?: HostApi; fingerprint?: string; colors?: Theme; onClose: () => void; onPair?: () => void;
@@ -90,10 +91,27 @@ export function PracticeView({ api, fingerprint, colors = defaultColors, onClose
       {question ? <Question key={question.cardId} {...{ pack, question, busy, perform, styles }} onFinished={() => { void reconnect(); }} />
         : <View style={styles.card}>
           <Text style={styles.copy}>Practice complete. {practicePending(pack) ? 'Answers are waiting to sync.' : 'All answers synced.'}</Text>
-          {pack.download.questions.map((q) => <View key={q.cardId}>
-            <Prose style={styles.copy} text={q.prompt} copy={Platform.OS === 'macos'} />
-            <Text style={styles.muted}>{REVEAL_ORDER_LABEL[pack.progress[q.cardId]!.upload!.revealOrder]}</Text>
-          </View>)}
+          {pack.download.questions.map((q) => {
+            const progress = pack.progress[q.cardId]!;
+            const upload = progress.upload!;
+            return <View key={q.cardId} style={macCapability && q.kind === 'open_text' ? styles.review : undefined}>
+              <Prose style={styles.copy} text={q.prompt} copy={Platform.OS === 'macos'} />
+              <Text style={styles.muted}>{REVEAL_ORDER_LABEL[upload.revealOrder]}</Text>
+              {macCapability && q.kind === 'open_text' && 'text' in upload.answer && <>
+                <Text selectable style={styles.copy}>{upload.answer.text}</Text>
+                {progress.feedback ? <View style={styles.explanation}>
+                  <Text accessibilityRole="header" style={styles.subheading}>Tutor feedback</Text>
+                  <Prose style={styles.copy} text={progress.feedback} copy />
+                </View> : progress.synced && api && <Button styles={styles} label="Get tutor feedback" disabled={busy || !sync.online}
+                  action={() => void perform(() => shelf.requestFeedback(pack, q.cardId, async (downloadId, attemptId) => {
+                    if ((await api.session()).fingerprint !== pack.download.fingerprint) {
+                      throw new Error('Reconnect to the Mac for this download to get feedback.');
+                    }
+                    return api.practiceFeedback(downloadId, attemptId);
+                  }))} />}
+              </>}
+            </View>;
+          })}
         </View>}
     </> : <>
       <Text style={styles.subheading}>On this device</Text>
@@ -118,7 +136,7 @@ export function PracticeView({ api, fingerprint, colors = defaultColors, onClose
         placeholder="Enter a practice goal" placeholderTextColor={colors.tertiary} maxLength={200} style={styles.input} />}
       <Button styles={styles} label="Prepare questions" primary disabled={busy || !api || !sync.online || !(goalId || goal.trim())}
         action={() => void perform(async () => {
-          const result = await api!.practiceChoices(goal, goalId || undefined);
+          const result = await api!.practiceChoices(goal, goalId || undefined, macCapability);
           setChoices(result);
           setSelected(result.cards.filter((card) => card.suggested).map((card) => card.cardId));
         })} />
@@ -141,7 +159,7 @@ export function PracticeView({ api, fingerprint, colors = defaultColors, onClose
         <Button styles={styles} label="Download selected questions" primary disabled={!sync.online || busy || !selected.length}
           action={() => void perform(async () => {
             const cards = choices.cards.filter((c) => selected.includes(c.cardId)).map(({ cardId, version }) => ({ cardId, version }));
-            const download = await api!.practiceDownload(choices.goal, cards);
+            const download = await api!.practiceDownload(choices.goal, cards, macCapability);
             await shelf.add(download);
             setChoices(null);
             setOpen(download.id);
@@ -243,6 +261,7 @@ const stylesFor = (colors: Theme) => StyleSheet.create({
   muted: { fontSize: 14, color: colors.secondary },
   error: { color: colors.errorText },
   card: { borderWidth: 1, borderRadius: 12, borderColor: colors.border, padding: 14, gap: 10 },
+  review: { gap: 6 },
   choicePrompt: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   input: { borderWidth: 1, borderColor: colors.border, borderRadius: 8, padding: 10, color: colors.text, fontSize: 16 },

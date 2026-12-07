@@ -8,6 +8,7 @@ const directory = await mkdtemp('build/interaction-tests-');
 const suites = ['notebook', 'profile-settings', 'assessment', 'lesson-draft', 'appearance', 'learning-settings', 'offline-lessons', 'math-copy', 'transcript-position'];
 try {
   suites.push('pdf-citations');
+  suites.push('offline-practice');
   await build({
     entryPoints: suites.map((suite) => `test/${suite}.test.tsx`),
     outdir: directory,
