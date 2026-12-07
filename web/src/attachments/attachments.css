@@ -58,6 +58,12 @@
 .asset-chips > span { border: 1px solid var(--border-default); border-radius: 10px; padding: 0 6px; }
 .asset-inspector { padding: 16px; border-left: 1px solid var(--border-default); display: grid; gap: 10px; align-content: start; justify-items: start; }
 .asset-inspector__actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.asset-caption, .asset-metadata-form, .asset-metadata-form label { width: 100%; display: grid; gap: 6px; justify-items: start; }
+.asset-caption p { white-space: pre-wrap; }
+.asset-metadata-form input {
+  width: 100%; min-width: 0; padding: 6px 8px; border-radius: 6px; font: inherit;
+  background: var(--bg-canvas); color: var(--text-primary); border: 1px solid var(--border-default);
+}
 .asset-references { list-style: none; margin: 0; padding: 0; }
 .asset-references li + li { margin-top: 5px; }
 .asset-warning { width: 100%; background: var(--danger-bg, #e55a451a); border: 1px solid #bd503c80; border-radius: 8px; padding: 12px; }

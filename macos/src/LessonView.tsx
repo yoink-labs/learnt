@@ -598,7 +598,7 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
         }}>
         {target?.kind === 'object' && (
           <View style={styles.found} testID="search-target" accessibilityRole="summary">
-            <Text style={styles.foundText}>Diagram from search · Revision {target.revision}</Text>
+            <Text style={styles.foundText}>{target.revision === undefined ? "Photo from search" : `Diagram from search · Revision ${target.revision}`}</Text>
             {diagramPreview && <Diagram objects={diagramPreview.objects} attempt={null} width={340} maxHeight={180} focusId={diagramPreview.focusId} testID="search-target-diagram" />}
             <Pressable accessibilityRole="link" testID="open-target" onPress={() => {
               Linking.openURL(`${conn.hostUrl}/#${searchLink(target)}`).catch((err) => setSendError(errorText(err)));
