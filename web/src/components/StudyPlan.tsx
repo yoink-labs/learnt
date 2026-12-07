@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import {
-  assessmentReadiness, dueStudyItems, errorText, Intents, studyDuration, SKILL_STATUS_TEXT, STUDY_DAYS, STUDY_SOURCE_LABEL, studyDate, studySourceDates,
+  assessmentReadiness, dueStudyItems, errorText, initialStudySchedule, Intents, studyDuration, SKILL_STATUS_TEXT, STUDY_DAYS, STUDY_SOURCE_LABEL, studyDate, studySourceDates,
   type StudyCommand, type StudyCommandResult, type StudyItem, type StudyLibrary, type StudyPlan, type StudyTarget, type StudyTiming,
 } from "@learnt/protocol";
 import { api } from "../api.ts";
@@ -103,14 +103,6 @@ function openSession(result: StudyCommandResult | undefined) {
   if (result?.sessionLessonId) navigate(`/lessons/${encodeURIComponent(result.sessionLessonId)}`);
 }
 
-function initialTarget(): StudyTarget {
-  return {
-    title: "", description: "", deadline: "",
-    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
-    availability: [0, 30, 30, 30, 30, 30, 0],
-  };
-}
-
 function StudyForm({ existing, busy, submitting = false, error, onEdit, onSave, onCancel }: {
   existing?: StudyPlan;
   busy: boolean;
@@ -120,17 +112,30 @@ function StudyForm({ existing, busy, submitting = false, error, onEdit, onSave, 
   onSave(target: StudyTarget): void;
   onCancel?: () => void;
 }) {
-  const [draft, setDraft] = useState<StudyTarget>(() => existing ?? initialTarget());
+  const [draft, setDraft] = useState<StudyTarget | undefined>(existing);
   const [invalidField, setInvalidField] = useState<string | null>(null);
   const errorId = useId();
+  useEffect(() => {
+    if (existing) return;
+    let cancelled = false;
+    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+    void api.settings().catch(() => undefined).then((settings) => {
+      if (cancelled) return;
+      setDraft({ title: "", description: "", deadline: "", ...initialStudySchedule(timezone, settings) });
+    });
+    return () => { cancelled = true; };
+  }, [existing]);
+
+  if (!draft) return <p role="status">Loading your study schedule…</p>;
+
   const invalidProps = (name: string) => invalidField === name
     ? { "aria-invalid": true, "aria-describedby": errorId } : {};
   const change = (fields: Partial<StudyTarget>) => {
     setInvalidField(null);
     onEdit?.();
-    setDraft((previous) => ({ ...previous, ...fields }));
+    setDraft({ ...draft, ...fields });
   };
-  function onSubmit(event: FormEvent<HTMLFormElement>) {
+  const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (busy) return;
     const invalid = [...event.currentTarget.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea")].find((field) =>
@@ -142,7 +147,7 @@ function StudyForm({ existing, busy, submitting = false, error, onEdit, onSave, 
     }
     setInvalidField(null);
     onSave(draft);
-  }
+  };
   const validation = invalidField === "deadline" ? "Choose a deadline today or later."
     : invalidField === "title" ? "Enter a goal."
     : invalidField === "description" ? "Add your role or interview details."
