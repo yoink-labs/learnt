@@ -1,5 +1,6 @@
 import { PACE_LABEL } from "@learnt/protocol";
 import {
+  codeRunStatusText,
   ANSWER_TOLERANCE,
   ringBox,
   questionSentences,
@@ -116,7 +117,7 @@ export class DemoAdapter implements TutorAdapter {
       }
       return;
     }
-    const makeNotebook = !params.coachingReply && !!sink.tool && /\bnotebook\b/i.test(params.text)
+    const makeNotebook = !params.coachingReply && !params.context?.codeRun && !!sink.tool && /\bnotebook\b/i.test(params.text)
       && /\b(add|append|compose|create|edit|make|put|record|revise|save|update|write)\b/i.test(params.text);
     const hasAttachments = !!params.context?.attachments?.length;
     let reply = hasAttachments || params.coachingReply ? "" : makeNotebook ? "I’m putting the explanation in the notebook." : this.compose(thread, params, sink);
@@ -161,6 +162,9 @@ export class DemoAdapter implements TutorAdapter {
       sink.tool({ name: "move_view", actionId: "demo-view", args: { objectId: object.id, expectedRevision: revision } });
     }
 
+    if (hasAttachments && params.context?.codeRun) {
+      reply = [this.compose(thread, params, sink), reply].filter(Boolean).join("\n\n");
+    }
     if (params.coachingReply) {
       const acknowledgment = demoCoachReply(params.coachingReply, sink);
       reply = reply ? `${reply} ${acknowledgment}` : acknowledgment;
@@ -257,6 +261,14 @@ export class DemoAdapter implements TutorAdapter {
    * on an earlier turn opens the reply that follows it.
    */
   private compose(thread: DemoThread, params: TutorPrompt, sink: TurnSink): string {
+    const run = params.context?.codeRun;
+    if (run) {
+      const failed = run.updates.filter((update) => update.type === "test" && !update.result.passed).length;
+      const next = failed
+        ? "Compare the expected and actual values in the first failed test. Which line in the submitted code produced that value?"
+        : "Compare the observed output with what you expected from the submitted code. Which line would you trace first?";
+      return `**Revision ${run.revision.revision} · ${codeRunStatusText[run.status]}**\n\n${next}`;
+    }
     if (params.conceptComparison) return JSON.stringify(demoConceptConnection(params.conceptComparison));
     if (params.study) return demoStudy(thread.lessonId, params.study, sink);
     // S13: keep exchanges worth revisiting in the question bank (first answer wrong, or solved only with help).

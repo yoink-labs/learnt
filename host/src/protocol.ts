@@ -269,6 +269,9 @@ export const sendMessageCommand: Check = (v, p) => {
   const error = sendMessageShape(v, p);
   if (error) return error;
   const message = v as SendMessageCommand;
+  if (message.selection?.kind === "code_run" && (message.coachingNoteId || message.photoAnswer || message.purpose)) {
+    return `${p}.selection: discuss a code run in a chat message`;
+  }
   if (message.photoAnswer && (!message.attachments?.length || message.purpose || message.coachingNoteId)) {
     return `${p}.photoAnswer: a photo answer requires attachments and its own message`;
   }
@@ -294,6 +297,7 @@ const passageReference = { messageId: objectIdCheck, start: int({ min: 0 }), end
 const selectionShape = (extra: Record<string, Check>) => union("kind", {
   object: obj({ kind: lit("object"), ...objectReference, intent: optional(lit("transcribe")), ...extra }),
   passage: obj({ kind: lit("passage"), ...passageReference, ...extra }),
+  code_run: obj({ kind: lit("code_run"), runId: objectIdCheck, ...extra }),
 });
 const selectionReference = selectionShape({});
 const selectionAttachment = selectionShape({ preview: str({ max: 180 }) });
