@@ -13,6 +13,7 @@ import { replaceEquation, type EquationTarget } from "../math/equationEdit.ts";
 import { DiagramArt, DiagramCaption } from "./Diagram.tsx";
 import { currentPassage, passagePatch, type PassageDraft } from "./model.ts";
 import { NotebookPackExport } from "./NotebookPackExport.tsx";
+import { PassageHistory } from "./PassageHistory.tsx";
 import { useNotebookPosition } from "./useNotebookPosition.ts";
 import "./notebook.css";
 
@@ -249,6 +250,10 @@ export function NotebookPane({ active, lessonId, lessonTitle, pages, objects, ta
             {!addingDiagram && <button type="button" className="link-btn" disabled={page.blocks.length >= NOTEBOOK_BLOCK_LIMIT} onClick={() => startDiagram(block.id)}>Place diagram beside passage</button>}
             {source && <SourceLink lessonId={lessonId} pageId={page.id} blockId={block.id} source={source} />}
           </div>
+          {page.revision > 1 && (
+            <PassageHistory key={`${lessonId}:${page.id}:${page.revision}`}
+              lessonId={lessonId} pageId={page.id} blockId={block.id} revision={page.revision} />
+          )}
           {addingDiagram?.after === block.id && diagramPicker}
         </section>
       );

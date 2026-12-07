@@ -148,6 +148,36 @@ describe("editable notebook", () => {
     await reconnected.close();
   });
 
+  it("paginates earlier wording for one passage by the revision that introduced it", async () => {
+    const host = await startHost(tempDir());
+    const lesson = await host.createLesson();
+    const history = `/api/v1/lessons/${lesson}/notebook/pages/notes/passages/p1/history`;
+    const compose = { kind: "notebook.compose", pageId: "notes" } as const;
+    await command(host, lesson, { ...compose, title: "Before rename", blocks: [passage] });
+    const rename = await command(host, lesson, { ...compose, expectedRevision: 1, title: "After rename" });
+    expect(rename.status).toBe(200);
+    for (let revision = 3; revision <= 13; revision++) {
+      const saved = await command(host, lesson, { ...compose, expectedRevision: revision - 1, blocks: [
+        { ...passage, text: `Wording at revision ${revision}` },
+        { ...passage, id: "other", text: `Neighboring passage ${revision}` },
+      ] });
+      expect(saved.status, saved.text).toBe(200);
+    }
+    const firstPage = await host.get(`${history}?revision=13`);
+    expect(firstPage.status, firstPage.text).toBe(200);
+    expect(firstPage.json()).toEqual({
+      beforeRevision: 3,
+      versions: Array.from({ length: 10 }, (_, i) => ({
+        revision: 12 - i, text: `Wording at revision ${12 - i}`, author: "learner",
+      })),
+    });
+    expect((await host.get(`${history}?revision=13&beforeRevision=3`)).json()).toEqual({
+      beforeRevision: null, versions: [{ revision: 1, text: passage.text, author: "learner" }],
+    });
+    expect((await host.get(`${history}?revision=2`)).json()).toEqual({ beforeRevision: null, versions: [] });
+    expect((await host.get(`${history.replace("/p1/", "/other/")}?revision=2`)).status).toBe(404);
+  });
+
   it("keeps live placements linked after renaming a tutor ring and preserves the original attempt and exchange", async () => {
     const host = await startHost(tempDir(), { tutor: new DemoAdapter(1) });
     const lesson = await host.createLesson("GPS");

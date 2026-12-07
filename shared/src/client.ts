@@ -25,7 +25,7 @@ import type { OPEN_TEXT_PRACTICE_V1, PracticeChoice, PracticeDownload, PracticeF
 import { LessonSync } from "./lessonSync.ts";
 import type { EquationMatch, LibraryEquationMatch } from "./math.ts";
 import type { AnswerInput, Attempt, LessonQuestions, Question, QuestionDraft } from "./questions.ts";
-import type { NotebookPage, NotebookPosition } from "./notebook.ts";
+import type { NotebookPage, NotebookPassageHistory, NotebookPosition } from "./notebook.ts";
 import type { LessonObservations } from "./observations.ts";
 import type { CardRevisit, QuestionBank } from "./bank.ts";
 import type { ConceptGraph, ConnectConcepts } from "./concepts.ts";
@@ -316,6 +316,8 @@ export function createHostApi(opts: HostApiOptions = {}) {
       call<CardRevisit>(`/lessons/${encodeURIComponent(lessonId)}/cards/${encodeURIComponent(cardId)}`),
     notebookRevision: (lessonId: string, pageId: string, revision: number) =>
       call<{ page: NotebookPage }>(`/lessons/${encodeURIComponent(lessonId)}/notebook/pages/${encodeURIComponent(pageId)}/revisions/${revision}`),
+    notebookPassageHistory: (lessonId: string, pageId: string, blockId: string, revision: number, beforeRevision: number, signal?: AbortSignal) =>
+      call<NotebookPassageHistory>(`/lessons/${encodeURIComponent(lessonId)}/notebook/pages/${encodeURIComponent(pageId)}/passages/${encodeURIComponent(blockId)}/history?revision=${revision}&beforeRevision=${beforeRevision}`, { signal }),
     notebookPosition: (lessonId: string, client: string) =>
       call<{ position: NotebookPosition | null }>(`/lessons/${encodeURIComponent(lessonId)}/notebook/position?client=${encodeURIComponent(client)}`),
     saveNotebookPosition: (lessonId: string, client: string, position: NotebookPosition, keepalive = false) =>
