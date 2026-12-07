@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { newCommandId, readPromptShare, type EffectiveInstructions, type SettingsEdit, type SettingsSnapshot } from "@learnt/protocol";
+import { MAX_PROMPT_SHARE_BYTES, newCommandId, readPromptShare, type EffectiveInstructions, type SettingsEdit, type SettingsSnapshot } from "@learnt/protocol";
 import { downloadJson } from "../downloadJson.ts";
 import { api } from "../api.ts";
 import { Attribution, Card, EditField, Row } from "./fields.tsx";
@@ -56,7 +56,7 @@ export function Prompts({ snapshot, save, offline, saving }: { snapshot: Setting
   });
   const importPrompts = async (file: File) => {
     try {
-      if (file.size > 250_000) throw new Error("Use a prompt file under 250 KB.");
+      if (file.size > MAX_PROMPT_SHARE_BYTES) throw new Error("Use a prompt file of 250 KB or smaller.");
       const entries = readPromptShare(await file.text()).map((prompt) => ({ ...prompt, id: newCommandId() }));
       await update({ kind: "prompt.import", prompts: entries });
       setSelectedId(entries[0]!.id);
