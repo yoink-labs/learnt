@@ -7,6 +7,7 @@ import type { EventBus } from "./bus.ts";
 import { LEARNER, resolveSelection, type CanvasStore } from "./canvas.ts";
 import { learningPreferences } from "./learningPreferences.ts";
 import { utcnow } from "./db.ts";
+import { logFailure } from "./diagnostics.ts";
 import type { ObservationStore } from "./observations.ts";
 import type { QuestionStore } from "./questions.ts";
 import { InvalidPayload, parseCoachingDecision, type CoachingDecision } from "./protocol.ts";
@@ -307,8 +308,8 @@ export class CoachingService {
         error: finish,
         tool: (call) => this.tool(lessonId, run, draft, call),
       });
-    } catch (error) {
-      if (!run.abort.signal.aborted) console.warn("[learnt] Watch along review failed", error);
+    } catch {
+      if (!run.abort.signal.aborted) logFailure("coaching_review");
       finish();
     }
   }
@@ -419,8 +420,8 @@ export class CoachingService {
     if (run.threadId) {
       try {
         this.adapter.cancel({ threadId: run.threadId, turnId: run.id });
-      } catch (error) {
-        console.warn("[learnt] Watch along cancellation failed", error);
+      } catch {
+        logFailure("tutor_cleanup");
       }
     }
   }

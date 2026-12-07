@@ -23,6 +23,7 @@ import { resolveSelection, type CanvasStore } from "./canvas.ts";
 import type { AssessmentStore } from "./assessment.ts";
 import type { StudyStore } from "./study.ts";
 import { runClassroomTool } from "./classroomTools.ts";
+import { logFailure } from "./diagnostics.ts";
 import type { ExplorationStore } from "./explorations.ts";
 import type { NotebookStore } from "./notebook.ts";
 import type { QuestionStore } from "./questions.ts";
@@ -171,6 +172,7 @@ export class TurnService {
           if (events.length && live.attempt && live.baseline) this.baselines.set(live.attempt.threadId, live.baseline);
           this.settle(turnId, events);
         } else if (result.status === "failed") {
+          logFailure("tutor_turn");
           this.settle(turnId, this.store.failTurn(turnId, result.error));
         } else {
           this.settle(turnId, this.store.interruptTurn(turnId, "cancelled"));
@@ -178,7 +180,7 @@ export class TurnService {
       });
     } catch (error) {
       if (live.abort.signal.aborted) return;
-      if (!(error instanceof AdapterError)) console.error(`[learnt] turn ${turnId} crashed`, error);
+      logFailure("tutor_turn");
       this.guard(() => this.settle(turnId, this.store.failTurn(turnId, errorBody(error))));
     }
   }
@@ -409,8 +411,8 @@ export class TurnService {
   private stopAdapterTurn(threadId: string, turnId: string): void {
     try {
       this.adapter.cancel({ threadId, turnId });
-    } catch (err) {
-      console.info(`[learnt] adapter cancel for ${turnId}: ${err instanceof Error ? err.message : String(err)}`);
+    } catch {
+      logFailure("tutor_cleanup");
     }
   }
 
@@ -443,8 +445,8 @@ export class TurnService {
       // A Practice turn (S13) carries the saved card the learner wants a fresh question for.
       const practice = turnId && this.bank ? this.bank.practiceFor(turnId) : null;
       return practice ? { ...context, practice } : context;
-    } catch (err) {
-      console.error(`[learnt] learner context for ${lessonId} failed`, err);
+    } catch {
+      logFailure("learner_context");
       return null;
     }
   }
@@ -542,8 +544,8 @@ export class TurnService {
     if (this.closed) return;
     try {
       fn();
-    } catch (err) {
-      console.error("[learnt] handling tutor output failed", err);
+    } catch {
+      logFailure("tutor_output");
     }
   }
 
