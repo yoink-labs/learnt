@@ -23,10 +23,16 @@ const children = new Set();
 const version1 = "1".repeat(64);
 const version2 = "2".repeat(64);
 
-function launch(release, dataDir = library) {
-  const child = spawn(process.execPath, [bundle, "--packaged-host", release], {
+function launch(release, dataDir = library, provider = "signed-out") {
+  const child = spawn(process.execPath, [
+    "--import", new URL("./packaged-tutor-fixture.mjs", import.meta.url).href,
+    bundle, "--packaged-host", release,
+  ], {
     cwd: root,
-    env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: root, LEARNT_DATA_DIR: dataDir },
+    env: {
+      PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: root, LEARNT_DATA_DIR: dataDir,
+      LEARNT_FIXTURE_PROVIDER: provider,
+    },
     stdio: ["pipe", "pipe", "inherit"],
   });
   children.add(child);
@@ -44,6 +50,12 @@ function launch(release, dataDir = library) {
     assert.equal(code, 0);
   }
   return { child, ready, quit, closed };
+}
+
+async function tutor(request) {
+  const response = await request("/api/v1/tutor");
+  assert.equal(response.status, 200);
+  return response.json();
 }
 
 async function session(reply) {
@@ -115,7 +127,9 @@ try {
   const request = await session(one);
   const other = await session(two);
   assert.equal((await request("/api/v1/health")).status, 200);
-  assert.equal((await other("/api/v1/tutor")).status, 200);
+  const defaultTutor = await tutor(other);
+  assert.equal(defaultTutor.adapter, "demo");
+  assert.equal(defaultTutor.readiness.ready, true);
 
   const { lessonId } = await post(request, "/api/v1/lessons", { title: "Package smoke", commandId: randomUUID() });
   await checkSavedCode(request, lessonId);
@@ -182,6 +196,60 @@ try {
   assert.equal((await reopen.ready).release, version2);
   await reopen.quit();
   assert.deepEqual(readdirSync(snapshots), [snapshot]);
+
+  const config = join(library, "tutor.json");
+  writeFileSync(config, '{"adapter":"daex"}');
+  const configured = launch(version2, library, "ready");
+  const configuredRequest = await session(await configured.ready);
+  const liveTutor = await tutor(configuredRequest);
+  assert.equal(liveTutor.adapter, "daex");
+  assert.equal(liveTutor.readiness.ready, true);
+  assert.equal(liveTutor.readiness.provider, "claude");
+  assert.equal(liveTutor.readiness.model.id, "anthropic/fixture");
+  assert.equal(liveTutor.models[0]?.id, "anthropic/fixture");
+  assert.equal((await configuredRequest("/api/v1/lessons/" + lessonId + "/snapshot")).status, 200);
+  const routing = await configuredRequest("/api/v1/tutor/routing", {
+    method: "PUT", headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      tutors: [{ modelId: "anthropic/fixture", effort: null }],
+      consultant: null, auto: false, fallbackOnProviderFailure: false,
+    }),
+  });
+  assert.equal(routing.status, 200);
+
+  // An existing host keeps its adapter until the last app releases its lease.
+  writeFileSync(config, '{"adapter":"demo"}');
+  const joined = launch(version2);
+  const joinedRequest = await session(await joined.ready);
+  assert.equal((await tutor(joinedRequest)).adapter, "daex");
+  await joined.quit();
+  await configured.quit();
+
+  const demo = launch(version2);
+  const demoTutor = await tutor(await session(await demo.ready));
+  assert.equal(demoTutor.adapter, "demo");
+  assert.equal(demoTutor.readiness.ready, true);
+  assert.equal(demoTutor.routing, null);
+  await demo.quit();
+
+  writeFileSync(config, '{"adapter":"daex"}');
+  const signedOut = launch(version2);
+  const unavailable = await tutor(await session(await signedOut.ready));
+  assert.equal(unavailable.adapter, "daex");
+  assert.equal(unavailable.readiness.ready, false);
+  assert.match(unavailable.readiness.detail, /No signed-in provider/);
+  assert.equal(unavailable.routing.tutors[0]?.modelId, "anthropic/fixture");
+  await signedOut.quit();
+
+  writeFileSync(config, '{"adapter":"unknown"}');
+  const invalid = launch(version2);
+  assert.match((await invalid.ready).error, /Check tutor.json/);
+  assert.deepEqual(await invalid.closed, [1, null]);
+  rmSync(config);
+  const recovered = launch(version2);
+  assert.equal((await tutor(await session(await recovered.ready))).adapter, "demo");
+  await recovered.quit();
+  console.log("Standalone startup verified Demo default, configured DAEX with a fixture catalog, reuse, explicit Demo, signed-out readiness, and invalid configuration recovery.");
   console.log("Packaged Node, web assets, saved-code worker, one host, historical photo backup and restore, and clean shutdown verified.");
 } finally {
   for (const child of children) child.kill("SIGKILL");

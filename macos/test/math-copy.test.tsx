@@ -90,7 +90,8 @@ test('a Mac opening reply offers equation copy alongside both earlier-lesson act
     ],
   };
   const reading: ReadingState = {
-    lessonId, clientId: 'macos', draft: 'My next question', draftAt: 1, anchor: null, anchorAt: 0,
+    lessonId, clientId: 'macos', draft: 'My next question', draftAt: 1, draftSelection: { start: 3, end: 7 },
+    anchor: null, anchorAt: 0,
     openedAt: stamp, anchorFromOtherClient: false,
   };
   const hostUrl = 'http://127.0.0.1:8000';
@@ -121,6 +122,9 @@ test('a Mac opening reply offers equation copy alongside both earlier-lesson act
   assert.equal(copyButtons.length, 2);
   for (const button of copyButtons) await act(async () => button.props.onPress());
   assert.deepEqual(clipboard, [inline, block]);
+  const composer = tree.root.findByProps({ testID: 'composer' });
+  assert.equal(composer.props.value, reading.draft);
+  assert.deepEqual(composer.props.selection, reading.draftSelection);
   assert.deepEqual(opened, []);
   assert.deepEqual(saved, []);
 
@@ -132,9 +136,9 @@ test('a Mac opening reply offers equation copy alongside both earlier-lesson act
   await act(async () => earlier.props.onPress());
   await act(async () => resume.props.onPress());
   assert.deepEqual(opened, [['earlier', 'prior-message'], ['earlier', undefined]]);
-  assert.deepEqual(saved.map(({ draft, anchor }) => [draft, anchor]), [
-    [reading.draft, { messageId: null, offset: 0, atEnd: true }],
-    [reading.draft, { messageId: null, offset: 0, atEnd: true }],
+  assert.deepEqual(saved.map(({ draft, draftSelection, anchor }) => [draft, draftSelection, anchor]), [
+    [reading.draft, reading.draftSelection, { messageId: null, offset: 0, atEnd: true }],
+    [reading.draft, reading.draftSelection, { messageId: null, offset: 0, atEnd: true }],
   ]);
 });
 
