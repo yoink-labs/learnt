@@ -23,13 +23,21 @@ import gridTool from "../src/catalog/grid-tool.json";
 import hostPackage from "../package.json";
 import { backupLibrary } from "../src/backup.ts";
 import { Database, MIGRATIONS } from "../src/db.ts";
-import { parsePackageManifest } from "../src/packageProtocol.ts";
+import { parseLessonPackExport, parsePackageManifest } from "../src/packageProtocol.ts";
 import { releaseContentHash } from "../src/packageRelease.ts";
 import { resolveEngine, resolveRuntime, type CapabilityTool } from "../src/packageRuntime.ts";
 import { PackageStore } from "../src/packages.ts";
 import { Store } from "../src/store.ts";
 import { cid, startHost, tempDir, type Running } from "./harness.ts";
 import { referencedPack } from "./fixtures/referencedPack.ts";
+
+it("allows a Notebook selection to omit more files than a pack can include", () => {
+  const selection = {
+    title: "Workshop", credit: { title: "Notes", author: "Instructor" }, pageIds: ["lesson-page"],
+    omitAssetIds: Array.from({ length: 65 }, (_, index) => `image-${index}`),
+  };
+  expect(parseLessonPackExport(selection)).toEqual(selection);
+});
 
 const pack = parsePackageManifest(gridPack) as LessonPackManifest;
 const tool = parsePackageManifest(gridTool) as CapabilityManifest;

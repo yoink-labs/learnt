@@ -225,7 +225,8 @@ export function parseLessonPackExport(value: unknown): LessonPackExportSelection
     pageIds: arr(objectIdCheck, { min: 1, max: 64 }),
     title: summary.title,
     credit: obj(creditFields),
-    omitAssetIds: optional(arr(materialId, { max: 64 })),
+    // The pack limit applies to included files. Selected pages can reference more.
+    omitAssetIds: optional(arr(materialId)),
   }), value, "body");
   unique(selection.pageIds, "body.pageIds");
   unique(selection.omitAssetIds ?? [], "body.omitAssetIds");
