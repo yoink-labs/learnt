@@ -212,6 +212,8 @@ h1, h2, h3 { margin: 0; }
 .msg__time { color: var(--text-tertiary); font-size: 12px; }
 .msg__bubble { background: var(--bg-subtle); border: 1px solid var(--border-hairline); border-radius: var(--radius-md); padding: 10px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .msg__text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
+.msg__related-lesson { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.5rem 0.75rem; margin-top: 0.75rem; }
+.msg__related-lesson .link-btn { margin-left: 0; }
 .msg--provisional .msg__text { color: var(--text-secondary); }
 .caret { display: inline-block; width: 7px; height: 14px; margin-left: 2px; vertical-align: -2px; background: var(--tutor-ink); animation: blink 1s steps(2) infinite; }
 @keyframes blink { 50% { opacity: 0; } }

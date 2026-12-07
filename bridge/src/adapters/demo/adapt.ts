@@ -389,11 +389,16 @@ function lcm(a: number, b: number): number {
 /** A first turn on a topic already studied in another lesson: say what carries over. */
 export function recall(ctx: TutorLearnerContext | null): string | null {
   const earlier = (ctx?.observations ?? []).filter((o) => !o.local);
+  if (ctx?.priorAttempt && ctx.relatedLesson && !earlier.length) {
+    return `From your earlier lesson “${ctx.relatedLesson.lessonTitle}”: ${ctx.priorAttempt.summary}.`;
+  }
   if (!earlier.length) return null;
   const done = earlier.filter((o) => o.status === "independent").map((o) => `“${o.skill.label}”`);
   const open = earlier.filter((o) => o.unresolvedStep).map((o) => `“${o.unresolvedStep}”`);
   return [
-    `From your earlier lesson “${earlier[0]!.lessonTitle}”:`,
+    earlier.every((o) => o.lessonId === (ctx?.relatedLesson?.lessonId ?? earlier[0]!.lessonId))
+      ? `From your earlier lesson “${ctx?.relatedLesson?.lessonTitle ?? earlier[0]!.lessonTitle}”:`
+      : "From your earlier work:",
     done.length ? `you showed ${done.join(" and ")} on your own` : "",
     done.length && open.length ? "and" : "",
     open.length ? `${open.join(" and ")} was still open, so that's where we'll focus.` : ".",

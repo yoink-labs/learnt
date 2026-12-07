@@ -221,7 +221,11 @@ const attachmentList: Check = (v, p) =>
     ? arr(obj({ ...attachmentSource, hash: pattern(/^[a-f0-9]{64}$/, "a SHA-256 hash") }))(v, p)
     : `${p}: expected 1 to ${MAX_ATTACHMENT_PAGES} attachments`;
 
-const message = obj({ id: str(), lessonId: str(), turnId: str(), author, text: str(), attachments: optional(attachmentList), purpose: optional(lit("math_answer")), createdAt: str(), selection: optional((v, p) => selectionAttachment(v, p)) });
+const message = obj({
+  id: str(), lessonId: str(), turnId: str(), author, text: str(), attachments: optional(attachmentList),
+  purpose: optional(lit("math_answer")), createdAt: str(), selection: optional((v, p) => selectionAttachment(v, p)),
+  relatedLesson: optional(obj({ lessonId: str(), lessonTitle: str(), messageId: str() })),
+});
 
 export const lessonSnapshot = obj({
   schemaVersion: lit(SCHEMA_VERSION),
