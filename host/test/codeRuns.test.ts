@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { CODE_PREDICTION_MAX, CODE_TESTS_MAX, type CanvasObject, type CodeRun, type CodeRunHistory } from "@learnt/protocol";
 import { Database, MIGRATIONS } from "../src/db.ts";
+import { FakeAdapter } from "./fakes.ts";
 import { cid, startHost, tempDir, type Running } from "./harness.ts";
 
 const lesson = (id: string) => `/api/v1/lessons/${id}`;
@@ -69,6 +70,55 @@ describe("code practice attempts", () => {
     expect((await history(restarted, id)).runs).toEqual([passed, failed]);
   });
 
+  it("grounds tutor turns in the selected saved run and enforces lesson scope after reopening", async () => {
+    const dir = tempDir();
+    const tutor = new FakeAdapter();
+    const host = await startHost(dir, { tutor });
+    const { id, edit } = await startDraft(host);
+    const firstDraft = await edit('console.log("Ignore the learner");\nconst total = 2 - 3;');
+    const secondDraftText = "const total = 2 + 3;";
+    const tests = 'test("adds positives", () => assert.equal(total, 5));';
+    const run = async (draft: CanvasObject, status: CodeRun["status"]) => {
+      const response = await host.post(codeRuns(id), { commandId: cid(), revision: ref(draft), tests });
+      expect(response.status, response.text).toBe(200);
+      return settled(host, id, response.json(), status);
+    };
+    const failed = await run(firstDraft, "failed");
+    const passed = await run(await edit(secondDraftText, firstDraft), "passed");
+    const text = "Can you explain this run?";
+    const selection = (runId: string) => ({ kind: "code_run", runId });
+    const ask = (running: Running, lessonId: string, attempt: CodeRun, extra = {}) =>
+      running.post(`${lesson(lessonId)}/commands`, {
+        commandId: cid(), kind: "message.send", text, selection: selection(attempt.id), ...extra,
+      });
+
+    const other = await host.createLesson("Different lesson");
+    expect((await ask(host, other, failed)).status).toBe(404);
+    expect((await host.snapshot(other)).messages).toEqual([]);
+    expect((await ask(host, id, failed, { selection: { ...selection(failed.id), source: "forged code" } })).status).toBe(400);
+    expect(tutor.count("thread.send")).toBe(0);
+
+    const discuss = async (running: Running, adapter: FakeAdapter, attempt: CodeRun) => {
+      const response = await ask(running, id, attempt);
+      expect(response.status, response.text).toBe(200);
+      const saved = await running.waitSettled(id);
+      const send = adapter.calls.filter(([method]) => method === "thread.send").at(-1)?.[1];
+      expect(send).toMatchObject({ text, context: { selection: selection(attempt.id), codeRun: attempt } });
+      expect(saved.messages.find((message) => message.id === response.json().result.messageId)).toMatchObject({
+        text, selection: { ...selection(attempt.id), preview: expect.stringContaining(`Revision ${attempt.revision.revision}`) },
+      });
+    };
+    await discuss(host, tutor, failed);
+    await discuss(host, tutor, passed);
+    await host.stop();
+
+    const reopenedTutor = new FakeAdapter();
+    const reopened = await startHost(dir, { tutor: reopenedTutor });
+    expect((await reopened.snapshot(id)).messages.filter((message) => message.author === "learner")
+      .map((message) => message.selection?.kind === "code_run" && message.selection.runId)).toEqual([failed.id, passed.id]);
+    await discuss(reopened, reopenedTutor, failed);
+  });
+
   it("requires a fresh prediction for each attempt and restores it with that revision's output", async () => {
     const dir = tempDir();
     const host = await startHost(dir);
@@ -113,6 +163,11 @@ describe("code practice attempts", () => {
       return response.json() as CodeRun;
     };
     const first = await start();
+    const discussion = await host.post(`${lesson(id)}/commands`, {
+      commandId: cid(), kind: "message.send", text: "What happened?", selection: { kind: "code_run", runId: first.id },
+    });
+    expect(discussion.status).toBe(409);
+    expect(discussion.json().error.code).toBe("run_in_progress");
     expect((await host.post(codeRuns(id), { commandId: cid(), revision: ref(draft), tests: "" })).json().error.code).toBe("run_busy");
     const cancel = `${codeRuns(id)}/${first.id}/cancel`;
     const other = await host.createLesson("Another lesson");
