@@ -294,6 +294,8 @@ export interface OpenQuestionCommand {
   topic?: string;
   /** A fresh exercise: the unresolved step it targets. The host checks the observation is one this lesson can see. */
   target?: { observationId: string; step: string; freshFor?: string };
+  /** Exact supporting record for an adaptive exercise when target is omitted. */
+  followUpTo?: { kind: "attempt" | "evidence"; id: string };
   /**
    * Practice for a saved card (S13): a new question ID testing the same idea.
    * Skill and topic default to the card's question.

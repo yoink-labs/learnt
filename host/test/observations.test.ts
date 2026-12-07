@@ -329,7 +329,10 @@ describe("pilot acceptance in demo: solve part, hint on the next step, fresh exe
     const step1 = await submitMarks(host, lesson, await byQuestion(host, lesson, ids.step("ab")), [m1.id, m2.id]);
     expect(step1.result.correct).toBe(true);
 
-    // A hint on the next step, asked in chat.
+    // A failed check on the next step, then a hint in chat.
+    const wrongMark = await mark(host, lesson, { x: 0, y: 0 });
+    const original = await submitMarks(host, lesson, await byQuestion(host, lesson, ids.question), [m1.id, m2.id, wrongMark.id]);
+    expect(original.result.correct).toBe(false);
     const hinted = await say(host, lesson, "Can I have a hint for the next step?");
     expect(hinted.reply).toContain(GPS_FIXTURE.steps[1].hints[0]);
     const view = await observations(host, lesson);
@@ -339,16 +342,17 @@ describe("pilot acceptance in demo: solve part, hint on the next step, fresh exe
     const hint = (await byQuestion(host, lesson, ids.question)).evidence.find((e) => e.kind === "hint")!;
     expect(third.current).toMatchObject({
       topic: "gps",
-      status: "unknown",
+      status: "difficulty",
       unresolvedStep: "Using a third ring to pick one position",
       questionId: ids.question,
-      evidence: [{ kind: "evidence", id: hint.id }, { kind: "message", id: hinted.turn.learnerMessageId }],
+      evidence: [{ kind: "attempt", id: original.id }, { kind: "evidence", id: hint.id }, { kind: "message", id: hinted.turn.learnerMessageId }],
     });
     // Inspectable: the exchange in which the hint was asked and answered.
     expect(third.exchanges).toEqual([
       expect.objectContaining({ turnId: hinted.turn.id, learner: expect.objectContaining({ text: "Can I have a hint for the next step?" }), tutor: expect.objectContaining({ text: hinted.reply }) }),
     ]);
-    expect(third.evidence.map((e) => e.summary)).toEqual([
+    expect(third.evidence[0]).toMatchObject({ attempt: original });
+    expect(third.evidence.slice(1).map((e) => e.summary)).toEqual([
       `Hint 1 on “Using a third ring to pick one position” (asked in chat): ${GPS_FIXTURE.steps[1].hints[0]}`,
       "You said: “Can I have a hint for the next step?”",
     ]);
@@ -386,7 +390,7 @@ describe("pilot acceptance in demo: solve part, hint on the next step, fresh exe
     expect(after.current.interpretation).toContain("misread the radius");
     expect(after.history.map((o) => o.id)).toEqual([third.current.id]);
     // The original attempt and hint are untouched.
-    expect((await byQuestion(host, lesson, ids.question)).evidence).toEqual([hint]);
+    expect(await byQuestion(host, lesson, ids.question)).toMatchObject({ attempts: [original], evidence: [hint] });
 
     // Next turn: the correction is in the context, and the reply builds on it.
     const next = await say(host, lesson, "What should I focus on now?");
@@ -399,7 +403,7 @@ describe("pilot acceptance in demo: solve part, hint on the next step, fresh exe
 
     // Solving the fresh example on its own is new evidence: a new reading of the skill.
     const m3 = await mark(host, lesson, def[0]!);
-    for (const m of [m1, m2]) await ok(host, lesson, { kind: "object.delete", objectId: m.id, expectedRevision: 1 });
+    for (const m of [m1, m2, wrongMark]) await ok(host, lesson, { kind: "object.delete", objectId: m.id, expectedRevision: 1 });
     const fa = await submitMarks(host, lesson, await byQuestion(host, lesson, freshIds.question), [m3.id]);
     expect(fa).toMatchObject({ number: 1, questionId: freshIds.question, result: { correct: true } });
     await say(host, lesson, "Done!");
@@ -468,6 +472,10 @@ describe("pilot acceptance in demo: solve part, hint on the next step, fresh exe
       target: { observationId: addObs.current.id, step: "Rewriting over the common denominator and adding", freshFor: ids.step("add") },
     });
     expect(fq.question.prompt).toContain("\\frac{2}{5} + \\frac{1}{3}");
+    expect((await observations(host, lesson)).observations.find((v) => v.current.id === fq.question.target?.observationId)).toMatchObject({
+      evidence: expect.arrayContaining([expect.objectContaining({ attempt: wrong })]),
+      exercises: [{ questionId: fq.question.id, turnId: fresh.turn.id, prompt: fq.question.prompt }],
+    });
     // Its own attempts; the original question's attempt is unchanged.
     const fa = await submitAnswer(host, lesson, fq, "11/15");
     expect(fa).toMatchObject({ questionId: ids.fresh(1), number: 1, revisionOf: null, result: { correct: true } });
@@ -479,6 +487,46 @@ describe("pilot acceptance in demo: solve part, hint on the next step, fresh exe
     const next = await say(host, lesson, "What next?");
     expect(tutor.contexts.at(-1)!.corrections[0]).toMatchObject({ said, skill: { id: "fractions.convert-and-add" } });
     expect(next.reply).toContain(`Going by your correction — “${said}”`);
+  });
+
+  it("uses the cited attempt for a follow-up and leaves ordinary or ambiguous questions unlinked", async () => {
+    const host = await startHost(tempDir(), { tutor: new FakeAdapter() });
+    const lesson = await host.createLesson("Fractions");
+    const turn = await heldTurn(host, lesson);
+    const skill = { id: "fractions.add", label: "Add fractions" };
+    const open = (questionId: string, extra = {}) => turn.sink.tool!({
+      name: "ask_question", actionId: questionId,
+      args: { questionId, prompt: `Find the sum (${questionId})`, skill, criteria: { kind: "numeric", value: 1, tolerance: 0 }, ...extra },
+    });
+    const read = (attempt: Attempt) => observe(turn.sink, {
+      topic: "fractions", skill, questionId: attempt.questionId, interpretation: "The sum was incorrect.",
+      status: "difficulty", unresolvedStep: "Rewrite over a common denominator",
+      evidence: [{ kind: "attempt", id: attempt.id }],
+    });
+    expect(open("q-original").ok).toBe(true);
+    const original = await submitAnswer(host, lesson, await byQuestion(host, lesson, "q-original"), "1/2");
+    const reading = read(original);
+    if (!reading.ok) throw new Error(reading.message);
+    expect(open("q-ordinary")).toMatchObject({ ok: true, value: { target: null } });
+    const newer = await submitAnswer(host, lesson, await byQuestion(host, lesson, "q-ordinary"), "1/3");
+    expect(open("q-uncited", { followUpTo: { kind: "attempt", id: newer.id } }))
+      .toMatchObject({ ok: true, value: { target: null } });
+    expect(read(newer).ok).toBe(true);
+
+    const followUpTo = { kind: "attempt", id: original.id };
+    expect(open("q-follow-up", { followUpTo })).toMatchObject({ ok: true, value: { target: {
+      observationId: reading.observation.id, step: "Rewrite over a common denominator", freshFor: "q-original",
+    } } });
+    const view = (await observations(host, lesson)).observations.find((v) => v.current.id === reading.observation.id);
+    expect(view).toMatchObject({ evidence: [{ attempt: original }], exercises: [{ questionId: "q-follow-up" }] });
+    expect(open("q-wrong-skill", { followUpTo, skill: { ...skill, id: "fractions.multiply" } }))
+      .toMatchObject({ ok: true, value: { target: null } });
+    expect(open("q-missing", { followUpTo: { kind: "attempt", id: "att_missing" } }))
+      .toMatchObject({ ok: true, value: { target: null } });
+    expect(read(original).ok).toBe(true);
+    expect(open("q-ambiguous", { followUpTo })).toMatchObject({ ok: true, value: { target: null } });
+    expect((await byQuestion(host, lesson, "q-original")).attempts).toEqual([original]);
+    turn.finish();
   });
 
   it("practises the first unresolved skill when the learner needs help on step one", async () => {

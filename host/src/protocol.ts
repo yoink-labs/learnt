@@ -491,6 +491,7 @@ export const questionCommands = {
     solution: optional(str({ min: 1, max: QUESTION_PROMPT_MAX, nonBlank: "The solution must not be blank" })),
     topic: optional(topicCheck),
     target: optional(obj({ observationId: objectIdCheck, step: stepText, freshFor: optional(objectIdCheck) })),
+    followUpTo: optional(obj({ kind: lit("attempt", "evidence"), id: objectIdCheck })),
     practiceOf: optional(objectIdCheck),
   }),
   "question.record": obj({

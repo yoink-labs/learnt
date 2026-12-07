@@ -392,7 +392,10 @@ export class QuestionStore {
     }
     const content = (prompt: string, criteria: unknown, skill: unknown, hints: unknown, solution: unknown, topic: unknown, target: unknown, practiceOf: unknown) =>
       canonicalJson({ prompt, criteria, skill: skill ?? null, hints: hints ?? [], solution: solution ?? null, topic: topic ?? null, target: target ?? null, practiceOf: practiceOf ?? null });
-    const target = cmd.target ? { observationId: cmd.target.observationId, step: cmd.target.step, freshFor: cmd.target.freshFor ?? null } : null;
+    const topic = topicOf(cmd.skill?.id ?? null, cmd.topic ?? null);
+    const target = cmd.target
+      ? { observationId: cmd.target.observationId, step: cmd.target.step, freshFor: cmd.target.freshFor ?? null }
+      : cmd.followUpTo && !cmd.practiceOf ? this.followUpTarget(lessonId, cmd, topic, cmd.followUpTo) : null;
     const same =
       latest &&
       content(
@@ -404,9 +407,9 @@ export class QuestionStore {
         latest.topic,
         latest.target_observation_id ? { observationId: latest.target_observation_id, step: latest.target_step, freshFor: latest.fresh_for ?? null } : null,
         latest.practice_of,
-      ) === content(cmd.prompt, cmd.criteria, cmd.skill, cmd.hints, cmd.solution, topicOf(cmd.skill?.id ?? null, cmd.topic ?? null), target, cmd.practiceOf);
-    if (cmd.target && !same) {
-      this.checkTarget(lessonId, cmd.target, topicOf(cmd.skill?.id ?? null, cmd.topic ?? null));
+      ) === content(cmd.prompt, cmd.criteria, cmd.skill, cmd.hints, cmd.solution, topic, target, cmd.practiceOf);
+    if (target && !same) {
+      if (cmd.target) this.checkTarget(lessonId, cmd.target, topic);
       if (latest) throw new InvalidPayload("questionId: a fresh exercise needs a new question ID");
     }
     if (latest && (latest.practice_of || cmd.practiceOf)) {
@@ -437,7 +440,7 @@ export class QuestionStore {
         skill_id: cmd.skill?.id ?? null,
         skill_label: cmd.skill?.label ?? null,
         hints_json: JSON.stringify(cmd.hints ?? []),
-        topic: topicOf(cmd.skill?.id ?? null, cmd.topic ?? null),
+        topic,
         target_observation_id: target?.observationId ?? null,
         target_step: target?.step ?? null,
         fresh_for: target?.freshFor ?? null,
@@ -819,6 +822,34 @@ export class QuestionStore {
     return { ...cmd, skill: cmd.skill ?? original.skill, topic: cmd.topic ?? original.topic ?? undefined };
   }
 
+  private followUpTarget(lessonId: string, cmd: OpenQuestionCommand, topic: string | null, ref: NonNullable<OpenQuestionCommand["followUpTo"]>): Question["target"] {
+    if (!topic || !cmd.skill) return null;
+    const table = ref.kind === "attempt" ? "attempts" : "question_evidence";
+    const source = this.db.get(`SELECT q.id, q.lesson_id FROM ${table} e
+      JOIN questions q ON q.id = e.question_id AND q.version = e.question_version
+      WHERE e.id = ? AND q.topic = ? AND q.skill_id = ?`, ref.id, topic, cmd.skill.id);
+    if (!source || source.id === cmd.questionId) return null;
+    if (source.lesson_id !== lessonId && !this.hasTopic(lessonId, topic)) return null;
+
+    const matches = this.db.all(`SELECT o.id, o.unresolved_step FROM observations o
+      WHERE o.lesson_id = ? AND o.topic = ? AND o.skill_id = ?
+        AND (o.question_id IS NULL OR o.question_id = ?) AND ${CURRENT_OBSERVATION}
+        AND EXISTS (SELECT 1 FROM json_each(o.evidence_json) ref
+          WHERE json_extract(ref.value, '$.kind') = ? AND json_extract(ref.value, '$.id') = ?)
+      LIMIT 2`, s(source.lesson_id), topic, cmd.skill.id, s(source.id), ref.kind, ref.id);
+    const match = matches[0];
+    if (matches.length !== 1 || !match?.unresolved_step) return null;
+    return { observationId: s(match.id), step: s(match.unresolved_step), freshFor: s(source.id) };
+  }
+
+  private hasTopic(lessonId: string, topic: string): boolean {
+    return !!this.db.get(
+      `SELECT 1 FROM observations WHERE lesson_id = ? AND topic = ?
+       UNION SELECT 1 FROM questions WHERE lesson_id = ? AND topic = ?`,
+      lessonId, topic, lessonId, topic,
+    );
+  }
+
   /**
    * A fresh exercise must target an observation this lesson can see: one of
    * its own, or one on the same topic from another lesson (the retrieval scope).
@@ -827,13 +858,8 @@ export class QuestionStore {
     const obs = this.db.get(`SELECT lesson_id, topic, unresolved_step FROM observations o WHERE id = ?
       AND ${CURRENT_OBSERVATION}`, target.observationId);
     if (!obs) throw new CommandRejected("observation_not_found", "target.observationId: no such observation", 404);
-    if (obs.lesson_id !== lessonId) {
-      const sameTopic = this.db.get(
-        `SELECT 1 FROM observations WHERE lesson_id = ? AND topic = ?
-         UNION SELECT 1 FROM questions WHERE lesson_id = ? AND topic = ?`,
-        lessonId, s(obs.topic), lessonId, s(obs.topic),
-      );
-      if (!sameTopic) throw new CommandRejected("observation_not_found", "target.observationId: not an observation this lesson can use", 404);
+    if (obs.lesson_id !== lessonId && !this.hasTopic(lessonId, s(obs.topic))) {
+      throw new CommandRejected("observation_not_found", "target.observationId: not an observation this lesson can use", 404);
     }
     if (!obs.unresolved_step) throw new InvalidPayload("target: observation has no unresolved step");
     if (topic !== obs.topic) throw new InvalidPayload("target: exercise and observation must have the same topic");
