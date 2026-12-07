@@ -1,6 +1,6 @@
 import {
   DEFAULT_REVIEW_INTERVALS, questionStatus, strongest, studyDate, type BridgeErrorBody, type OpenQuestionCommand, type ReviewInterval, type SharedStudyPlan, type StudySchedule, type LessonEvent, type StudyChangedEvent, type StudyCommand, type StudyCommandResult,
-  type RevisedSlot, type StudyActivity, type StudyGoalSummary, type StudyItem, type StudyLibrary, type StudyPlan, type StudyProposal, type StudyTarget,
+  type QuestionState, type RevisedSlot, type StudyActivity, type StudyGoalSummary, type StudyItem, type StudyLibrary, type StudyPlan, type StudyProposal, type StudyTarget,
   type StudyTiming, type StudyTurn,
 } from "@learnt/protocol";
 import { LEARNER } from "./canvas.ts";
@@ -10,7 +10,7 @@ import { parseStudyProposal } from "./protocol.ts";
 import type { QuestionStore } from "./questions.ts";
 import { CommandRejected, newId, payloadHash, type Outcome, type Store } from "./store.ts";
 import type { LibrarySettings } from "./settings.ts";
-import { fitSharedStudy, fitStudy, nextStudyDay, studyCapacity } from "./scheduleStudy.ts";
+import { fitSharedStudy, fitStudy, nextStudyDay, reserveStudyReviews, studyCapacity } from "./scheduleStudy.ts";
 import { reviewPrompts, reviewTimeline } from "./studyReviews.ts";
 
 type PendingTurn = { lessonId: string; turnId: string; text: string };
@@ -27,7 +27,12 @@ interface Goal extends StudyGoalSummary {
   intervals: ReviewInterval[];
 }
 
-type GoalBooking = NonNullable<StudyItem["sharedWith"]> & { skillId: string; minutes: number; shareable: boolean };
+type GoalBooking = NonNullable<StudyItem["sharedWith"]> & { date: string; skillId: string; minutes: number; shareable: boolean };
+
+function practiceCompleted(skillId: string, questions: readonly QuestionState[]): boolean {
+  return questions.some(({ question, attempts }) => question.skill.id === skillId &&
+    attempts.some((attempt) => attempt.questionVersion === question.version && attempt.result.correct));
+}
 
 function sharedBooking(activity: StudyActivity, activities: readonly StudyActivity[], bookings: readonly GoalBooking[],
   deadline: string): GoalBooking | undefined {
@@ -68,13 +73,39 @@ export class StudyStore {
     return goalFromRow(row);
   }
 
-  private otherBookings(goalId: string): GoalBooking[] {
+  private calendar(goalId: string, timing?: StudyTiming) {
+    const goals = this.db.all(`SELECT * FROM study_goals WHERE archived_at IS NULL
+      AND deleted_at IS NULL AND proposal_json IS NOT NULL ORDER BY rowid`).map((row) => {
+      const goal = goalFromRow(row);
+      if (timing && goal.id === goalId) goal.target = { ...goal.target, ...timing };
+      const today = studyDate(goal.target.timezone);
+      const activities = goal.proposal!.activities;
+      const assessment = assessmentGoalEvidence(this.db, goal.id);
+      const reviews = reviewTimeline(this.db, {
+        id: goal.id, today, timezone: goal.target.timezone, intervals: goal.intervals, activities,
+      }, assessment.anchors);
+      const sessions = new Map(this.db.all("SELECT activity_id, lesson_id FROM study_sessions WHERE goal_id = ?", goal.id)
+        .map((row) => [String(row.activity_id), String(row.lesson_id)]));
+      const practices = activities.flatMap(({ id, skillId, minutes }) => {
+        const date = goal.dates[id];
+        if (!date) return [];
+        const lesson = sessions.get(id);
+        return [{ id, date, minutes, completed: !!lesson && practiceCompleted(skillId, this.questions.listIn(lesson).questions) }];
+      });
+      return { ...goal.target, id: goal.id, today, fixed: goal.sharedSchedule === "fixed",
+        ordered: goal.sharedSchedule === "flexible", practices, reviews, assessment };
+    });
+    return { ...reserveStudyReviews(goals, timing?.deadline), current: goals.find(({ id }) => id === goalId) };
+  }
+
+  private otherBookings(goalId: string, dates?: ReadonlyMap<string, ReadonlyMap<string, string | null>>): GoalBooking[] {
     return this.db.all(`SELECT * FROM study_goals WHERE lesson_id <> ? AND archived_at IS NULL
       AND deleted_at IS NULL AND dates_json IS NOT NULL ORDER BY rowid`, goalId).flatMap((row) => {
       const goal = goalFromRow(row);
       const activities = goal.proposal?.activities ?? [];
       return activities.flatMap(({ id, skillId, minutes }) => {
-        const date = goal.dates[id];
+        const projected = dates?.get(goal.id);
+        const date = projected?.has(id) ? projected.get(id) : goal.dates[id];
         return date ? [{ goalId: goal.id, goalTitle: goal.title, activityId: id, date, minutes, skillId,
           shareable: activities.filter((activity) => activity.skillId === skillId).length === 1 }] : [];
       });
@@ -96,9 +127,11 @@ export class StudyStore {
     return this.db.read(() => this.planIn(this.goal(id, includeDeleted)));
   }
 
-  private planIn(goal: Goal): StudyPlan {
+  private planIn(goal: Goal, calendar = this.calendar(goal.id)): StudyPlan {
     const today = studyDate(goal.target.timezone);
-    const bookings = goal.archivedAt ? [] : this.otherBookings(goal.id);
+    const bookings = goal.archivedAt ? [] : this.otherBookings(goal.id, calendar.dates);
+    const ownerBookings = calendar.reservations.length ? this.otherBookings(goal.id) : bookings;
+    const reservations = goal.archivedAt ? [] : calendar.reservations;
     const turn = this.db.get(
       "SELECT id, status, stop_reason, error_json FROM turns WHERE learner_message_id = ? ORDER BY rowid DESC LIMIT 1", goal.messageId,
     );
@@ -115,8 +148,8 @@ export class StudyStore {
     const diagnosticLessonId = sessions.get(DIAGNOSTIC) ?? null;
     const diagnostic = diagnosticLessonId ? this.questions.listIn(diagnosticLessonId).questions : [];
     const activities = goal.proposal?.activities ?? [];
-    const { evidence: assessment, anchors } = assessmentGoalEvidence(this.db, goal.id);
-    const reviews = reviewTimeline(this.db, {
+    const { evidence: assessment, anchors } = calendar.current?.assessment ?? assessmentGoalEvidence(this.db, goal.id);
+    const reviews = calendar.current?.reviews ?? reviewTimeline(this.db, {
       id: goal.id, today, timezone: goal.target.timezone, intervals: goal.intervals, activities,
     }, anchors);
     const skillByActivity = new Map(activities.map(({ id, skillId }) => [id, skillId]));
@@ -130,12 +163,15 @@ export class StudyStore {
       FROM study_objective_links l JOIN study_goals g ON g.lesson_id = l.owner_id AND g.deleted_at IS NULL
       WHERE l.goal_id = ?`, goal.id).map((row) => [String(row.activity_id), row]));
     const items = activities.map((activity): StudyItem => {
-      const date = goal.dates[activity.id] ?? null;
+      const projected = calendar.dates.get(goal.id);
+      const date = projected?.has(activity.id) ? projected.get(activity.id) ?? null : goal.dates[activity.id] ?? null;
       const localLesson = sessions.get(activity.id);
       const link = links.get(activity.id);
-      const booking = !date && link && bookings.find((entry) =>
+      const booking = !goal.dates[activity.id] && link && ownerBookings.find((entry) =>
         entry.goalId === link.owner_id && entry.activityId === link.owner_activity_id && entry.date <= goal.deadline);
-      const sharedWith = booking && { goalId: booking.goalId, goalTitle: booking.goalTitle, activityId: booking.activityId, date: booking.date };
+      const sharedDate = booking && bookings.find(({ goalId, activityId }) => goalId === booking.goalId && activityId === booking.activityId)?.date;
+      const sharedWith = booking && { goalId: booking.goalId, goalTitle: booking.goalTitle, activityId: booking.activityId,
+        date: sharedDate && sharedDate <= goal.deadline ? sharedDate : null };
       const lessonId = localLesson ?? (link?.lesson_id ? String(link.lesson_id) : null);
       const practice = lessonId ? this.questions.listIn(lessonId).questions : [];
       let evidence: StudyItem["evidence"] = { status: "unknown", lessonId: null, attemptId: null };
@@ -163,11 +199,11 @@ export class StudyStore {
       if (review) evidence = { status: "independent", lessonId: review.lessonId, attemptId: review.attemptId };
       return {
         ...activity, date, ...(sharedWith ? { sharedWith } : {}), lessonId, evidence,
-        completed: practice.some(({ question, attempts }) =>
-          question.skill.id === activity.skillId &&
-          attempts.some((attempt) => attempt.questionVersion === question.version && attempt.result.correct)),
+        completed: practiceCompleted(activity.skillId, practice),
       };
     });
+    const availableMinutes = studyCapacity(today, goal.deadline, goal.target.availability, [...bookings, ...reservations]);
+    const reviewReservedMinutes = studyCapacity(today, goal.deadline, goal.target.availability, bookings) - availableMinutes;
     return {
       ...goal.target, id: goal.id, revision: goal.revision, archivedAt: goal.archivedAt, today,
       research: goal.proposal ? "ready" : researchTurnId ? "working" : "retry",
@@ -175,7 +211,7 @@ export class StudyStore {
       ...(failure?.recovery ? { researchRecovery: failure.recovery } : {}),
       researchError, proposal: goal.proposal, items, diagnosticLessonId, sharedSchedule: goal.sharedSchedule,
       activeStudyMs, reviewIntervals: goal.intervals, reviews,
-      availableMinutes: studyCapacity(today, goal.deadline, goal.target.availability, bookings),
+      availableMinutes, ...(reviewReservedMinutes ? { reviewReservedMinutes } : {}),
     };
   }
 
@@ -186,15 +222,16 @@ export class StudyStore {
          WHERE s.lesson_id = ? AND g.deleted_at IS NULL AND g.archived_at IS NULL`, lessonId,
     );
     if (!linked || linked.activity_id === DIAGNOSTIC) return null;
-    const plan = this.planIn(this.goal(String(linked.goal_id)));
-    return this.revisedSlot(plan, String(linked.activity_id));
+    return this.revisedSlot(this.goal(String(linked.goal_id)), String(linked.activity_id));
   }
 
-  private revisedSlot(plan: StudyPlan, activityId: string): RevisedSlot | null {
+  private revisedSlot(goal: Goal, activityId: string): RevisedSlot | null {
+    const calendar = this.calendar(goal.id);
+    const plan = this.planIn(goal, calendar);
     const index = plan.items.findIndex((entry) => entry.id === activityId);
     const item = plan.items[index];
     if (plan.archivedAt || !item || item.completed || !item.date || item.date > plan.today) return null;
-    const otherItems = [...plan.items.filter((entry) => entry.id !== item.id), ...this.otherBookings(plan.id)];
+    const otherItems = [...plan.items.filter((entry) => entry.id !== item.id), ...this.otherBookings(plan.id, calendar.dates), ...calendar.reservations];
     const successorDate = plan.sharedSchedule === "flexible"
       ? plan.items.slice(index + 1).find((entry) => entry.date)?.date
       : null;
@@ -359,7 +396,7 @@ export class StudyStore {
             JSON.stringify(target), JSON.stringify(dates), goal.id);
           change = "edited";
         } else if (command.kind === "study.reschedule") {
-          const slot = this.revisedSlot(this.planIn(goal), command.activityId);
+          const slot = this.revisedSlot(goal, command.activityId);
           if (!slot || slot.suggestedDate !== command.date) {
             throw new CommandRejected("study_slot_unavailable", "That slot is no longer available. Review the current plan.", 409);
           }
@@ -454,7 +491,9 @@ export class StudyStore {
 
   private fit(goalId: string, timing: StudyTiming, activities: readonly StudyActivity[], flexible: boolean, existing: readonly StudyItem[] = []) {
     const today = studyDate(timing.timezone);
-    const bookings = this.otherBookings(goalId);
+    const calendar = this.calendar(goalId, timing);
+    const bookings = this.otherBookings(goalId, calendar.dates);
+    const ownerBookings = calendar.reservations.length ? this.otherBookings(goalId) : bookings;
     const previous = new Map(existing.map((item) => [item.id, item]));
     const completed = existing.filter((item) => item.completed);
     const dates: Goal["dates"] = {};
@@ -462,9 +501,12 @@ export class StudyStore {
       const item = previous.get(activity.id);
       if (item?.completed) return false;
       if (item?.lessonId) {
-        if (!item.sharedWith || item.sharedWith.date > timing.deadline) return true;
+        const shared = item.sharedWith;
+        const owner = shared && ownerBookings.find(({ goalId, activityId }) =>
+          goalId === shared.goalId && activityId === shared.activityId);
+        if (!owner || owner.date > timing.deadline) return true;
       } else {
-        const booking = sharedBooking(activity, activities, bookings, timing.deadline);
+        const booking = sharedBooking(activity, activities, ownerBookings, timing.deadline);
         this.db.run("DELETE FROM study_objective_links WHERE goal_id = ? AND activity_id = ?", goalId, activity.id);
         if (!booking) return true;
         this.db.run(`INSERT INTO study_objective_links (goal_id, activity_id, owner_id, owner_activity_id, lesson_id)
@@ -478,7 +520,7 @@ export class StudyStore {
       return false;
     });
     const fit = flexible ? fitSharedStudy : fitStudy;
-    return { ...dates, ...fit(pending, today, timing.deadline, timing.availability, [...bookings, ...completed]) };
+    return { ...dates, ...fit(pending, today, timing.deadline, timing.availability, [...bookings, ...completed, ...calendar.reservations]) };
   }
 
   private changed(lessonId: string, commandId: string, revision: number, change: StudyChangedEvent["result"]["change"]) {

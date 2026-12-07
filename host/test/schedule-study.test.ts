@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { studyDate } from "@learnt/protocol";
-import { fitStudy, studyCapacity } from "../src/scheduleStudy.ts";
+import { fitStudy, reserveStudyReviews, studyCapacity } from "../src/scheduleStudy.ts";
 
 describe("study capacity", () => {
   it("fills available days by priority, using spare minutes for shorter work", () => {
@@ -51,5 +51,29 @@ describe("study capacity", () => {
     const instant = new Date("2026-03-08T01:00:00Z");
     expect(studyDate("America/New_York", instant)).toBe("2026-03-07");
     expect(studyDate("Asia/Tokyo", instant)).toBe("2026-03-08");
+  });
+
+  it("keeps the due date while a review waits for an available day after fixed and completed work", () => {
+    const today = "2026-01-05";
+    const deadline = "2026-01-08";
+    const calendar = { today, deadline, timezone: "UTC", ordered: false, availability: [0, 0, 10, 10, 10, 0, 0] };
+    const due = { activityId: "a", title: "Review A", step: 0, due: today, lessonId: null,
+      needsFresh: false, attemptId: null, status: "due" as const };
+    const next = { ...due, activityId: "b", title: "Review B" };
+    const reviews = [due, next];
+    const projected = reserveStudyReviews([
+      { ...calendar, id: "owner", fixed: false, reviews, practices: [
+        { id: "completed", date: "2026-01-07", minutes: 10, completed: true },
+      ] },
+      { ...calendar, id: "fixed", fixed: true, reviews: [], practices: [
+        { id: "booked", date: "2026-01-06", minutes: 10, completed: false },
+      ] },
+    ]);
+    expect(projected.dates.get("fixed")?.get("booked")).toBe("2026-01-06");
+    expect(projected.dates.get("owner")?.get("completed")).toBe("2026-01-07");
+    expect(reviews).toMatchObject([
+      { due: today, reservation: { date: deadline, minutes: 10 } },
+      { due: today, reservation: { date: null, minutes: 10 } },
+    ]);
   });
 });
