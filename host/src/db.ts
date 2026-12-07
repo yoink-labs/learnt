@@ -26,8 +26,9 @@ import librarySearch0018 from "./migrations/0018_library_search.sql";
 import conceptConnections0028 from "./migrations/0028_concept_connections.sql";
 import notebookSearch0029 from "./migrations/0029_notebook_search.sql";
 import codeRuns0034 from "./migrations/0034_code_runs.sql";
-import learningLifecycle0045 from "./migrations/0045_learning_lifecycle.sql";
 import studyObjectives0036 from "./migrations/0036_study_objectives.sql";
+import chessAnalysis0043 from "./migrations/0043_chess_analysis.sql";
+import learningLifecycle0045 from "./migrations/0045_learning_lifecycle.sql";
 import codeRunPrediction0035 from "./migrations/0035_code_run_prediction.sql";
 import { rebuildSearchIndex } from "./search.ts";
 import sharedFocus0023 from "./migrations/0023_shared_focus.sql";
@@ -86,6 +87,7 @@ export const MIGRATIONS: ReadonlyArray<Migration> = [
   ["0034_code_runs.sql", codeRuns0034],
   ["0035_code_run_prediction.sql", codeRunPrediction0035],
   ["0036_study_objectives.sql", studyObjectives0036],
+  ["0043_chess_analysis.sql", chessAnalysis0043],
   ["0045_learning_lifecycle.sql", learningLifecycle0045],
 ];
 

@@ -11,6 +11,8 @@ function deletionDetails(db: Database, id: string): LessonDeletionPreview {
     (SELECT COUNT(*) FROM messages WHERE lesson_id = l.id) AS messages,
     (SELECT COUNT(*) FROM canvas_objects WHERE lesson_id = l.id AND deleted = 0) AS canvas_objects,
     (SELECT COUNT(*) FROM notebook_pages WHERE lesson_id = l.id AND deleted = 0) AS notebook_pages,
+    (SELECT COUNT(*) FROM chess_analyses a JOIN object_revisions r USING (object_id, revision)
+      WHERE r.lesson_id = l.id) AS chess_analyses,
     (SELECT COUNT(*) FROM attempts WHERE lesson_id = l.id) AS attempts,
     EXISTS (SELECT 1 FROM turns WHERE lesson_id = l.id AND status = 'streaming') AS busy,
     (SELECT COUNT(*) FROM bank_cards WHERE lesson_id = l.id) AS cards,
@@ -39,7 +41,7 @@ function deletionDetails(db: Database, id: string): LessonDeletionPreview {
   const result = {
     id, title: String(row.title), messages: Number(row.messages), canvasObjects: Number(row.canvas_objects),
     notebookPages: Number(row.notebook_pages), attempts: Number(row.attempts), cards: Number(row.cards),
-    evidence: Number(row.evidence), conceptLinks: Number(row.concept_links), blocked,
+    evidence: Number(row.evidence), conceptLinks: Number(row.concept_links), chessAnalyses: Number(row.chess_analyses), blocked,
   };
   return { ...result, confirmation: payloadHash(id, { ...result, sequence: Number(row.last_sequence) }) };
 }

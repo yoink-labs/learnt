@@ -71,21 +71,23 @@ export interface LessonDeletionPreview {
   cards: number;
   evidence: number;
   conceptLinks: number;
+  chessAnalyses?: number;
   blocked: string | null;
   confirmation: string;
 }
 
 export function lessonDeletionImpact(preview: LessonDeletionPreview) {
-  const count = (amount: number, label: string) => `${amount} ${label}${amount === 1 ? "" : "s"}`;
+  const count = (amount: number, label: string, plural = `${label}s`) => `${amount} ${amount === 1 ? label : plural}`;
   const affected = [
     [preview.messages, "message"],
     [preview.canvasObjects, "canvas object"],
+    [preview.chessAnalyses ?? 0, "saved chess analysis", "saved chess analyses"],
     [preview.notebookPages, "notebook page"],
     [preview.attempts, "attempt"],
     [preview.evidence, "evidence record"],
     [preview.conceptLinks, "concept link"],
   ] as const;
-  const material = affected.filter(([amount]) => amount > 0).map(([amount, label]) => count(amount, label));
+  const material = affected.filter(([amount]) => amount > 0).map(([amount, label, plural]) => count(amount, label, plural));
   const last = material.pop();
   if (!last) return "Permanently delete this lesson?";
   const list = material.length ? `${material.join(", ")} and ${last}` : last;

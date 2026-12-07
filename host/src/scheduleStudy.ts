@@ -1,4 +1,7 @@
+import type { StudyReview, StudyTiming } from "@learnt/protocol";
+
 const DAY_MS = 86_400_000;
+const REVIEW_MINUTES = 10;
 
 function calendarDay(date: string): number {
   return Date.parse(date + "T00:00:00Z") / DAY_MS;
@@ -13,6 +16,63 @@ export function nextStudyDay(date: string): string {
 }
 
 type StudyBooking = { date: string | null; minutes: number };
+
+type CalendarGoal = StudyTiming & {
+  id: string;
+  today: string;
+  fixed: boolean;
+  ordered: boolean;
+  practices: { id: string; date: string; minutes: number; completed: boolean }[];
+  reviews: StudyReview[];
+};
+
+/** Project reviews and displaced practice over stored bookings, keeping their owners intact. */
+export function reserveStudyReviews(goals: readonly CalendarGoal[]) {
+  const reservations: StudyBooking[] = [];
+  const dates = new Map(goals.map((goal) => [goal.id, new Map<string, string | null>(
+    goal.practices.map(({ id, date }) => [id, date]),
+  )]));
+  const movable = (goal: CalendarGoal, item: CalendarGoal["practices"][number]) =>
+    !goal.fixed && !item.completed && item.date >= goal.today;
+  const commitments = goals.flatMap((goal) => goal.practices.filter((item) => !movable(goal, item)));
+  const pending = goals.flatMap((goal) => goal.reviews.filter(({ status }) => status !== "completed").map((review) => ({ goal, review })))
+    .sort((a, b) => a.review.due.localeCompare(b.review.due));
+  const lastDeadline = goals.reduce((latest, { deadline }) => deadline > latest ? deadline : latest, "");
+  const used = bookedMinutes(commitments);
+  for (const { goal, review } of pending) {
+    if (goal.fixed) continue;
+    const start = review.due < goal.today ? goal.today : review.due;
+    if (start > lastDeadline) continue;
+    const date = Math.max(...goal.availability) < REVIEW_MINUTES ? null
+      : findStudySlot(REVIEW_MINUTES, calendarDay(start), calendarDay(lastDeadline), goal.availability, used);
+    review.reservation = { date, minutes: REVIEW_MINUTES };
+    if (date) reservations.push({ date, minutes: REVIEW_MINUTES });
+  }
+  if (!reservations.length) return { dates, reservations };
+
+  const affected = new Set(reservations.map(({ date }) => date));
+  for (const goal of goals) {
+    let earliest = goal.today;
+    for (const item of goal.practices) {
+      if (!movable(goal, item)) continue;
+      const start = goal.ordered && earliest > item.date ? earliest : item.date;
+      if (start === item.date && !affected.has(start)) {
+        const day = calendarDay(start);
+        used.set(day, (used.get(day) ?? 0) + item.minutes);
+        earliest = start;
+        continue;
+      }
+      const date = item.minutes > Math.max(...goal.availability) ? null
+        : findStudySlot(item.minutes, calendarDay(start), calendarDay(goal.deadline), goal.availability, used);
+      dates.get(goal.id)!.set(item.id, date);
+      if (date) {
+        affected.add(date);
+        earliest = date;
+      }
+    }
+  }
+  return { dates, reservations };
+}
 
 function bookedMinutes(bookings: readonly StudyBooking[]): Map<number, number> {
   const used = new Map<number, number>();
@@ -55,14 +115,18 @@ export function fitStudy(
   const largestDay = Math.max(...availability);
   return Object.fromEntries(activities.map(({ id, minutes }) => {
     if (minutes > largestDay) return [id, null];
-    for (let day = first; day <= last; day++) {
-      const committed = used.get(day) ?? 0;
-      if (committed + minutes > availability[weekday(day)]!) continue;
-      used.set(day, committed + minutes);
-      return [id, new Date(day * DAY_MS).toISOString().slice(0, 10)];
-    }
-    return [id, null];
+    return [id, findStudySlot(minutes, first, last, availability, used)];
   }));
+}
+
+function findStudySlot(minutes: number, first: number, last: number, availability: readonly number[], used: Map<number, number>): string | null {
+  for (let day = first; day <= last; day++) {
+    const committed = used.get(day) ?? 0;
+    if (committed + minutes > availability[weekday(day)]!) continue;
+    used.set(day, committed + minutes);
+    return new Date(day * DAY_MS).toISOString().slice(0, 10);
+  }
+  return null;
 }
 
 /** Keep activity order while working back from the recipient's deadline. */

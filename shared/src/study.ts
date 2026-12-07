@@ -64,8 +64,8 @@ export interface StudyGoalSummary {
 
 export interface StudyItem extends StudyActivity {
   date: string | null;
-  /** This objective uses an existing booking in another goal. */
-  sharedWith?: { goalId: string; goalTitle: string; activityId: string; date: string };
+  /** The other goal owns this objective. Its date is null when it cannot fit by this goal's deadline. */
+  sharedWith?: { goalId: string; goalTitle: string; activityId: string; date: string | null };
   lessonId: string | null;
   completed: boolean;
   evidence: { status: SkillStatus; lessonId: string | null; attemptId: string | null; assessment?: { runId: string; index: number } };
@@ -88,6 +88,8 @@ export interface StudyReview {
   needsFresh: boolean;
   attemptId: string | null;
   status: "upcoming" | "due" | "overdue" | "completed";
+  /** A review in the active planning window. A null date means the budget could not fit it. */
+  reservation?: { date: string | null; minutes: number };
 }
 
 export interface StudyPlan extends StudyGoalSummary, StudyTarget {
@@ -102,6 +104,8 @@ export interface StudyPlan extends StudyGoalSummary, StudyTarget {
   items: StudyItem[];
   diagnosticLessonId: string | null;
   availableMinutes: number;
+  /** Minutes in this goal's capacity reserved for reviews across active goals. */
+  reviewReservedMinutes?: number;
   sharedSchedule?: StudySchedule;
   activeStudyMs: number;
   reviewIntervals: ReviewInterval[];

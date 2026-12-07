@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "packages": [
+    {
+      "schemaVersion": 1,
+      "kind": "lesson-pack",
+      "id": "coordinate-grid",
+      "version": "1.1.0",
+      "title": "Distance Between Two Grid Points",
+      "author": "learnt examples",
+      "description": "Find a diagonal distance between points on opposite sides of the origin.",
+      "permissions": [],
+      "requires": [{ "id": "grid-distance", "minimumVersion": "1.1.0" }],
+      "activities": [
+        {
+          "id": "across-the-origin",
+          "title": "Measure across the origin",
+          "prompt": "A is at (-1, -2) and B is at (2, 2). How far apart are they?",
+          "explanation": "Subtract the coordinates to get a horizontal change of 3 and a vertical change of 4. The Pythagorean theorem gives √(3² + 4²) = 5 units.",
+          "position": { "format": "coordinate-pair", "value": "-1,-2;2,2" },
+          "diagram": {
+            "description": "Point A is left of and below the origin. Point B is right of and above the origin.",
+            "rows": [" 2   ·  ·  ·  B", " 1   ·  ·  ·  ·", " 0   ·  +  ·  ·", "-1   ·  ·  ·  ·", "-2   A  ·  ·  ·", "    -1  0  1  2"]
+          },
+          "capabilities": ["grid-distance"],
+          "sourceIds": ["across-the-origin"]
+        }
+      ],
+      "sources": [
+        { "id": "across-the-origin", "title": "Across the origin grid exercise", "author": "learnt examples", "license": "Original example" }
+      ]
+    },
+    {
+      "schemaVersion": 1,
+      "kind": "capability",
+      "id": "grid-distance",
+      "version": "1.1.0",
+      "title": "Grid Distance",
+      "author": "learnt examples",
+      "description": "Calculate the distance between two integer coordinate pairs, including negative coordinates.",
+      "permissions": ["read_activity"],
+      "tool": "grid-distance"
+    }
+  ]
+}

@@ -1,6 +1,8 @@
 import { plainProse } from "@learnt/protocol/markdown";
 import { terminalProse } from "./terminalProse.ts";
 import { stripVTControlCharacters } from "node:util";
+import type { Chess } from "chess.js";
+import { checkedBoard } from "./chessRules.ts";
 import { layoutObjects, markPoint, ringCircle, type CanvasObject, type Message, type PlacedObject, type QuestionState } from "@learnt/protocol";
 
 // Learner and tutor text can contain terminal escape codes. Preserve line breaks and LaTeX source.
@@ -43,6 +45,30 @@ export function questionDescription(state: QuestionState | null): string {
 const point = ({ x, y }: { x: number; y: number }) => `(${x}, ${y})`;
 const label = (object: CanvasObject) => object.text.trim() ? ` "${terminalText((object.author === "tutor" || object.createdBy === "tutor" || object.sourceMessageId) && !object.transcription ? plainProse(terminalText(object.text)) : object.text).replaceAll("\n", " ")}"` : "";
 
+function chessDescription(fen: string | undefined): string {
+  const unavailable = "\n    Saved position unavailable.";
+  if (!fen) return unavailable;
+  let board: Chess;
+  try {
+    board = checkedBoard(fen);
+  } catch {
+    return unavailable;
+  }
+  const pieces = board.board().flat();
+  const pieceNames = [
+    ["k", "King"], ["q", "Queen"], ["r", "Rook"], ["b", "Bishop"], ["n", "Knight"], ["p", "Pawn"],
+  ] as const;
+  const lines = [`${board.turn() === "w" ? "White" : "Black"} to move.`];
+  for (const [color, name] of [["w", "White"], ["b", "Black"]] as const) {
+    lines.push(`${name} pieces`);
+    for (const [type, pieceName] of pieceNames) {
+      const squares = pieces.flatMap((piece) => piece?.color === color && piece.type === type ? [piece.square] : []);
+      if (squares.length) lines.push(`  ${pieceName}${squares.length > 1 ? "s" : ""} on ${squares.join(", ")}.`);
+    }
+  }
+  return lines.map((line) => `\n    ${line}`).join("");
+}
+
 export function diagramDescription(objects: readonly CanvasObject[], question: QuestionState | null): string {
   const visible = layoutObjects(objects.filter((object) => !object.deleted));
   if (!visible.length) return "Diagram\n  Empty.";
@@ -68,8 +94,10 @@ export function diagramDescription(objects: readonly CanvasObject[], question: Q
       }
       case "text":
         return `Note${name} at ${point(object)}${object.anchorId ? `, attached to${attachment(object.anchorId)}` : ""}`;
+      case "chess":
+        return `Chessboard${name} at ${point(object)}, ${object.width} × ${object.height}${chessDescription(object.chess?.fen)}`;
       default: {
-        const kind = { rect: "Rectangle", ellipse: "Ellipse", image: "Image", pen: "Freehand stroke", chess: "Chessboard" }[object.kind];
+        const kind = { rect: "Rectangle", ellipse: "Ellipse", image: "Image", pen: "Freehand stroke" }[object.kind];
         return `${kind}${name} at ${point(object)}, ${object.width} × ${object.height}`;
       }
     }

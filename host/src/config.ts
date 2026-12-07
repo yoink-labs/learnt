@@ -15,6 +15,8 @@ export interface Settings {
   dataDir: string;
   port: number;
   adapter: string;
+  /** Trusted catalog release document set by the host operator. */
+  catalogUrl?: string;
   /** Extra Host values (host:port) allowed in addition to the loopback origin, e.g. the Vite dev server. */
   extraHosts: string[];
   /** Built web UI folder, or null to serve no UI. */
@@ -34,6 +36,7 @@ export function makeSettings(overrides: Partial<Settings> = {}): Settings {
     dataDir: defaultDataDir(),
     port: 8765,
     adapter: "demo",
+    ...(process.env.LEARNT_CATALOG_URL && { catalogUrl: process.env.LEARNT_CATALOG_URL }),
     extraHosts: [],
     webDist: join(REPO_ROOT, "web", "dist"),
     bootstrapTtl: 120,
