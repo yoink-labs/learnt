@@ -224,6 +224,16 @@ class JourneyTutor extends DemoAdapter {
       sink.completed("Work through the five Python questions in the classroom.", DEMO_MODEL);
       return;
     }
+    if (params.text === "Revise the key-value question") {
+      const result = sink.tool!({
+        name: "ask_question", actionId: "revise-single",
+        args: { questionId: "single", prompt: "Which Python type maps each key to a value?",
+          criteria: { kind: "single_choice", options: ["List", "Dictionary", "Tuple"], key: [1] } },
+      });
+      if (!result.ok) throw new Error(result.message);
+      sink.completed("I revised the key-value question.", DEMO_MODEL);
+      return;
+    }
     if (params.text === MARKDOWN_PROMPT) {
       const reply = "**Check the units** before you submit.\n\n- Compare both sides.\n- Try `check()`.";
       sink.delta(0, reply);

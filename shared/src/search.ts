@@ -102,7 +102,7 @@ export function searchLink(location: SearchLocation): string {
     case "message":
       return `${lesson}?message=${encodeURIComponent(location.messageId)}`;
     case "question":
-      return location.messageId ? `${lesson}?message=${encodeURIComponent(location.messageId)}` : lesson;
+      return `${lesson}?question=${encodeURIComponent(location.questionId)}&version=${location.version}${location.messageId ? `&message=${encodeURIComponent(location.messageId)}` : ""}`;
     case "object":
       return `${lesson}?object=${encodeURIComponent(location.objectId)}&rev=${location.revision}`;
     case "notebook":

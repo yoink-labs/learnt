@@ -59,8 +59,9 @@ export function openLabel(result: SearchResult): string {
     case "lesson":
       return "Open lesson";
     case "message":
-    case "question":
       return "Go to exchange";
+    case "question":
+      return "Open question";
     case "object":
       return `Go to diagram (rev ${result.location.revision})`;
     case "card":

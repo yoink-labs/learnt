@@ -181,6 +181,7 @@ export interface CanvasPaneProps {
   /** Where the question card renders (above the composer in the chat column); inside the canvas when absent. */
   questionSlot?: HTMLElement | null;
   questionPaused?: boolean;
+  questionTarget?: { id: string; version: number };
   draftScope?: string;
   pausedCriteria?: Question["criteria"];
   onPauseQuestion?(question: QuestionState): void;
@@ -201,7 +202,7 @@ export interface CanvasPaneProps {
 export function CanvasPane({
   lessonId, connection, work, notebookLinks, viewport: workViewport, selectedObjectId, searchTarget, onViewport: saveViewport, onPan, onSelect, onTranscribe, canTranscribe,
   onAsk, onConnect, askShortcut, onOpenReply, onKeptReplies, onAttemptPreview, tutorFocus, tutorHighlight, restored, questionSlot, attemptTarget, onWhy, savedCards, onSaveQuestion, savingQuestion, workDraftId,
-  questionPaused, draftScope, pausedCriteria, onPauseQuestion, earlierQuestion,
+  questionPaused, questionTarget, draftScope, pausedCriteria, onPauseQuestion, earlierQuestion,
 }: CanvasPaneProps) {
   const [follow, setFollow] = useState<TutorFollow>({ mode: "idle" });
   const handledFocus = useRef(0);
@@ -1362,6 +1363,7 @@ export function CanvasPane({
       <HistoryScrubber history={history} view={historyView} />
 
       {(() => {
+        const openedQuestion = !preview && questionTarget?.id === answers.current?.question.id ? questionTarget : undefined;
         const card = (
           <QuestionCard
             view={earlierQuestion && !attemptPreview ? { ...answerView, questions: [earlierQuestion], selected: earlierQuestion.question.id } : answerView}
@@ -1378,8 +1380,9 @@ export function CanvasPane({
             saving={savingQuestion}
             onPause={onPauseQuestion}
             draftScope={`learnt:numeric-drafts:${draftScope ?? lessonId}`}
-            hidden={questionPaused && !attemptPreview}
-            readOnly={!!earlierQuestion && !attemptPreview}
+            indexedVersion={openedQuestion?.version}
+            hidden={questionPaused && !attemptPreview && !openedQuestion}
+            readOnly={!attemptPreview && (!!earlierQuestion || !!(questionPaused && openedQuestion))}
           />
         );
         return questionSlot ? createPortal(card, questionSlot) : <div className="canvas__question">{card}</div>;
