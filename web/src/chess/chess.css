@@ -41,6 +41,16 @@ button.chess-square:focus-visible, .chess-square--selected { outline: 3px solid 
 .chess-source strong { display: block; }
 .chess-turn { font-weight: 600; }
 .chess-actions { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 8px 0; }
+.chess-history { display: grid; gap: 4px; margin: 8px 0; font-size: 12px; font-weight: 600; }
+.chess-history select {
+  min-width: 0;
+  padding: 5px;
+  color: inherit;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: 5px;
+  font: inherit;
+}
 .chess-search { border-top: 1px solid var(--border-default); margin-top: 10px; }
 .chess-search p { font-size: 11px; }
 .chess-line {
