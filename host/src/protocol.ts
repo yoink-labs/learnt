@@ -925,6 +925,7 @@ function event(type: string, result: Check): Check {
 
 const exploration = obj({
   lessonId: str(), parentId: str(), title: str(), anchor: message, canvasSequence: int({ min: 1 }), saved: lit(true, false),
+  offeredByTutor: optional(lit(true)),
 });
 
 export const lessonEvent = union("type", {
@@ -1130,7 +1131,7 @@ export const parseExplorationCommand = (value: unknown) => parse<import("@learnt
   "exploration.save": obj({ kind: lit("exploration.save"), commandId }),
 }), value, "body");
 
-export const parseExplorationSuggestion = (value: unknown) =>
+export const parseExplorationTopic = (value: unknown) =>
   parse<{ topic: string }>(obj({ topic: studyText(100) }), value, "args");
 
 const publicLink: Check = (value, path) => {
@@ -1264,8 +1265,8 @@ const assessmentAction = union("kind", {
   ...Object.fromEntries(["advance", "skip", "revise", "pause", "resume", "finish"].map((kind) => [kind, obj({ kind: lit(kind) })])),
   draft: obj({ kind: lit("draft"), answer: assessmentAnswer }),
   submit: obj({ kind: lit("submit"), answer: assessmentAnswer }),
-  clarification: obj({ kind: lit("clarification"), text: assessmentText }),
-  collaboration: obj({ kind: lit("collaboration"), text: assessmentText }),
+  clarification: obj({ kind: lit("clarification"), text: assessmentText, index: optional(int({ min: 0 })) }),
+  collaboration: obj({ kind: lit("collaboration"), text: assessmentText, index: optional(int({ min: 0 })) }),
   reveal: obj({ kind: lit("reveal"), index: int({ min: 0 }) }),
   hint: obj({ kind: lit("hint"), index: int({ min: 0 }) }),
   note: obj({ kind: lit("note"), index: int({ min: 0 }), attemptId: nullable(objectIdCheck), note: assessmentNote }),

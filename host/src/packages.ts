@@ -18,15 +18,10 @@ import {
   type PackExportSelection,
   type PackLessonMaterial,
 } from "@learnt/protocol";
-import chessTool from "./catalog/chess-tool.json" with { type: "json" };
-import gridPack from "./catalog/grid-pack.json" with { type: "json" };
-import gridTool from "./catalog/grid-tool.json" with { type: "json" };
 import { type Database, utcnow } from "./db.ts";
-import { parsePackageManifest } from "./packageProtocol.ts";
+import { bundledPackages } from "./packageCatalog.ts";
 import { resolveRuntime } from "./packageRuntime.ts";
 import { canonicalJson, CommandRejected, newId, payloadHash, type Store } from "./store.ts";
-
-const curatedPackages = [gridPack, gridTool, chessTool].map(parsePackageManifest);
 
 function compareVersions(left: string, right: string): number {
   const a = left.split(".").map(Number);
@@ -50,17 +45,17 @@ function updateIssue(manifest: PackageManifest, current: PackageManifest | undef
 export class PackageStore {
   constructor(
     private readonly db: Database,
-    private readonly curated: readonly PackageManifest[] = curatedPackages,
+    private readonly curated: () => readonly PackageManifest[] = () => bundledPackages,
     private readonly resolve = resolveRuntime,
   ) {}
 
   catalog(): { packages: PackageSummary[] } {
-    return { packages: this.curated.map(({ schemaVersion, kind, id, title, author, version, description }) =>
+    return { packages: this.curated().map(({ schemaVersion, kind, id, title, author, version, description }) =>
       ({ schemaVersion, kind, id, title, author, version, description })) };
   }
 
   downloadPack(id: string, version: string): LessonPackManifest {
-    const pack = this.curated.find((p): p is LessonPackManifest => p.kind === "lesson-pack" && p.id === id && p.version === version);
+    const pack = this.curated().find((p): p is LessonPackManifest => p.kind === "lesson-pack" && p.id === id && p.version === version);
     if (!pack) throw new CommandRejected("not_found", "This lesson pack release is no longer in the catalog.", 404);
     return pack;
   }
@@ -190,7 +185,7 @@ export class PackageStore {
       issue = this.runtimeIssue(installed);
       if (!issue) return { requirement, status: "installed", capability: installed };
     }
-    const candidates = this.curated.filter((p): p is CapabilityManifest =>
+    const candidates = this.curated().filter((p): p is CapabilityManifest =>
       p.kind === "capability" && p.id === id && meetsVersion(p.version, minimumVersion))
       .sort((a, b) => compareVersions(b.version, a.version));
     for (const candidate of candidates) {
@@ -207,7 +202,7 @@ export class PackageStore {
   }
 
   private stage(source: PackageSource): { preview: PackagePreview; targets: PackageManifest[] } {
-    const manifest = source.type === "file" ? source.manifest : this.curated.find((p) =>
+    const manifest = source.type === "file" ? source.manifest : this.curated().find((p) =>
       p.kind === source.kind && p.id === source.id && p.version === source.version);
     if (!manifest) throw new CommandRejected("not_found", "This package release is no longer in the catalog.", 404);
 

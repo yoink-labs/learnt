@@ -1,4 +1,6 @@
 import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -9,6 +11,7 @@ import {
   type LessonPackManifest,
   type PackageLibrary,
   type PackagePreview,
+  type PackageReceipt,
   type PackageSource,
   type QuestionBank,
 } from "@learnt/protocol";
@@ -54,6 +57,49 @@ async function library(host: Running): Promise<PackageLibrary> {
 }
 
 describe("S30 package API", () => {
+  it("keeps the last valid release and rechecks dependencies before committing a catalog install", async () => {
+    const nextPack = { ...pack, version: "1.1.0", requires: [{ id: tool.id, minimumVersion: "1.1.0" }] };
+    const nextTool = { ...tool, version: "1.1.0" };
+    const release = (...packages: unknown[]) => JSON.stringify({ schemaVersion: 1, packages });
+    let body = release(nextPack, nextTool);
+    const publisher = createServer((_req, res) => res.end(body)).listen(0, "127.0.0.1");
+    await once(publisher, "listening");
+    const address = publisher.address();
+    if (!address || typeof address === "string") throw new Error("No catalog publisher port");
+    try {
+      const host = await startHost(tempDir(), { catalogUrl: `http://127.0.0.1:${address.port}/index.json` });
+      const source = catalog(nextPack);
+      const first = await preview(host, source);
+      expect(first.dependencies[0]?.capability?.version).toBe("1.1.0");
+
+      for (const invalid of [
+        "{",
+        release(nextPack, nextTool, nextTool),
+        release({ ...pack, title: "Conflicting bundled release" }),
+        release(nextPack, { ...nextTool, permissions: ["unknown"] }),
+      ]) {
+        body = invalid;
+        expect(await preview(host, source)).toEqual(first);
+      }
+      body = release(nextPack, nextTool, { ...nextTool, version: "1.2.0" });
+      const stale = await host.post(installUrl, command(source, first.token));
+      expect(stale.status).toBe(409);
+      expect(stale.json().error.code).toBe("package_preview_changed");
+      expect(await library(host)).toEqual({ latestSequence: 0, packages: [] });
+
+      const request = command(source, (await preview(host, source)).token);
+      const installed = await host.post(installUrl, request);
+      expect(installed.status, installed.text).toBe(200);
+      const receipt: PackageReceipt = installed.json();
+      expect(receipt.result.installed.map(({ manifest }) => manifest.version)).toEqual(["1.2.0", "1.1.0"]);
+      body = release();
+      expect((await host.get(url + "/catalog/packs/coordinate-grid/1.1.0/download")).status).toBe(404);
+      expect((await host.post(installUrl, request)).json()).toEqual(installed.json());
+    } finally {
+      await new Promise<void>((resolve, reject) => publisher.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
   it("requires authentication and an allowed origin", async () => {
     const host = await startHost(tempDir(), { signedIn: false });
     for (const path of [url + "/catalog", libraryUrl, eventsUrl, url + "/catalog/packs/coordinate-grid/1.0.0/download"]) {
@@ -331,7 +377,7 @@ describe("package swap validation", () => {
       db.migrate();
       const minor = { ...tool, version: "1.1.0" };
       const major = { ...tool, version: "2.0.0" };
-      const packages = new PackageStore(db, [tool, minor, major, pack]);
+      const packages = new PackageStore(db, () => [tool, minor, major, pack]);
       const installTo = (source: PackageSource) => packages.install(command(source, packages.preview(source).token));
       installTo(catalog(tool));
       installTo(catalog(pack));
@@ -432,7 +478,7 @@ describe("package manifest validation and engine resolution", () => {
       const registered = new Map<string, CapabilityTool>([
         [missingEngine.tool, { permissions: ["read_activity", "run_engine"], run: () => 5 }],
       ]);
-      const packages = new PackageStore(db, [pack, missingEngine], (manifest) =>
+      const packages = new PackageStore(db, () => [pack, missingEngine], (manifest) =>
         resolveRuntime(manifest, registered, (engine) => resolveEngine(engine, [modules])));
       const source = catalog(pack);
       const preview = packages.preview(source);
