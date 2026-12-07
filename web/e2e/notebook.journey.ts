@@ -2,6 +2,100 @@ import type { CanvasObject, CommandReceipt, CreateLessonResult } from "@learnt/p
 import { expect } from "@playwright/test";
 import { test } from "./fixtures.ts";
 
+const phoneViewport = { width: 393, height: 852 };
+if (process.env.LEARNT_E2E_PROOF === "1") {
+  test.use({ video: { mode: "on", size: phoneViewport } });
+}
+
+for (const width of [393, 1440]) {
+  const narrow = width === 393;
+  test.describe(`Lesson views at ${width} CSS pixels`, () => {
+    test.use({ viewport: narrow ? phoneViewport : { width, height: 960 }, hasTouch: true, isMobile: narrow, deviceScaleFactor: narrow ? 2 : 1 });
+
+    test("opens Notebook directly from a new lesson and returns to the other views", async ({ page, host }, testInfo) => {
+      const proof = narrow && process.env.LEARNT_E2E_PROOF === "1";
+      await page.goto(host.signIn);
+      const question = "How does a pulley system work?";
+      await page.getByRole("textbox", { name: "Your question", exact: true }).fill(question);
+      await page.getByRole("button", { name: "Start lesson", exact: true }).tap();
+      const chat = page.getByRole("region", { name: "Conversation" });
+      const canvas = page.getByRole("region", { name: "Canvas", exact: true });
+      const notebook = page.getByRole("region", { name: "Lesson notebook" });
+      const work = page.getByRole("region", { name: "Independent work" });
+      const message = chat.getByRole("textbox", { name: "Message", exact: true });
+      const views = page.getByRole(narrow ? "group" : "tablist", { name: "Lesson view" });
+      const role = narrow ? "button" : "tab";
+      const selected = narrow ? "aria-pressed" : "aria-selected";
+      const chatView = views.getByRole("button", { name: "Chat", exact: true });
+      const canvasView = views.getByRole(role, { name: "Canvas", exact: true });
+      const notebookView = views.getByRole(role, { name: "Notebook", exact: true });
+      const workView = views.getByRole(role, { name: "Independent work", exact: true });
+
+      await expect(chat.getByTestId("tutor-message")).toContainText("A pulley changes the direction of a pull.");
+      expect(await page.evaluate(() => window.innerWidth)).toBe(width);
+      const lessonUrl = page.url();
+      const draft = "How much force would I save?";
+      await message.fill(draft);
+      await expect(notebook).toBeHidden();
+      if (narrow) {
+        await expect(chatView).toHaveAttribute(selected, "true");
+        const boxes = await Promise.all([chatView, canvasView, notebookView, workView].map((view) => view.boundingBox()));
+        for (const box of boxes) {
+          expect(box).not.toBeNull();
+          expect(box!.y).toBe(boxes[0]!.y);
+          expect(box!.height).toBeGreaterThanOrEqual(44);
+          expect(box!.x).toBeGreaterThanOrEqual(0);
+          expect(box!.x + box!.width).toBeLessThanOrEqual(width);
+        }
+      }
+      if (proof) await page.waitForTimeout(900);
+
+      await notebookView.tap();
+      await expect(notebookView).toHaveAttribute(selected, "true");
+      await expect(notebook.getByText("Add a page to start your notebook.")).toBeVisible();
+      await expect(notebook.getByRole("button", { name: "+ Page" })).toBeEnabled();
+      await expect(canvas).toBeHidden();
+      if (narrow) await expect(chat).toBeHidden();
+      else await expect(chat).toBeVisible();
+      if (proof) {
+        await page.screenshot({ path: testInfo.outputPath("phone-notebook-open.png"), clip: { x: 0, y: 0, width, height: 400 } });
+        await page.waitForTimeout(1200);
+      }
+
+      // Reach the lesson controls in Tab order and return with the keyboard.
+      await page.getByRole("link", { name: "Library", exact: true }).focus();
+      await page.keyboard.press("Tab");
+      await expect(narrow ? chatView : canvasView).toBeFocused();
+      await page.keyboard.press("Enter");
+      if (narrow) await expect(chatView).toHaveAttribute(selected, "true");
+      else await expect(canvas).toBeVisible();
+      await expect(notebook).toBeHidden();
+      await expect(message).toHaveValue(draft);
+
+      await page.keyboard.press("Tab");
+      if (narrow) {
+        await expect(canvasView).toBeFocused();
+        await page.keyboard.press("Space");
+        await expect(canvas).toBeVisible();
+        await page.keyboard.press("Tab");
+      }
+      await expect(notebookView).toBeFocused();
+      await page.keyboard.press("Space");
+      await expect(notebook).toBeVisible();
+      await workView.tap();
+      await expect(workView).toHaveAttribute(selected, "true");
+      await expect(work).toBeVisible();
+      await expect(notebook).toBeHidden();
+      await canvasView.tap();
+      await expect(canvas).toBeVisible();
+      await expect(work).toBeHidden();
+      if (narrow) await chatView.tap();
+      await expect(message).toHaveValue(draft);
+      await expect(page).toHaveURL(lessonUrl);
+    });
+  });
+}
+
 test("the embedded Mac notebook backlink leaves tutor undo review and opens the relabeled live object", async ({ page, host }) => {
   const openLesson = await page.request.get(host.signIn);
   expect(openLesson.ok()).toBeTruthy();
