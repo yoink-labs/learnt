@@ -273,9 +273,8 @@ ${JSON.stringify(params.checkpoint)}` : "",
       const { recorder, accepted } = session.startTurn(params.threadId, [...notes, prompt].join("\n\n"),
         Object.keys(options).length ? options : undefined);
       stream = recorder;
-      // The SDK retains its own copy. Keep our temporary file until the send
-      // and turn are done, including a refused or interrupted turn.
-      if (attachmentDir) void Promise.allSettled([accepted, recorder.outcome]).then(cleanupImage);
+      // A terminal turn releases its input even if the SDK acknowledgement stalls.
+      if (attachmentDir) void recorder.outcome.then(cleanupImage);
       void accepted.then(() => {
         const objects = (params.context?.changes.length ?? 0) + Number(!!params.context?.selectedObject);
         this.log(`Canvas turn input: objects=${objects} imageBytes=${visualRegionPng?.byteLength ?? 0}`);

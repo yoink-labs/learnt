@@ -366,18 +366,27 @@ describe("daex adapter in-process", () => {
   });
 
   it("can stop and reuse a thread whose SDK send acknowledgement never arrives", async () => {
-    const h = harness();
-    const { threadId } = await h.open();
-    const thread = h.client.threadsByKey.get(threadId)!;
-    const send = thread.send.bind(thread);
-    thread.send = () => new Promise(() => {});
-    await h.call("thread.send", { threadId, turnId: "stalled", text: "hello" });
-    await h.call("thread.cancel", { threadId, turnId: "stalled" });
-    expect(await h.terminal("stalled")).toMatchObject({ type: "turn.cancelled" });
-    expect(thread.interrupts).toBe(1);
-    thread.send = send;
-    await h.call("thread.send", { threadId, turnId: "retry", text: "again" });
-    expect(await h.terminal("retry")).toMatchObject({ type: "turn.completed" });
+    const cwd = await mkdtemp(join(process.cwd(), "canvas-attachment-test-"));
+    const h = harness({ cwd });
+    try {
+      const { threadId } = await h.open();
+      const thread = h.client.threadsByKey.get(threadId)!;
+      const send = thread.send.bind(thread);
+      const stalled = vi.spyOn(thread, "send").mockImplementation(() => new Promise(() => {}));
+      await h.call("thread.send", { threadId, turnId: "stalled", text: "hello",
+        context: { changes: [], selection: null, selectedObject: null, visualRegionPng: Buffer.from([1]) } });
+      await vi.waitFor(() => expect(stalled).toHaveBeenCalled());
+      await h.call("thread.cancel", { threadId, turnId: "stalled" });
+      expect(await h.terminal("stalled")).toMatchObject({ type: "turn.cancelled" });
+      expect(thread.interrupts).toBe(1);
+      await vi.waitFor(async () => expect(await readdir(cwd)).toEqual([]));
+      thread.send = send;
+      await h.call("thread.send", { threadId, turnId: "retry", text: "again" });
+      expect(await h.terminal("retry")).toMatchObject({ type: "turn.completed" });
+    } finally {
+      await h.adapter.dispose();
+      await rm(cwd, { recursive: true, force: true });
+    }
   });
 
   it("releases the thread when the provider refuses the host's stop", async () => {

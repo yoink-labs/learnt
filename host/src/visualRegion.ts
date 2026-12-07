@@ -7,7 +7,7 @@ import {
 import { plainProse } from "@learnt/protocol/markdown";
 import type { AssetStore } from "./assets.ts";
 
-const RENDER_VERSION = 1;
+const RENDER_VERSION = 2;
 const DEFAULT_RENDER = { maxSide: 1280, padding: 32, background: "#fffdf8" };
 const RING_COLORS = ["#266377", "#88532a", "#685296"];
 
@@ -47,6 +47,7 @@ interface RenderPlan {
   anchors: Map<string, PlacedObject>;
   ringColors: Map<string, string>;
   markNames: Map<string, string>;
+  ringLabels: Map<string, PlacedObject>;
   parameters: typeof DEFAULT_RENDER;
 }
 
@@ -62,11 +63,25 @@ export class VisualRegionCache {
     const focus = focusId ? objects.filter((o) => o.id === focusId || o.anchorId === focusId) : diagrams.length ? diagrams : objects;
     if (!focus.length) return;
     const bounds = union(focus.map(inkBounds), parameters.padding);
-    const nearby = objects.filter((o) => intersects(inkBounds(o), bounds));
+    const byId = new Map(objects.map((object) => [object.id, object]));
+    const ringLabels = new Map<string, PlacedObject>();
+    const nearby = objects.filter((object) => {
+      const anchor = object.anchorId ? byId.get(object.anchorId) : undefined;
+      if (anchor?.kind === "ring" && !ringLabels.has(anchor.id)) ringLabels.set(anchor.id, object);
+      if (intersects(inkBounds(object), bounds)) return true;
+      if (!anchor || object.transcription) return false;
+      const [a, b] = tetherEnds(object, anchor);
+      // Project onto the segment normal as well as the rectangle axes.
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const offset = dy * (bounds.x + bounds.width / 2 - a.x) - dx * (bounds.y + bounds.height / 2 - a.y);
+      return intersects(placedBounds({ ...object, ends: [a, b] }), bounds)
+        && Math.abs(offset) <= (Math.abs(dy) * bounds.width + Math.abs(dx) * bounds.height) / 2;
+    });
     const ringColors = new Map(objects.filter((o) => o.kind === "ring").map((o, i) => [o.id, RING_COLORS[i % RING_COLORS.length]!]));
     const markNames = new Map(objects.filter((o) => o.kind === "mark").map((o, i) => [o.id, `P${i + 1}`]));
     // An anchor or arrow endpoint can determine pixels from outside the crop.
     const dependencies = new Set(nearby.flatMap((o) => [o.id, o.anchorId, o.fromId, o.toId]));
+    for (const object of nearby) dependencies.add(ringLabels.get(object.id)?.id);
     for (const object of objects) {
       if (dependencies.has(object.id) && object.anchorId) dependencies.add(object.anchorId);
     }
@@ -76,7 +91,7 @@ export class VisualRegionCache {
       lessonId, bounds, parameters, version: RENDER_VERSION, revisions,
       style: nearby.map((o) => ringColors.get(o.id) ?? markNames.get(o.id)),
     })).digest("hex");
-    return { region: { id, bounds, objects: nearby.map(({ id, revision }) => ({ objectId: id, revision })) }, objects: nearby, anchors, ringColors, markNames, parameters };
+    return { region: { id, bounds, objects: nearby.map(({ id, revision }) => ({ objectId: id, revision })) }, objects: nearby, anchors, ringColors, markNames, ringLabels, parameters };
   }
 
   image(plan: RenderPlan, assets: AssetStore | null): Promise<Buffer> {
@@ -136,8 +151,10 @@ async function art(o: PlacedObject, plan: RenderPlan, assets: AssetStore | null)
       return `<ellipse cx="${cx}" cy="${cy}" rx="${width / 2}" ry="${height / 2}" fill="#e7eff1" ${outline}/>${label(o)}`;
     case "ring": {
       const color = plan.ringColors.get(o.id);
+      const label = plan.ringLabels.get(o.id);
+      const edge = edgePoint(o, label ? ringCenter(label) : { x, y });
       return `<circle cx="${cx}" cy="${cy}" r="${width / 2}" fill="none" stroke="${color}" stroke-width="2.5"/>`
-        + `<path d="M ${cx} ${cy} l ${-width * 0.35} ${-width * 0.35}" stroke="${color}" stroke-dasharray="5 4"/>`
+        + `<path d="M ${cx} ${cy} L ${edge.x} ${edge.y}" stroke="${color}" stroke-dasharray="5 4"/>`
         + `<circle cx="${cx}" cy="${cy}" r="5" fill="${color}"/><text x="${cx}" y="${cy + 21}" text-anchor="middle">${escapeXml(plainProse(o.text))}</text>`;
     }
     case "pen":
@@ -171,9 +188,15 @@ async function art(o: PlacedObject, plan: RenderPlan, assets: AssetStore | null)
   }
 }
 
-function labelTether(label: PlacedObject, anchor: PlacedObject) {
+function tetherEnds(label: PlacedObject, anchor: PlacedObject) {
   const a = edgePoint(anchor, ringCenter(label));
   const b = edgePoint({ ...label, kind: "rect" }, ringCenter(anchor));
+  return [a, b] as const;
+}
+
+function labelTether(label: PlacedObject, anchor: PlacedObject) {
+  const [a, b] = tetherEnds(label, anchor);
+  if (Math.hypot(a.x - b.x, a.y - b.y) < 6) return "";
   return `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="#63727a" stroke-dasharray="4 3"/>`;
 }
 
@@ -183,7 +206,9 @@ async function render(plan: RenderPlan, assets: AssetStore | null) {
   const scale = Math.min(2, maxSide / Math.max(width, height));
   const order = (o: PlacedObject) => o.kind === "mark" ? 2 : o.anchorId ? 1 : 0;
   const ordered = [...plan.objects].sort((a, b) => order(a) - order(b));
-  const layers = await Promise.all(ordered.map((o) => art(o, plan, assets)));
+  const layers: string[] = [];
+  // Each photo preview opens a decoder. Limit in-flight work per crop.
+  for (const object of ordered) layers.push(await art(object, plan, assets));
   return sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
     width="${Math.max(1, Math.round(width * scale))}" height="${Math.max(1, Math.round(height * scale))}"
     viewBox="${x} ${y} ${width} ${height}" font-family="sans-serif" font-size="14" fill="#17252c">
