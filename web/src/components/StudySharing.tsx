@@ -2,11 +2,12 @@ import { Prose } from "../markdown/Prose.tsx";
 import { useEffect, useState } from "react";
 import {
   errorText, FOCUS_BUNDLE_PROMPT_LIMIT, initialFocusBundleSelection, initialSharedStudyTiming, sharedStudyPrompts,
-  STUDY_DAYS, STUDY_SHARE_MAX_BYTES, studyDate, studyPrerequisiteSummary, toggleFocusBundleLesson,
+  STUDY_DAYS, STUDY_SHARE_MAX_BYTES, studyDate, studyPrerequisiteSummary, studySourceDates, toggleFocusBundleLesson,
   type FocusBundleOptions, type StudyActivity, type StudyPlan, type StudyShare, type StudySchedule, type StudyTiming,
 } from "@learnt/protocol";
 import { api } from "../api.ts";
 import { downloadJson } from "../downloadJson.ts";
+import { StudyCitations } from "./StudyCitations.tsx";
 
 function Contents({ share, original }: { share: StudyShare; original?: readonly StudyActivity[] }) {
   const dates = share.timeline.kind === "fixed" ? share.timeline.dates : null;
@@ -20,13 +21,16 @@ function Contents({ share, original }: { share: StudyShare; original?: readonly 
       {share.proposal.activities.map((item) => <li key={item.id}>
         <strong>{item.title}</strong><span className="meta">{item.minutes} min{dates && ` · ${dates[item.id] ?? "Unscheduled"}`}{milestones.includes(item.id) && " · Milestone"}</span>
         {studyPrerequisiteSummary(item, share.proposal.activities, original).map((line) => <div className="meta" key={line}>{line}</div>)}
+        <StudyCitations item={item} sources={share.proposal.sources} />
       </li>)}
     </ol>
     <details>
       <summary>Plan details and sources</summary>
       <p>{share.target.description}</p><Prose text={share.proposal.summary} />
       <ul>{share.proposal.activities.map((item) => <li key={item.id}><strong><Prose compact text={item.title} /></strong><Prose text={item.description} /></li>)}</ul>
-      <ul>{share.proposal.sources.map((source, index) => <li key={index}>{source.title} · {source.url}</li>)}</ul>
+      <ul>{share.proposal.sources.map((source, index) => <li key={index}>
+        {[source.title, studySourceDates(source), source.url].filter(Boolean).join(" · ")}
+      </li>)}</ul>
     </details>
     {sharedStudyPrompts(share).map((prompt, index) => <details key={index}>
       <summary>{prompt.title}{index === activePrompt ? " · Active prompt" : " · Library prompt"}</summary><p>{prompt.text}</p>

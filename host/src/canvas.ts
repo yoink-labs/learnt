@@ -435,10 +435,11 @@ export class CanvasStore {
         if (current.deleted) throw new CommandRejected("object_deleted", "This object was deleted.", 409, { current });
         op = "update";
         next = { ...base, ...(cmd.kind === "object.label" ? { text: cmd.text } : cmd.patch) };
-        if (cmd.kind === "object.update" && cmd.patch.chessMove !== undefined) {
+        if (cmd.kind === "object.update" && (cmd.patch.chessMove !== undefined || cmd.patch.chessNavigate)) {
           if (actor.author !== "learner" || !base.chess) throw new InvalidPayload("Only the learner can play on a chessboard.");
+          if (cmd.patch.chessMove !== undefined && cmd.patch.chessNavigate) throw new InvalidPayload("Choose one chess action.");
           this.packages.resolveCapability(CHESS_CAPABILITY);
-          next.chess = changeChess(base.chess, cmd.patch.chessMove);
+          next.chess = changeChess(base.chess, cmd.patch.chessNavigate ?? cmd.patch.chessMove ?? null);
         }
         if (base.transcription) {
           if (next.anchorId !== base.anchorId) throw new InvalidPayload("A transcription stays linked to its source photo.");
@@ -998,6 +999,10 @@ function describeEdit(revs: Row[], objects: number): string {
   if (last.op === "delete") return verb(last.state.kind === "mark" ? "removed a candidate mark" : `deleted ${n}`);
   if (last.op === "restore") return verb(`restored ${n}`);
   const changed = new Set(ops.flatMap((o) => Object.keys((o.payload.patch as object | undefined) ?? (o.payload.text !== undefined ? { text: 1 } : {}))));
+  if (changed.has("chessNavigate")) {
+    const action = (last.payload.patch as { chessNavigate?: { kind: string } } | undefined)?.chessNavigate;
+    return verb(action?.kind === "undo" ? "took back a chess move" : "switched chess variations");
+  }
   if (changed.has("chessMove")) return verb(last.state.chess?.lastMove
     ? `played ${last.state.chess.lastMove}` : "returned to the starting position");
   if (changed.has("text")) return verb(`edited ${n} “${clip(last.state.text)}”`);

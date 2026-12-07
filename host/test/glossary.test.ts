@@ -8,7 +8,7 @@ import { FakeAdapter } from "./fakes.ts";
 import { cid, startHost, tempDir } from "./harness.ts";
 
 describe("lesson glossary", () => {
-  it("upgrades an existing library and preserves its transcript and new glossary across restart", async () => {
+  it("upgrades a populated library and preserves its glossary through archive, restart, and restore", async () => {
     const dataDir = tempDir();
     const db = new Database(dbPath({ dataDir }));
     db.migrate(MIGRATIONS.filter(([name]) => name < "0047"));
@@ -37,10 +37,35 @@ describe("lesson glossary", () => {
       kind: "event", event: expect.objectContaining({ type: "turn.completed", result: expect.objectContaining({ message: source }) }),
     }));
     await ws.close();
+
+    const otherLesson = await upgraded.createLesson("Separate glossary");
+    await upgraded.send(otherLesson, "What is idempotency?");
+    const other = await upgraded.waitSettled(otherLesson);
+    expect(glossaryExchanges(other.messages)).not.toHaveLength(0);
+    const archive = await upgraded.post("/api/v1/settings/commands", {
+      kind: "learning.lesson_archive", commandId: cid(), expectedSequence: 0, id: lessonId, archived: true,
+    });
+    expect(archive.status, archive.text).toBe(200);
     await upgraded.stop();
 
     const restarted = await startHost(dataDir);
     expect(await restarted.snapshot(lessonId)).toEqual(saved);
+    const restore = await restarted.post("/api/v1/settings/commands", {
+      kind: "learning.lesson_archive", commandId: cid(), expectedSequence: 1, id: lessonId, archived: false,
+    });
+    expect(restore.status, restore.text).toBe(200);
+    expect(await restarted.snapshot(lessonId)).toEqual(saved);
+
+    const path = `/api/v1/library/data/lessons/${lessonId}`;
+    const preview = await restarted.get(path);
+    expect(preview.status, preview.text).toBe(200);
+    const deleted = await restarted.request("DELETE", path, {
+      headers: { origin: restarted.origin, "if-match": `"${preview.json().confirmation}"` },
+    });
+    expect(deleted.status, deleted.text).toBe(200);
+    expect(restarted.host.db.get("SELECT 1 FROM messages WHERE id = ?", source.id)).toBeUndefined();
+    const remaining = await restarted.snapshot(otherLesson);
+    expect(glossaryExchanges(remaining.messages)).toEqual(glossaryExchanges(other.messages));
   });
 
   it("keeps only explained terms from the completed attempt and discards staged terms on Stop", async () => {

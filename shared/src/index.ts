@@ -37,3 +37,4 @@ export * from "./studyTime.ts";
 export * from "./codeRuns.ts";
 
 export * from "./learningSettings.ts";
+export * from "./recentLessons.ts";

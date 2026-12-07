@@ -51,6 +51,13 @@ test("keeps the saved board and attempts readable until Chess is reinstalled", a
   await expect(board.getByRole("status")).toContainText("Qf6+ played");
   await board.getByRole("button", { name: "Compare last move" }).click();
   await expect(board.getByRole("button", { name: /Your move.*Qf6/ })).toBeVisible();
+  const variations = board.getByRole("combobox", { name: "Saved variations" });
+  await board.getByRole("button", { name: "Return to start" }).click();
+  await square("f7, White queen").click();
+  await square("g7, empty").click();
+  await expect(board.getByRole("status")).toHaveText("Checkmate");
+  await variations.selectOption("0");
+  await expect(board.getByRole("status")).toContainText("Qf6+ played");
   const snapshot = async (): Promise<LessonSnapshot> => request(`${lessonPath}/snapshot`);
   const savedBoard = (await snapshot()).objects.find((object) => object.id === objectId);
   expect(savedBoard?.chess?.moves).toEqual(["f7f6"]);
@@ -78,7 +85,13 @@ test("keeps the saved board and attempts readable until Chess is reinstalled", a
     await expect(board).toContainText("Read-only preview");
     await expect(board.getByRole("img", { name: "f6, White queen" })).toBeVisible();
     await expect(board.getByRole("status")).toContainText("Qf6+ played");
+    await expect(variations).toBeDisabled();
+    await expect(variations.locator("option")).toHaveCount(3);
+    await board.getByRole("combobox", { name: "Saved analysis" }).selectOption({ label: "Position revision 2" });
     await expect(board.getByRole("button", { name: /Your move.*Qf6/ })).toBeVisible();
+    await board.getByRole("button", { name: /Your move.*Qf6/ }).click();
+    await expect(board.getByRole("status")).toContainText("Replay 1/");
+    await board.getByRole("button", { name: "End replay" }).click();
     await expect(square("h8, Black king")).toHaveCount(0);
     await expect(board.getByRole("button", { name: "Return to start" })).toHaveCount(0);
     await expect(page.getByRole("region", { name: "Question", exact: true })).toContainText("Right — 1 is correct.");
@@ -98,6 +111,10 @@ test("keeps the saved board and attempts readable until Chess is reinstalled", a
     await expect(preview).toContainText("Installed in your library");
     await holdProofFrame();
     await openBoard();
+    await expect(board.getByRole("status")).toContainText("Qf6+ played");
+    await variations.selectOption("1");
+    await expect(board.getByRole("status")).toHaveText("Checkmate");
+    await variations.selectOption("0");
     await expect(board.getByRole("status")).toContainText("Qf6+ played");
     await square("h8, Black king").click();
     await square("g8, empty").click();

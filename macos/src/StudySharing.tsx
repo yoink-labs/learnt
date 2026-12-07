@@ -3,7 +3,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Clipboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
   errorText, FOCUS_BUNDLE_PROMPT_LIMIT, initialFocusBundleSelection, initialSharedStudyTiming, Intents,
-  sharedStudyPrompts, STUDY_DAYS, STUDY_SHARE_MAX_BYTES, studyPrerequisiteSummary, toggleFocusBundleLesson,
+  sharedStudyPrompts, STUDY_DAYS, STUDY_SHARE_MAX_BYTES, studyPrerequisiteSummary, studySourceDates, toggleFocusBundleLesson,
   type FocusBundleOptions, type FocusBundleSelection, type StudyShare, type StudyPlan, type StudyTiming,
 } from '@learnt/protocol';
 import type { HostConnection } from './host';
@@ -164,6 +164,12 @@ export function StudySharing({ conn, plan, colors, scale, onImport }: {
         {index + 1}. {item.title} · {item.minutes} min{dates && ` · ${dates[item.id] ?? 'Unscheduled'}`}{milestones.includes(item.id) && ' · Milestone'}
         {studyPrerequisiteSummary(item, share.proposal.activities, mode === 'export' ? plan?.items : undefined)
           .map((line) => <Text key={line} style={styles.meta}>{'\n'}{line}</Text>)}
+        {item.sourceIndexes.map((sourceIndex) => {
+          const source = share.proposal.sources[sourceIndex]!;
+          return <Text key={sourceIndex} style={styles.meta}>
+            {'\n'}{[source.title, studySourceDates(source)].filter(Boolean).join(' · ')}
+          </Text>;
+        })}
       </Text>)}
       {sharedStudyPrompts(share).map(({ title, text }, index) => <Text key={index} style={styles.body}>
         {title}{index === activePrompt ? ' · Active prompt' : ' · Library prompt'}{details && `\n${text}`}
@@ -174,7 +180,9 @@ export function StudySharing({ conn, plan, colors, scale, onImport }: {
         <Text style={styles.body}>{share.target.description}</Text>
         <Prose style={styles.body} text={share.proposal.summary} />
         {share.proposal.activities.map((item) => <View key={item.id}><Prose style={styles.body} text={item.title} /><Prose style={styles.body} text={item.description} /></View>)}
-        {share.proposal.sources.map((source, index) => <Text key={index} style={styles.meta}>{source.title} · {source.url}</Text>)}
+        {share.proposal.sources.map((source, index) => <Text key={index} style={styles.meta}>
+          {[source.title, studySourceDates(source), source.url].filter(Boolean).join(' · ')}
+        </Text>)}
       </>}
       {timing && <>
         <Text style={styles.body}>Target date · {timing.timezone}</Text>
