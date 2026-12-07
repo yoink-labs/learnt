@@ -43,12 +43,53 @@ const FREEFORM_QUESTION = {
   skill: { id: "fractions.addition", label: "Add fractions with a common denominator" },
 };
 const VISUAL_PROMPT = "What does the arrow point to in this diagram?";
+const RETRY_EXERCISE = {
+  questionId: "lost-reply",
+  prompt: "Why is it safe to retry a payment after losing the reply?",
+  criteria: { kind: "open_text" as const, rubric: "Explain how a stable key prevents a duplicate payment." },
+  skill: { id: "safe-retry", label: "Safe retries" },
+  solution: "Reuse the original key so the service can return the first outcome.",
+};
 class JourneyTutor extends DemoAdapter {
   private nextAttempt = 1;
   private research = new Map<string, { params: TutorPrompt; sink: TurnSink }>();
   private failFreeform = true;
 
   override async send(params: TutorPrompt, sink: TurnSink): Promise<void> {
+    if (params.turnId.startsWith("practice_selection_") && params.text.includes("Payment retries")) {
+      const { candidates } = JSON.parse(params.text.split("\n").at(-1)!);
+      const card = candidates.find((entry: { prompt: string }) => entry.prompt === RETRY_EXERCISE.prompt);
+      if (!card) throw new Error("The saved open response was missing from the selection.");
+      sink.completed(JSON.stringify([{ cardId: card.cardId, version: card.version }]), DEMO_MODEL);
+      return;
+    }
+    if (params.turnId.startsWith("practice_feedback_")) {
+      const attempt = JSON.parse(params.text.split("\n").at(-1)!);
+      if (attempt.questionId !== RETRY_EXERCISE.questionId || attempt.questionVersion !== 1
+        || attempt.prompt !== RETRY_EXERCISE.prompt || attempt.rubric !== RETRY_EXERCISE.criteria.rubric
+        || attempt.explanation !== RETRY_EXERCISE.solution
+        || attempt.answer !== "Reuse the same key.\nThe first result may already exist." || attempt.revealOrder !== "after"
+        || sink.tool || sink.question || sink.canvas) {
+        throw new Error("The tutor received the wrong attempt or frozen context.");
+      }
+      sink.completed("You kept the original key. Explain how the service can return the saved result when it sees that key again.", DEMO_MODEL);
+      return;
+    }
+    if (params.text === "Prepare payment practice" || params.text === "Revise payment practice") {
+      const revised = params.text.startsWith("Revise");
+      const opened = sink.question!({ ...RETRY_EXERCISE, ...(revised && {
+        prompt: "Which HTTP status should a payment return?", solution: "Use the response contract for the endpoint.",
+        criteria: { kind: "open_text" as const, rubric: "Explain the response status." },
+      }) });
+      if (!opened.ok) throw new Error(opened.message);
+      if (!revised) {
+        const alternate = sink.question!({ ...RETRY_EXERCISE, questionId: "new-key",
+          prompt: "Why might a new payment key cause a duplicate charge?" });
+        if (!alternate.ok) throw new Error(alternate.message);
+      }
+      sink.completed(revised ? "The revised payment exercise is ready." : "The payment exercises are ready.", DEMO_MODEL);
+      return;
+    }
     if (params.text === "Transcribe this handwritten work." && params.freeformQuestion) {
       const mark = sink.canvas!({
         kind: "object.create", object: { kind: "mark", x: 40, y: 40, width: 20, height: 20 },

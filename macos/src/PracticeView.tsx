@@ -173,7 +173,7 @@ function Question({ pack, question, busy, perform, onFinished, styles }: {
   return <View style={styles.card}>
     <Text style={styles.muted}>{pack.download.questions.length - practiceRemaining(pack).length + 1} of {pack.download.questions.length} · {question.skill}</Text>
     <Prose style={styles.copy} text={question.prompt} copy={Platform.OS === 'macos'} />
-    {picture && question.kind === 'numeric' && <Button styles={styles} label={showDiagram ? 'Hide saved diagram' : 'View the saved diagram'} action={() => setShowDiagram((shown) => !shown)} />}
+    {picture && question.kind !== 'diagram_selection' && <Button styles={styles} label={showDiagram ? 'Hide saved diagram' : 'View the saved diagram'} action={() => setShowDiagram((shown) => !shown)} />}
     {picture && (question.kind === 'diagram_selection' || showDiagram) && <Pressable style={styles.diagram} accessibilityLabel="Frozen diagram for this question" accessibilityRole="image"
       onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
       disabled={!!saved || busy || width === 0 || question.kind !== 'diagram_selection'}
@@ -196,9 +196,9 @@ function Question({ pack, question, busy, perform, onFinished, styles }: {
         <Text style={styles.muted}>{asset.name}</Text>
       </View>)}
     </>}
-    {question.kind === 'numeric' ? <>
+    {question.kind !== 'diagram_selection' ? <>
       <Text style={styles.muted}>Your answer{question.unit && ` (${question.unit})`}</Text>
-      <TextInput accessibilityLabel="Your answer" editable={!saved && !busy} style={styles.input}
+      <TextInput accessibilityLabel="Your answer" editable={!saved && !busy} style={styles.input} multiline={question.kind === 'open_text'}
         maxLength={MAX_PRACTICE_ANSWER} value={saved && 'text' in saved ? saved.text : text} onChangeText={setText} />
     </> : <>
       <Text style={styles.muted}>{shownMarks.length} candidate {shownMarks.length === 1 ? 'mark' : 'marks'}{!saved && ' · Select positions on the diagram.'}</Text>
@@ -212,16 +212,16 @@ function Question({ pack, question, busy, perform, onFinished, styles }: {
         <Button styles={styles} label="Undo mark" disabled={!marks.length || busy} action={() => setMarks((p) => p.slice(0, -1))} />
       </View>}
     </>}
-    {progress?.revealed && <View style={styles.explanation}>
+    {progress?.revealed && question.explanation !== null && <View style={styles.explanation}>
       <Text style={styles.subheading}>Explanation</Text><Prose style={styles.copy} text={question.explanation} copy={Platform.OS === 'macos'} />
     </View>}
     {progress?.upload && <Text accessibilityLiveRegion="polite" style={styles.muted}>Answer saved on this device. {REVEAL_ORDER_LABEL[progress.upload.revealOrder]}.</Text>}
     <View style={styles.actions}>
-      {!progress?.revealed && <Button styles={styles} label="Reveal explanation" disabled={busy} action={() => void perform(() => shelf.reveal(id, question.cardId))} />}
+      {!progress?.revealed && question.explanation !== null && <Button styles={styles} label="Reveal explanation" disabled={busy} action={() => void perform(() => shelf.reveal(id, question.cardId))} />}
       {saved ? <Button styles={styles} label={practiceRemaining(pack).length > 1 ? 'Next question' : 'Finish practice'} primary disabled={busy}
         action={() => void perform(async () => { await shelf.finish(id, question.cardId); onFinished(); })} />
         : <Button styles={styles} label="Save answer" primary disabled={busy} action={() => void perform(() =>
-          shelf.answer(id, question, newCommandId(), question.kind === 'numeric' ? { text } : { marks }))} />}
+          shelf.answer(id, question, newCommandId(), question.kind === 'diagram_selection' ? { marks } : { text }))} />}
     </View>
   </View>;
 }

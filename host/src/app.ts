@@ -678,6 +678,12 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       bus.publish(outcome.events);
       return sendJson(res, 200, outcome.receipt, { "cache-control": "private, no-store" });
     }
+    const practiceFeedback = /^\/practice\/attempts\/([^/]+)\/feedback$/.exec(route);
+    if (practiceFeedback && method === "POST") {
+      const outcome = await practice.feedback(practiceFeedback[1]!, await readJson(req));
+      bus.publish(outcome.events);
+      return sendJson(res, 200, outcome.receipt, { "cache-control": "private, no-store" });
+    }
     if (route === "/assessments" && get) {
       return sendJson(res, 200, assessments.library(), { "cache-control": "private, no-store" });
     }

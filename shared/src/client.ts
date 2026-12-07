@@ -21,7 +21,7 @@ import type { AssessmentCommand, AssessmentLibrary, AssessmentResult, Assessment
 import type { ExplorationCommand, ExplorationResult, LessonExplorations } from "./exploration.ts";
 import type { ImageAsset, LessonAsset } from "./assets.ts";
 import type { CanvasAtSequence, CanvasHistory, CanvasObject, ObjectRevision, SaveViewStateRequest, ViewState } from "./canvas.ts";
-import type { PracticeChoice, PracticeDownload, PracticeUpload } from "./offlinePractice.ts";
+import type { PracticeChoice, PracticeDownload, PracticeFeedback, PracticeUpload } from "./offlinePractice.ts";
 import { LessonSync } from "./lessonSync.ts";
 import type { EquationMatch, LibraryEquationMatch } from "./math.ts";
 import type { AnswerInput, Attempt, LessonQuestions, Question, QuestionDraft } from "./questions.ts";
@@ -136,6 +136,10 @@ export function createHostApi(opts: HostApiOptions = {}) {
       call<PracticeDownload>("/practice/downloads", { method: "POST", body: JSON.stringify({ goal, cards }) }),
     practiceUpload: (upload: PracticeUpload) =>
       call<{ attemptId: string }>("/practice/attempts", { method: "POST", body: JSON.stringify(upload) }),
+    practiceFeedback: (downloadId: string, attemptId: string) =>
+      call<PracticeFeedback>(`/practice/attempts/${encodeURIComponent(attemptId)}/feedback`, {
+        method: "POST", body: JSON.stringify({ downloadId }),
+      }),
     assessments: () => call<AssessmentLibrary>("/assessments"),
     assessmentRun: (id: string) => call<AssessmentRun>(`/assessments/runs/${encodeURIComponent(id)}`),
     assessmentCommand: (command: AssessmentCommand) => call<AssessmentResult>("/assessments/commands", {

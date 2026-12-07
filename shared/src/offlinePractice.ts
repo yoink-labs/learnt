@@ -16,9 +16,9 @@ export interface PracticeChoice {
 }
 
 export interface PracticeQuestion extends PracticeChoice {
-  kind: "numeric" | "diagram_selection";
+  kind: "numeric" | "diagram_selection" | "open_text";
   unit?: string;
-  explanation: string;
+  explanation: string | null;
   criteria: AnswerCriteria;
   objects: CanvasObject[];
   diagram?: { bounds: ObjectGeometry; uri: string };
@@ -57,6 +57,12 @@ export interface PracticeProgress {
   upload?: PracticeUpload;
   finished?: boolean;
   synced?: boolean;
+  feedback?: string;
+}
+
+export interface PracticeFeedback {
+  attemptId: string;
+  feedback: string;
 }
 
 export interface SavedPractice {
@@ -83,10 +89,11 @@ export function practicePoint(bounds: ObjectGeometry, x: number, y: number): Poi
 }
 
 export function practiceAnswerError(question: Pick<PracticeQuestion, "kind">, answer: PracticeResponse): string | null {
-  if (question.kind === "numeric") {
+  if (question.kind !== "diagram_selection") {
     if (!("text" in answer) || !answer.text.trim()) return "Enter your answer first.";
     if (answer.text.length > MAX_PRACTICE_ANSWER) return "This answer is too long.";
-    return Number.isFinite(parseNumberAnswer(answer.text)) ? null : "Enter a number or a fraction such as 3/4.";
+    return question.kind === "open_text" || Number.isFinite(parseNumberAnswer(answer.text))
+      ? null : "Enter a number or a fraction such as 3/4.";
   }
   return "marks" in answer && answer.marks.length <= MAX_PRACTICE_MARKS
     && answer.marks.every(({ x, y }) => Math.abs(x) <= WORLD_LIMIT && Math.abs(y) <= WORLD_LIMIT)
@@ -173,6 +180,19 @@ export class PracticeShelf {
     return this.change(id, cardId, (progress) => progress.upload ? { ...progress, finished: true } : progress);
   }
 
+  async requestFeedback(
+    pack: SavedPractice,
+    cardId: string,
+    send: (downloadId: string, attemptId: string) => Promise<PracticeFeedback>,
+  ) {
+    const progress = pack.progress[cardId];
+    if (!progress?.synced || !progress.upload) throw new Error("Sync this answer before asking for feedback.");
+    const receipt = await send(pack.download.id, progress.upload.attemptId);
+    if (receipt.attemptId !== progress.upload.attemptId) throw new Error("The Mac returned feedback for another answer.");
+    await this.change(pack.download.id, cardId, (latest) => latest.upload?.attemptId === receipt.attemptId
+      ? { ...latest, feedback: receipt.feedback } : latest);
+  }
+
   sync(
     fingerprint: string | (() => Promise<string | null | undefined>),
     send: (upload: PracticeUpload) => Promise<{ attemptId: string }>,
@@ -188,7 +208,8 @@ export class PracticeShelf {
   ) {
     let failure: unknown;
     const resolveFingerprint = async () => (typeof fingerprint === "function" ? await fingerprint() : fingerprint);
-    for (const pack of await this.storage.load()) {
+    await this.load();
+    for (const pack of this.current ?? []) {
       const pending = Object.values(pack.progress).filter((p) => p.upload && p.finished && !p.synced);
       if (!pending.length) continue;
       for (const progress of pending) {

@@ -199,7 +199,7 @@ export interface Attempt {
   /** The typed answer, with original whitespace for open responses and code. */
   answer: string | null;
   submittedAt: string;
-  offline?: { downloadId: string; revealOrder: RevealOrder };
+  offline?: { downloadId: string; revealOrder: RevealOrder; feedback?: string };
   /** A revision: the attempt this one follows (the earlier attempt is kept as it was). Null for the first answer. */
   revisionOf: string | null;
   /** Lesson event sequence of the submission (orders attempts among the other evidence). */
@@ -415,11 +415,12 @@ interface QuestionEventBase<T extends string, R> {
 
 export type QuestionOpenedEvent = QuestionEventBase<"question.opened", { question: Question }>;
 export type AttemptSubmittedEvent = QuestionEventBase<"attempt.submitted", { attempt: Attempt }>;
+export type AttemptFeedbackEvent = QuestionEventBase<"attempt.feedback", { attemptId: string; feedback: string }>;
 export type EvidenceRecordedEvent = QuestionEventBase<"evidence.recorded", { evidence: Evidence }>;
-export type QuestionEvent = QuestionOpenedEvent | AttemptSubmittedEvent | EvidenceRecordedEvent;
+export type QuestionEvent = QuestionOpenedEvent | AttemptSubmittedEvent | AttemptFeedbackEvent | EvidenceRecordedEvent;
 
 export function isQuestionEvent(event: { type: string }): event is QuestionEvent {
-  return event.type === "question.opened" || event.type === "attempt.submitted" || event.type === "evidence.recorded";
+  return event.type === "question.opened" || event.type === "attempt.submitted" || event.type === "attempt.feedback" || event.type === "evidence.recorded";
 }
 
 /** Plain-language status names for the card and the tutor. */

@@ -47,7 +47,92 @@ class SelectionTutor extends DemoAdapter {
   }
 }
 
+class ReviewTutor extends DemoAdapter {
+  reviews: Record<string, unknown>[] = [];
+
+  override send(params: TutorPrompt, sink: TurnSink): void {
+    if (!params.turnId.startsWith("practice_feedback_")) return super.send(params, sink);
+    expect(sink.tool).toBeUndefined();
+    expect(sink.question).toBeUndefined();
+    expect(sink.canvas).toBeUndefined();
+    const review = JSON.parse(params.text.split("\n").at(-1)!);
+    this.reviews.push(review);
+    if (this.reviews.length === 1) {
+      sink.error({ code: "network", message: "Unavailable", recoverable: true });
+      return;
+    }
+    setTimeout(() => sink.completed(`Feedback for ${review.answer.trim()}`, "demo-tutor"), 30);
+  }
+}
+
 describe("downloaded practice", () => {
+  it("records open responses before review and only saves one feedback event per exact attempt", async () => {
+    const tutor = new ReviewTutor(0);
+    const host = await startHost(tempDir(), { tutor });
+    const lesson = await host.createLesson("Safe retries");
+    await host.send(lesson, "Help me add fractions.");
+    await host.waitSettled(lesson);
+    const turnId = String(host.host.db.get("SELECT id FROM turns WHERE lesson_id = ?", lesson)?.id);
+    const open = (questionId: string, solution?: string) => host.host.questions.apply(lesson, {
+      kind: "question.open", commandId: cid(), questionId, prompt: `Explain ${questionId}.`,
+      criteria: { kind: "open_text", rubric: "Explain the effect of reusing a key." }, ...(solution && { solution }),
+    }, { author: "tutor", turnId });
+    open("safe_retry", "Use the original key.");
+    open("new_key");
+    for (const questionId of ["safe_retry", "new_key"]) {
+      expect((await command(host, lesson, { kind: "card.save", questionId })).status).toBe(200);
+    }
+    const device = await pair(host);
+    const api = createHostApi({ baseUrl: host.origin, headers: () => ({ authorization: `Bearer ${device.token}` }) });
+    const selection = await api.practiceChoices("Safe retries");
+    const cards = selection.cards.map(({ cardId, version }) => ({ cardId, version }));
+    const pack = await api.practiceDownload(selection.goal, cards);
+    const authored = pack.questions.find((q) => q.prompt === "Explain safe_retry.")!;
+    const unprepared = pack.questions.find((q) => q.prompt === "Explain new_key.")!;
+    expect(authored.explanation).toBe("Use the original key.");
+    expect(unprepared.explanation).toBeNull();
+    const upload = {
+      attemptId: "offline_open_one", downloadId: pack.id, cardId: authored.cardId, questionVersion: 1,
+      answer: { text: "  The key identifies\nthe original payment. " }, revealOrder: "before" as const,
+      answeredAt: "2026-12-07T12:00:00.000Z",
+    };
+    const withoutReveal = { ...upload, attemptId: "offline_open_two", cardId: unprepared.cardId, answer: { text: "a second answer" } };
+    await expect(api.practiceFeedback(pack.id, upload.attemptId)).rejects.toMatchObject({ status: 404 });
+    await expect(api.practiceUpload(withoutReveal)).rejects.toMatchObject({ status: 400 });
+    await api.practiceUpload({ ...withoutReveal, revealOrder: "never" });
+    await api.practiceUpload(upload);
+    await api.practiceUpload(upload);
+    await expect(api.practiceUpload({ ...upload, questionVersion: 2 })).rejects.toMatchObject({ status: 409 });
+    await expect(api.practiceFeedback("different_download", upload.attemptId)).rejects.toMatchObject({ status: 404 });
+    await expect(api.practiceFeedback(pack.id, upload.attemptId)).rejects.toMatchObject({ status: 503 });
+    const beforeReview = await api.questions(lesson);
+    const state = beforeReview.questions.find(({ question }) => question.id === "safe_retry")!;
+    const [attempt] = state.attempts;
+    const [reveal] = state.evidence;
+    expect(state.attempts).toHaveLength(1);
+    expect(attempt).toMatchObject({
+      id: upload.attemptId, answer: upload.answer.text, offline: { downloadId: pack.id, revealOrder: "before" },
+      result: { kind: "open_text", status: "ungraded" }, assistance: [{ kind: "reveal", evidenceId: reveal!.id }],
+    });
+    expect(reveal!.sequence).toBeLessThan(attempt!.sequence);
+
+    const request = () => api.practiceFeedback(pack.id, upload.attemptId);
+    const replies = await Promise.all([request(), request()]);
+    expect(replies[0]).toEqual(replies[1]);
+    expect(await request()).toEqual(replies[0]);
+    const other = await api.practiceFeedback(pack.id, withoutReveal.attemptId);
+    expect(other.feedback).toBe("Feedback for a second answer");
+    expect(tutor.reviews).toHaveLength(3);
+    expect(tutor.reviews[1]).toMatchObject({ attemptId: upload.attemptId, questionVersion: 1,
+      answer: upload.answer.text, revealOrder: "before", explanation: authored.explanation });
+    expect(tutor.reviews[2]).toMatchObject({ attemptId: withoutReveal.attemptId, revealOrder: "never" });
+    expect(tutor.reviews[2]).not.toHaveProperty("explanation");
+    const events = host.host.store.eventsAfter(lesson, 0);
+    expect(events.filter((event) => event.type === "attempt.submitted")).toHaveLength(2);
+    const feedbackEvents = events.filter((event) => event.type === "attempt.feedback");
+    expect(feedbackEvents.map((event) => event.result)).toEqual([replies[0], other]);
+  });
+
   it("lets the tutor choose from bounded saved revisions and keeps the full picker editable", async () => {
     const tutor = new SelectionTutor(0);
     const host = await startHost(tempDir(), { tutor });
