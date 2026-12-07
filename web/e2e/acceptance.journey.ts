@@ -97,7 +97,7 @@ test("S16 replays a committed GPS answer after losing its receipt and event stre
   expect(bodies[1]).toEqual(bodies[0]);
   const { questions } = await read<LessonQuestions>(page, lesson + "/questions");
   expect(questions.flatMap(({ attempts }) => attempts)).toEqual([committed!.result.attempt]);
-  expect([...submissions.values()]).toEqual([
+  await expect.poll(() => [...submissions.values()]).toEqual([
     expect.objectContaining({ commandId: committed!.commandId, sequence: committed!.sequence, result: committed!.result }),
   ]);
   const { turns } = await read<LessonSnapshot>(page, lesson + "/snapshot");
@@ -110,7 +110,7 @@ const selection = (draft: Locator) => draft.evaluate((field: HTMLTextAreaElement
   field.value.slice(field.selectionStart, field.selectionEnd));
 
 test("S18 preserves editor focus and selection through a nudge, Keep going, and Reply and resume", async ({ page, host }, testInfo) => {
-  await startLesson(page, host.signIn, "How do JavaScript loops work?");
+  const lesson = await startLesson(page, host.signIn, "How do JavaScript loops work?");
   await page.getByRole("tab", { name: "Independent work" }).click();
   const work = page.getByRole("region", { name: "Independent work" });
   await work.getByRole("radio", { name: "Code", exact: true }).check();
@@ -154,6 +154,10 @@ test("S18 preserves editor focus and selection through a nudge, Keep going, and 
   await expect(draft).toBeFocused();
   await expect(draft).not.toBeEditable();
   expect(await selection(draft)).toBe(revisedLine);
+  const paused = await read<LessonSnapshot>(page, lesson + "/snapshot");
+  const pausedNote = paused.coaching?.note;
+  expect(pausedNote).toMatchObject({ kind: "pause", anchor: { quote: revisedLine } });
+  const { objectId, revision } = pausedNote!.anchor;
   await capture(page, testInfo, "coaching-hard-pause");
 
   const explanation = "The guard breaks before accessing an item at the array length.";
@@ -166,6 +170,9 @@ test("S18 preserves editor focus and selection through a nudge, Keep going, and 
   expect(await selection(draft)).toBe(revisedLine);
   await expect(chat(page).getByTestId("learner-message").last()).toContainText(explanation);
   await expect(chat(page).getByTestId("tutor-message").last()).toContainText("Your draft is ready to continue.");
+  const resumed = await read<LessonSnapshot>(page, lesson + "/snapshot");
+  expect(resumed.coaching).toMatchObject({ objectId, note: null });
+  expect(resumed.objects.find(({ id }) => id === objectId)).toMatchObject({ revision, text: revised });
 });
 
 test.describe("S43 math at 393 CSS pixels", () => {
