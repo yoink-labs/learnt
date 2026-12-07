@@ -217,6 +217,9 @@ export class QuestionStore {
   listIn(lessonId: string): LessonQuestions {
     {
       this.store.lessonRow(lessonId);
+      const feedback = new Map(this.db.all(`SELECT json_extract(result_json, '$.attemptId') AS attempt_id,
+        json_extract(result_json, '$.feedback') AS feedback FROM events
+        WHERE lesson_id = ? AND type = 'attempt.feedback'`, lessonId).map((row) => [s(row.attempt_id), s(row.feedback)]));
       const rows = this.db.all(
         `SELECT q.* FROM questions q
           WHERE q.lesson_id = ? AND q.version = (SELECT MAX(version) FROM questions WHERE id = q.id)
@@ -227,6 +230,10 @@ export class QuestionStore {
         lessonId,
         questions: rows.map((r): QuestionState => {
           const attempts = this.db.all("SELECT * FROM attempts WHERE question_id = ? ORDER BY number", s(r.id)).map(toAttempt);
+          for (const attempt of attempts) {
+            const review = feedback.get(attempt.id);
+            if (review && attempt.offline) attempt.offline.feedback = review;
+          }
           const evidence = this.db.all("SELECT * FROM question_evidence WHERE question_id = ? ORDER BY sequence", s(r.id)).map(toEvidence);
           const d = this.db.get("SELECT * FROM question_drafts WHERE question_id = ?", s(r.id));
           const draft: QuestionDraft | null = d ? { questionId: s(r.id), text: s(d.text), updatedAt: s(d.updated_at) } : null;
@@ -391,6 +398,10 @@ export class QuestionStore {
       const row = this.db.get("SELECT * FROM attempts WHERE id = ? AND lesson_id = ?", attemptId, lessonId);
       if (!row) throw new CommandRejected("not_found", "Attempt not found in this lesson", 404);
       const attempt = toAttempt(row);
+      if (attempt.offline && "kind" in attempt.result && attempt.result.kind === "open_text") {
+        const feedback = this.offlineFeedback(lessonId, attemptId);
+        if (feedback) attempt.offline.feedback = feedback;
+      }
       const q = this.db.get("SELECT * FROM questions WHERE id = ? AND version = ?", attempt.questionId, attempt.questionVersion)!;
       return { attempt, question: toQuestion(q) };
     });
@@ -401,6 +412,12 @@ export class QuestionStore {
       deleted: false, author: "learner", createdBy: "learner", createdAt: attempt.submittedAt, updatedAt: attempt.submittedAt,
     }));
     return { attempt, question, objects: [...objects.filter((object) => object.kind !== "mark"), ...submittedMarks] };
+  }
+
+  offlineFeedback(lessonId: string, attemptId: string): string | null {
+    const row = this.db.get(`SELECT json_extract(result_json, '$.feedback') AS feedback FROM events
+      WHERE lesson_id = ? AND type = 'attempt.feedback' AND json_extract(result_json, '$.attemptId') = ?`, lessonId, attemptId);
+    return sn(row?.feedback);
   }
 
   // ------------------------------------------------------------ commands
@@ -708,7 +725,9 @@ export class QuestionStore {
   }
 
   private insertAttemptIn(attempt: Attempt, commandId: string): LessonEvent {
-    this.db.run("DELETE FROM question_answer_drafts WHERE question_id = ? AND question_version = ?", attempt.questionId, attempt.questionVersion);
+    if (!(attempt.offline && "kind" in attempt.result && attempt.result.kind === "open_text")) {
+      this.db.run("DELETE FROM question_answer_drafts WHERE question_id = ? AND question_version = ?", attempt.questionId, attempt.questionVersion);
+    }
     const event = this.store.appendEvent(attempt.lessonId, "attempt.submitted", commandId, { attempt });
     if (event.sequence !== attempt.sequence) throw new Error("attempt sequence out of order");
     this.db.run(
@@ -736,12 +755,13 @@ export class QuestionStore {
   }
 
   /** Record a downloaded answer against its frozen question and diagram in the upload transaction. */
-  recordOfflineIn(qrow: Row, objects: CanvasObject[], explanation: string, upload: PracticeUpload): LessonEvent[] {
+  recordOfflineIn(qrow: Row, objects: CanvasObject[], explanation: string | null, upload: PracticeUpload): LessonEvent[] {
     const question = toQuestion(qrow);
     const { lessonId } = question;
     const events: LessonEvent[] = [];
     const assistance: AssistanceSeen[] = [];
     const reveal = () => {
+      if (explanation === null) throw new InvalidPayload("This downloaded question has no explanation to reveal.");
       const { evidence, event } = this.appendEvidenceIn(qrow, { kind: "reveal" }, { author: "learner" },
         newId("cmd"), null, null, { text: explanation });
       events.push(event);
@@ -753,10 +773,12 @@ export class QuestionStore {
     const criteria = criteriaOf(qrow);
     const selected: SelectedPosition[] = "marks" in upload.answer
       ? upload.answer.marks.map((point) => ({ ...point, objectId: newId("mark"), revision: 1 })) : [];
-    const answer = "text" in upload.answer ? upload.answer.text.trim() : null;
+    const answer = "text" in upload.answer ? upload.answer.text : null;
     let result: AnswerResult;
     if (criteria.kind === "numeric" && answer !== null) {
       result = gradeNumericAnswer(criteria, answer, parseNumberAnswer(answer)!);
+    } else if (criteria.kind === "open_text" && answer !== null) {
+      result = { kind: "open_text", status: "ungraded", correct: false, feedback: "Your response was saved for tutor review." };
     } else if (criteria.kind === "ring_intersection" && answer === null) {
       const rings = criteria.ringIds.map((id) => objects.find((object) => object.id === id)!);
       result = gradeRingAnswer(rings.map(ringCircle), selected, criteria.tolerance);

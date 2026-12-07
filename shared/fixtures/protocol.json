@@ -194,6 +194,17 @@
           "recovery": "sign_in"
         }
       }
+    },
+    {
+      "schemaVersion": 1,
+      "sequence": 9,
+      "type": "attempt.feedback",
+      "lessonId": "lsn_01",
+      "commandId": "cmd_review_1",
+      "result": {
+        "attemptId": "att_01",
+        "feedback": "Explain which measurement stays the same."
+      }
     }
   ],
   "snapshot": {

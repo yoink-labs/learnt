@@ -12,7 +12,7 @@ import { diagramDescription, proseBlock, terminalText, textBlock } from "./termi
 export const PRACTICE_HELP = `  :practice [goal]  List downloads or prepare saved cards for a goal
   :download <n …>   Download the selected card numbers
   :practice-open <n>  Open a download and show its next question
-  :practice-answer <answer>  Save a number, or diagram marks such as 360,260 160,200 (or none)
+  :practice-answer <answer>  Save a written answer, number, or diagram marks such as 360,260 160,200 (or none)
   :practice-reveal  Reveal the prepared explanation
   :practice-next    Finish the question and move on
   :practice-sync    Retry sending finished answers to the Mac
@@ -67,7 +67,7 @@ export function terminalPractice(dataDir: string, connect: () => Promise<HostApi
     if (question.objects.length) write(diagramDescription(question.objects, null));
     if (question.assets.length) write(question.assets.map((asset, i) => `Image ${i + 1}: ${terminalText(asset.name)}`).join("\n"));
     const progress = pack.progress[question.cardId];
-    if (progress?.revealed) write(proseBlock("Explanation", question.explanation));
+    if (progress?.revealed && question.explanation !== null) write(proseBlock("Explanation", question.explanation));
     if (progress?.upload) write(`Answer saved on this device. ${REVEAL_ORDER_LABEL[progress.upload.revealOrder]}.`);
   }
 
@@ -132,10 +132,11 @@ export function terminalPractice(dataDir: string, connect: () => Promise<HostApi
     if (!pack || !question) throw new Error("Open a download with :practice-open first.");
     switch (verb) {
       case ":practice-reveal":
+        if (question.explanation === null) throw new Error("This question has no saved explanation.");
         await shelf.reveal(pack.download.id, question.cardId);
         break;
       case ":practice-answer": {
-        if (question.kind === "numeric") {
+        if (question.kind !== "diagram_selection") {
           await shelf.answer(pack.download.id, question, newCommandId(), { text: arg });
         } else {
           const marks = arg === "none" ? [] : arg.split(/\s+/).map((pair) => {

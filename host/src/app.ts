@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import { hostname } from "node:os";
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Duplex } from "node:stream";
-import { CHESS_CAPABILITY, SEARCH_FILTERS, isBankCommand, isCoachingCommand, isHistoryCommand, isObjectCommand, isObservationCommand, isQuestionCommand, type HostDiagnostics, type PairingOffer, type ServerFrame, type TutorInfo } from "@learnt/protocol";
+import { CHESS_CAPABILITY, OPEN_TEXT_PRACTICE_V1, SEARCH_FILTERS, isBankCommand, isCoachingCommand, isHistoryCommand, isObjectCommand, isObservationCommand, isQuestionCommand, type HostDiagnostics, type PairingOffer, type ServerFrame, type TutorInfo } from "@learnt/protocol";
 import type { TutorAdapter } from "@learnt/bridge";
 import { WebSocketServer, type WebSocket } from "ws";
 import {
@@ -663,7 +663,8 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       const disconnect = () => client.abort();
       res.once("close", disconnect);
       try {
-        const choices = await practice.choices(query.get("goal"), query.get("goalId"), client.signal);
+        const choices = await practice.choices(query.get("goal"), query.get("goalId"), client.signal,
+          query.get("capability") === OPEN_TEXT_PRACTICE_V1);
         if (!client.signal.aborted) return sendJson(res, 200, choices, { "cache-control": "private, no-store" });
         return;
       } finally {
@@ -675,6 +676,12 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     }
     if (route === "/practice/attempts" && method === "POST") {
       const outcome = practice.upload(await readJson(req));
+      bus.publish(outcome.events);
+      return sendJson(res, 200, outcome.receipt, { "cache-control": "private, no-store" });
+    }
+    const practiceFeedback = /^\/practice\/attempts\/([^/]+)\/feedback$/.exec(route);
+    if (practiceFeedback && method === "POST") {
+      const outcome = await practice.feedback(practiceFeedback[1]!, await readJson(req));
       bus.publish(outcome.events);
       return sendJson(res, 200, outcome.receipt, { "cache-control": "private, no-store" });
     }
