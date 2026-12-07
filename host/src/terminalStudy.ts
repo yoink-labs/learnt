@@ -1,8 +1,8 @@
 import { constants } from "node:fs";
 import { open, writeFile } from "node:fs/promises";
 import {
-  initialSharedStudyTiming, Intents, sharedStudyPrompts, STUDY_DAYS, STUDY_SHARE_MAX_BYTES,
-  type FocusBundleOptions, type HostApi, type StudyGoalSummary, type StudyPlan, type StudyShare,
+  initialSharedStudyTiming, Intents, sharedStudyPrompts, STUDY_DAYS, STUDY_SHARE_MAX_BYTES, studyPrerequisiteSummary,
+  type FocusBundleOptions, type HostApi, type StudyActivity, type StudyGoalSummary, type StudyPlan, type StudyShare,
 } from "@learnt/protocol";
 import { terminalText, textBlock } from "./terminalView.ts";
 
@@ -22,7 +22,7 @@ function selectedIds(value: string, options: { id: string }[], allowNone: boolea
   return ids as string[];
 }
 
-function describeShare(share: StudyShare): string {
+function describeShare(share: StudyShare, original?: readonly StudyActivity[]): string {
   const fixed = share.timeline.kind === "fixed" ? share.timeline.dates : null;
   const active = share.version === 2 ? share.activePrompt : 0;
   const milestones = share.version === 2 ? share.milestoneIds : [];
@@ -32,7 +32,7 @@ function describeShare(share: StudyShare): string {
       : "Flexible schedule · Activities are placed before the recipient’s deadline.",
     ...share.proposal.activities.map((item, index) => textBlock(
       `${index + 1}. ${terminalText(item.title)} · ${item.minutes} min${fixed ? ` · ${fixed[item.id] ?? "Unscheduled"}` : ""}${milestones.includes(item.id) ? " · Milestone" : ""}`,
-      item.description,
+      [...studyPrerequisiteSummary(item, share.proposal.activities, original), item.description].join("\n"),
     )),
     textBlock("Plan summary", share.proposal.summary),
     ...share.proposal.sources.map(({ title, url }) => textBlock("Source", `${title} · ${url}`)),
@@ -104,7 +104,7 @@ export function terminalStudy(connect: () => Promise<HostApi>, write: (text: str
           schedule, activityIds: selectedIds(lessons, plan.items, false), milestoneIds: selectedIds(milestones, plan.items, true),
           promptIds: selectedIds(prompts, options.prompts, true), guidance: guidance === "guidance",
         });
-        write(describeShare(exported) + "\nUse :study-save <file> to save this bundle.");
+        write(describeShare(exported, plan.items) + "\nUse :study-save <file> to save this bundle.");
         return true;
       }
       case ":study-save":
