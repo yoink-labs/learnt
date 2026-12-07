@@ -196,5 +196,11 @@ for (const format of ["pair", "independent"] as const) {
     await expect(reveal).toHaveCount(0);
     await rejectHelp(1, "hint", "There are no more hints");
     await rejectHelp(1, "reveal", "There is no authored solution");
+
+    const attemptId = beforeReview.responses[0]!.attempts[0]!.id;
+    await page.getByRole("link", { name: "Open study plan" }).click();
+    await page.getByRole("link", { name: "View assessment submission" }).click();
+    await expect(page).toHaveURL(`${host.origin}/#/assessments/runs/${id}?attempt=${attemptId}`);
+    await expect(page.locator(`[id="${attemptId}"]`)).toBeInViewport();
   });
 }
