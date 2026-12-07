@@ -13,6 +13,21 @@ describe("web helpers", () => {
     }
   });
 
+  it("saves the same draft revision when an older host rejects the selection field", async () => {
+    const legacy = { clientId: "web", draft: "draft", draftAt: 12 };
+    const body = { ...legacy, draftSelection: { start: 1, end: 3 } };
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json({
+      error: { code: "bad_request", message: "body.draftSelection: unexpected field" },
+    }, { status: 400 })).mockResolvedValueOnce(Response.json(legacy));
+    vi.stubGlobal("fetch", fetch);
+    try {
+      await expect(api.saveReading("lesson", body)).resolves.toEqual(legacy);
+      expect(fetch.mock.calls.map(([, init]) => JSON.parse(init.body))).toEqual([body, legacy]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("derives a lesson title from a question", () => {
     expect(titleFromQuestion("  Why does flipping a spinning wheel turn the chair?\nmore")).toBe(
       "Why does flipping a spinning wheel turn the chair?",

@@ -3,7 +3,8 @@ import { StudyTimer } from "./StudyTimer.tsx";
 import { Explorations, useExplorations } from "./Explorations.tsx";
 import { navigate, type LessonTarget } from "../router.ts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { MAX_ATTACHMENT_PAGES, WORLD_LIMIT, screenToWorld, type AssetReference, activeTurn, delimit, equationAt, handoffLabel, mathAnswer, retryableTurn, timeline, tokenizeMath, type TimelineItem, type Turn, type SelectionAttachment, type ObjectCommandResult, type Viewport, type Attempt, type LessonObservations, type EffectiveInstructions, type Message, type PhotoAnswerTarget, type SkillStatus, type SaveCardResult, visibleObjects } from "@learnt/protocol";
+import type { DraftSelection } from "@learnt/protocol";
+import { MAX_ATTACHMENT_PAGES, WORLD_LIMIT, screenToWorld, type AssetReference, activeTurn, delimit, equationAt, handoffLabel, mathAnswer, retryableTurn, searchLink, timeline, tokenizeMath, type TimelineItem, type Turn, type SelectionAttachment, type ObjectCommandResult, type Viewport, type Attempt, type LessonObservations, type EffectiveInstructions, type Message, type PhotoAnswerTarget, type SkillStatus, type SaveCardResult, visibleObjects } from "@learnt/protocol";
 import { api, assetUrl, newCommandId, type HttpError, type TutorInfo } from "../api.ts";
 import { composerHint, composerMode, errorText, Intents, isSendKey, turnNotice, tutorLabel } from "../chat.ts";
 import { useLesson } from "../useLesson.ts";
@@ -183,6 +184,14 @@ function Item({ item, model, onAsk, onKeep, onConnect, citation, onPlace, kept, 
         {header}
         {cited}
         <div className="msg__text" ref={replyText}><Prose text={m.text} copy selectableSource /></div>
+        {m.relatedLesson && <div className="msg__related-lesson">
+          <a className="link-btn" href={`#${searchLink({ kind: "message", ...m.relatedLesson })}`} target={embeddedMac ? undefined : "_blank"} rel="noopener">
+            Earlier material · {m.relatedLesson.lessonTitle}
+          </a>
+          <a className="btn btn--secondary btn--small" href={`#${searchLink({ kind: "lesson", lessonId: m.relatedLesson.lessonId })}`}>
+            Resume lesson
+          </a>
+        </div>}
         {suggestion && <div className="meta">Suggested exploration · <Prose compact text={suggestion} /></div>}
         {selection}
       </div>
@@ -296,6 +305,17 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
   const [attemptTarget, setAttemptTarget] = useState<{ attempt: Attempt } | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
+  const [placement, setPlacement] = useState<{ text: string; selection: DraftSelection | null }>();
+  const placeDraft = (text: string, selection: DraftSelection | null) => {
+    setDraft(text);
+    setPlacement({ text, selection });
+  };
+  useLayoutEffect(() => {
+    const el = input.current;
+    if (!placement || !el || el.value !== placement.text) return;
+    const { start, end } = placement.selection ?? { start: el.value.length, end: el.value.length };
+    el.setSelectionRange(start, end);
+  }, [placement]);
   const pinned = useRef(true);
   const { restored, keeper, noteAnchor } = useResume(lessonId);
   /** The saved reading position has been applied; from now on scrolling is recorded. */
@@ -305,7 +325,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
     const sync = (event: StorageEvent) => {
       if (event.key !== keeper.key) return;
       const shared = keeper.sharedDraft();
-      if (shared !== undefined) setDraft(shared);
+      if (shared !== undefined) placeDraft(shared, keeper.selection);
     };
     window.addEventListener("storage", sync);
     return () => window.removeEventListener("storage", sync);
@@ -316,10 +336,11 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
 
   const typed = useRef(false);
 
-  const updateDraft = (text: string) => {
+  const updateDraft = (text: string, selection = { start: text.length, end: text.length }, place = true) => {
     typed.current = true;
-    setDraft(text);
-    keeper.change(text);
+    if (place) placeDraft(text, selection);
+    else setDraft(text);
+    keeper.change(text, selection);
   };
 
   const [attachRequest, setAttachRequest] = useState(0);
@@ -346,7 +367,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
 
   // Recover the saved draft, unless the learner already started typing in this view.
   useEffect(() => {
-    if (restored && !typed.current) setDraft(restored.draft);
+    if (restored && !typed.current) placeDraft(restored.draft, restored.selection);
   }, [restored]);
 
   const messageTops = (): MessageTop[] => {
@@ -554,6 +575,12 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
     requestAnimationFrame(() => input.current?.focus());
   };
 
+  const discussRun = (value: SelectionAttachment) => {
+    setAnswer(false);
+    setPhotoAnswer(undefined);
+    askAbout(value);
+  };
+
   const transcribe = async (photo: SelectionAttachment) => {
     if (mode !== "ready" || notReady) return;
     setSending(true);
@@ -619,7 +646,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
       if (!ran) return;
       setUnsent(null);
       sendVersions.current.delete(key);
-      setDraft(keeper.sent(draftAt));
+      placeDraft(keeper.sent(draftAt), keeper.selection);
       if (isAnswer) setAnswer(false);
       if (currentAttachment.current === attached) attach(null);
     } catch (err) {
@@ -635,8 +662,9 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
     }
   };
 
+  const queueingDraftAt = useRef<number>();
   const outbox = useAttachmentOutbox(lessonId, connection === "live" && !streaming, ({ command }) => {
-    if (command.draftAt !== undefined) setDraft(keeper.sent(command.draftAt));
+    if (command.draftAt !== undefined) placeDraft(keeper.sent(command.draftAt), keeper.selection);
     if (command.purpose === "math_answer") setAnswer(false);
     if (JSON.stringify(selectionReference(currentAttachment.current)) === JSON.stringify(command.selection)) attach(null);
     setSendError(null);
@@ -715,6 +743,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
         ...(!answer && photoAnswer ? { photoAnswer } : {}),
         clientId: CLIENT_ID, draftAt: keeper.revision, selection: selectionReference(attachment),
       };
+      queueingDraftAt.current = command.draftAt;
       void outbox.queue({ lessonId, command, files }).then((queued) => {
         if (queued) {
           setFiles((current) => current.filter((file) => !files.includes(file)));
@@ -722,7 +751,8 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
           setSendError(null);
           setPhotoAnswer(undefined);
         }
-      }).catch(() => setSendError("Could not save the attachment draft on this device."));
+      }).catch(() => setSendError("Could not save the attachment draft on this device."))
+        .finally(() => { queueingDraftAt.current = undefined; });
     } else void send(text, answer, attachment);
   };
 
@@ -916,7 +946,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
                 }}>×</button>}
             </li>)}
           </ul>}
-          {!outbox.first && !!files.length && !answer && !!work.answerView.questions.length && (
+          {!outbox.first && !!files.length && !answer && attachment?.kind !== "code_run" && !!work.answerView.questions.length && (
             <label className="composer__selection composer-photo-target">
               <span>Send photos to</span>
               <select value={photoAnswer?.questionId ?? ""} onChange={(event) => {
@@ -940,7 +970,9 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
           </div>}
           {attachment && (
             <div className="composer__selection">
-              <div><strong>Ask about this</strong><div className="composer__preview">{attachment.preview}</div></div>
+              <div><strong>{attachment.kind === "code_run" ? "Discuss this run" : "Ask about this"}</strong>
+                <div className="composer__preview">{attachment.preview}</div>
+              </div>
               <button type="button" className="link-btn" aria-label="Remove selection" onClick={() => attach(null)}>×</button>
             </div>
           )}
@@ -963,7 +995,13 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
             value={draft}
             placeholder={answer ? "Enter LaTeX or use the equation editor…" : items.length ? "Ask a follow-up…" : "Ask anything to begin…"}
             aria-label={answer ? "Math answer" : "Message"}
-            onChange={(e) => updateDraft(e.target.value)}
+            onChange={({ currentTarget: el }) => updateDraft(el.value, { start: el.selectionStart, end: el.selectionEnd }, false)}
+            onSelect={({ currentTarget: el }) => {
+              // A selection-only change must not move the draft past a pending send's cutoff.
+              if (!restored || queueingDraftAt.current === keeper.revision || outbox.first?.command.draftAt === keeper.revision ||
+                [...sendVersions.current.values()].includes(keeper.revision)) return;
+              keeper.select(el.value, { start: el.selectionStart, end: el.selectionEnd });
+            }}
             onKeyDown={(e) => {
               if (isSendKey({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode })) onSend(e);
             }}
@@ -990,8 +1028,9 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
               {!answer && !attachment && <button className="btn btn--secondary btn--small" type="button"
                 aria-expanded={guidanceOpen} onClick={() => setGuidanceOpen(!guidanceOpen)}>Guidance</button>}
               <button className="btn btn--secondary btn--small" type="button" disabled={!restored} title="Edit the equation at the cursor" onClick={openEditor}>Equation</button>
-              <button className="btn btn--secondary btn--small" type="button" disabled={!restored || sending} aria-pressed={answer}
-                onClick={() => { setAnswer(!answer); input.current?.focus(); }}>{answer ? "Use message" : "Math answer"}</button>
+              {attachment?.kind !== "code_run" && <button className="btn btn--secondary btn--small" type="button"
+                disabled={!restored || sending} aria-pressed={answer}
+                onClick={() => { setAnswer(!answer); input.current?.focus(); }}>{answer ? "Use message" : "Math answer"}</button>}
               {streaming ? (
                 <button type="button" className="btn btn--secondary btn--small" onClick={onStop} data-testid="stop">
                   <span className="stop-square" aria-hidden="true" /> Stop
@@ -1096,7 +1135,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
       </div>
       {workVisited && <div className="classroom__work-slot" hidden={!workOpen}>
         <WorkPane lessonId={lessonId} coaching={state?.coaching} draft={state?.coachingDraft}
-          connected={connection === "live"} replying={!!streaming} />
+          connected={connection === "live"} replying={!!streaming} onDiscuss={discussRun} />
       </div>}
     </div>
   );
@@ -1197,13 +1236,10 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
         onClose={() => setEditor(null)}
         onSave={(latex, display) => {
           const replacement = delimit(latex, display);
-          updateDraft(draft.slice(0, editor.start) + replacement + draft.slice(editor.end));
+          const caret = editor.start + replacement.length;
+          updateDraft(draft.slice(0, editor.start) + replacement + draft.slice(editor.end), { start: caret, end: caret });
           setEditor(null);
-          requestAnimationFrame(() => {
-            input.current?.focus();
-            const caret = editor.start + replacement.length;
-            input.current?.setSelectionRange(caret, caret);
-          });
+          requestAnimationFrame(() => input.current?.focus());
         }}
       />}
       {why && (

@@ -1,17 +1,19 @@
-import { type PackageManifest } from "@learnt/protocol";
+import type { CatalogManifest, PackageManifest, PackagePreview, PackageSummary } from "@learnt/protocol";
 import chessTool from "./catalog/chess-tool.json" with { type: "json" };
 import gridPack from "./catalog/grid-pack.json" with { type: "json" };
 import gridTool from "./catalog/grid-tool.json" with { type: "json" };
 import { parsePackageManifest } from "./packageProtocol.ts";
-import { canonicalJson } from "./store.ts";
+import { releaseIssues } from "./packageRelease.ts";
+import { canonicalJson, CommandRejected, payloadHash } from "./store.ts";
 
-export const bundledPackages = [gridPack, gridTool, chessTool].map(parsePackageManifest);
+export const bundledPackages = [gridPack, gridTool, chessTool].map(parsePackageManifest)
+  .filter((manifest) => manifest.kind !== "prompt-collection");
 
 const MAX_CATALOG_BYTES = 4 * 1024 * 1024;
 const CATALOG_TIMEOUT_MS = 2000;
-const releaseKey = ({ kind, id, version }: PackageManifest) => `${kind}/${id}/${version}`;
+const releaseKey = ({ kind, id, version }: CatalogManifest) => `${kind}/${id}/${version}`;
 
-async function readCatalog(url: URL): Promise<PackageManifest[]> {
+async function readCatalog(url: URL): Promise<CatalogManifest[]> {
   const response = await fetch(url, {
     redirect: "error",
     signal: AbortSignal.timeout(CATALOG_TIMEOUT_MS),
@@ -34,14 +36,23 @@ async function readCatalog(url: URL): Promise<PackageManifest[]> {
     }
     chunks.push(value);
   }
-  const feed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { schemaVersion?: unknown; packages?: unknown } | null;
-  if (feed?.schemaVersion !== 1 || !Array.isArray(feed.packages)) throw new Error("Invalid catalog format");
-  return feed.packages.map(parsePackageManifest);
+  const feed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks))) as {
+    schemaVersion?: unknown; packages?: unknown; promptCollections?: unknown;
+  } | null;
+  if (feed?.schemaVersion !== 1 || !Array.isArray(feed.packages) ||
+      (feed.promptCollections !== undefined && !Array.isArray(feed.promptCollections))) {
+    throw new Error("Invalid catalog format");
+  }
+  const collections = (feed.promptCollections ?? []).map(parsePackageManifest);
+  if (collections.some((collection) => collection.kind !== "prompt-collection")) {
+    throw new Error("Expected a prompt collection");
+  }
+  return [...feed.packages.map(parsePackageManifest), ...collections];
 }
 
 export class CuratedCatalog {
   private readonly url: URL | undefined;
-  private current: readonly PackageManifest[] = bundledPackages;
+  private current: readonly CatalogManifest[] = bundledPackages;
   private refreshing: Promise<void> | undefined;
 
   constructor(source?: string) {
@@ -53,7 +64,21 @@ export class CuratedCatalog {
   }
 
   packages(): readonly PackageManifest[] {
-    return this.current;
+    return this.current.filter((manifest) => manifest.kind !== "prompt-collection");
+  }
+
+  summaries(): { packages: PackageSummary[] } {
+    return { packages: this.current.map(({ schemaVersion, kind, id, title, author, version, description }) =>
+      ({ schemaVersion, kind, id, title, author, version, description })) };
+  }
+
+  async previewCollection(id: string, version: string): Promise<PackagePreview> {
+    await this.refresh();
+    const manifest = this.current.find((entry) => entry.kind === "prompt-collection" && entry.id === id && entry.version === version);
+    if (!manifest) throw new CommandRejected("not_found", "This prompt collection release is no longer in the catalog.", 404);
+    const issues = releaseIssues(manifest);
+    const token = payloadHash("package.preview", { manifest, issues });
+    return { manifest, installedVersion: null, dependencies: [], issues, token };
   }
 
   async refresh(): Promise<void> {
@@ -65,7 +90,7 @@ export class CuratedCatalog {
   private async load(url: URL): Promise<void> {
     try {
       const entries = await readCatalog(url);
-      const next = new Map(bundledPackages.map((pkg) => [releaseKey(pkg), pkg]));
+      const next = new Map<string, CatalogManifest>(bundledPackages.map((pkg) => [releaseKey(pkg), pkg]));
       const seen = new Set<string>();
       for (const entry of entries) {
         const key = releaseKey(entry);
