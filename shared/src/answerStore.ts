@@ -65,7 +65,7 @@ const RETRY_DELAYS = [250, 1000];
 export class AnswerStore {
   private view: AnswerView = { questions: [], submitting: null, error: null, last: null, selected: null, recording: null };
   private draftTimers = new Map<string, ReturnType<typeof setTimeout>>();
-  private draftWrites = new Map<string, Promise<void>>();
+  private draftWrites = new Map<string, { text: string; finished: Promise<void> }>();
   private dirtyDrafts = new Map<string, string>();
   private savedDraftTimes = new Map<string, string>();
   private listeners = new Set<(v: AnswerView) => void>();
@@ -287,6 +287,10 @@ export class AnswerStore {
     return this.savedDraftTimes.get(questionId) ?? "";
   }
 
+  draftBeingSaved(questionId: string): string | undefined {
+    return this.draftWrites.get(questionId)?.text;
+  }
+
   private noteSavedDraft(questionId: string, draft: QuestionDraft | null): void {
     if (draft && draft.updatedAt > this.savedDraftAt(questionId)) {
       this.savedDraftTimes.set(questionId, draft.updatedAt);
@@ -300,7 +304,7 @@ export class AnswerStore {
   }
 
   private async savePendingDraft(questionId: string): Promise<void> {
-    while (this.draftWrites.has(questionId)) await this.draftWrites.get(questionId);
+    while (this.draftWrites.has(questionId)) await this.draftWrites.get(questionId)?.finished;
     const text = this.dirtyDrafts.get(questionId);
     if (text === undefined || !this.transport.saveDraft) return;
     const write = this.transport.saveDraft(this.lessonId, questionId, text).then(({ draft }) => {
@@ -309,7 +313,7 @@ export class AnswerStore {
     }).catch(() => {
       // Preserve unsaved text across refreshes. The next edit or submission retries.
     }).finally(() => this.draftWrites.delete(questionId));
-    this.draftWrites.set(questionId, write);
+    this.draftWrites.set(questionId, { text, finished: write });
     await write;
   }
 

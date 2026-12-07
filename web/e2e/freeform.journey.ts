@@ -12,17 +12,28 @@ test("pauses versioned classroom work, retries freeform practice, and restores b
   const message = page.getByRole("textbox", { name: "Message", exact: true });
   const returnToQuestion = page.getByRole("button", { name: "Return to question", exact: true });
   const writtenDraft = "I rewrote both fractions in twelfths.";
+  const precedingDraft = "I can convert both to twelfths.";
   const practice = "Three twelfths and eight twelfths count the same-sized pieces. What is a common denominator?";
+  const precedingSaved = Promise.withResolvers<void>();
+  const releasePreceding = Promise.withResolvers<void>();
   let rejectDraft = false;
-  await page.route("**/questions/fraction-addition/draft", (route) => rejectDraft ? route.abort() : route.continue());
+  await page.route("**/questions/fraction-addition/draft", async (route) => {
+    if (rejectDraft) return route.abort();
+    if (route.request().postDataJSON()?.text !== precedingDraft) return route.continue();
+    const response = await route.fetch();
+    expect(response.ok(), await response.text()).toBe(true);
+    precedingSaved.resolve();
+    await releasePreceding.promise;
+    await route.fulfill({ response });
+  });
   await expect(card).toContainText("v2");
   await card.getByTestId("typed-answer").fill("11/12");
   const working = card.getByTestId("question-say");
-  for (const text of ["I have fourths and thirds.", "I can convert both to twelfths."]) {
-    const saved = page.waitForResponse((response) => response.url().endsWith("/fraction-addition/draft") && response.ok());
-    await working.fill(text);
-    await saved;
-  }
+  const saved = page.waitForResponse((response) => response.url().endsWith("/fraction-addition/draft") && response.ok());
+  await working.fill("I have fourths and thirds.");
+  await saved;
+  await working.fill(precedingDraft);
+  await precedingSaved.promise;
   await page.getByRole("button", { name: "Math answer", exact: true }).click();
   const mathDraft = "3/12 + 8/12";
   await page.getByRole("textbox", { name: "Math answer", exact: true }).fill(mathDraft);
@@ -34,6 +45,9 @@ test("pauses versioned classroom work, retries freeform practice, and restores b
   await expect(page.getByRole("button", { name: "Math answer", exact: true })).toHaveCount(0);
   await expect(message).toBeFocused();
   await expect(message).toHaveValue("");
+  const failedSave = page.waitForEvent("requestfailed", { predicate: (request) => request.url().endsWith("/fraction-addition/draft") });
+  releasePreceding.resolve();
+  await failedSave;
   await message.fill(practice);
   await message.press("Enter");
   await expect(page.getByTestId("turn-status").last()).toContainText("The practice reply timed out");
@@ -70,7 +84,7 @@ test("pauses versioned classroom work, retries freeform practice, and restores b
   expect(questions).toHaveLength(1);
   expect(questions[0]).toMatchObject({
     question: { id: "fraction-addition", version: 2 },
-    attempts: [], evidence: [], status: { status: "unknown" }, draft: { text: "I can convert both to twelfths." },
+    attempts: [], evidence: [], status: { status: "unknown" }, draft: { text: precedingDraft },
   });
 
   rejectDraft = false;
@@ -145,6 +159,10 @@ test("keeps a staged photo answer and diagram marks through freeform chat and tr
   await expect(page.getByRole("list", { name: "Attachments" })).toHaveCount(0);
   await page.reload();
   await expect(page.getByRole("button", { name: "Return to question", exact: true })).toBeVisible();
+  const popup = page.waitForEvent("popup");
+  await page.evaluate(() => { window.open(location.href, "_blank"); });
+  const copiedTab = await popup;
+  await expect(copiedTab.getByRole("button", { name: "Return to question", exact: true })).toBeVisible();
   const toolbar = page.getByRole("toolbar", { name: "Canvas tools" });
   await expect(toolbar.getByRole("button", { name: "Mark", exact: true })).toBeDisabled();
   await expect(toolbar.getByRole("button", { name: "Undo", exact: true })).toBeDisabled();
@@ -183,6 +201,10 @@ test("keeps a staged photo answer and diagram marks through freeform chat and tr
   await expect(message).toHaveValue("My two candidate locations");
   await expect(destinations).toHaveValue(questionId);
   await expect(page.getByRole("list", { name: "Attachments" })).toContainText(attachment.name);
+  await copiedTab.getByRole("button", { name: "Return to question", exact: true }).click();
+  await expect(copiedTab.getByRole("textbox", { name: "Message", exact: true })).toHaveValue("My two candidate locations");
+  await expect(copiedTab.getByRole("list", { name: "Attachments" })).toContainText(attachment.name);
+  await copiedTab.close();
   await expect(card).toContainText("2 candidate marks");
   await card.getByRole("button", { name: "Check my answer" }).click();
   await expect(card.getByTestId("answer-result")).toContainText("Correct");

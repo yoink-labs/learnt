@@ -24,7 +24,7 @@ function openOutbox(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains("pending")) {
         db.createObjectStore("pending", { keyPath: "command.commandId" }).createIndex("lesson", "lessonId");
       }
-      db.createObjectStore("paused-composer");
+      if (!db.objectStoreNames.contains("paused-composer")) db.createObjectStore("paused-composer");
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
@@ -88,10 +88,10 @@ export const pausedComposer = {
     return saved && { ...saved, files: saved.files.map(restoreFile) };
   },
   async save(id: string, draft: PausedComposerDraft) {
+    // A duplicated tab copies the pause ID and can restore the same draft independently.
     const files = await storedFiles(draft.files);
     return transaction("readwrite", (store) => store.put({ ...draft, files }, id), "paused-composer");
   },
-  remove: (id: string) => transaction("readwrite", (store) => store.delete(id), "paused-composer"),
 };
 
 export async function deliverAttachments(api: Pick<HostApi, "uploadImage" | "command">, intent: AttachmentIntent) {

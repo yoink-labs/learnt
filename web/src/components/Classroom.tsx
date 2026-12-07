@@ -42,7 +42,13 @@ import { whyByTurn } from "../evidence/whyText.ts";
 import type { QuestionState, QuestionVersionRef } from "@learnt/protocol";
 
 const MESSAGE_LIMIT = 20_000;
-type PausedQuestion = QuestionState & { pendingDraft?: boolean; draftBaseAt?: string; composerId?: string; pausedAt?: number };
+type PausedQuestion = QuestionState & {
+  pendingDraft?: boolean;
+  draftBaseAt?: string;
+  precedingDraftWrite?: string;
+  composerId?: string;
+  pausedAt?: number;
+};
 export type PracticeComposerDrafts = { files: PickedFile[]; text: string; selection: DraftSelection | null; attachment: SelectionAttachment | null };
 type MacRequest = { mode: "attach" | "canvas" | "assets"; draft: string; id: number; objectId?: string };
 const macWindow = window as Window & { learntMacRequest?: MacRequest };
@@ -811,7 +817,8 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
       attach(practice?.attachment ?? null);
     }
     const paused = { ...question, composerId, pendingDraft: work.answers.hasPendingDraft(question.question.id),
-      draftBaseAt: work.answers.savedDraftAt(question.question.id), pausedAt: Date.now() };
+      draftBaseAt: work.answers.savedDraftAt(question.question.id),
+      precedingDraftWrite: work.answers.draftBeingSaved(question.question.id), pausedAt: Date.now() };
     try { sessionStorage.setItem(pauseKey, JSON.stringify(paused)); } catch { /* Keep the pause in this view. */ }
     setPausedQuestion(paused);
     setResumedQuestion(null);
@@ -826,11 +833,6 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
     setPracticeTransition(true);
     const { composerId } = pausedQuestion;
     const composer = composerId ? await pausedComposer.load(composerId).catch(() => undefined) : undefined;
-    if (composerId && !composer) {
-      setSendError("Could not open the saved question draft. Try returning again.");
-      setPracticeTransition(false);
-      return;
-    }
     await work.answers.refresh();
     const latest = work.answers.state.questions.find(({ question }) => question.id === pausedQuestion.question.id);
     const sameVersion = latest?.question.version === pausedQuestion.question.version;
@@ -841,7 +843,9 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
       } catch { /* Keep the new mode in this view. */ }
     };
     const draftBaseAt = pausedQuestion.draftBaseAt ?? pausedQuestion.draft?.updatedAt ?? "";
-    const savedDraftIsNewer = !!latest?.draft && latest.draft.updatedAt > draftBaseAt;
+    // The request preceding the paused edit may have reached the host before its acknowledgement reached this tab.
+    const savedDraftIsNewer = !!latest?.draft && latest.draft.updatedAt > draftBaseAt
+      && latest.draft.text !== pausedQuestion.precedingDraftWrite;
     if (sameVersion && pausedQuestion.pendingDraft && !savedDraftIsNewer && latest?.draft?.text !== pausedQuestion.draft?.text) {
       work.answers.editDraft(pausedQuestion.question.id, pausedQuestion.draft?.text ?? "");
     }
@@ -851,13 +855,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
     work.history.returnToLive();
     setResumedQuestion(latest && !sameVersion ? pausedQuestion : null);
     setPausedQuestion(null);
-    if (composer && composerId) {
-      composerDrafts.set(lessonId, { files, text: draft, selection: keeper.selection, attachment });
-      setFiles(() => composer.files);
-      setPhotoAnswer(composer.photoTarget);
-      setAnswer(composer.mathAnswer);
-      updateDraft(composer.text, composer.selection ?? undefined);
-      attach(composer.attachment);
+    if (composerId) {
       try {
         if (sessionStorage.getItem(pauseKey) === snapshot) {
           const restored = JSON.stringify({ ...pausedQuestion, composerId: undefined });
@@ -865,10 +863,17 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
           snapshot = restored;
         }
       } catch { /* Keep the new mode in this view. */ }
-      void pausedComposer.remove(composerId).catch(() => {});
+    }
+    if (composer) {
+      composerDrafts.set(lessonId, { files, text: draft, selection: keeper.selection, attachment });
+      setFiles(() => composer.files);
+      setPhotoAnswer(composer.photoTarget);
+      setAnswer(composer.mathAnswer);
+      updateDraft(composer.text, composer.selection ?? undefined);
+      attach(composer.attachment);
     }
     setPracticeTransition(false);
-    setSendError(null);
+    setSendError(composerId && !composer ? "The parked composer draft is unavailable on this device." : null);
     requestAnimationFrame(() => {
       const target = openRevisionButton.current ?? questionSlot?.querySelector<HTMLButtonElement>('[data-testid="practice-freeform"]');
       target?.focus({ preventScroll: true });
