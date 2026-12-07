@@ -161,10 +161,12 @@ export class DemoAdapter implements TutorAdapter {
       sink.tool({ name: "highlight", actionId: "demo-line", args: { objectId: object.id, expectedRevision: object.revision } });
       reply = "Looking at line " + object.transcription.line + ", " + object.text + " What operation connects this step to the one before it?";
     } else if (!makeNotebook && object && sink.tool && !params.coachingReply) {
+      const newLabel = /^rename this label to (.+)$/i.exec(params.text.trim())?.[1];
       const label = sink.tool({
         name: "add_label", actionId: "demo-label",
-        args: { objectId: object.id, expectedRevision: object.revision, text: object.text || "Discussed with the tutor" },
+        args: { objectId: object.id, expectedRevision: object.revision, text: newLabel ?? (object.text || "Discussed with the tutor") },
       });
+      if (newLabel) reply = label.ok ? `I renamed the label to “${newLabel}”.` : "I couldn’t rename the selected label.";
       const revision = label.ok ? (label.value as { revision: number }).revision : object.revision;
       sink.tool({ name: "move_view", actionId: "demo-view", args: { objectId: object.id, expectedRevision: revision } });
     }

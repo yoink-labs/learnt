@@ -1438,7 +1438,7 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
         <SplitPane initial={appearance.split / 100} left={chat} right={workspace}
           compactChat={notebook} value={view.view.split} onChange={view.setSplit}
           widerCanvasRequest={state?.widerCanvasRequest}
-          canvasActive={!notebook && !workOpen && !work.historyView.preview && !work.historyView.tutorUndo}
+          canvasActive={!notebook && !workOpen && !work.historyView.preview && !work.historyView.undoReview}
           isCanvasInteracting={isCanvasInteracting} />
       </main>
       {modelRoutingOpen && tutor && <ModelRouting tutor={tutor} onClose={() => setModelRoutingOpen(false)}

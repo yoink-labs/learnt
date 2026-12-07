@@ -1,18 +1,58 @@
-import { expect } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import type { CanvasObject, CommandReceipt, CreateLessonResult } from "@learnt/protocol";
 import { test } from "./fixtures.ts";
+
+function postCommands(page: Page, origin: string) {
+  return async <Result>(path: string, data: object) => {
+    const response = await page.request.post(`${origin}/api/v1${path}`, {
+      headers: { Origin: origin }, data: { commandId: crypto.randomUUID(), ...data },
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+    return (await response.json() as CommandReceipt<Result>).result;
+  };
+}
+
+test("inserts a step after the selected line of a saved notebook derivation", async ({ page, host }) => {
+  await page.goto(host.signIn);
+  const post = postCommands(page, host.origin);
+  const { lesson: { id } } = await post<CreateLessonResult>("/lessons", { title: "Solving a linear equation" });
+  const lesson = `/lessons/${id}`;
+  const original = String.raw`3x + 6 = 21\\3x = 15\\x = 5`;
+  const step = "3x + 6 - 6 = 21 - 6";
+  const updated = String.raw`3x + 6 = 21\\${step}\\3x = 15\\x = 5`;
+  await post(`${lesson}/commands`, {
+    kind: "notebook.compose", pageId: "derivation", title: "Solving for x",
+    blocks: [{ id: "derivation-passage", kind: "passage", text: `$$${original}$$` }],
+  });
+
+  await page.goto(`${host.origin}/#${lesson}?notebook=derivation`);
+  const passage = page.getByRole("region", { name: "Notebook passage" });
+  await passage.getByRole("button", { name: `Edit equation: ${original}`, exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Equation editor" });
+  await dialog.getByRole("button", { name: /^Line 3 / }).click();
+  await dialog.getByRole("button", { name: /^Line 1 / }).click();
+  await dialog.getByRole("button", { name: "Insert after line 1", exact: true }).click();
+  const line2 = dialog.getByRole("textbox", { name: "LaTeX for line 2", exact: true });
+  await expect(line2).toBeFocused();
+  await expect(line2).toHaveValue("");
+  await line2.fill(step);
+  await dialog.getByRole("button", { name: "Save equation", exact: true }).click();
+
+  const equation = passage.getByRole("button", { name: `Edit equation: ${updated}`, exact: true });
+  await expect(equation).toBeFocused();
+  await page.reload();
+  await expect(equation).toHaveAttribute("aria-label", `Edit equation: ${updated}`);
+  const equalsSigns = equation.locator("math mtr mo").filter({ hasText: /^=$/ });
+  await expect(equalsSigns).toHaveCount(4);
+  const positions = await equalsSigns.evaluateAll((signs) => signs.map((sign) => sign.getBoundingClientRect().left));
+  expect(Math.max(...positions) - Math.min(...positions)).toBeLessThan(1);
+});
 
 test("edits the selected rendered equation in a notebook passage and canvas note", async ({ page, host, context }, testInfo) => {
   const proof = process.env.LEARNT_E2E_PROOF === "1";
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: host.origin });
   await page.goto(host.signIn);
-  const post = async <Result>(path: string, data: object) => {
-    const response = await page.request.post(`${host.origin}/api/v1${path}`, {
-      headers: { Origin: host.origin }, data: { commandId: crypto.randomUUID(), ...data },
-    });
-    expect(response.ok(), await response.text()).toBe(true);
-    return (await response.json() as CommandReceipt<Result>).result;
-  };
+  const post = postCommands(page, host.origin);
   const { lesson: { id } } = await post<CreateLessonResult>("/lessons", { title: "Comparing two expressions" });
   const lesson = `/lessons/${id}`;
   const commands = `${lesson}/commands`;

@@ -276,7 +276,11 @@ const tools = [
           key: { type: "array", minItems: 1, maxItems: 12, items: { type: "integer", minimum: 0, maximum: 11 },
             description: "Zero-based positions of the correct choices" },
         }, ["kind", "prompt", "skill", "options", "key"]),
-        shape({ kind: { enum: ["text", "code"] }, ...assessmentPrompt, rubric: assessmentType }, ["kind", "prompt", "skill", "rubric"]),
+        shape({
+          kind: { enum: ["text", "code"] }, ...assessmentPrompt,
+          publicCriteria: { ...assessmentType, description: "Learner-facing evaluation criteria shown before the round and while answering. Omit answers and hints." },
+          rubric: { ...assessmentType, description: "Private rubric available in the debrief." },
+        }, ["kind", "prompt", "skill", "rubric"]),
       ] } },
     }, ["title", "objective", "format", "goalId", "items"]),
   },
