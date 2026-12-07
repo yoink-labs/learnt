@@ -58,11 +58,14 @@ export interface PackActivity {
   capabilities: string[];
   sourceIds: string[];
   assetIds?: string[];
+  /** Captions scoped to this activity's references. Older packs may caption the file itself. */
+  assetCaptions?: { assetId: string; caption: string }[];
 }
 
 export interface PackAssetReference {
   id: string;
   title: string;
+  caption?: string;
   sourceIds: string[];
   hash: string;
   mime: ImageAsset["mime"];
@@ -71,6 +74,10 @@ export interface PackAssetReference {
 export interface PackAsset extends PackAssetReference {
   /** Inline, canonical base64. An incomplete input may declare a file without providing its bytes. */
   data?: string;
+}
+
+export function packActivityCaption(activity: PackActivity, asset: PackAssetReference): string | undefined {
+  return activity.assetCaptions?.find(({ assetId }) => assetId === asset.id)?.caption ?? asset.caption;
 }
 
 export interface PackSourceCredit {
@@ -189,10 +196,17 @@ export interface PackExportSelection {
   omitAssetIds?: string[];
 }
 
+export interface LessonPackExportSelection {
+  pageIds: string[];
+  title: string;
+  credit: Omit<PackSourceCredit, "id">;
+  omitAssetIds?: string[];
+}
+
 export interface PackExportPreview {
   manifest: LessonPackManifest;
   assets: (PackAssetReference & {
-    status: "included" | "omitted" | "missing" | "damaged";
+    status: "included" | "omitted" | "missing" | "damaged" | "pack_limit";
     activityTitles: string[];
   })[];
 }

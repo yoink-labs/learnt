@@ -31,7 +31,7 @@ import type { CardRevisit, QuestionBank } from "./bank.ts";
 import type { ConceptGraph, ConnectConcepts } from "./concepts.ts";
 import type { SearchFilter, SearchResponse } from "./search.ts";
 import type {
-  InstallPackageCommand, PackageEvents, PackageLibrary, PackagePreview, PackageReceipt, PackageSource,
+  InstallPackageCommand, LessonPackExportSelection, PackageEvents, PackageLibrary, PackagePreview, PackageReceipt, PackageSource,
   PackageSummary, PackActivitySelection, PackExportPreview, PackExportSelection,
 } from "./packages.ts";
 import type { PackageUninstalledEvent, UninstallCapabilityCommand } from "./packages.ts";
@@ -215,6 +215,8 @@ export function createHostApi(opts: HostApiOptions = {}) {
       call<PackageUninstalledEvent>("/library/packages/uninstall", { method: "POST", body: JSON.stringify(command) }),
     previewPackExport: (selection: PackExportSelection) =>
       call<PackExportPreview>("/library/packages/export-preview", { method: "POST", body: JSON.stringify(selection) }),
+    previewLessonPackExport: (lessonId: string, selection: LessonPackExportSelection) =>
+      call<PackExportPreview>(`/lessons/${encodeURIComponent(lessonId)}/pack-export-preview`, { method: "POST", body: JSON.stringify(selection) }),
     openPackActivity: (selection: PackActivitySelection) =>
       call<{ lessonId: string }>("/library/packages/open-activity", { method: "POST", body: JSON.stringify(selection) }),
     packageEvents: (after: number) => call<PackageEvents>(`/library/package-events?after=${after}`),

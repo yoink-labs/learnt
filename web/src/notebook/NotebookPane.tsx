@@ -12,6 +12,7 @@ import { EquationEditor } from "../math/EquationEditor.tsx";
 import { replaceEquation, type EquationTarget } from "../math/equationEdit.ts";
 import { DiagramArt, DiagramCaption } from "./Diagram.tsx";
 import { currentPassage, passagePatch, type PassageDraft } from "./model.ts";
+import { NotebookPackExport } from "./NotebookPackExport.tsx";
 import { useNotebookPosition } from "./useNotebookPosition.ts";
 import "./notebook.css";
 
@@ -22,6 +23,7 @@ export type NotebookIntent = WithoutCommandId<NotebookCommand>;
 interface Props {
   active: boolean;
   lessonId: string;
+  lessonTitle: string;
   pages: NotebookPage[] | undefined;
   objects: CanvasObject[];
   target: NotebookTarget | null;
@@ -35,7 +37,7 @@ interface Props {
 
 const ident = () => newCommandId();
 
-export function NotebookPane({ active, lessonId, pages, objects, target, busy, mathKeyboard, error, run, label, openCanvas }: Props) {
+export function NotebookPane({ active, lessonId, lessonTitle, pages, objects, target, busy, mathKeyboard, error, run, label, openCanvas }: Props) {
   const { initial, save } = useNotebookPosition(lessonId);
   const [selected, setSelected] = useState<{ id: string; scrollTop: number }>();
   const [draft, setDraft] = useState<PassageDraft | null>(null);
@@ -295,6 +297,8 @@ export function NotebookPane({ active, lessonId, pages, objects, target, busy, m
           <button type="button" className="btn btn--secondary btn--small" aria-label="Move page up" disabled={busy || indices.get(page.id) === 0} onClick={() => move(page.id, -1)}>↑</button>
           <button type="button" className="btn btn--secondary btn--small" aria-label="Move page down" disabled={busy || indices.get(page.id) === order.length - 1} onClick={() => move(page.id, 1)}>↓</button>
         </div>}
+        {pages?.some((page) => page.blocks.some((block) => block.kind === "passage" && block.text.trim())) &&
+          <NotebookPackExport lessonId={lessonId} lessonTitle={lessonTitle} pages={pages} disabled={busy || !!draft} />}
       </nav>
       <div className="notebook__scroll" ref={scroller} onScroll={(event) => {
         if (active && page && restoredPage.current === page.id) save({ pageId: page.id, scrollTop: Math.max(0, Math.round(event.currentTarget.scrollTop)) });
