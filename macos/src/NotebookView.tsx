@@ -3,13 +3,13 @@ import { Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } fro
 import type { KeyEvent } from 'react-native-macos';
 import {
   Intents, NOTEBOOK_BLOCK_LIMIT, NOTEBOOK_DIAGRAM_OBJECT_LIMIT, NOTEBOOK_PAGE_LIMIT, NOTEBOOK_PASSAGE_LIMIT,
-  NOTEBOOK_TITLE_LIMIT, errorText, groupNotebookBlocks, newCommandId, notebookBlockInput, notebookEditChanges, notebookSourceLink,
+  NOTEBOOK_TITLE_LIMIT, delimit, errorText, groupNotebookBlocks, insertAt, newCommandId, notebookBlockInput, notebookEditChanges, notebookSourceLink,
   type CanvasObject, type LabelObjectCommand, type NotebookBlock, type NotebookCommand, type NotebookPage, type NotebookPosition,
   type NotebookSource, type SearchLocation,
 } from '@learnt/protocol';
 import type { HostConnection } from './host';
-import { Prose } from './markdown/Prose';
-import { EquationTools, type EquationEditorHandle, type Selection } from './math/EquationTools';
+import { Prose, type ProseEquation } from './markdown/Prose';
+import { EquationEditor, EquationTools, type EquationEditorHandle, type Selection } from './math/EquationTools';
 import { NotebookDiagram } from './NotebookDiagram';
 import { NotebookScroll } from './NotebookScroll';
 import { colors } from './theme';
@@ -19,6 +19,15 @@ type Draft =
   | { kind: 'title'; pageId: string; base: string; text: string }
   | { kind: 'passage'; pageId: string; id: string; base: string | null; text: string };
 type Placement = { pageId: string; id: string; after?: string; ids: string[] };
+type EquationEdit = {
+  pageId: string;
+  blockId: string;
+  text: string;
+  node: ProseEquation;
+  start: number;
+  end: number;
+  restoreFocus: () => void;
+};
 type Intent<T = NotebookCommand | LabelObjectCommand> = T extends NotebookCommand | LabelObjectCommand ? Omit<T, 'commandId'> : never;
 type Target = Extract<SearchLocation, { kind: 'notebook' }>;
 
@@ -50,6 +59,8 @@ export function NotebookView({ conn, lessonId, pages: loadedPages, objects, targ
   const input = useRef<TextInput>(null);
   const selection = useRef<Selection | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [equation, setEquation] = useState<EquationEdit | null>(null);
+  const equationFocus = useRef<EquationEdit>(undefined);
   const [placement, setPlacement] = useState<Placement | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -68,6 +79,12 @@ export function NotebookView({ conn, lessonId, pages: loadedPages, objects, targ
   const currentText = editing?.kind === 'title' ? page?.title ?? null : block && block.kind === 'passage' ? block.text : null;
   const changed = editing && currentText !== editing.base;
   const draftPageMissing = !!loadedPages && !!draft && !waitingForPage && !order.includes(draft.pageId);
+  const equationPageMissing = !!loadedPages && !!equation && !order.includes(equation.pageId);
+  const editingEquation = equation && (equation.pageId === page?.id || equationPageMissing) ? equation : null;
+  const equationPassage = page?.blocks.find((entry) => entry.id === editingEquation?.blockId);
+  const equationChanged = editingEquation && (equationPageMissing || equationPassage?.kind !== 'passage' ||
+    equationPassage.text !== editingEquation.text);
+  const editingText = !!draft || !!equation;
   const picking = placement?.pageId === page?.id ? placement : null;
   const atBlockLimit = !!page && page.blocks.length >= NOTEBOOK_BLOCK_LIMIT;
 
@@ -83,6 +100,11 @@ export function NotebookView({ conn, lessonId, pages: loadedPages, objects, targ
     // Keep the fallback page mounted when a different client reorders the outline.
     if (pageId && !preferredPage) setSelected(pageId);
     if (preferredPage && preferredPage.id === awaitingPage.current) awaitingPage.current = undefined;
+    if (!equation && equationFocus.current) {
+      const edit = equationFocus.current;
+      equationFocus.current = undefined;
+      if (active && pageId === edit.pageId) edit.restoreFocus();
+    }
     const focus = refocus.current;
     if (!focus) return;
     if (!active || focus.previous.length !== order.length || order.some((id, index) => id !== focus.previous[index])) {
@@ -122,7 +144,7 @@ export function NotebookView({ conn, lessonId, pages: loadedPages, objects, targ
   };
 
   const create = async () => {
-    if (busy || draft || pages.length >= NOTEBOOK_PAGE_LIMIT) return;
+    if (busy || editingText || pages.length >= NOTEBOOK_PAGE_LIMIT) return;
     const id = newPage.current ??= newCommandId();
     const title = 'Untitled page';
     if (await run({ kind: 'notebook.compose', pageId: id, title })) {
@@ -146,7 +168,7 @@ export function NotebookView({ conn, lessonId, pages: loadedPages, objects, targ
 
   const outlineKey = ({ nativeEvent: key }: KeyEvent, id: string) => {
     if (key.key === 'Tab') refocus.current = undefined;
-    if (key.metaKey || key.ctrlKey || key.shiftKey) return;
+    if (equation || key.metaKey || key.ctrlKey || key.shiftKey) return;
     if (key.key === 'ArrowUp' || key.key === 'ArrowDown') {
       const direction = key.key === 'ArrowUp' ? -1 : 1;
       if (key.altKey) {
@@ -181,6 +203,23 @@ export function NotebookView({ conn, lessonId, pages: loadedPages, objects, targ
     if (await run({ kind: 'notebook.compose', pageId: page.id, expectedRevision: page.revision, ...patch })) {
       setDraft((current) => current === editing ? null : current);
     }
+  };
+
+  const closeEquation = () => {
+    if (!editingEquation) return;
+    equationFocus.current = editingEquation;
+    setEquation(null);
+  };
+
+  const saveEquation = async (replacement: string) => {
+    if (!page || !editingEquation || equationChanged || pending.current) return;
+    const { text, start, end, blockId } = editingEquation;
+    const updated = insertAt(text, start, end, replacement).text;
+    if (updated === text || await run({
+      kind: 'notebook.compose', pageId: page.id, expectedRevision: page.revision,
+      blocks: page.blocks.map((entry) => entry.id === blockId
+        ? { id: blockId, kind: 'passage', text: updated } : notebookBlockInput(entry)),
+    })) closeEquation();
   };
 
   const placeDiagram = async () => {
@@ -249,9 +288,16 @@ export function NotebookView({ conn, lessonId, pages: loadedPages, objects, targ
         <View key={entry.id} style={[styles.passage, matched && styles.match]}>
           {(entry.createdBy === 'tutor' || entry.author === 'tutor') &&
             <Text style={styles.tutor}>{entry.author === 'learner' ? 'Tutor · Edited by you' : 'Tutor'}</Text>}
-          <Prose style={styles.body} text={entry.text} copy />
+          <Prose style={styles.body} text={entry.text} copy equationEditDisabled={busy || editingText}
+            onEditEquation={(node, restoreFocus) => {
+              const { start, end } = node.position;
+              if (busy || editingText || start.offset === undefined || end.offset === undefined) return;
+              choose(page.id);
+              setEquation({ pageId: page.id, blockId: entry.id, text: entry.text, node,
+                start: start.offset, end: end.offset, restoreFocus });
+            }} />
           <View style={styles.actions}>
-            <Button disabled={busy || !!draft} onPress={() =>
+            <Button disabled={busy || editingText} onPress={() =>
               startDraft({ kind: 'passage', pageId: page.id, id: entry.id, base: entry.text, text: entry.text })}>Edit passage</Button>
             <Button disabled={busy || !!placement || atBlockLimit} onPress={() => startPlacement(entry.id)}>Place diagram beside passage</Button>
           </View>
@@ -281,7 +327,7 @@ export function NotebookView({ conn, lessonId, pages: loadedPages, objects, targ
       <View style={styles.outline}>
         <View style={styles.outlineHeader}>
           <Text style={styles.body} accessibilityRole="header">Pages</Text>
-          <Button disabled={busy || !!draft || !loadedPages || pages.length >= NOTEBOOK_PAGE_LIMIT} onPress={() => void create()}>Add page</Button>
+          <Button disabled={busy || editingText || !loadedPages || pages.length >= NOTEBOOK_PAGE_LIMIT} onPress={() => void create()}>Add page</Button>
         </View>
         <ScrollView accessibilityLabel="Notebook pages">
           {pages.map((entry) => (
@@ -289,6 +335,7 @@ export function NotebookView({ conn, lessonId, pages: loadedPages, objects, targ
               if (view) pageButtons.current.set(entry.id, view);
               else pageButtons.current.delete(entry.id);
             }} style={[styles.page, entry.id === page?.id && styles.activePage]} onPress={() => choose(entry.id)}
+              disabled={!!equation && !equationPageMissing && entry.id !== page?.id}
               accessibilityRole="button" accessibilityState={{ selected: entry.id === page?.id }}
               onFocus={() => { if (refocus.current?.pageId !== entry.id) refocus.current = undefined; }}
               accessibilityHint="Use arrow keys to navigate or Option and an arrow key to move this page"
@@ -312,8 +359,15 @@ export function NotebookView({ conn, lessonId, pages: loadedPages, objects, targ
           {failure && <Text style={styles.error} accessibilityRole="alert">{failure}</Text>}
           {page && <View style={styles.heading}>
             <Text style={styles.title} accessibilityRole="header">{page.title}</Text>
-            <Button disabled={busy || !!draft} onPress={() =>
+            <Button disabled={busy || editingText} onPress={() =>
               startDraft({ kind: 'title', pageId: page.id, base: page.title, text: page.title })}>Rename</Button>
+          </View>}
+          {editingEquation && <View style={styles.editor}>
+            {equationChanged && <Text style={styles.secondary} accessibilityRole="alert">The saved passage changed. Reopen the equation to edit the latest version.</Text>}
+            <EquationEditor latex={editingEquation.node.latex} display={editingEquation.node.display} mathKeyboard={mathKeyboard}
+              limit={NOTEBOOK_PASSAGE_LIMIT - editingEquation.text.length + editingEquation.end - editingEquation.start}
+              format={equationFormat(editingEquation.node)} disabled={busy || !!equationChanged} saving={busy}
+              onCancel={closeEquation} onSave={(replacement) => void saveEquation(replacement)} />
           </View>}
           {draft && (editing || draftPageMissing) && (
             <View style={styles.editor}>
@@ -362,7 +416,7 @@ export function NotebookView({ conn, lessonId, pages: loadedPages, objects, targ
               ))}
               {picking && (!picking.after || !page.blocks.some((entry) => entry.id === picking.after)) && renderPicker()}
               <View style={styles.actions}>
-                <Button disabled={busy || !!draft || atBlockLimit} onPress={() =>
+                <Button disabled={busy || editingText || atBlockLimit} onPress={() =>
                   startDraft({ kind: 'passage', pageId: page.id, id: newCommandId(), base: null, text: '' })}>Add a passage</Button>
                 <Button disabled={busy || !!placement || atBlockLimit} onPress={() => startPlacement()}>Add a diagram</Button>
               </View>
@@ -371,6 +425,18 @@ export function NotebookView({ conn, lessonId, pages: loadedPages, objects, targ
       </NotebookScroll>
     </View>
   );
+}
+
+function equationFormat(node: ProseEquation): typeof delimit {
+  const width = node.display ? 2 : 1;
+  const stored = node.value.slice(width, -width);
+  if (stored === node.latex) return delimit;
+  // The prose parser strips Markdown quote markers from the rendered formula.
+  const lines = node.latex.split('\n');
+  const prefixes = stored.split('\n').map((line, index) => line.slice(0, line.length - lines[index]!.length));
+  const continuation = prefixes.filter(Boolean).at(-1) ?? '';
+  return (latex, display) => delimit(latex.split('\n')
+    .map((line, index) => (prefixes[index] ?? continuation) + line).join('\n'), display);
 }
 
 function Button({ children, disabled, onPress }: { children: string; disabled?: boolean; onPress: () => void }) {

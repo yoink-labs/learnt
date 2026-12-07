@@ -48,22 +48,32 @@ export const MathText = memo(function MathText({ text, style, provisional, copy,
   </View>)}</View>;
 });
 
-export const Expression = memo(function Expression({ latex, display, size, ink, copy, unfinished, provisional }: {
+export const Expression = memo(function Expression({ latex, display, size, ink, copy, unfinished, provisional, onEdit, editDisabled }: {
   latex: string; display: boolean; size: number; ink: string; copy?: boolean; unfinished: boolean; provisional?: boolean;
+  onEdit?: (restoreFocus: () => void) => void;
+  editDisabled?: boolean;
 }) {
+  const trigger = useRef<View>(null);
   const root = useMemo(() => unfinished ? null : mathLayout(latex, display), [latex, display, unfinished]);
   const marker = display ? '$$' : '$';
   const source = unfinished ? marker + latex : delimit(latex, display);
   const formula = root ? (
-    <View accessible accessibilityLabel={latex} style={styles.expression}>
+    <View accessible={!onEdit} accessibilityLabel={onEdit ? undefined : latex} style={styles.expression}>
       <Formula node={root} size={size} ink={ink} />
     </View>
   ) : (
-    <Text selectable style={[styles.fallback, { fontSize: size, color: ink }]}>
+    <Text selectable={!onEdit} style={[styles.fallback, { fontSize: size, color: ink }]}>
       {source}{provisional ? '' : unfinished ? ' · Unclosed equation' : ' · Invalid equation'}
     </Text>
   );
-  const rendered = display ? <ScrollView horizontal style={styles.display}>{formula}</ScrollView> : formula;
+  const content = onEdit ? (
+    <Pressable ref={trigger} accessibilityRole="button" accessibilityLabel={`Edit equation: ${latex}`}
+      disabled={editDisabled} style={styles.edit}
+      onPress={() => onEdit(() => trigger.current?.focus())}>
+      {formula}
+    </Pressable>
+  ) : formula;
+  const rendered = display ? <ScrollView horizontal style={styles.display}>{content}</ScrollView> : content;
   if (!root || !copy || provisional) return rendered;
   return (
     <View style={[styles.copyable, !display && styles.inlineCopy]}>
@@ -190,6 +200,7 @@ const styles = StyleSheet.create({
   paragraph: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' },
   expression: { flexShrink: 0, maxWidth: '100%', paddingHorizontal: 1 },
   display: { flexGrow: 0, maxWidth: '100%', marginVertical: 5 },
+  edit: { alignSelf: 'flex-start', borderRadius: 4, paddingHorizontal: 2, backgroundColor: colors.subtle },
   copyable: { maxWidth: '100%' },
   inlineCopy: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 4 },
   copyButton: { paddingHorizontal: 4, paddingVertical: 2 },
