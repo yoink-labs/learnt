@@ -241,10 +241,11 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
     && (failedCommand.kind !== "study.research" || (plan?.id === failedCommand.goalId
       && plan.research === "retry" && plan.revision === failedCommand.expectedRevision))
     && (failedCommand.kind !== "turn.cancel" || plan?.researchTurnId === failedCommand.turnId);
-  const overflow = plan?.items.filter((item) => !item.date && !item.completed) ?? [];
-  const remaining = plan?.items.filter((item) => !item.completed).reduce((total, item) => total + item.minutes, 0) ?? 0;
+  const overflow = plan?.items.filter((item) => !item.date && !item.completed && !item.sharedWith) ?? [];
   const readiness = plan ? assessmentReadiness(plan) : null;
-  const sessions = plan?.items.filter((item) => item.date || item.completed).sort((a, b) =>
+  const remaining = readiness?.remainingMinutes ?? 0;
+  const sharedItems = plan?.items.filter((item) => item.sharedWith) ?? [];
+  const sessions = plan?.items.filter((item) => !item.sharedWith && (item.date || item.completed)).sort((a, b) =>
     Number(a.completed) - Number(b.completed) || (a.date ?? "").localeCompare(b.date ?? "")) ?? [];
 
   useEffect(() => {
@@ -414,7 +415,7 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                   ? <a className="btn btn--primary" href={lessonHref(plan.diagnosticLessonId)}>Open diagnostic</a>
                   : active && <button className="btn btn--primary" disabled={action.busy} onClick={() => start(plan)}>Start diagnostic</button>}
                 {active && plan.items.some((item) => !item.completed) && <button className="btn btn--secondary" disabled={action.busy}
-                  onClick={() => start(plan, (sessions.find((item) => !item.completed) ?? overflow[0])?.id)}>Practice now</button>}
+                  onClick={() => start(plan, (sessions.find((item) => !item.completed) ?? overflow[0] ?? sharedItems.find((item) => !item.completed))?.id)}>Practice now</button>}
                 <a className="btn btn--secondary" href={`#/assessments?goal=${encodeURIComponent(plan.id)}`}>Create assessment</a>
                 {!plan.sharedSchedule && <a className="study-link" href={lessonHref(plan.id)}>Research conversation</a>}
               </div>
@@ -448,7 +449,7 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                 </section>
                 <section className="study-panel">
                   <h2 className="study-panel__heading">Scheduled sessions</h2>
-                  {!sessions.length && <p className="study-pad meta">Add study time or move the deadline to make room.</p>}
+                  {!sessions.length && !sharedItems.length && <p className="study-pad meta">Add study time or move the deadline to make room.</p>}
                   {sessions.map((item) => <div className="study-row" key={item.id}>
                     <div>
                       <div className="meta">{itemDate(item, plan.today)} · {item.minutes} min</div>
@@ -458,6 +459,13 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                         {item.sourceIndexes.map((index) => <a key={index} className="study-link"
                           href={ready.sources[index]!.url} target="_blank" rel="noreferrer">{ready.sources[index]!.title}</a>)}
                       </div>
+                    </div>
+                    <StartPractice item={item} busy={action.busy} archived={!active} start={() => start(plan, item.id)} />
+                  </div>)}
+                  {sharedItems.map((item) => <div className="study-row" key={item.id}>
+                    <div>
+                      <div className="meta">Shared with {item.sharedWith!.goalTitle} · {dateLabel(item.sharedWith!.date)}</div>
+                      <strong><Prose compact text={item.title} /></strong>
                     </div>
                     <StartPractice item={item} busy={action.busy} archived={!active} start={() => start(plan, item.id)} />
                   </div>)}
