@@ -355,6 +355,7 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
   const [attemptTarget, setAttemptTarget] = useState<{ attempt: Attempt } | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
+  const focusPracticeComposer = useRef<object | null>(null);
   const [placement, setPlacement] = useState<{ text: string; selection: DraftSelection | null }>();
   const placeDraft = (text: string, selection: DraftSelection | null) => {
     setDraft(text);
@@ -368,6 +369,12 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
   }, [placement]);
   const pinned = useRef(true);
   const { restored, keeper, noteAnchor, flushAnchor } = useResume(lessonId, viewClient, library);
+  useLayoutEffect(() => {
+    if (!focusPracticeComposer.current || focusPracticeComposer.current !== activeClassroom.current
+      || !pausedQuestion || practiceTransition || !restored) return;
+    focusPracticeComposer.current = null;
+    input.current?.focus();
+  }, [pausedQuestion, practiceTransition, restored]);
   /** The saved reading position has been applied; from now on scrolling is recorded. */
   const placed = useRef(false);
   const sendVersions = useRef(new Map<string, number>());
@@ -840,12 +847,12 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
       draftBaseAt: work.answers.savedDraftAt(question.question.id),
       precedingDraftWrite: work.answers.draftBeingSaved(question.question.id), pausedAt: Date.now() };
     try { sessionStorage.setItem(pauseKey, JSON.stringify(paused)); } catch { /* Keep the pause in this view. */ }
+    focusPracticeComposer.current = classroom;
     setPausedQuestion(paused);
     setResumedQuestion(null);
     setPracticeTransition(false);
     setSendError(null);
     void work.answers.flushDraft(question.question.id);
-    requestAnimationFrame(() => input.current?.focus());
   };
 
   const resumeQuestion = async () => {
