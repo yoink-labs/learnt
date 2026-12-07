@@ -468,6 +468,7 @@ export class TurnService {
       selection: resolved?.attachment ?? null,
       selectedObject: resolved?.selectedObject ?? null,
       ...(resolved?.passage ? { passage: resolved.passage } : {}),
+      ...(resolved?.codeRun ? { codeRun: resolved.codeRun } : {}),
       changes,
     };
   }
