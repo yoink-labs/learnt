@@ -96,6 +96,10 @@ export class DemoAdapter implements TutorAdapter {
   send(params: TutorPrompt, sink: TurnSink): void {
     const thread = this.threads.get(params.threadId);
     if (!thread) throw new AdapterError("unknown_thread", `No thread ${params.threadId}`);
+    if (thread.transient && params.turnId.startsWith("practice_feedback_")) {
+      sink.completed("Read through your response and pick one claim. Add a specific example that shows how it works.", DEMO_MODEL);
+      return;
+    }
     if (this.inflight.has(params.turnId)) throw new AdapterError("duplicate_turn", `Turn ${params.turnId} already running`);
     if (params.coaching) {
       demoCoach(params.coaching, sink);

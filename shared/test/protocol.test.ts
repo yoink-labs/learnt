@@ -29,6 +29,7 @@ const EVENT_TYPES = new Set([
   "turn.completed",
   "turn.interrupted",
   "turn.failed",
+  "attempt.feedback",
 ]);
 
 describe("shared protocol fixture", () => {

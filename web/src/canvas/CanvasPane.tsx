@@ -244,6 +244,12 @@ export function CanvasPane({
   const textField = useRef<HTMLTextAreaElement>(null);
   const [equation, setEquation] = useState<EquationTarget | null>(null);
   const [noteEquation, setNoteEquation] = useState<{ note: Editing; target: EquationTarget; trigger: HTMLButtonElement } | null>(null);
+  const noteEquationFocus = useRef<HTMLButtonElement | null>(null);
+  useLayoutEffect(() => {
+    if (noteEquation) return;
+    noteEquationFocus.current?.focus({ preventScroll: true });
+    noteEquationFocus.current = null;
+  }, [noteEquation]);
   const focusedResult = useRef<typeof searchTarget>(null);
   const [jumped, setJumped] = useState<string | null>(null);
   useEffect(() => {
@@ -855,8 +861,8 @@ export function CanvasPane({
     requestAnimationFrame(() => textField.current?.focus());
   };
   const closeNoteEquation = () => {
+    noteEquationFocus.current = noteEquation?.trigger ?? null;
     setNoteEquation(null);
-    requestAnimationFrame(() => noteEquation?.trigger.focus({ preventScroll: true }));
   };
   const steps = history.steps;
   const graded = preview?.attempt ? gradedMarks(preview.attempt) : null;

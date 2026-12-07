@@ -1,7 +1,8 @@
 import { Prose } from "../markdown/Prose.tsx";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
-  MAX_PRACTICE_CARDS, MAX_PRACTICE_MARKS, WORLD_LIMIT, newCommandId, practicePending, practicePoint, practiceRemaining,
+  MAX_PRACTICE_ANSWER, MAX_PRACTICE_CARDS, MAX_PRACTICE_MARKS, OPEN_TEXT_PRACTICE_V1, WORLD_LIMIT,
+  newCommandId, practicePending, practicePoint, practiceRemaining,
   REVEAL_ORDER_LABEL, type Point, type PracticeChoice, type PracticeQuestion, type SavedPractice, type StudyGoalSummary,
 } from "@learnt/protocol";
 import { api, HttpError } from "../api.ts";
@@ -85,10 +86,25 @@ export function PracticePage({ initialGoalId }: { initialGoalId?: string }) {
           onFinished={() => { void reconnect(); }} /> : <>
           <p>Practice complete. {practicePending(pack) ? "Answers are waiting to sync." : "All answers synced."}</p>
           <ol className="practice-list">
-            {pack.download.questions.map((q) => <li key={q.cardId}>
-              <strong><Prose compact text={q.prompt} /></strong>
-              <span>{REVEAL_ORDER_LABEL[pack.progress[q.cardId]!.upload!.revealOrder]}</span>
-            </li>)}
+            {pack.download.questions.map((q) => {
+              const progress = pack.progress[q.cardId]!;
+              const upload = progress.upload!;
+              return <li key={q.cardId}>
+                <strong><Prose compact text={q.prompt} /></strong>
+                <span>{REVEAL_ORDER_LABEL[upload.revealOrder]}</span>
+                {q.kind === "open_text" && "text" in upload.answer && <>
+                  <p className="practice-response">{upload.answer.text}</p>
+                  {progress.feedback ? <section className="practice-explanation" aria-label="Tutor feedback">
+                    <strong>Tutor feedback</strong>
+                    <Prose text={progress.feedback} />
+                  </section> : progress.synced && <button className="btn btn--secondary" disabled={busy || !sync.online}
+                    onClick={() => void perform(() => shelf.requestFeedback(pack, q.cardId, async (downloadId, attemptId) => {
+                      if ((await api.session()).fingerprint !== pack.download.fingerprint) throw new Error("Reconnect to the Mac for this download to get feedback.");
+                      return api.practiceFeedback(downloadId, attemptId);
+                    }))}>Get tutor feedback</button>}
+                </>}
+              </li>;
+            })}
           </ol>
         </>}
       </> : <>
@@ -115,7 +131,7 @@ export function PracticePage({ initialGoalId }: { initialGoalId?: string }) {
         <form className="practice-form" onSubmit={(event) => {
           event.preventDefault();
           void perform(async () => {
-            const result = await api.practiceChoices(goal, goalId || undefined);
+            const result = await api.practiceChoices(goal, goalId || undefined, OPEN_TEXT_PRACTICE_V1);
             setPrepared(result);
             setSelected(result.cards.filter((c) => c.suggested).map((c) => c.cardId));
           });
@@ -145,7 +161,7 @@ export function PracticePage({ initialGoalId }: { initialGoalId?: string }) {
             </ul>
             <button className="btn btn--primary" disabled={busy || !sync.online || !selected.length} onClick={() => void perform(async () => {
               const cards = prepared.cards.filter((c) => selected.includes(c.cardId)).map(({ cardId, version }) => ({ cardId, version }));
-              const download = await api.practiceDownload(prepared.goal, cards);
+              const download = await api.practiceDownload(prepared.goal, cards, OPEN_TEXT_PRACTICE_V1);
               await shelf.add(download);
               void navigator.storage?.persist?.().catch(() => {});
               setPrepared(null);
@@ -169,6 +185,7 @@ function PracticeCard({ pack, question, busy, perform, onFinished }: {
   const id = pack.download.id;
   const locked = Boolean(progress?.upload);
   const saved = progress?.upload?.answer;
+  const answerText = saved && "text" in saved ? saved.text : text;
   const shownMarks = saved && "marks" in saved ? saved.marks : marks;
   const picture = question.diagram;
   const addMark = (point: Point) => setMarks((prior) => prior.length < MAX_PRACTICE_MARKS ? [...prior, point] : prior);
@@ -195,7 +212,10 @@ function PracticeCard({ pack, question, busy, perform, onFinished }: {
       {question.assets.map((asset) => <figure key={asset.hash}><img src={pack.download.assets[asset.hash]} alt={asset.name} /><figcaption>{asset.name}</figcaption></figure>)}
     </details>}
     {question.kind === "numeric" ? <label>Your answer{question.unit && ` (${question.unit})`}
-      <input value={saved && "text" in saved ? saved.text : text} maxLength={2000} disabled={locked || busy}
+      <input value={answerText} maxLength={MAX_PRACTICE_ANSWER} disabled={locked || busy}
+        onChange={(event) => setText(event.target.value)} />
+    </label> : question.kind === "open_text" ? <label>Your answer
+      <textarea value={answerText} maxLength={MAX_PRACTICE_ANSWER} rows={4} disabled={locked || busy}
         onChange={(event) => setText(event.target.value)} />
     </label> : <div>
       <p>{shownMarks.length} {shownMarks.length === 1 ? "candidate mark" : "candidate marks"}{!locked && " · Select positions on the diagram."}</p>
@@ -210,17 +230,17 @@ function PracticeCard({ pack, question, busy, perform, onFinished }: {
         <button className="btn btn--secondary" type="button" disabled={!marks.length} onClick={() => setMarks((p) => p.slice(0, -1))}>Undo mark</button>
       </form>}
     </div>}
-    {progress?.revealed && <section className="practice-explanation"><h4>Explanation</h4><Prose text={question.explanation} /></section>}
+    {progress?.revealed && question.explanation !== null && <section className="practice-explanation"><h4>Explanation</h4><Prose text={question.explanation} /></section>}
     {progress?.upload && <p role="status">Answer saved on this device. {REVEAL_ORDER_LABEL[progress.upload.revealOrder]}.</p>}
     <div className="practice-actions">
-      {!progress?.revealed && <button className="btn btn--secondary" disabled={busy}
+      {!progress?.revealed && question.explanation !== null && <button className="btn btn--secondary" disabled={busy}
         onClick={() => void perform(() => shelf.reveal(id, question.cardId))}>Reveal explanation</button>}
       {locked ? <button className="btn btn--primary" disabled={busy} onClick={() => void perform(async () => {
         await shelf.finish(id, question.cardId);
         onFinished();
       })}>{practiceRemaining(pack).length > 1 ? "Next question" : "Finish practice"}</button> :
         <button className="btn btn--primary" disabled={busy} onClick={() => void perform(() => shelf.answer(id, question, newCommandId(),
-          question.kind === "numeric" ? { text } : { marks }))}>Save answer</button>}
+          question.kind === "diagram_selection" ? { marks } : { text }))}>Save answer</button>}
     </div>
   </article>;
 }

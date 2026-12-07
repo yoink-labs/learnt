@@ -189,7 +189,7 @@ export function QuestionCard({ view, answers, markCount, marking, viewing, submi
       )}
       {last && (
         <div className={`question-result question-result--${last.result.status}`} role="status" data-testid="answer-result">
-          <strong>{STATUS_TEXT[last.result.status]}.</strong> <Prose text={last.result.feedback} />
+          <strong>{STATUS_TEXT[last.result.status]}.</strong> <Prose text={last.offline?.feedback ?? last.result.feedback} />
           {!viewing && "labels" in last.result && <div>{last.result.labels.join(", ")}</div>}
           {!viewing && written && last.answer && <pre className="question-answer__submitted">{last.answer}</pre>}
         </div>

@@ -123,10 +123,15 @@ test("edits the selected rendered equation in a notebook passage and canvas note
   await expect(block).toBeChecked();
   if (proof) await page.waitForTimeout(650);
   await page.keyboard.press("Escape");
+  await expect(reopenedNote).toBeFocused();
 
   const history = page.getByRole("slider", { name: "History" });
+  const preview = page.getByTestId("history-preview");
+  await expect(history).toBeEnabled();
   await history.press("Home");
+  await expect(preview).toContainText("Step 0 of");
   await history.press("ArrowRight");
+  await expect(preview).toContainText("Step 1 of");
   await expect(note.locator("math")).toHaveCount(2);
   await expect(note.getByRole("button", { name: /Edit equation/ })).toHaveCount(0);
   await note.locator("math").nth(1).click();
