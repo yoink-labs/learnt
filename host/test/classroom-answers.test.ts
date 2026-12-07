@@ -99,6 +99,40 @@ it("grades each keyed format, preserves written submissions, and replays public 
   expect(replay).toContainEqual(expect.objectContaining({ type: "attempt.submitted", result: { attempt: original } }));
 });
 
+it("counts answer drafts in lesson deletion previews and rejects confirmation after a draft edit", async () => {
+  const host = await startHost(tempDir(), { tutor: new FakeAdapter({ auto: false }) });
+  const lesson = await host.createLesson("Draft to review");
+  const { turnId } = (await host.send(lesson, "Ask a code question")).json().result;
+  await vi.waitFor(() => expect(host.fake.sinks.has(turnId)).toBe(true));
+  expect(host.fake.sinks.get(turnId)!.tool!({
+    name: "ask_question", actionId: cid(),
+    args: { questionId: "code", prompt: "Write a function", criteria: { kind: "code", rubric: "Check the return value." } },
+  })).toMatchObject({ ok: true });
+  host.fake.release(turnId);
+  await host.waitSettled(lesson);
+
+  const draft = `/api/v1/lessons/${lesson}/questions/code/answer-draft`;
+  const path = `/api/v1/library/data/lessons/${lesson}`;
+  const save = (answer: string) => host.request("PUT", draft, {
+    headers: { origin: host.origin }, body: { version: 1, lastAttempt: 0, input: { answer } },
+  });
+  const remove = (confirmation: string) => host.request("DELETE", path, {
+    headers: { origin: host.origin, "if-match": `"${confirmation}"` },
+  });
+  expect((await save("")).status).toBe(200);
+  expect((await host.get(path)).json()).toMatchObject({ drafts: 0 });
+  expect((await save("Private draft\n  first")).status).toBe(200);
+  const preview = await host.get(path);
+  expect(preview.json()).toMatchObject({ drafts: 1, blocked: null });
+  expect(preview.text).not.toContain("Private draft");
+
+  expect((await save("Private draft\n  revised")).status).toBe(200);
+  const stale = await remove(preview.json().confirmation);
+  expect(stale.status).toBe(409);
+  expect(stale.json().error.code).toBe("lesson_changed");
+  expect((await remove((await host.get(path)).json().confirmation)).status).toBe(200);
+});
+
 it("upgrades a populated pre-0048 library and retains versioned references, events and receipts", () => {
   const db = new Database(join(tempDir(), "upgrade.sqlite3"));
   try {
