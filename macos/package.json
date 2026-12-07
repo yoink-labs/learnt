@@ -5,6 +5,7 @@
   "description": "learnt native Mac client (React Native for macOS). Not an npm workspace: it pins its own React, so it installs separately (make mac-install).",
   "scripts": {
     "start": "react-native start",
+    "test": "node test/run-notebook-tests.mjs",
     "typecheck": "tsc -p tsconfig.json",
     "pods": "pod install --project-directory=macos",
     "build": "../scripts/build-mac.sh"
@@ -29,6 +30,8 @@
     "@react-native/metro-config": "0.83.10",
     "@react-native/typescript-config": "0.83.10",
     "@types/react": "^19.2.0",
+    "esbuild": "0.24.2",
+    "react-test-renderer": "19.2.0",
     "typescript": "^5.8.3"
   },
   "engines": {
