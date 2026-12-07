@@ -174,6 +174,16 @@ export class Database {
     if (this.conn.isOpen) this.conn.close();
   }
 
+  /** Read the library file without using the writer's page cache or waiting for locks. */
+  checkReadability(): void {
+    const reader = new DatabaseSync(this.path, { readOnly: true, timeout: 0 });
+    try {
+      reader.prepare("SELECT 1 FROM main.lessons NOT INDEXED LIMIT 1").get();
+    } finally {
+      reader.close();
+    }
+  }
+
   get(sql: string, ...params: Params): Row | undefined {
     return this.conn.prepare(sql).get(...params) as Row | undefined;
   }

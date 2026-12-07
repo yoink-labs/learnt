@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import { hostname } from "node:os";
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Duplex } from "node:stream";
-import { CHESS_CAPABILITY, SEARCH_FILTERS, isBankCommand, isCoachingCommand, isHistoryCommand, isObjectCommand, isObservationCommand, isQuestionCommand, type PairingOffer, type ServerFrame, type TutorInfo } from "@learnt/protocol";
+import { CHESS_CAPABILITY, SEARCH_FILTERS, isBankCommand, isCoachingCommand, isHistoryCommand, isObjectCommand, isObservationCommand, isQuestionCommand, type HostDiagnostics, type PairingOffer, type ServerFrame, type TutorInfo } from "@learnt/protocol";
 import type { TutorAdapter } from "@learnt/bridge";
 import { WebSocketServer, type WebSocket } from "ws";
 import {
@@ -348,6 +348,26 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     }
   }
 
+  async function diagnostics(): Promise<HostDiagnostics> {
+    let readable = false;
+    try {
+      db.checkReadability();
+      readable = true;
+    } catch {
+      logFailure("database_unreadable");
+    }
+
+    let ready = false;
+    try {
+      ready = (await withTimeout(adapter.readiness(), TUTOR_TIMEOUT_MS, "readiness")).ready === true;
+    } catch {
+      // Adapter exceptions may contain local paths or credentials.
+    }
+    if (!ready) logFailure("provider_unavailable");
+
+    return { host: { reachable: true }, database: { readable }, provider: { ready, demo: settings.adapter === "demo" } };
+  }
+
   // ------------------------------------------------------------ phone pairing
 
   /** A phone trades the pairing code shown on the Mac for its own persistent, revocable bearer token. */
@@ -501,6 +521,11 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     if (route === "/health") {
       if (!get) return sendError(res, 405, "bad_request", "Method not allowed");
       return sendJson(res, 200, { ok: true, schemaVersion: SCHEMA_VERSION });
+    }
+    if (route === "/diagnostics") {
+      if (principal.kind === "device") return sendError(res, 403, "forbidden", "Open diagnostics on the Mac host.");
+      if (!get) return sendError(res, 405, "bad_request", "Method not allowed");
+      return sendJson(res, 200, await diagnostics(), { "cache-control": "no-store" });
     }
     if (route === "/session" && get) {
       return sendJson(res, 200, {

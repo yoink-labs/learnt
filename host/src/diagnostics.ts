@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 type FailureCategory =
   | "authentication" | "authorization" | "invalid_request" | "not_found"
   | "conflict" | "rate_limited" | "unavailable" | "internal"
-  | "invalid_frame" | "event_transport" | "provider_unavailable"
+  | "invalid_frame" | "event_transport" | "database_unreadable" | "provider_unavailable"
   | "tutor_turn" | "learner_context" | "tutor_output"
   | "coaching_review" | "tutor_cleanup";
 
