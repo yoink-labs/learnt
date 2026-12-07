@@ -6,7 +6,7 @@ export type PackagePermission = "read_activity" | "run_engine";
 
 export interface PackageSummary {
   schemaVersion: typeof PACKAGE_SCHEMA_VERSION;
-  kind: "capability" | "lesson-pack";
+  kind: "capability" | "lesson-pack" | "prompt-collection";
   id: string;
   /** Stable major.minor.patch release. */
   version: string;
@@ -75,8 +75,18 @@ export interface LessonPackManifest extends ReleaseManifest {
 
 export type PackageManifest = CapabilityManifest | LessonPackManifest;
 
+export interface PromptCollectionManifest extends ReleaseManifest {
+  kind: "prompt-collection";
+  permissions: [];
+  prompts: { title: string; text: string }[];
+  suggestedActivities?: string[];
+  requiresPacks?: { id: string; title: string; minimumVersion: string }[];
+}
+
+export type CatalogManifest = PackageManifest | PromptCollectionManifest;
+
 export type PackageSource =
-  | { type: "catalog"; kind: PackageManifest["kind"]; id: string; version: string }
+  | { type: "catalog"; kind: CatalogManifest["kind"]; id: string; version: string }
   | { type: "file"; manifest: LessonPackManifest };
 
 export interface DependencyPreview {
@@ -93,7 +103,7 @@ export interface InstalledPackage {
 }
 
 export interface PackagePreview {
-  manifest: PackageManifest;
+  manifest: CatalogManifest;
   installedVersion: string | null;
   dependencies: DependencyPreview[];
   issues: string[];

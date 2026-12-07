@@ -24,6 +24,7 @@ import { parsePackageManifest } from "../src/packageProtocol.ts";
 import { releaseContentHash } from "../src/packageRelease.ts";
 import { resolveEngine, resolveRuntime, type CapabilityTool } from "../src/packageRuntime.ts";
 import { PackageStore } from "../src/packages.ts";
+import { Store } from "../src/store.ts";
 import { cid, startHost, tempDir, type Running } from "./harness.ts";
 
 const pack = parsePackageManifest(gridPack) as LessonPackManifest;
@@ -508,6 +509,10 @@ describe("package swap validation", () => {
       const source = catalog(pack);
       const installed = packages.install(command(source, packages.preview(source).token));
       const before = packages.library();
+      const store = new Store(db);
+      const selection = { id: pack.id, version: pack.version, activityId: pack.activities[0]!.id };
+      const { lessonId } = packages.openActivity(store, selection);
+      const savedLesson = store.snapshot(lessonId);
       expect(db.migrate()).toEqual(["0053_package_uninstall.sql"]);
       expect(packages.events(0).events).toMatchObject(installed.result.installed.map(({ manifest, installedAt }) => ({
         type: "package.installed", result: { id: manifest.id, installedAt },
@@ -518,6 +523,8 @@ describe("package swap validation", () => {
       expect(db.migrate(withBackfill)).toEqual([extra[0]]);
       expect(db.migrate(withBackfill)).toEqual([]);
       expect(packages.library()).toEqual(before);
+      expect(packages.openActivity(store, selection).lessonId).toBe(lessonId);
+      expect(store.snapshot(lessonId)).toEqual(savedLesson);
     } finally {
       db.close();
     }

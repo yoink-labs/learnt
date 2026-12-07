@@ -25,6 +25,7 @@ export const test = base.extend<{ host: JourneyHost; catalogUrl: string }>({
     await mkdir(testInfo.outputDir, { recursive: true });
     const dataDir = await mkdtemp(join(testInfo.outputDir, "library-"));
     const entry = testInfo.outputPath("journey-host.mjs");
+    const codeWorker = testInfo.outputPath("codeWorker.mjs");
     let child: ChildProcess | undefined;
     const researchTurns = new Map<number, string>();
     async function stop() {
@@ -57,8 +58,12 @@ export const test = base.extend<{ host: JourneyHost; catalogUrl: string }>({
     }
     try {
       await build({
-        entryPoints: [join(webRoot, "e2e", "host.ts")],
-        outfile: entry,
+        entryPoints: {
+          "journey-host": join(webRoot, "e2e", "host.ts"),
+          codeWorker: join(webRoot, "..", "host", "src", "codeWorker.ts"),
+        },
+        outdir: testInfo.outputDir,
+        outExtension: { ".js": ".mjs" },
         bundle: true,
         platform: "node",
         format: "esm",
@@ -99,6 +104,7 @@ export const test = base.extend<{ host: JourneyHost; catalogUrl: string }>({
       await stop();
       await rm(dataDir, { recursive: true, force: true });
       await rm(entry, { force: true });
+      await rm(codeWorker, { force: true });
     }
   },
 });

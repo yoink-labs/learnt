@@ -1,7 +1,9 @@
 import {
   MAX_PACK_FILE_BYTES,
+  MAX_PROMPT_SHARE_BYTES,
   PACKAGE_SCHEMA_VERSION,
   type CapabilityManifest,
+  type CatalogManifest,
   type InstallPackageCommand,
   type LessonPackManifest,
   type PackageManifest,
@@ -10,7 +12,7 @@ import {
   type PackExportSelection,
   type UninstallCapabilityCommand,
 } from "@learnt/protocol";
-import { arr, InvalidPayload, lit, obj, optional, parse, pattern, str, union, type Check } from "./protocol.ts";
+import { arr, InvalidPayload, lit, obj, optional, parse, pattern, promptContent, str, union, type Check } from "./protocol.ts";
 import { compareVersions } from "./packageRelease.ts";
 import { int } from "./protocol.ts";
 
@@ -19,7 +21,6 @@ const id = pattern(/^[a-z][a-z0-9]*(?:[-.][a-z0-9]+)*$(?![\s\S])/, "a lowercase 
 const version = pattern(/^(?:0|[1-9]\d{0,8})\.(?:0|[1-9]\d{0,8})\.(?:0|[1-9]\d{0,8})$(?![\s\S])/, "a stable major.minor.patch version");
 const packageName = pattern(/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$(?![\s\S])/, "an npm package name");
 const entry = pattern(/^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*\.(?:[cm]?js|wasm)$(?![\s\S])/, "a package-relative JavaScript or WASM entry");
-const kind = lit("capability", "lesson-pack");
 const permission = lit("read_activity", "run_engine");
 
 const bounded = (check: Check, max: number): Check => (v, p) => str({ max })(v, p) ?? check(v, p);
@@ -88,15 +89,28 @@ const lessonPack = obj({
   }), { min: 1, max: 64 }),
 });
 
-const packageManifest = union("kind", { capability, "lesson-pack": lessonPack });
+const promptCollection = obj({
+  ...summary,
+  kind: lit("prompt-collection"),
+  permissions: arr(permission, { max: 0 }),
+  prompts: arr(obj(promptContent), { min: 1, max: 100 }),
+  suggestedActivities: optional(arr(name(400), { max: 32 })),
+  requiresPacks: optional(arr(obj({ id: materialId, title: name(120), minimumVersion: version }), { max: 32 })),
+});
+
+const packageManifest = union("kind", { capability, "lesson-pack": lessonPack, "prompt-collection": promptCollection });
+const fileSource = obj({ type: lit("file"), manifest: lessonPack });
 const source = union("type", {
-  catalog: obj({ type: lit("catalog"), kind, id: materialId, version }),
-  file: obj({ type: lit("file"), manifest: lessonPack }),
+  catalog: obj({ type: lit("catalog"), kind: lit("capability", "lesson-pack", "prompt-collection"), id: materialId, version }),
+  file: fileSource,
 });
 const installCommand = obj({
   kind: lit("package.install"),
   commandId: str({ min: 1, max: 128, nonBlank: "must not be blank" }),
-  source,
+  source: union("type", {
+    catalog: obj({ type: lit("catalog"), kind: lit("capability", "lesson-pack"), id: materialId, version }),
+    file: fileSource,
+  }),
   previewToken: pattern(/^[a-f0-9]{64}$(?![\s\S])/, "a preview token"),
 });
 
@@ -133,10 +147,16 @@ function checkPack(manifest: LessonPackManifest): void {
   }
 }
 
-export function parsePackageManifest(value: unknown): PackageManifest {
-  const manifest = parse<PackageManifest>(packageManifest, value, "manifest");
+export function parsePackageManifest(value: unknown): CatalogManifest {
+  const manifest = parse<CatalogManifest>(packageManifest, value, "manifest");
   if (manifest.kind === "capability") checkCapability(manifest);
-  else checkPack(manifest);
+  else if (manifest.kind === "lesson-pack") checkPack(manifest);
+  else {
+    unique((manifest.requiresPacks ?? []).map(({ id }) => id), "manifest.requiresPacks");
+    if (Buffer.byteLength(JSON.stringify({ prompts: manifest.prompts })) > MAX_PROMPT_SHARE_BYTES) {
+      throw new InvalidPayload("manifest.prompts: prompt collection downloads must be 250 KB or smaller");
+    }
+  }
   return manifest;
 }
 

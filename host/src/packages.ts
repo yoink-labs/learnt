@@ -13,7 +13,6 @@ import {
   type PackagePreview,
   type PackageReceipt,
   type PackageSource,
-  type PackageSummary,
   type PackActivitySelection,
   type PackExportSelection,
   type PackLessonMaterial,
@@ -45,11 +44,6 @@ export class PackageStore {
     private readonly curated: () => readonly PackageManifest[] = () => bundledPackages,
     private readonly resolve = resolveRuntime,
   ) {}
-
-  catalog(): { packages: PackageSummary[] } {
-    return { packages: this.curated().map(({ schemaVersion, kind, id, title, author, version, description }) =>
-      ({ schemaVersion, kind, id, title, author, version, description })) };
-  }
 
   downloadPack(id: string, version: string): LessonPackManifest {
     const pack = this.curated().find((p): p is LessonPackManifest => p.kind === "lesson-pack" && p.id === id && p.version === version);

@@ -8,7 +8,7 @@ import { hasTerminalPractice } from "./terminalPractice.ts";
 import { backupLibrary } from "./backup.ts";
 import { createHost } from "./app.ts";
 import { macLaunchCommand } from "./launchFile.ts";
-import { defaultDataDir, makeSettings } from "./config.ts";
+import { defaultDataDir, makeSettings, PackagedTutorConfigError } from "./config.ts";
 import { runTerminal } from "./terminal.ts";
 import { connectTerminal, listenForTerminal } from "./terminalLaunch.ts";
 import { runPackagedHost } from "./packaged.ts";
@@ -230,7 +230,8 @@ if (args[0] === "--packaged-host") {
   console.log = console.info = console.error;
   void runPackagedHost(args[1] ?? "").catch((err: unknown) => {
     const message = err instanceof Error ? err.message : "";
-    const error = message.startsWith("Could not back up the library") || message.startsWith("Another learnt host")
+    const error = err instanceof PackagedTutorConfigError ||
+      message.startsWith("Could not back up the library") || message.startsWith("Another learnt host")
       ? message : "Could not start the local library. Check library access and reopen learnt.";
     process.stdout.end(JSON.stringify({ error }) + "\n");
     process.stdin.pause();

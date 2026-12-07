@@ -38,7 +38,7 @@ import {
   parseExplorationCommand,
   parseLessonCommand,
   parseStudyCommand,
-  parseSharedStudy,
+  parseSharedStudy, parseFocusBundleSelection,
   parseSettingsCommand,
   parseStudyTimeUpdate,
   parseAssessmentCommand,
@@ -222,7 +222,10 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   auth.devices = devices;
   const pairing = new PairingManager(devices, settings.pairingTtl);
   const bus = new EventBus();
-  const adapter = opts.adapter ?? loadAdapter(settings.adapter, settings.dataDir);
+  const adapterEnv = settings.daexRuntime
+    ? { ...process.env, LEARNT_DAEX_RUNTIME: settings.daexRuntime }
+    : process.env;
+  const adapter = opts.adapter ?? loadAdapter(settings.adapter, settings.dataDir, adapterEnv);
   const coaching = new CoachingService(canvas, questions, observations, bus, adapter, opts.workClock);
   const turns = new TurnService(store, bus, adapter, opts.openTimeoutMs, opts.idleTimeoutMs);
   const concepts = new ConceptStore(store, turns);
@@ -535,7 +538,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     }
     if (route === "/catalog" && get) {
       await catalog.refresh();
-      return sendJson(res, 200, packages.catalog(), { "cache-control": "no-store" });
+      return sendJson(res, 200, catalog.summaries(), { "cache-control": "no-store" });
     }
     const packDownload = /^\/catalog\/packs\/([^/]+)\/([^/]+)\/download$/.exec(route);
     if (packDownload && get) {
@@ -549,6 +552,9 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     }
     if (route === "/catalog/preview" && method === "POST") {
       const source = parsePackageSource(await readJson(req));
+      if (source.type === "catalog" && source.kind === "prompt-collection") {
+        return sendJson(res, 200, await catalog.previewCollection(source.id, source.version));
+      }
       await catalog.refresh();
       return sendJson(res, 200, packages.preview(source));
     }
@@ -650,7 +656,15 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     if (route === "/study/preview" && method === "POST") {
       return sendJson(res, 200, parseSharedStudy(await readJson(req)), { "cache-control": "no-store" });
     }
+    const exportOptions = /^\/study\/([^/]+)\/export\/options$/.exec(route);
+    if (exportOptions && get) {
+      return sendJson(res, 200, study.focusBundleOptions(decodeURIComponent(exportOptions[1]!)), { "cache-control": "no-store" });
+    }
     const exportRoute = /^\/study\/([^/]+)\/export$/.exec(route);
+    if (exportRoute && method === "POST") {
+      const selection = parseFocusBundleSelection(await readJson(req));
+      return sendJson(res, 200, study.exportFocusBundle(decodeURIComponent(exportRoute[1]!), selection), { "cache-control": "no-store" });
+    }
     if (exportRoute && get) {
       const schedule = query.get("schedule") ?? "flexible";
       if (schedule !== "fixed" && schedule !== "flexible") throw new InvalidPayload("Choose a flexible or fixed schedule.");
