@@ -152,10 +152,14 @@ export class AnswerStore {
     return this.check(questionId, questionVersion, () => ({ answer }), false);
   }
 
+  submitChoices(questionId: string, questionVersion: number, choices: number[]): Promise<Attempt | null> {
+    return this.check(questionId, questionVersion, () => ({ choices }), false);
+  }
+
   private async check(
     questionId: string,
     questionVersion: number,
-    body: () => Pick<SubmitAnswerCommand, "markIds" | "answer" | "expectedRevisions">,
+    body: () => Pick<SubmitAnswerCommand, "markIds" | "answer" | "choices" | "expectedRevisions">,
     waitForCanvas = true,
   ): Promise<Attempt | null> {
     if (this.view.submitting || this.history?.state.preview?.attempt) return null;

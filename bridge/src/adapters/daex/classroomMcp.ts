@@ -170,13 +170,20 @@ const tools = [
   },
   {
     name: "ask_question",
-    description: "Open a structured question. For an adaptive follow-up, use a new questionId and the exact skill ID. Set target if you know the supporting observation and its unresolved step, or set followUpTo to the specific attempt or help record the recommendation uses. When the learner chose Practice on a saved card, set practiceOf to that card.",
+    description: "Open a structured question. Choice keys are private and graded on the host. Open text and code save the exact response for tutor review against a private rubric. Code responses are never executed. For an adaptive follow-up, use a new questionId and the exact skill ID. Set target if you know the supporting observation and its unresolved step, or set followUpTo to the specific attempt or help record the recommendation uses. When the learner chose Practice on a saved card, set practiceOf to that card.",
     inputSchema: shape({
       questionId: id, prompt: { type: "string" }, topic: { type: "string" },
       skill: shape({ id, label: { type: "string" } }, ["id", "label"]),
       criteria: { oneOf: [
         shape({ kind: { const: "numeric" }, value: { type: "number" }, tolerance: { type: "number" }, unit: { type: "string" } }, ["kind", "value", "tolerance"]),
         shape({ kind: { const: "ring_intersection" }, ringIds: { type: "array", items: id }, tolerance: { type: "number" } }, ["kind", "ringIds", "tolerance"]),
+        shape({ kind: { const: "true_false" }, key: { type: "boolean" } }, ["kind", "key"]),
+        shape({
+          kind: { enum: ["single_choice", "multiple_choice"] },
+          options: { type: "array", items: { type: "string" }, minItems: 2, maxItems: 12 },
+          key: { type: "array", items: { type: "integer", minimum: 0 }, minItems: 1, uniqueItems: true, description: "Zero-based correct option indices. Single choice requires exactly one." },
+        }, ["kind", "options", "key"]),
+        shape({ kind: { enum: ["open_text", "code"] }, rubric: { type: "string", description: "Private evaluation criteria. Author a solution separately if learners should be able to reveal one." } }, ["kind", "rubric"]),
       ] },
       hints: { type: "array", items: { type: "string" } }, solution: { type: "string" },
       target: shape({ observationId: id, step: { type: "string" }, freshFor: id }, ["observationId", "step"]),

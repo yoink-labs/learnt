@@ -9,7 +9,7 @@ import type { AssetStore } from "./assets.ts";
 import type { CanvasStore } from "./canvas.ts";
 import { utcnow, type Row } from "./db.ts";
 import { InvalidPayload } from "./protocol.ts";
-import { toQuestion, type QuestionStore } from "./questions.ts";
+import { criteriaOf, toQuestion, type QuestionStore } from "./questions.ts";
 import type { TutorRouter } from "./routing.ts";
 import { CommandRejected, newId, payloadHash, toMessage, type Store } from "./store.ts";
 import type { StudyStore } from "./study.ts";
@@ -251,7 +251,8 @@ export class OfflinePractice {
         (SELECT MAX(a.submitted_at) FROM attempts a
          WHERE a.question_id = q.id AND a.question_version = q.version AND json_extract(a.result_json, '$.status') <> 'ungraded') AS last_attempt
       FROM bank_cards b JOIN questions q ON q.id = b.question_id AND q.version = b.question_version
-      JOIN lessons l ON l.id = b.lesson_id ORDER BY b.created_at DESC, b.id`);
+      JOIN lessons l ON l.id = b.lesson_id WHERE q.kind IN ('numeric', 'diagram_selection')
+      ORDER BY b.created_at DESC, b.id`);
     return cards.map((row) => {
       const question = toQuestion(row);
       const words = new Set(`${row.title} ${question.skill.label} ${question.topic ?? ""} ${question.prompt}`
@@ -296,6 +297,9 @@ export class OfflinePractice {
         JOIN questions q ON q.id = b.question_id AND q.version = b.question_version
         JOIN lessons l ON l.id = b.lesson_id WHERE b.id = ? AND b.question_version = ?`, card.cardId, card.version);
       if (!row) throw new CommandRejected("card_not_found", "A selected card changed or was removed. Prepare the selection again.", 409);
+      if (row.kind !== "numeric" && row.kind !== "diagram_selection") {
+        throw new InvalidPayload("This question format is available in connected classroom practice.");
+      }
       const { q, objects, explanation } = this.material(row);
       const attachments = q.turnId ? this.db.all("SELECT * FROM messages WHERE turn_id = ? ORDER BY position", q.turnId)
         .flatMap((message) => toMessage(message).attachments ?? []) : [];
@@ -314,8 +318,8 @@ export class OfflinePractice {
       const image = await diagram(objects, pack.assets);
       count(image?.uri.length ?? 0);
       pack.questions.push({
-        ...this.choice(row, false), kind: q.kind, ...(q.criteria.kind === "numeric" && q.criteria.unit ? { unit: q.criteria.unit } : {}),
-        explanation, criteria: q.criteria, objects, diagram: image, assets: [...references.values()],
+        ...this.choice(row, false), kind: row.kind, ...(q.criteria.kind === "numeric" && q.criteria.unit ? { unit: q.criteria.unit } : {}),
+        explanation, criteria: criteriaOf(row), objects, diagram: image, assets: [...references.values()],
       });
       items.push({ ...card, questionId: q.id, lessonId: q.lessonId, explanation });
     }
