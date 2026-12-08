@@ -70,8 +70,9 @@ refresh the transcript, question, draft, and diagram. The terminal keeps its
 own per-lesson composer draft and shows committed tutor replies as they arrive.
 Math appears as LaTeX source. For a typed question, use `:check <answer>`.
 For a diagram question, review the ring centers, radii and candidate marks,
-place candidates with `:mark <x> <y>`, and use `:check` to submit them. Type
-`:help` for the full command list.
+place candidates with `:mark <x> <y>`, and use `:check` to submit them. Use
+`:skip` to move past an open question without submitting an answer. Type `:help`
+for the full command list.
 
 ## Curated catalog releases
 
