@@ -467,13 +467,13 @@ function EvaluationCriteria({ item }: { item: Pick<AssessmentItem, 'publicCriter
 
 const ANSWER_LIMIT = 8000;
 
-function NumericAnswer({ label, answer, busy, onChange }: {
+function NumericAnswer({ label, answer, busy, onChange, source, setSource }: {
   label: string; answer: string; busy: boolean; onChange: (answer: string) => void;
+  source: string | null; setSource: (source: string | null) => void;
 }) {
-  const [source, setSource] = useState<string | null>(null);
   return <>
     <TextInput style={styles.input} maxLength={ANSWER_LIMIT} accessibilityLabel={label}
-      value={answer} editable={!busy && source === null} onChangeText={onChange} />
+      value={answer} editable={source === null} onChangeText={onChange} />
     {source === null
       ? <Button label="Equation editor" disabled={busy} onPress={() => setSource(answer)} />
       : <EquationEditor latex={source} display={false} numericAnswer limit={ANSWER_LIMIT}
@@ -492,9 +492,11 @@ function Pending({ item, response, index, last, pair, busy, act, onOpenLesson }:
   const [asking, setAsking] = useState(false);
   const [open, setOpen] = useState(false);
   const [finish, setFinish] = useState(false);
+  const [equationSource, setEquationSource] = useState<string | null>(null);
   const answer = local ?? response.draft ?? (item.options || item.diagram ? [] : '');
   const answerLabel = item.unit ? `Answer in ${item.unit}` : 'Your answer';
   const submission = response.state === 'submitted' ? response.attempts.at(-1) : undefined;
+  const roundActionsDisabled = busy || equationSource !== null;
   function ask(kind: 'clarification' | 'collaboration') {
     setAsking(true);
     void act({ kind, index, text: support }).then((saved) => {
@@ -515,7 +517,8 @@ function Pending({ item, response, index, last, pair, busy, act, onOpenLesson }:
             onPress={() => setLocal(item.kind === 'single' ? [i] : checked ? choices.filter((n) => n !== i) : [...choices, i])}
             style={[styles.button, checked && styles.checked]}><Prose style={styles.body} text={(checked ? '✓ ' : '') + option} /></Pressable>;
         })}</View>
-        : item.kind === 'numeric' ? <NumericAnswer label={answerLabel} answer={answer as string} busy={busy} onChange={setLocal} />
+        : item.kind === 'numeric' ? <NumericAnswer label={answerLabel} answer={answer as string} busy={busy} onChange={setLocal}
+          source={equationSource} setSource={setEquationSource} />
           : <TextInput multiline style={[styles.input, item.kind === 'code' && styles.code]}
             maxLength={ANSWER_LIMIT} accessibilityLabel={answerLabel} value={answer as string} onChangeText={setLocal} />}
     <View style={styles.actions}>
@@ -523,15 +526,15 @@ function Pending({ item, response, index, last, pair, busy, act, onOpenLesson }:
         <Button label={last ? 'Finish and debrief' : 'Next question'} primary disabled={busy} onPress={() => act({ kind: 'advance' })} />
         <Button label="Revise answer" disabled={busy} onPress={() => act({ kind: 'revise' })} />
       </> : <>
-        <Button label="Submit answer" primary disabled={busy || (!item.diagram && !answer.length)} onPress={() => act({ kind: 'submit', answer })} />
-        <Button label="Save draft" disabled={busy || local === undefined || JSON.stringify(local) === JSON.stringify(response.draft)}
+        <Button label="Submit answer" primary disabled={roundActionsDisabled || (!item.diagram && !answer.length)} onPress={() => act({ kind: 'submit', answer })} />
+        <Button label="Save draft" disabled={roundActionsDisabled || local === undefined || JSON.stringify(local) === JSON.stringify(response.draft)}
           onPress={() => act({ kind: 'draft', answer })} />
-        {!response.attempts.length && <Button label="Skip question" disabled={busy} onPress={() => act({ kind: 'skip' })} />}
+        {!response.attempts.length && <Button label="Skip question" disabled={roundActionsDisabled} onPress={() => act({ kind: 'skip' })} />}
       </>}
-      <Button label="Pause round" disabled={busy} onPress={() => act({ kind: 'pause' }, submission ? undefined : local)} />
-      <Button label={finish ? 'Cancel finish' : 'Finish early'} disabled={busy} onPress={() => setFinish(!finish)} />
+      <Button label="Pause round" disabled={roundActionsDisabled} onPress={() => act({ kind: 'pause' }, submission ? undefined : local)} />
+      <Button label={finish ? 'Cancel finish' : 'Finish early'} disabled={roundActionsDisabled} onPress={() => setFinish(!finish)} />
     </View>
-    {finish && <Button label="Finish round and open debrief" disabled={busy} onPress={() => act({ kind: 'finish' })} />}
+    {finish && <Button label="Finish round and open debrief" disabled={roundActionsDisabled} onPress={() => act({ kind: 'finish' })} />}
     <Button label={open ? 'Hide interviewer' : 'Ask the interviewer'} onPress={() => setOpen(!open)} />
     {open && <View style={styles.item}>
       <Text style={styles.meta}>{ASSESSMENT_FORMATS[pair ? 'pair' : 'independent'].rules}</Text>

@@ -61,11 +61,16 @@ test('saves, reopens and submits exact LaTeX entered with the Mac fraction contr
   let tree!: ReactTestRenderer;
   await act(async () => { tree = create(<AssessmentView conn={conn} target={null} onOpenLesson={() => {}} />); });
   t.after(() => act(async () => tree.unmount()));
-  const press = (label: string) => act(async () => {
-    const button = tree.root.findAllByType('NativePressable').find((node) =>
+  const button = (label: string) => {
+    const control = tree.root.findAllByType('NativePressable').find((node) =>
       (node.props.accessibilityLabel ?? node.findByType('NativeText').children.join('')) === label);
-    assert.ok(button && !button.props.disabled, `Expected enabled button: ${label}`);
-    return button.props.onPress();
+    assert.ok(control, `Missing button: ${label}`);
+    return control;
+  };
+  const press = (label: string) => act(async () => {
+    const control = button(label);
+    assert.ok(!control.props.disabled, `Expected enabled button: ${label}`);
+    return control.props.onPress();
   });
   const field = (label: string) => tree.root.findAllByType('NativeTextInput').find((node) => node.props.accessibilityLabel === label)!;
 
@@ -84,6 +89,11 @@ test('saves, reopens and submits exact LaTeX entered with the Mac fraction contr
   assert.equal(field('Your answer').props.value, latex);
   await press('Equation editor');
   assert.equal(field('LaTeX').props.value, latex);
+  await act(async () => field('LaTeX').props.onChangeText(`$$${latex}$$`));
+  assert.ok(tree.root.findAllByType('NativeView').some((node) => node.props.accessibilityLabel === latex));
+  for (const label of ['Submit answer', 'Save draft', 'Skip question', 'Pause round', 'Finish early']) {
+    assert.equal(button(label).props.disabled, true, label);
+  }
   await press('Cancel equation');
   await press('Submit answer');
   assert.equal(response.attempts[0]?.answer, latex);

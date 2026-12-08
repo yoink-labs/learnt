@@ -1,6 +1,6 @@
 import React, { useImperativeHandle, useRef, useState, type Ref, type RefObject } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, type StyleProp, type TextStyle } from 'react-native';
-import { delimit, equationAt, insertAt, readDerivation, structures, writeDerivation } from '@learnt/protocol';
+import { delimit, equationAt, insertAt, readDerivation, structures, tokenizeMath, writeDerivation } from '@learnt/protocol';
 import { colors } from '../theme';
 import { MathText } from './MathText';
 
@@ -69,6 +69,8 @@ export function EquationEditor({ latex, display, limit, disabled, saving, mathKe
   const multi = lines.length > 1 || !!original.prefix;
   const needsBlock = multi || /^\s|\s$|\n/.test(source);
   const equation = numericAnswer ? source : format(source, block || needsBlock);
+  const preview = numericAnswer && tokenizeMath(source).some(({ kind }) => kind === 'math')
+    ? source : delimit(source, block || needsBlock);
   const tooLong = equation.length > limit;
   const change = (value: string) => setLines((previous) => previous.map((entry, index) => index === active ? value : entry));
 
@@ -101,7 +103,7 @@ export function EquationEditor({ latex, display, limit, disabled, saving, mathKe
       autoCorrect={false} spellCheck={false} autoCapitalize="none" maxLength={limit}
       selection={selectionOverride} onSelectionChange={({ nativeEvent }) => { caret.current = nativeEvent.selection; }}
       onChangeText={(value) => { setSelectionOverride(undefined); change(value); }} />
-    {!!source.trim() && <ScrollView style={styles.preview}><MathText text={delimit(source, block || needsBlock)} style={styles.text} provisional /></ScrollView>}
+    {!!source.trim() && <ScrollView style={styles.preview}><MathText text={preview} style={styles.text} provisional /></ScrollView>}
     {tooLong && <Text style={styles.error} accessibilityRole="alert">This equation is too long for the text field.</Text>}
     <View style={styles.row}>
       {!numericAnswer && <>
