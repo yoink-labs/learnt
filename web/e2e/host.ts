@@ -201,6 +201,18 @@ $$\frac{1}{4}  +  \frac{2}{3}$$`;
       send({ kind: "research-ready", attempt: this.nextAttempt++, turnId: params.turnId });
       return;
     }
+    if (params.text === "The exercises feel long. Can we spend 9 minutes on clock drift?") {
+      const change = params.studyChange;
+      const activity = change?.activities.find(({ id }) => id === "clocks");
+      if (!change || activity?.minutes !== 10) throw new Error("Expected the recovered clock drift activity.");
+      const result = sink.tool!({
+        name: "propose_study_change", actionId: "shorten-clock-drift",
+        args: { id: activity.id, minutes: 9, revision: change.revision },
+      });
+      if (!result.ok) throw new Error(result.message);
+      sink.completed("Review the shorter duration for clock drift.", DEMO_MODEL);
+      return;
+    }
     if (params.text === "What is idempotency?") {
       sink.question?.({
         questionId: "retry-charge-count", prompt: "Two requests use the same idempotency key. How many charges should result?",

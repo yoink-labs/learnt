@@ -836,6 +836,11 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       }
       if (lessonRoute[2] === "commands" && method === "POST") {
         const cmd = parseLessonCommand(await readJson(req));
+        if (cmd.kind === "study.change_decide") {
+          const outcome = study.decideChange(lessonId, cmd);
+          bus.publish(outcome.events);
+          return sendJson(res, 200, outcome.receipt);
+        }
         if (isCoachingCommand(cmd)) {
           const outcome = coaching.apply(lessonId, cmd);
           bus.publish(outcome.events);

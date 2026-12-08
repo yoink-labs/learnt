@@ -3,12 +3,13 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
+import { chromium, expect } from '@playwright/test';
 import React from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { createHostApi, dueStudyItems, newCommandId, notebookBlockInput, studyDate, type CanvasObject, type KeepReplyCommand,
@@ -19,14 +20,14 @@ const hostBundle = resolve('../host/dist/learnt.mjs');
 const WebSocket = createRequire(hostBundle)('ws');
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, WebSocket });
 
-async function startHost(library: string, times?: { before: Date; after: Date }) {
+async function startHost(library: string, times?: { before: Date; after: Date }, bundle = hostBundle) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('LEARNT_')));
   const clock = times ? ['--import', `data:text/javascript,${encodeURIComponent(`
     import { mock } from 'node:test';
     mock.timers.enable({ apis: ['Date'], now: ${times.before.getTime()} });
     process.once('SIGUSR2', () => mock.timers.setTime(${times.after.getTime()}));
   `)}`] : [];
-  const child = spawn(process.execPath, [...clock, hostBundle, '--packaged-host', '1'.repeat(64)], {
+  const child = spawn(process.execPath, [...clock, bundle, '--packaged-host', '1'.repeat(64)], {
     env: { ...env, LEARNT_DATA_DIR: library, LEARNT_DEMO_DELAY_MS: '0' },
     stdio: ['pipe', 'pipe', 'inherit'],
   });
@@ -303,6 +304,163 @@ test('Mac Concept map shows two appearances and opens a notebook backlink at the
       item.props.target.lessonId === photo.lessonId && item.props.target.objectId === photo.objectId &&
       item.props.target.revision === undefined));
 
+  });
+
+test('Mac lesson Connections filters links and returns to the same draft and transcript position',
+  { timeout: 20_000 }, async (t) => {
+    const fixture = await mkdtemp(resolve('build', 'lesson-connections-'));
+    let host: Awaited<ReturnType<typeof startHost>> | undefined;
+    let tree: ReactTestRenderer | undefined;
+    t.after(async () => {
+      try {
+        await act(async () => tree?.unmount());
+      } finally {
+        try { await host?.stop(); }
+        finally { await rm(fixture, { recursive: true, force: true }); }
+      }
+    });
+    host = await startHost(resolve(fixture, 'library'));
+    const launch = { token: host.token, session: '', ...questionFile(resolve(fixture, 'home-questions.json')) };
+    Object.assign(globalThis, { learntTestLaunch: launch });
+    const { default: App } = await import(new URL('./mac-home-app.mjs?lesson-connections', import.meta.url).href);
+    const scrolls: { y: number; animated: boolean }[] = [];
+    await act(async () => {
+      tree = create(<App hostUrl={host!.hostUrl} windowId={windowId} />, {
+        createNodeMock: ({ props }) => props.testID === 'lesson-transcript'
+          ? { scrollTo: (offset: typeof scrolls[number]) => scrolls.push(offset), scrollToEnd() {} }
+          : null,
+      });
+    });
+    await until(() => launch.session, 'native bearer sign-in');
+    const api = createHostApi({ baseUrl: host.hostUrl, headers: () => ({ authorization: `Bearer ${launch.session}` }) });
+    const makeSource = async (title: string, quote: string) => {
+      const { result: { lesson } } = await api.createLesson(title);
+      const pageId = 'notes';
+      const blockId = 'passage';
+      await api.command(lesson.id, {
+        kind: 'notebook.compose', commandId: newCommandId(), pageId, title: `${title} notes`,
+        blocks: [{ kind: 'passage', id: blockId, text: quote }],
+      });
+      return { lesson, quote, source: { kind: 'notebook' as const, lessonId: lesson.id, pageId, blockId, revision: 1 } };
+    };
+    const origin = await makeSource('GPS measurements', 'The signal travel time determines the measured distance.');
+    const incoming = await makeSource('Distributed systems', 'Clock drift makes physical timestamps disagree across machines.');
+    const outgoing = await makeSource('Position estimates', 'The distance rings cross at two candidate positions.');
+    const unrelated = await makeSource('Repeat measurements', 'Signal timing gives another estimate of the distance.');
+    for (const [left, right] of [[incoming, origin], [origin, outgoing], [incoming, unrelated]] as const) {
+      const { result } = await api.connectConcepts({ commandId: newCommandId(), source: left.source, target: right.source });
+      assert.ok(result.connectionId, `fixture connection from ${left.lesson.title} to ${right.lesson.title}`);
+    }
+    assert.equal((await api.concepts()).connections.length, 3);
+    const question = 'How does the receiver use signal timing?';
+    const { result: { messageId } } = await api.command(origin.lesson.id, {
+      kind: 'message.send', commandId: newCommandId(), text: question,
+    });
+    await until(async () => (await api.snapshot(origin.lesson.id)).turns.some((turn) => turn.status === 'completed'), 'Demo reply');
+
+    const root = () => tree!.root;
+    const find = (id: string) => root().findAllByProps({ testID: id })[0];
+    const press = async (id: string) => {
+      const button = await until(() => find(id), id);
+      await act(async () => button.props.onPress());
+    };
+    const hasText = (view: typeof tree.root, value: string) =>
+      view.findAllByType('NativeText').some((text) => text.children.join('') === value);
+    const originalRow = await until(() => root().findAllByType('NativePressable').find((row) =>
+      hasText(row, origin.lesson.title)), 'original lesson in sidebar');
+    await act(async () => originalRow.props.onPress());
+    await until(() => find('tutor-message'), 'original transcript');
+    const draft = 'Would a drifting clock change this estimate?';
+    const selection = { start: 8, end: 16 };
+    const layoutTranscript = () => {
+      const transcript = find('lesson-transcript')!;
+      const anchor = transcript.findAllByType('NativeView').find((view) => view.props.collapsable === false && hasText(view, question));
+      assert.ok(anchor, 'working position is anchored to the learner message');
+      anchor.props.onLayout({ nativeEvent: { layout: { y: 92 } } });
+      transcript.props.onContentSizeChange(700, 1000);
+      return transcript;
+    };
+    await act(async () => {
+      const transcript = layoutTranscript();
+      transcript.props.onScroll({ nativeEvent: { contentOffset: { y: 116 }, layoutMeasurement: { height: 420 }, contentSize: { height: 1000 } } });
+      find('composer')!.props.onChangeText(draft);
+    });
+    await act(async () => find('composer')!.props.onSelectionChange({ nativeEvent: { selection } }));
+
+    const filterRequests: string[] = [];
+    const fetchHost = globalThis.fetch;
+    t.mock.method(globalThis, 'fetch', (input, init) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith('/concepts')) filterRequests.push(url.searchParams.get('lesson') ?? '');
+      return fetchHost(input, init);
+    });
+    await press('open-lesson-connections');
+    const fromLesson = await until(() => find('lesson-connections-outgoing'), 'outgoing links');
+    const backlinks = find('lesson-connections-incoming')!;
+    const panel = find('lesson-connections')!;
+    assert.deepEqual(filterRequests, [origin.lesson.id]);
+    assert.equal(panel.findAllByProps({ testID: 'lesson-connection' }).length, 2);
+    assert.ok(hasText(fromLesson, origin.quote) && hasText(fromLesson, outgoing.quote));
+    assert.ok(hasText(backlinks, incoming.quote) && hasText(backlinks, origin.quote));
+    assert.equal(hasText(panel, unrelated.quote), false);
+    await press('close-lesson-connections');
+    assert.equal(find('lesson-connections'), undefined);
+    assert.equal(find('composer')?.props.value, draft);
+    assert.deepEqual(scrolls, []);
+
+    await press('open-lesson-connections');
+    await press('lesson-connection-incoming-source-open');
+    const notebook = await until(() => root().findAllByType('NativeView').find((view) =>
+      view.props.accessibilityLabel === 'Lesson notebook' && hasText(view, incoming.quote)), 'backlink notebook passage');
+    assert.equal(find('lesson-title')?.props.children, incoming.lesson.title);
+    assert.ok(notebook.findAllByType('NativePressable').some((button) =>
+      button.props.accessibilityState?.selected && hasText(button, 'Distributed systems notes')));
+
+    await press('back-to-connection-lesson');
+    await until(() => find('tutor-message'), 'original transcript after return');
+    assert.equal(find('lesson-title')?.props.children, origin.lesson.title);
+    assert.equal(find('composer')?.props.value, draft);
+    assert.deepEqual(find('composer')?.props.selection, selection);
+    await act(async () => { layoutTranscript(); });
+    assert.deepEqual(scrolls, [{ y: 116, animated: false }]);
+    assert.equal(find('back-to-connection-lesson'), undefined);
+
+    // A citation in this same lesson writes a new reading position under the same key.
+    await api.command(origin.lesson.id, {
+      kind: 'notebook.compose', commandId: newCommandId(), pageId: 'clock', title: 'Receiver clock',
+      blocks: [{ kind: 'passage', id: 'drift', text: incoming.quote }],
+    });
+    const { result: { connectionId } } = await api.connectConcepts({
+      commandId: newCommandId(), source: { kind: 'message', lessonId: origin.lesson.id, messageId },
+      target: { kind: 'notebook', lessonId: origin.lesson.id, pageId: 'clock', blockId: 'drift', revision: 1 },
+    });
+    assert.ok(connectionId, 'the fixture saves a same-lesson chat citation');
+    await press('open-lesson-connections');
+    const openChat = await until(() => root().findAllByProps({ testID: 'lesson-connection-outgoing-source-open' })
+      .find((button) => button.props.accessibilityLabel === 'Open in chat, GPS measurements'), 'same-lesson chat citation');
+    await act(async () => openChat.props.onPress());
+    const cited = await until(() => find('search-target-message'), 'cited message highlighted');
+    await act(async () => {
+      cited.props.onLayout({ nativeEvent: { layout: { y: 50 } } });
+      const transcript = find('lesson-transcript')!;
+      transcript.props.onContentSizeChange(700, 1000);
+      transcript.props.onScroll({ nativeEvent: { contentOffset: { y: 10 }, layoutMeasurement: { height: 420 }, contentSize: { height: 1000 } } });
+    });
+    assert.deepEqual(scrolls.at(-1), { y: 10, animated: false });
+    const clientId = `macos_${windowId}`;
+    await until(async () => (await api.reading(origin.lesson.id, clientId)).anchor?.offset === 10, 'citation position saved');
+
+    await press('back-to-connection-lesson');
+    await until(() => find('tutor-message'), 'original transcript after same-lesson citation');
+    await act(async () => { layoutTranscript(); });
+    assert.deepEqual(scrolls.map(({ y }) => y), [116, 10, 116]);
+    assert.equal(find('composer')?.props.value, draft);
+    assert.deepEqual(find('composer')?.props.selection, selection);
+    assert.equal(find('search-target-message'), undefined);
+    await until(async () => {
+      const { anchor } = await api.reading(origin.lesson.id, clientId);
+      return anchor?.messageId === messageId && anchor.offset === 24;
+    }, 'original reading position saved again');
   });
 
 test('Mac Home persists isolated question retries, respects Settings, continues drafts and opens due practice',
@@ -1474,6 +1632,114 @@ test('Mac edits an unstarted duration, refits overflow and preserves a stale dra
     }
   }
 });
+
+test('Mac Study Plan resumes an unanswered diagnostic question and keeps its evidence after finishing early',
+  { timeout: 45_000 }, async () => {
+    const fixture = await mkdtemp(resolve('build', 'diagnostic-journey-'));
+    const cleanup: Array<() => Promise<void>> = [];
+    try {
+      const bundle = resolve(fixture, 'learnt.mjs');
+      await copyFile(hostBundle, bundle);
+      await symlink(resolve('../web/dist'), resolve(fixture, 'web'), 'dir');
+      const { hostUrl, token, stop } = await startHost(resolve(fixture, 'library'), undefined, bundle);
+      cleanup.unshift(stop);
+      const launch = { token, session: '' };
+      Object.assign(globalThis, { learntTestLaunch: launch });
+      const { default: App } = await import(new URL('./mac-home-app.mjs?run=diagnostic', import.meta.url).href);
+      let tree!: ReactTestRenderer;
+      await act(async () => { tree = create(<App hostUrl={hostUrl} windowId={windowId} />); });
+      cleanup.unshift(async () => { await act(async () => tree.unmount()); });
+      await until(() => launch.session, 'native bearer sign-in');
+      const headers = { authorization: `Bearer ${launch.session}` };
+      const api = createHostApi({ baseUrl: hostUrl, headers: () => headers });
+      let goalId = '';
+      await act(async () => {
+        const { result } = await api.studyCommand({ kind: 'study.create', commandId: newCommandId(), target: {
+          title: 'Backend API interview', description: 'Practice safe retries and cursor pagination.',
+          deadline: studyDate('UTC', new Date(Date.now() + 14 * 86_400_000)), timezone: 'UTC', availability: Array(7).fill(60),
+        } });
+        goalId = result.goalId;
+      });
+      await until(async () => (await api.studyPlan(goalId)).research === 'ready', 'goal ready');
+      const hasText = (pattern: RegExp) => tree.root.findAll((node) =>
+        node.type === 'NativeText' && pattern.test(node.children.join(''))).length > 0;
+      const press = async (id: string) => {
+        const button = await until(() => tree.root.findAllByProps({ testID: id }).find((node) => !node.props.disabled), id);
+        await act(async () => { button.props.onPress(); });
+      };
+
+      const browser = await chromium.launch();
+      cleanup.unshift(() => browser.close());
+      const context = await browser.newContext();
+      async function openEmbedded() {
+        const classroom = await until(() => tree.root.findAll((node) => node.type === 'LearntClassroom')[0], 'embedded classroom');
+        assert.equal(classroom.parent?.props.accessibilityElementsHidden, false);
+        const request = classroom.props.request;
+        assert.equal(request.hostUrl, hostUrl);
+        assert.equal(request.mode, 'chat');
+        // Reproduce the AppKit navigation and request for the same host and lesson.
+        const exchange = await context.request.get(`${hostUrl}/auth/embedded?${new URLSearchParams({ lesson: request.lessonId })}`,
+          { headers, maxRedirects: 0 });
+        assert.equal(exchange.status(), 303);
+        const page = await context.newPage();
+        await page.addInitScript(({ request, viewId }) => {
+          Object.assign(window, { learntMacRequest: request, learntMacViewId: viewId });
+        }, { request, viewId: `macview_${request.windowId}` });
+        await page.goto(new URL(exchange.headers().location!, hostUrl).href);
+        return { page, lessonId: String(request.lessonId) };
+      }
+
+      await press('open-study-plan');
+      await until(() => hasText(/^Start diagnostic$/), 'Start diagnostic');
+      await press('study-diagnostic');
+      const started = await openEmbedded();
+      const firstCard = started.page.getByRole('region', { name: 'Question', exact: true });
+      await expect(firstCard).toContainText('Question 1 of 2');
+      await firstCard.getByRole('textbox', { name: 'Your answer' }).fill('1');
+      await firstCard.getByRole('button', { name: 'Check my answer' }).click();
+      await expect(firstCard).toContainText('Question 2 of 2');
+      await firstCard.getByTestId('question-step').first().click();
+      await expect(firstCard.getByTestId('answer-result')).toContainText('Correct');
+      const firstAttempt = (await api.questions(started.lessonId)).questions[0]!.attempts[0]!;
+      assert.equal(firstAttempt.answer, '1');
+      await press('diagnostic-study-plan');
+      await started.page.close();
+      await until(() => hasText(/^Resume diagnostic$/), 'Resume diagnostic');
+      await press('study-diagnostic');
+      const resumed = await openEmbedded();
+      assert.equal(resumed.lessonId, started.lessonId);
+      const resumedCard = resumed.page.getByRole('region', { name: 'Question', exact: true });
+      await expect(resumedCard).toContainText('Question 2 of 2');
+      await expect(resumedCard).toContainText('An API has 53 records');
+      await expect(resumedCard.getByRole('textbox', { name: 'Your answer' })).toHaveValue('');
+      console.log('Mac Study Plan reopened the same diagnostic at unanswered question 2 of 2.');
+
+      await resumed.page.getByRole('button', { name: 'Finish early' }).click();
+      await resumed.page.getByRole('button', { name: 'Finish diagnostic' }).click();
+      await expect(resumed.page.getByRole('region', { name: 'Goal diagnostic' })).toContainText('Diagnostic finished');
+      await expect(resumedCard.getByRole('button', { name: 'Check my answer' })).toHaveCount(0);
+      await press('diagnostic-study-plan');
+      await resumed.page.close();
+      await until(() => hasText(/^Diagnostic finished$/) && hasText(/^Review diagnostic$/)
+        && hasText(/Solved on your own$/) && hasText(/^Still untested: .*Cursor pagination/), 'finished Mac Study Plan with skill evidence');
+      const plan = await api.studyPlan(goalId);
+      assert.ok(plan.diagnosticFinishedAt);
+      assert.deepEqual(plan.items.find((item) => item.id === 'retries')?.evidence,
+        { status: 'independent', lessonId: started.lessonId, attemptId: firstAttempt.id });
+      assert.equal(plan.items.find((item) => item.id === 'paging')?.evidence.status, 'unknown');
+      const { questions } = await api.questions(resumed.lessonId);
+      assert.deepEqual(questions[0]!.attempts, [firstAttempt]);
+      assert.deepEqual(questions[1]!.attempts, []);
+      console.log('Remounted Mac Study Plan showed completion. The first answer remained independent evidence and the second skill stayed untested.');
+    } finally {
+      try {
+        for (const dispose of cleanup) await dispose();
+      } finally {
+        Reflect.deleteProperty(globalThis, 'learntTestLaunch');
+        await rm(fixture, { recursive: true, force: true });
+      }
+    }
+  });
 
 test('Home questions survive two windows, slow writes and a damaged file', async () => {
   let file: string | null = null;
