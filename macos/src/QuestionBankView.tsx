@@ -128,7 +128,7 @@ function Detail({ data, onOpenExchange, onOpenDiagram, onPractice, practicing, e
         </Pressable>
       </View>
       <Pressable accessibilityRole="link" onPress={onOpenExchange}>
-        <Text style={styles.secondaryText}>Open original exchange in browser</Text>
+        <Text style={styles.secondaryText}>Open original exchange</Text>
       </Pressable>
       {card.reason && <Prose style={styles.muted} text={card.reason} />}
       {error && <Text style={styles.error}>{error}</Text>}
@@ -180,7 +180,7 @@ function Detail({ data, onOpenExchange, onOpenDiagram, onPractice, practicing, e
   );
 }
 
-export function QuestionBankView({ conn, onOpenLesson, cardId }: { conn: HostConnection; onOpenLesson(lessonId: string): void; cardId?: string }) {
+export function QuestionBankView({ conn, onOpenLesson, cardId }: { conn: HostConnection; onOpenLesson(lessonId: string, messageId?: string): void; cardId?: string }) {
   const [bank, setBank] = useState<QuestionBank | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
@@ -280,9 +280,7 @@ export function QuestionBankView({ conn, onOpenLesson, cardId }: { conn: HostCon
           <Detail data={revisit} imageSource={conn.imageSource} onOpenDiagram={() => {
             Linking.openURL(`${conn.hostUrl}/#/bank/${encodeURIComponent(revisit.card.id)}`).catch((err: Error) => setError(err.message));
           }} onOpenExchange={() => {
-            const message = revisit.exchange.messageId;
-            const route = `#/lessons/${encodeURIComponent(revisit.card.lessonId)}${message ? `?message=${encodeURIComponent(message)}` : ''}`;
-            Linking.openURL(`${conn.hostUrl}/${route}`).catch((err: Error) => setError(err.message));
+            onOpenLesson(revisit.card.lessonId, revisit.exchange.messageId ?? undefined);
           }} practicing={practicing === revisit.card.id} onPractice={() => practice(selected)} error={practiceError} />
         ) : (
           <View style={styles.center}>

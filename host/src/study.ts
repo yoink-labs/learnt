@@ -1,7 +1,7 @@
 import {
   DEFAULT_REVIEW_INTERVALS, questionStatus, strongest, studyDate, type BridgeErrorBody, type FocusBundleOptions, type FocusBundleSelection, type OpenQuestionCommand, type ReviewInterval, type SharedFocusBundle, type SharedStudyPlan, type StudySchedule, type LessonEvent, type StudyChangedEvent, type StudyCommand, type StudyCommandResult,
   type QuestionState, type RevisedSlot, type StudyActivity, type StudyGoalSummary, type StudyItem, type StudyLibrary, type StudyPlan, type StudyProposal, type StudyTarget,
-  type StudyTiming, type StudyTurn,
+  type AssistanceSeen, type StudySubmissionHelp, type StudyTiming, type StudyTurn,
 } from "@learnt/protocol";
 import { LEARNER } from "./canvas.ts";
 import { assessmentGoalEvidence } from "./assessment.ts";
@@ -30,6 +30,19 @@ interface Goal extends StudyGoalSummary {
 }
 
 type GoalBooking = NonNullable<StudyItem["sharedWith"]> & { date: string; skillId: string; minutes: number; shareable: boolean };
+type GoalSubmission = StudySubmissionHelp & { skillId: string; submittedAt: string };
+
+function helpAfter(submissions: readonly GoalSubmission[], skillId: string, attemptId: string | null): StudySubmissionHelp[] {
+  const citedIndex = submissions.findIndex((entry) => entry.attemptId === attemptId);
+  const cited = submissions[citedIndex];
+  if (!cited) return [];
+  return submissions.filter((entry, index) => entry.skillId === skillId && entry.assistance.length > 0 && (
+    entry.submittedAt > cited.submittedAt ||
+    // Classroom rows have insertion order, and submissions within a round have response order.
+    (entry.submittedAt === cited.submittedAt && index > citedIndex && entry.assessment?.runId === cited.assessment?.runId)
+  )).sort((a, b) => a.submittedAt.localeCompare(b.submittedAt))
+    .map(({ skillId: _skillId, submittedAt: _submittedAt, ...help }) => help);
+}
 
 function prerequisiteActivities(activities: readonly StudyActivity[]): Set<string> {
   return new Set(activities.flatMap(({ id, prerequisiteIds }) => prerequisiteIds?.length ? [id, ...prerequisiteIds] : []));
@@ -136,6 +149,20 @@ export class StudyStore {
     return this.db.read(() => this.planIn(this.goal(id, includeDeleted), { includeMissedSlots: true }));
   }
 
+  private classroomSubmissions(goalId: string): GoalSubmission[] {
+    return this.db.all(`SELECT a.id, a.lesson_id, a.submitted_at, a.assistance_json, COALESCE(q.skill_id, q.id) AS skill_id
+      FROM attempts a JOIN questions q ON q.id = a.question_id AND q.version = a.question_version
+      WHERE a.lesson_id IN (
+        SELECT lesson_id FROM study_sessions WHERE goal_id = ?
+        UNION SELECT lesson_id FROM study_reviews WHERE goal_id = ?
+        UNION SELECT l.lesson_id FROM study_objective_links l JOIN study_goals g ON g.lesson_id = l.owner_id
+          WHERE l.goal_id = ? AND g.deleted_at IS NULL
+      ) ORDER BY a.rowid`, goalId, goalId, goalId).map((row) => ({
+      attemptId: String(row.id), lessonId: String(row.lesson_id), submittedAt: String(row.submitted_at), skillId: String(row.skill_id),
+      assistance: [...new Set((JSON.parse(String(row.assistance_json)) as AssistanceSeen[]).map(({ kind }) => kind))],
+    }));
+  }
+
   private planIn(goal: Goal, { calendar = this.calendar(goal.id), includeMissedSlots = false } = {}): StudyPlan {
     const today = studyDate(goal.target.timezone);
     const bookings = goal.archivedAt ? [] : this.otherBookings(goal.id, calendar.dates);
@@ -158,7 +185,8 @@ export class StudyStore {
     const diagnosticFinishedAt = diagnosticLessonId ? this.store.diagnosticIn(diagnosticLessonId)?.finishedAt : null;
     const diagnostic = diagnosticLessonId ? this.questions.listIn(diagnosticLessonId).questions : [];
     const activities = goal.proposal?.activities ?? [];
-    const { evidence: assessment, anchors } = calendar.current?.assessment ?? assessmentGoalEvidence(this.db, goal.id);
+    const { evidence: assessment, anchors, submissions: assessmentSubmissions } = calendar.current?.assessment ?? assessmentGoalEvidence(this.db, goal.id);
+    let submissions: GoalSubmission[] | undefined;
     const reviews = calendar.current?.reviews ?? reviewTimeline(this.db, {
       id: goal.id, today, timezone: goal.target.timezone, intervals: goal.intervals, activities,
     }, anchors);
@@ -207,8 +235,12 @@ export class StudyStore {
       }
       const review = reviewed.get(activity.skillId);
       if (review) evidence = { status: "independent", lessonId: review.lessonId, attemptId: review.attemptId };
+      const subsequentHelp = evidence.status === "independent"
+        ? helpAfter(submissions ??= [...this.classroomSubmissions(goal.id), ...assessmentSubmissions], activity.skillId, evidence.attemptId)
+        : [];
       return {
         ...activity, date, ...(sharedWith ? { sharedWith } : {}), lessonId, evidence,
+        ...(subsequentHelp.length ? { subsequentHelp } : {}),
         completed: practiceCompleted(activity.skillId, practice),
       };
     });

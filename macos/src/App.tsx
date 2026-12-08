@@ -4,7 +4,7 @@ import { ANNOTATION_INKS, pruneMissingRecentLessons, TEXT_SIZES, type Lesson, ty
 import { connect, connectRestoredLibrary, type MacHostConnection, type RestoredLibraryLaunch } from './host';
 import { LessonView } from './LessonView';
 import { HomeView } from './HomeView';
-import { StudyPlanView } from './StudyPlanView';
+import { StudyPlanView, type RescheduleRefresh } from './StudyPlanView';
 import { AssessmentView, type AssessmentTarget } from './AssessmentView';
 import { syncPracticeInBackground } from './practiceStorage';
 import { PracticeView } from './PracticeView';
@@ -107,6 +107,8 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
   const [selectedGoal, setSelectedGoal] = useState<string | null>(null);
   const [planView, setPlanView] = useState<{ conn: MacHostConnection; goalId: string | null; plan?: StudyPlan | null; error?: string }>();
   const [planRefresh, setPlanRefresh] = useState(0);
+  // The cached plan can still be visible after leaving and reopening Study Plan.
+  const [rescheduleRefresh, setRescheduleRefresh] = useState<RescheduleRefresh>();
   const planGoal = panel === 'home' ? null : selectedGoal;
   const visiblePlan = planView?.conn === conn && planView?.goalId === planGoal ? planView : undefined;
 
@@ -211,6 +213,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
     setSelected(null);
     setSelectedGoal(null);
     setPlanView(undefined);
+    setRescheduleRefresh(undefined);
     setPacks(null);
     setListError(null);
     setPacksError(null);
@@ -482,6 +485,8 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
             </>}
             {visiblePlan?.plan !== undefined
               ? <StudyPlanView key={visiblePlan.plan?.id} conn={conn} plan={visiblePlan.plan} refresh={refresh} colors={colors} scale={scale}
+                rescheduleRefresh={rescheduleRefresh}
+                onRescheduleRefresh={(state) => { if (activeConnection.current === conn) setRescheduleRefresh(state); }}
                 visible={!settingsOpen} onSettings={() => setSettings('models')} onOpen={(id) => { openLesson(id); refresh(); }}
                 onOpenConcept={(goalId, conceptId) => setPanel('concepts', { goalId, conceptId })}
                 onImport={(id) => {

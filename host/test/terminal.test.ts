@@ -197,6 +197,54 @@ it("checks a typed answer against the browser-created question and keeps LaTeX i
   }
 });
 
+it("records a terminal hint before the first attempt and preserves the attempt after a reveal and reopen", async () => {
+  const { browser, close, terminal } = await classroom();
+  try {
+    const lesson = await browser.createLesson("Help with fractions");
+    await browser.send(lesson, "Teach me how to add fractions");
+    await browser.waitSettled(lesson);
+    async function questionState() {
+      const response = await browser.get(`/api/v1/lessons/${lesson}/questions`);
+      expect(response.status).toBe(200);
+      return (response.json() as LessonQuestions).questions[0]!;
+    }
+    const { question } = await questionState();
+    const [step] = FRACTIONS_FIXTURE.steps;
+
+    const checked = await terminal(":lessons\n:open 1\n:hint\n:check 6\n:quit\n");
+    expect(checked).toContain(`Hint 1\n  ${step.hints[0]}`);
+    expect(checked).toContain("Answer checked");
+    const beforeReveal = await questionState();
+    const [hint] = beforeReveal.evidence;
+    const [attempt] = beforeReveal.attempts;
+    expect(beforeReveal.evidence).toEqual([expect.objectContaining({
+      kind: "hint", level: 1, questionId: question.id, questionVersion: question.version,
+    })]);
+    expect(beforeReveal.attempts).toEqual([expect.objectContaining({
+      number: 1, questionId: question.id, questionVersion: question.version, answer: "6",
+      assistance: [{ kind: "hint", evidenceId: hint!.id, level: 1 }],
+    })]);
+    expect(hint!.sequence).toBeLessThan(attempt!.sequence);
+
+    const revealed = await terminal(":reveal\n:quit\n");
+    expect(revealed).toContain(`Revealed answer\n  ${step.solution}`);
+    const afterReveal = await questionState();
+    expect(afterReveal.attempts).toEqual(beforeReveal.attempts);
+    expect(afterReveal.evidence).toEqual([hint, expect.objectContaining({
+      kind: "reveal", questionId: question.id, questionVersion: question.version,
+    })]);
+    expect(afterReveal.evidence[1]!.sequence).toBeGreaterThan(attempt!.sequence);
+
+    const reopened = await terminal(":quit\n");
+    expect(reopened).toContain(`Latest hint\n  ${step.hints[0]}`);
+    expect(reopened).toContain(`Revealed answer\n  ${step.solution}`);
+    expect(reopened).toContain(`Last check\n  ${attempt!.result.feedback}`);
+    expect(await questionState()).toEqual(afterReveal);
+  } finally {
+    await close();
+  }
+});
+
 it("refuses terminal sign-in unless --terminal-access is enabled", async () => {
   const dir = tempDir();
   const browser = await startHost(dir, { adapter: "demo", tutor: new DemoAdapter(0) });
