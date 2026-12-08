@@ -3,6 +3,7 @@ import { searchLink } from "./search.ts";
 /** An address in the library. A selection narrows a message to UTF-16 offsets. */
 export type ConceptSource =
   | { kind: "message"; lessonId: string; messageId: string; range?: { start: number; end: number } }
+  | { kind: "photo"; lessonId: string; objectId: string }
   | { kind: "object"; lessonId: string; objectId: string; revision: number }
   | { kind: "notebook"; lessonId: string; pageId: string; blockId: string; revision: number };
 
@@ -58,6 +59,7 @@ export function conceptSourceKey(source: ConceptSource): string {
 
 export function conceptSourceLink(source: ConceptSource): string {
   if (source.kind === "notebook") return searchLink(source);
+  if (source.kind === "photo") return searchLink({ ...source, kind: "object" });
   const lesson = `/lessons/${encodeURIComponent(source.lessonId)}`;
   if (source.kind === "object") return `${lesson}?object=${encodeURIComponent(source.objectId)}&rev=${source.revision}&citation=1`;
   const range = source.range ? `&start=${source.range.start}&end=${source.range.end}` : "";

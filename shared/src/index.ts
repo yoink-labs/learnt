@@ -38,3 +38,4 @@ export * from "./codeRuns.ts";
 
 export * from "./learningSettings.ts";
 export * from "./recentLessons.ts";
+export * from "./whyText.ts";

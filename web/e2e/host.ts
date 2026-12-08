@@ -39,6 +39,7 @@ if (!dataDir || !webDist || port === undefined || !process.send) {
 }
 
 const MARKDOWN_PROMPT = "Can you format the steps for checking my work?";
+const PHOTO_CONCEPT_PASSAGE = "Subtract five from both sides to keep the equation balanced.";
 const FREEFORM_QUESTION = {
   questionId: "fraction-addition",
   prompt: "Write 1/4 and 2/3 as twelfths, then add them.",
@@ -59,6 +60,20 @@ class JourneyTutor extends DemoAdapter {
   private failFreeform = true;
 
   override async send(params: TutorPrompt, sink: TurnSink): Promise<void> {
+    const comparison = params.conceptComparison;
+    if (comparison?.source === PHOTO_CONCEPT_PASSAGE) {
+      const targetQuote = "Divide by two.";
+      sink.completed(JSON.stringify(comparison.target.split("\n").includes(targetQuote) ? {
+        sourceConcept: "Equation balance", targetConcept: "Isolating a variable", relation: "explains",
+        explanation: "Both steps apply the same operation to both sides of the equation.",
+        sourceQuote: comparison.source, targetQuote,
+      } : null), DEMO_MODEL);
+      return;
+    }
+    if (params.text === PHOTO_CONCEPT_PASSAGE) {
+      sink.completed("Subtracting the same amount from both sides keeps them equal.", DEMO_MODEL);
+      return;
+    }
     if (params.turnId.startsWith("practice_selection_") && params.text.includes("Payment retries")) {
       const { candidates } = JSON.parse(params.text.split("\n").at(-1)!);
       const card = candidates.find((entry: { prompt: string }) => entry.prompt === RETRY_EXERCISE.prompt);
