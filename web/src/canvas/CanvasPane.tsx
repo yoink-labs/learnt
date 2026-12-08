@@ -675,7 +675,7 @@ export function CanvasPane({
   // ------------------------------------------------------------ pointer
 
   const onPointerDown = (e: PointerEvent<SVGSVGElement>) => {
-    if (e.button !== 0 || drag || (e.target as Element).closest("[data-reply-link], [data-chess-interactive], .prose a, .equation__edit")) return;
+    if (e.button !== 0 || drag || (e.target as Element).closest("[data-reply-link], [data-chess-interactive], .prose a, .equation__edit, .equation__copy")) return;
     if (scrollableMath(e.target as Element)) return;
     if (editing) commitEditing();
     flushNudge();
@@ -778,7 +778,7 @@ export function CanvasPane({
 
   /** Shortcuts for the whole pane (tools, undo); typing in the label editor keeps its own. */
   const onPaneKeyDown = (e: KeyboardEvent<HTMLElement>) => {
-    if ((e.target as Element).closest(".canvas__edit-form, .equation-dialog, .equation__typeset, .equation__edit, [data-chess-interactive]")) return;
+    if ((e.target as Element).closest(".canvas__edit-form, .equation-dialog, .equation__typeset, .equation__edit, .equation__copy, [data-chess-interactive]")) return;
     const typing = (e.target as HTMLElement).closest("textarea, input");
     const mod = e.metaKey || e.ctrlKey;
     if (typing && !(e.target as HTMLElement).matches("input[type=range]")) return;
@@ -805,7 +805,7 @@ export function CanvasPane({
   };
 
   const onKeyDown = (e: KeyboardEvent<SVGSVGElement>) => {
-    if (editing || e.metaKey || e.ctrlKey || (e.target as Element).closest(".equation__typeset, .equation__edit, [data-chess-interactive]")) return;
+    if (editing || e.metaKey || e.ctrlKey || (e.target as Element).closest(".equation__typeset, .equation__edit, .equation__copy, [data-chess-interactive]")) return;
     const step = nudgeFor(e);
     if (step) {
       e.preventDefault();
@@ -978,8 +978,8 @@ export function CanvasPane({
             <div data-kept-content={o.sourceMessageId ? "" : undefined} className={`cobj__label cobj__label--${o.kind}${o.anchorId ? " cobj__label--attached" : ""}`}>
               {tutor && <span className="badge badge--tutor cobj__badge">Tutor</span>}
               {o.text ? <div className="cobj__text">{tutor || o.sourceMessageId
-                ? <Prose text={o.text} onEditEquation={onEditEquation} />
-                : <MathText text={o.text} onEditEquation={onEditEquation} />}</div> : <span className="cobj__placeholder">{o.kind === "text" ? "Empty note" : ""}</span>}
+                ? <Prose text={o.text} copy={note && !readOnly} onEditEquation={onEditEquation} />
+                : <MathText text={o.text} copy={note && !readOnly} onEditEquation={onEditEquation} />}</div> : <span className="cobj__placeholder">{o.kind === "text" ? "Empty note" : ""}</span>}
             </div>
           </foreignObject>
         )}
@@ -1063,7 +1063,7 @@ export function CanvasPane({
         onLostPointerCapture={onPointerUp}
         onKeyDown={onKeyDown}
         onDoubleClick={(e) => {
-          if (tool !== "select" || (e.target as Element).closest(".equation__edit")) return;
+          if (tool !== "select" || (e.target as Element).closest(".equation__edit, .equation__copy")) return;
           const target = (e.target as Element).closest<SVGGElement>("[data-object-id]");
           const o = target ? byId.get(target.dataset.objectId!) : undefined;
           if (o) startEditing(o);

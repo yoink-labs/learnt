@@ -26,7 +26,9 @@ export const Equation = memo(function Equation({ latex, display, unclosed = fals
   }, [latex, display, unclosed]);
   const current = !unclosed && result?.latex === latex && result.display === display ? result : undefined;
   const tree = current?.tree;
-  const [copyStatus, setCopyStatus] = useState("");
+  // The status belongs to the LaTeX that was copied, not to an equation edited in place afterwards.
+  const [copied, setCopied] = useState<{ latex: string; status: string }>();
+  const copyStatus = copied?.latex === latex ? copied.status : "";
   const marker = display ? "$$" : "$";
   const source = marker + latex + (unclosed ? "" : marker);
   const content = tree ? mathNode(tree, 0) : (
@@ -55,9 +57,9 @@ export const Equation = memo(function Equation({ latex, display, unclosed = fals
         <button type="button" className="equation__copy link-btn" onClick={async () => {
           try {
             await navigator.clipboard.writeText(latex);
-            setCopyStatus("Copied");
+            setCopied({ latex, status: "Copied" });
           } catch {
-            setCopyStatus("Copy failed");
+            setCopied({ latex, status: "Copy failed" });
           }
         }}>{copyStatus || "Copy LaTeX"}</button>
       )}
