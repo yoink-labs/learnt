@@ -70,9 +70,13 @@ function chessDescription(fen: string | undefined): string {
   return lines.map((line) => `\n    ${line}`).join("");
 }
 
-export function diagramDescription(objects: readonly CanvasObject[], question: QuestionState | null): string {
+export function diagramDescription(
+  objects: readonly CanvasObject[],
+  question: Pick<QuestionState, "question"> | null,
+  heading = "Diagram",
+): string {
   const visible = layoutObjects(objects.filter((object) => !object.deleted));
-  if (!visible.length) return "Diagram\n  Empty.";
+  if (!visible.length) return `${heading}\n  Empty.`;
   const byId = new Map(visible.map((object, index) => [object.id, { object, number: index + 1 }]));
   const criteria = question?.question.criteria;
   const relevantRings = criteria?.kind === "ring_intersection" ? new Set(criteria.ringIds) : new Set<string>();
@@ -103,5 +107,5 @@ export function diagramDescription(objects: readonly CanvasObject[], question: Q
       }
     }
   };
-  return ["Diagram (x increases right, y increases down)", ...visible.map((object, index) => `  #${index + 1} ${describe(object)}`)].join("\n");
+  return [`${heading} (x increases right, y increases down)`, ...visible.map((object, index) => `  #${index + 1} ${describe(object)}`)].join("\n");
 }
