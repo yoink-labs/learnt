@@ -356,9 +356,13 @@ export async function runTerminal(
         const { snapshot, cited } = await citedExchange(verb, arg);
         if (verb === ":resume-lesson") await open(snapshot.lesson.id);
         else {
+          // Retries share the learner message but commit their reply under a new turn ID.
+          const learnerMessageId = snapshot.turns.find(({ id }) => id === cited.turnId)?.learnerMessageId;
+          const turnIds = new Set(snapshot.turns.filter((turn) => turn.learnerMessageId === learnerMessageId).map(({ id }) => id));
+          turnIds.add(cited.turnId);
           write(textBlock("Cited exchange", snapshot.lesson.title));
           for (const message of snapshot.messages) {
-            if (message.turnId === cited.turnId) write(transcriptLine(message));
+            if (turnIds.has(message.turnId)) write(transcriptLine(message));
           }
           write(`Resume lesson · :resume-lesson ${arg}`);
         }

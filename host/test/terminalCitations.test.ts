@@ -4,9 +4,13 @@ import { expect, it } from "vitest";
 import { runTerminal } from "../src/terminal.ts";
 import { connectTerminal, listenForTerminal } from "../src/terminalLaunch.ts";
 import { FakeAdapter } from "./fakes.ts";
-import { startHost, tempDir } from "./harness.ts";
+import { cid, startHost, tempDir } from "./harness.ts";
 
-it.each([false, true])("inspects a cited exchange and resumes with the current draft preserved (save interrupted: %s)", async (interruptSave) => {
+it.each([
+  { interruptSave: false, retrySource: false },
+  { interruptSave: true, retrySource: false },
+  { interruptSave: false, retrySource: true },
+])("inspects a cited exchange and resumes with the draft preserved ($interruptSave, $retrySource)", async ({ interruptSave, retrySource }) => {
   const dir = tempDir();
   const tutor = new FakeAdapter({ reply: "Write **one half** as three sixths." });
   const browser = await startHost(dir, { tutor });
@@ -16,8 +20,21 @@ it.each([false, true])("inspects a cited exchange and resumes with the current d
   let run: Promise<void> | undefined;
   try {
     const earlier = await browser.createLesson("Adding fractions");
+    if (retrySource) tutor.opts.failSend = new Error("Fixture tutor failed.");
     await browser.send(earlier, "How do I write one half in sixths?");
-    const cited = (await browser.waitSettled(earlier)).messages[0]!;
+    const first = await browser.waitSettled(earlier);
+    const cited = first.messages[0]!;
+    if (retrySource) {
+      expect(first.turns[0]).toMatchObject({ status: "failed", learnerMessageId: cited.id });
+      tutor.opts.failSend = undefined;
+      const retry = await browser.post(`/api/v1/lessons/${earlier}/commands`, {
+        commandId: cid(), kind: "turn.retry", turnId: cited.turnId,
+      });
+      expect(retry.status, retry.text).toBe(200);
+      const settled = await browser.waitSettled(earlier);
+      expect(settled.messages[1]).toMatchObject({ author: "tutor", turnId: retry.json().result.turnId });
+      expect(settled.messages[1]?.turnId).not.toBe(cited.turnId);
+    }
     tutor.opts.reply = "A whole is six sixths.";
     await browser.send(earlier, "What about a whole?");
     await browser.waitSettled(earlier);
