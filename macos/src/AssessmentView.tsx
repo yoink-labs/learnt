@@ -230,7 +230,7 @@ function Button({ label, onPress, disabled, primary, accessibilityLabel }: {
 const MAX_QUESTIONNAIRE_ITEMS = 40;
 const MAX_CHOICES = 12;
 type ComposerQuestion =
-  | (Extract<AuthoredQuestion, { kind: 'text' | 'code' }> & { kind: 'text' })
+  | Extract<AuthoredQuestion, { kind: 'text' | 'code' }>
   | (Extract<AuthoredQuestion, { kind: 'single' | 'multiple' }> & { kind: 'multiple' });
 type ComposerEntry = {
   id: number;
@@ -279,7 +279,7 @@ function QuestionnaireComposer({ conn, original, busy, saveError, onSave, onCanc
   function add(item: Extract<AuthoredQuestion, { kind: 'bank' }> | ComposerQuestion, prompt: string) {
     const entry: ComposerEntry = { id: nextEntryId.current++, prompt, item,
       cardId: item.kind === 'bank' ? item.cardId : undefined,
-      publicCriteria: item.kind === 'text' ? item.publicCriteria : undefined,
+      publicCriteria: item.kind === 'text' || item.kind === 'code' ? item.publicCriteria : undefined,
       options: item.kind === 'multiple' ? item.options : undefined };
     setSelected((previous) => previous.length >= MAX_QUESTIONNAIRE_ITEMS ||
       (entry.cardId && previous.some(({ cardId }) => cardId === entry.cardId))
@@ -321,6 +321,7 @@ function QuestionnaireComposer({ conn, original, busy, saveError, onSave, onCanc
       }} onCancel={() => setAuthoring(null)} /> : <View style={styles.actions}>
         <Button label="Write an open-response question" disabled={busy || atLimit} onPress={() => setAuthoring('text')} />
         <Button label="Write a multiple-choice question" disabled={busy || atLimit} onPress={() => setAuthoring('multiple')} />
+        <Button label="Write a code question" disabled={busy || atLimit} onPress={() => setAuthoring('code')} />
       </View>}
       {saveError && <Text accessibilityRole="alert" style={styles.error}>{saveError}</Text>}
       <View style={styles.actions}>
@@ -375,7 +376,9 @@ function QuestionComposer({ kind, onAdd, onCancel }: {
     });
   }
   return <View style={styles.item}>
-    <Text accessibilityRole="header" style={styles.heading}>{kind === 'multiple' ? 'Multiple-choice question' : 'Open-response question'}</Text>
+    <Text accessibilityRole="header" style={styles.heading}>{{
+      text: 'Open-response question', multiple: 'Multiple-choice question', code: 'Multiline code question',
+    }[kind]}</Text>
     <Text style={styles.heading}>Prompt</Text>
     <TextInput style={styles.input} accessibilityLabel="Prompt" maxLength={8000} value={prompt} onChangeText={setPrompt} multiline />
     <Text style={styles.heading}>Skill</Text>

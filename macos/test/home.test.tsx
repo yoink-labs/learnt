@@ -2230,6 +2230,117 @@ test('Mac authors a multiple-choice question and the saved version grades the ex
     }
   });
 
+test('Mac authors a multiline code question and keeps its rubric private until debrief',
+  { timeout: 20_000 }, async (t) => {
+    const fixture = await mkdtemp(resolve('build', 'questionnaire-code-'));
+    let host: Awaited<ReturnType<typeof startHost>> | undefined;
+    let tree: ReactTestRenderer;
+    t.after(async () => {
+      try { await act(async () => tree?.unmount()); }
+      finally {
+        Reflect.deleteProperty(globalThis, 'learntTestLaunch');
+        try { await host?.stop(); }
+        finally { await rm(fixture, { recursive: true, force: true }); }
+      }
+    });
+    host = await startHost(resolve(fixture, 'library'));
+    const { token, hostUrl } = host;
+    const launch = { token, session: '', ...questionFile(resolve(fixture, 'home-questions.json')) };
+    Object.assign(globalThis, { learntTestLaunch: launch });
+    const { default: App } = await import(new URL('./mac-home-app.mjs?questionnaire-code', import.meta.url).href);
+    await act(async () => { tree = create(<App hostUrl={hostUrl} windowId={windowId} />); });
+    await until(() => launch.session, 'native bearer sign-in');
+    const api = createHostApi({ baseUrl: hostUrl, headers: () => ({ authorization: `Bearer ${launch.session}` }) });
+    const title = 'First match practice';
+    const prompt = 'Write a function that returns the first even number.';
+    const skill = 'Iteration';
+    const publicCriteria = 'Return undefined if there is no match.';
+    const rubric = 'Check that the loop stops immediately after the first match.';
+    const code = 'function firstEven(numbers) {\n  for (const n of numbers) {\n    if (n % 2 === 0) return n;\n  }\n}\n';
+    const text = (node = tree.root) => node.findAllByType('NativeText').map((entry) => entry.children.join(''));
+    const see = (value: string) => until(() => text().includes(value), value);
+    const control = (label: string) => tree.root.findAllByType('NativePressable').find((node) =>
+      (node.props.accessibilityLabel ?? node.props.testID ?? text(node).join('')) === label);
+    const press = async (label: string) => {
+      const button = await until(() => control(label), label);
+      assert.ok(!button.props.disabled, label);
+      await act(async () => { await button.props.onPress(); });
+    };
+    const input = (label: string) => until(() => tree.root.findAllByType('NativeTextInput').find((node) =>
+      node.props.accessibilityLabel === label), label);
+    const fill = async (label: string, value: string) => {
+      const field = await input(label);
+      await act(async () => { field.props.onChangeText(value); });
+    };
+    const privateUntilDebrief = (snapshot: object) => {
+      const serialized = JSON.stringify(snapshot);
+      assert.doesNotMatch(serialized, /"rubric"/);
+      assert.ok(!serialized.includes(rubric));
+      assert.ok(!text().includes(rubric));
+    };
+
+    await press('open-assessments');
+    await press('New questionnaire');
+    await fill('Title', title);
+    await fill('Objective', 'Practice searching arrays.');
+    await press('Write a code question');
+    await see('Multiline code question');
+    await fill('Prompt', prompt);
+    await fill('Skill', skill);
+    await fill('Public evaluation criteria (optional)', publicCriteria);
+    await fill('Private rubric', '  ');
+    assert.ok(control('Add question')?.props.disabled, 'a private rubric is required');
+    await fill('Private rubric', rubric);
+    await press('Add question');
+    await see(publicCriteria);
+    t.diagnostic(`Author | Multiline code question | ${prompt}`);
+    await press('Save questionnaire');
+
+    await see('Version 1 · 1 questions');
+    const library = await api.assessments();
+    const saved = library.questionnaires[0]!;
+    assert.equal(saved.title, title);
+    assert.deepEqual(saved.items, [{
+      kind: 'code', prompt, skill: { id: skill, label: skill }, publicCriteria, hintCount: 0, canReveal: false,
+    }]);
+    await press('Preview');
+    const preview = text(tree.root.findByProps({ testID: 'assessment-preview-question-1' }));
+    assert.ok(preview.includes(prompt) && preview.includes(publicCriteria));
+    privateUntilDebrief(library);
+    t.diagnostic(`Reopen | Version ${saved.version} | ${publicCriteria} | Private rubric withheld`);
+
+    await press('Start round');
+    await see(`Question 1 · ${skill}`);
+    const { id } = (await api.assessments()).runs.find(({ state }) => state === 'active')!;
+    const active = await api.assessmentRun(id);
+    assert.deepEqual(active.questionnaire, saved);
+    assert.ok(text().includes(publicCriteria));
+    privateUntilDebrief(active);
+    const answer = await input('Your answer');
+    assert.equal(answer.props.multiline, true);
+    assert.ok(answer.props.style.some((style: { fontFamily?: string }) => style?.fontFamily === 'Menlo'));
+    await fill('Your answer', code);
+    assert.equal((await input('Your answer')).props.value, code);
+    await press('Submit answer');
+    await see(code);
+    const submitted = await api.assessmentRun(id);
+    assert.equal(submitted.responses[0]?.attempts[0]?.answer, code);
+    privateUntilDebrief(submitted);
+    t.diagnostic(`Submit | Multiline code field | ${code.trimEnd().split('\n').length} lines preserved exactly | Private rubric withheld`);
+
+    await press('Finish and debrief');
+    await see(rubric);
+    await press('Back to assessments');
+    await press('Open debrief');
+    await see(rubric);
+    await see(code);
+    const finished = await api.assessmentRun(id);
+    assert.equal(finished.state, 'finished');
+    assert.equal(finished.responses[0]?.attempts[0]?.answer, code);
+    assert.equal(finished.responses[0]?.rubric, rubric);
+    t.diagnostic(`Debrief | Reopened with the original code | ${rubric}`);
+  });
+
 test('Mac saves a questionnaire revision, preserves started rounds, and rejects a stale editor',
   { timeout: 20_000 }, async (t) => {
     const fixture = await mkdtemp(resolve('build', 'questionnaire-version-'));
