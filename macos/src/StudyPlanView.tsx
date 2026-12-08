@@ -215,9 +215,11 @@ export function StudyPlanView({ conn, plan, onOpen, onImport, onAssessment, onSe
               </Pressable>}
           </View>)}
         </View>
+        {plan.diagnosticFinishedAt && <Text style={styles.meta}>Diagnostic finished</Text>}
         <Pressable accessibilityRole="button" testID="study-diagnostic" onPress={() => start(plan.diagnosticLessonId)} disabled={busy}
           style={[styles.button, busy && styles.busy]}>
-          <Text style={styles.buttonText}>{plan.diagnosticLessonId ? 'Open diagnostic' : busy ? 'Starting…' : 'Start diagnostic'}</Text>
+          <Text style={styles.buttonText}>{plan.diagnosticFinishedAt ? 'Review diagnostic' : plan.diagnosticLessonId ? 'Resume diagnostic'
+            : pending === 'study.start' ? 'Starting…' : 'Start diagnostic'}</Text>
         </Pressable>
       </> : <View style={styles.card}>
         {working || starting ? <Text style={styles.meta}>You can leave this view and return to the saved goal while research continues.</Text>

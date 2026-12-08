@@ -27,7 +27,7 @@ try {
     bundle: true,
     platform: 'node',
     format: 'esm',
-    external: ['react', 'react-test-renderer'],
+    external: ['react', 'react-test-renderer', '@playwright/test'],
     nodePaths: [resolve('node_modules')],
     alias: {
       'react-native': './test/notebook-native.ts',
