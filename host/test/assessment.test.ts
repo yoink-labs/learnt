@@ -40,6 +40,28 @@ function act(host: Running, id: string, expectedRevision: number, action: Assess
 }
 
 describe("assessment rounds", () => {
+  it("saves an empty version and requires a question in the version being started", async () => {
+    const host = await startHost(tempDir());
+    const questionnaire = { ...draft, items: [] };
+    const { id, version } = await accepted(host, { kind: "save", questionnaire });
+    expect(version).toBe(1);
+    expect((await host.get(root)).json()).toEqual({
+      questionnaires: [{ ...questionnaire, id, version }], runs: [],
+    });
+    const startEmpty = { kind: "start", id, version };
+    const rejected = await command(host, startEmpty);
+    expect(rejected.status).toBe(400);
+    expect(rejected.text).toContain("Add a question before starting.");
+
+    const saved = await accepted(host, { kind: "save", id, expectedVersion: version, questionnaire: {
+      ...questionnaire, items: draft.items.slice(0, 1),
+    } });
+    expect(saved).toEqual({ kind: "save", id, version: 2 });
+    expect((await command(host, startEmpty)).status).toBe(400);
+    const started = await accepted(host, { kind: "start", id, version: saved.version });
+    expect(await run(host, started.id)).toMatchObject({ version: 2, state: "active", remaining: 1 });
+  });
+
   it("keeps interviewer exchanges on the frozen item and restricts independent replies to public requirements", async () => {
     const calls: TutorPrompt[] = [];
     class InterviewTutor extends DemoAdapter {

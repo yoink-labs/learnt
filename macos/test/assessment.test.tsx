@@ -10,6 +10,108 @@ import type { BankEntry } from '@learnt/protocol';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
+test('saves and reopens an empty questionnaire, then starts its first nonempty version', async (t) => {
+  const hostUrl = 'http://127.0.0.1:8000';
+  const apiUrl = `${hostUrl}/api/v1`;
+  const title = 'Retry practice';
+  const objective = 'Explain how to retry a request safely.';
+  const prompt = 'How would you prevent a duplicate charge?';
+  const skill = { id: 'Retries', label: 'Retries' };
+  const rubric = 'Describe how to reuse the same request key.';
+  const item = { kind: 'text', prompt, skill, hintCount: 0, canReveal: false } as const;
+  const draft = { title, objective, format: 'independent', goalId: null } as const;
+  const id = 'retry-questionnaire';
+  let saved: AssessmentVersion | undefined;
+  let run: AssessmentRun | undefined;
+  const commands: AssessmentCommand['kind'][] = [];
+  const api = createHostApi({ baseUrl: hostUrl, fetch: async (url, init) => {
+    if (url === `${apiUrl}/study`) return Response.json({ goals: [] });
+    if (url === `${apiUrl}/bank`) return Response.json({ cards: [] });
+    if (url === `${apiUrl}/assessments`) return Response.json({ questionnaires: saved ? [saved] : [], runs: [] });
+    if (url === `${apiUrl}/assessments/runs/round`) return Response.json(run);
+    assert.equal(url, `${apiUrl}/assessments/commands`);
+    const { commandId, ...command } = JSON.parse(String(init?.body)) as AssessmentCommand;
+    assert.ok(commandId);
+    commands.push(command.kind);
+    if (command.kind === 'save') {
+      const version = saved ? 2 : 1;
+      assert.deepEqual(command, saved ? {
+        kind: 'save', id, expectedVersion: 1,
+        questionnaire: { ...draft, items: [{ kind: 'text', prompt, skill, rubric }] },
+      } : { kind: 'save', questionnaire: { ...draft, items: [] } });
+      saved = { ...draft, id, version, items: version === 1 ? [] : [item] };
+      return Response.json({ kind: 'save', id, version });
+    }
+    assert.deepEqual(command, { kind: 'start', id, version: 2 });
+    assert.ok(saved);
+    run = { id: 'round', assessmentId: id, title, version: 2, index: 0, state: 'active', revision: 1,
+      completed: 0, skipped: 0, remaining: 1, readiness: null, skills: [], questionnaire: saved,
+      responses: [{ draft: null, state: 'pending', attempts: [], support: [], notes: [] }] };
+    return Response.json({ kind: 'run', id: run.id, revision: run.revision });
+  } });
+  const conn: HostConnection = {
+    api, hostUrl, imageSource() { throw new Error('Unexpected image'); }, openSocket() { throw new Error('Unexpected socket'); },
+  };
+  const view = <AssessmentView conn={conn} target={null} onOpenLesson={() => {}} />;
+  let tree!: ReactTestRenderer;
+  await act(async () => { tree = create(view); });
+  t.after(async () => { await act(async () => tree.unmount()); });
+  const button = (label: string) => {
+    const control = tree.root.findAllByType('NativePressable').find((node) =>
+      (node.props.accessibilityLabel ?? node.findByType('NativeText').children.join('')) === label);
+    assert.ok(control, `Missing button: ${label}`);
+    return control;
+  };
+  const press = (label: string) => act(async () => {
+    const control = button(label);
+    assert.ok(!control.props.disabled, `Disabled button: ${label}`);
+    await control.props.onPress();
+  });
+  const fill = (label: string, value: string) => act(async () => {
+    const input = tree.root.findAllByType('NativeTextInput').find((node) => node.props.accessibilityLabel === label);
+    assert.ok(input, `Missing input: ${label}`);
+    input.props.onChangeText(value);
+  });
+  const text = () => tree.root.findAllByType('NativeText').map((node) => node.children.join(''));
+
+  await press('New questionnaire');
+  await fill('Title', title);
+  assert.equal(button('Save questionnaire').props.disabled, true);
+  await fill('Objective', objective);
+  await press('Save questionnaire');
+  assert.deepEqual(commands, ['save']);
+  t.diagnostic(`Saved ${title} with 0 questions. Objective: ${objective}`);
+
+  await act(async () => tree.unmount());
+  await act(async () => { tree = create(view); });
+  await press('Preview');
+  assert.ok(text().includes(title) && text().includes(objective));
+  const emptyVersion = text().find((line) => line === 'Version 1 · 0 questions');
+  assert.ok(emptyVersion);
+  assert.equal(button('Start round').props.disabled, true);
+  t.diagnostic(`Reopened ${emptyVersion}. Start round is disabled.`);
+
+  await press(`New version of ${title}`);
+  await press('Write an open-response question');
+  assert.equal(button('Save new version').props.disabled, true);
+  await fill('Prompt', prompt);
+  await fill('Skill', skill.label);
+  await fill('Private rubric', rubric);
+  await press('Add question');
+  await press('Save new version');
+  await press('Preview');
+  const updatedVersion = text().find((line) => line === 'Version 2 · 1 questions');
+  assert.ok(updatedVersion);
+  assert.ok(text().includes(prompt));
+  assert.equal(button('Start round').props.disabled, false);
+  t.diagnostic(`Added one question and saved version 2. Start round is enabled.`);
+  await press('Start round');
+  assert.ok(text().includes(`${ASSESSMENT_FORMATS.independent.label} · Version 2`));
+  assert.ok(text().includes(prompt));
+  assert.deepEqual(commands, ['save', 'save', 'start']);
+  t.diagnostic(`Started version 2. Question 1: ${prompt}`);
+});
+
 test('authors a pair questionnaire and keeps its rules in a running round after an independent version', async (t) => {
   const hostUrl = 'http://127.0.0.1:8000';
   const apiUrl = `${hostUrl}/api/v1`;
