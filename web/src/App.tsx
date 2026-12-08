@@ -197,7 +197,7 @@ export function App() {
   if (offline) return offlineView;
 
   const demo = session.session.demo;
-  if (route.name === "concepts") return <ConceptPage demo={demo} />;
+  if (route.name === "concepts") return <ConceptPage key={route.conceptId} demo={demo} conceptId={route.conceptId} />;
   if (route.name === "assessments") return <AssessmentsPage key={route.runId ?? "library"} runId={route.runId}
     attemptId={route.attemptId} demo={demo} />;
   if (route.name === "catalog") return <Catalog key={String(route.installed)} installed={route.installed} />;
