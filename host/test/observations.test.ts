@@ -352,7 +352,7 @@ describe("pilot acceptance in demo: solve part, hint on the next step, fresh exe
     expect(completion?.result.message.relatedLesson).toBeUndefined();
   });
 
-  it("GPS: observations cite the attempt and the hint; the fresh exercise targets the third-ring step; the next turn uses the correction", async () => {
+  it("GPS: a panel correction preserves the attempt and hint, replays its receipt once, and reaches the next turn", async () => {
     const dir = tempDir();
     const tutor = new SpyDemo();
     const host = await startHost(dir, { tutor });
@@ -422,13 +422,19 @@ describe("pilot acceptance in demo: solve part, hint on the next step, fresh exe
     // Asking again doesn't stack another.
     expect((await say(host, lesson, "Can I try another example?")).reply).toContain("already on the question card");
 
-    // The learner corrects the interpretation in plain language.
+    // The learner corrects the interpretation from the evidence panel. A client
+    // that lost the first receipt sends the same payload and command ID.
     const said = "I actually understood that, I just misread the radius";
-    const corrected = await say(host, lesson, said);
-    expect(corrected.reply).toContain("I've changed how I read “Using a third ring to pick one position”");
+    const before = (await host.snapshot(lesson)).latestSequence;
+    const correction = { commandId: cid(), kind: "observation.correct", observationId: third.current.id, said, status: "independent" };
+    const receipt = await ok(host, lesson, correction);
+    expect(await ok(host, lesson, correction)).toEqual(receipt);
+    expect((await host.snapshot(lesson)).latestSequence).toBe(before + 1);
     const after = (await observations(host, lesson)).observations.find((v) => v.current.skill.id === "gps.third-ring")!;
-    expect(after.current).toMatchObject({ kind: "correction", said, supersedes: third.current.id, turnId: corrected.turn.id, messageId: corrected.turn.learnerMessageId });
-    expect(after.current.interpretation).toContain("misread the radius");
+    expect(after.current).toMatchObject({
+      kind: "correction", author: "learner", said, interpretation: said,
+      supersedes: third.current.id, turnId: null, messageId: null, status: "independent", evidence: third.current.evidence,
+    });
     expect(after.history.map((o) => o.id)).toEqual([third.current.id]);
     // The original attempt and hint are untouched.
     expect(await byQuestion(host, lesson, ids.question)).toMatchObject({ attempts: [original], evidence: [hint] });
@@ -436,7 +442,10 @@ describe("pilot acceptance in demo: solve part, hint on the next step, fresh exe
     // Next turn: the correction is in the context, and the reply builds on it.
     const next = await say(host, lesson, "What should I focus on now?");
     const ctx = tutor.contexts.at(-1)!;
-    expect(ctx.corrections[0]).toMatchObject({ said, replaced: third.current.interpretation, skill: { id: "gps.third-ring" } });
+    expect(ctx.corrections[0]).toMatchObject({ said, replaced: third.current.interpretation, skill: { id: "gps.third-ring" }, status: "independent" });
+    expect(ctx.observations.find((entry) => entry.id === after.current.id)).toMatchObject({
+      interpretation: said, refs: third.current.evidence,
+    });
     expect(withLearnerContext("What should I focus on now?", ctx)).toContain(`the learner said “${said}”`);
     expect(next.reply).toContain(`Going by your correction — “${said}”`);
     // Only once: the turn after doesn't repeat it.

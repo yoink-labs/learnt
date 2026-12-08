@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { DEFAULT_APPEARANCE, createHostApi, type Attempt, type HintEvidence, type LessonObservations, type Observation, type Question,
+import { DEFAULT_APPEARANCE, createHostApi, type Attempt, type CorrectObservationCommand, type HintEvidence, type LessonObservations, type Observation, type Question,
   type LessonSnapshot, type ReadingState, type ReadingUpdate,
   type ServerFrame, type SocketLike, type TranscriptAnchor } from '@learnt/protocol';
 import type { HostConnection } from '../src/host';
@@ -185,7 +185,7 @@ test('Mac chat keeps an older turn and draft in place until Return to latest res
   assert.ok(writes.every(({ draft: savedDraft }) => savedDraft === undefined));
 });
 
-test('Mac chat opens only the observations behind a demo recommendation and follows the exact cited submission', async (t) => {
+test('Mac chat keeps cited evidence and the draft through stale review and a lost correction receipt', async (t) => {
   const lessonId = 'demo-evidence';
   const stamp = '2026-12-07T12:00:00.000Z';
   const skill = { id: 'fractions.common-denominator', label: 'Finding a common denominator' };
@@ -242,24 +242,61 @@ test('Mac chat opens only the observations behind a demo recommendation and foll
     ],
   };
   const calls: string[] = [];
+  const commands: CorrectObservationCommand[] = [];
+  const receipts = new Map<string, { commandId: string; lessonId: string; sequence: number; result: { observation: Observation } }>();
+  const revisedElsewhere: Observation = {
+    ...observation, id: 'other-correction', kind: 'correction', author: 'learner', turnId: null,
+    supersedes: observation.id, sequence: 11, status: 'with_help',
+    interpretation: 'I opened the hint after choosing sixths.', said: 'I opened the hint after choosing sixths.',
+  };
   const hostUrl = 'http://127.0.0.1:8000';
-  const api = createHostApi({ baseUrl: hostUrl, fetch: async (url) => {
+  const api = createHostApi({ baseUrl: hostUrl, fetch: async (url, init) => {
     const path = new URL(String(url)).pathname;
     const route = path.replace(`/api/v1/lessons/${lessonId}`, '');
     calls.push(route);
     switch (route) {
       case '/snapshot': return Response.json(snapshot);
       case '/observations': return Response.json(data);
+      case '/commands': {
+        const command = JSON.parse(String(init?.body)) as CorrectObservationCommand;
+        assert.equal(command.kind, 'observation.correct');
+        commands.push(command);
+        const receipt = receipts.get(command.commandId);
+        if (receipt) return Response.json(receipt);
+        const view = data.observations[0];
+        if (command.observationId === observation.id) {
+          // Another client has already corrected the interpretation on screen.
+          view.history = [observation];
+          view.current = revisedElsewhere;
+          return Response.json({ error: { code: 'observation_superseded', current: revisedElsewhere } }, { status: 409 });
+        }
+        assert.equal(command.observationId, view.current.id);
+        const saved: Observation = {
+          ...view.current, id: 'mac-correction', supersedes: view.current.id, sequence: 12,
+          said: command.said, interpretation: command.said, status: command.status!, unresolvedStep: null,
+        };
+        view.history.push(view.current);
+        view.current = saved;
+        receipts.set(command.commandId, { commandId: command.commandId, lessonId, sequence: saved.sequence, result: { observation: saved } });
+        // The write commits but the receipt is cut off.
+        return new Response('{', { status: 200 });
+      }
       case '/explorations': return Response.json({ origin: null, branches: [], suggestions: {}, pending: null });
       case `/attempts/${revision.id}`: return Response.json({ attempt: revision, question, objects: [] });
       case `/attempts/${first.id}`: return Response.json({ attempt: first, question, objects: [] });
       default: return new Response(null, { status: 404 });
     }
   } });
+  const socket: SocketLike = { onopen: null, onmessage: null, onclose: null, send() {}, close() {} };
   const conn: HostConnection = {
-    hostUrl, api, openSocket: () => ({ onopen: null, onmessage: null, onclose: null, send() {}, close() {} }),
+    hostUrl, api, openSocket: () => socket,
     imageSource() { throw new Error('Unexpected image'); },
   };
+  const deliver = (frame: ServerFrame) => socket.onmessage!({ data: JSON.stringify(frame) });
+  const recorded = (observation: Observation, commandId: string | null) => deliver({
+    kind: 'event', event: { schemaVersion: 1, type: 'observation.recorded', lessonId, commandId,
+      sequence: observation.sequence, result: { observation } },
+  });
   let tree: ReactTestRenderer;
   const opened: unknown[][] = [];
   await act(async () => {
@@ -267,6 +304,7 @@ test('Mac chat opens only the observations behind a demo recommendation and foll
       onOpen={(...to) => opened.push(to)} onStudy={() => {}} colors={colors} scale={1} appearance={DEFAULT_APPEARANCE} settingsOpen={false} />);
   });
   t.after(() => act(async () => tree.unmount()));
+  await act(async () => deliver({ kind: 'subscribed', lessonId, latestSequence: snapshot.latestSequence }));
   const [earlier, recommendation, unrelated] = tree.root.findAllByProps({ testID: 'tutor-message' });
   const buttons = (node: typeof tree.root, label: string) => node.findAllByType('NativePressable').filter((button) =>
     button.findAllByType('NativeText').some((text) => text.children.includes(label)));
@@ -278,7 +316,7 @@ test('Mac chat opens only the observations behind a demo recommendation and foll
   await act(async () => buttons(recommendation, label)[0].props.onPress());
   const panel = () => recommendation.findByProps({ testID: 'reply-evidence' });
   assert.equal(panel().findAllByProps({ testID: 'supporting-observation' }).length, 1);
-  const hasText = (node: typeof tree.root, text: string) => node.findAllByType('NativeText').some((item) => item.children.includes(text));
+  const hasText = (node: typeof tree.root, text: string) => node.findAllByType('NativeText').some((item) => item.children.join('') === text);
   assert.ok(hasText(panel(), skill.label));
   assert.ok(!hasText(panel(), 'Equivalent fractions'));
   assert.ok(hasText(panel(), 'Attempt 2 after hint 1'));
@@ -286,6 +324,49 @@ test('Mac chat opens only the observations behind a demo recommendation and foll
   assert.ok(hasText(exchange, 'You used sixths after the hint.'));
   await act(async () => buttons(exchange, 'Show exchange in chat')[0].props.onPress());
   assert.deepEqual(opened, [[lessonId, 'asked']]);
+
+  const press = (text: string) => buttons(panel(), text)[0].props.onPress();
+  await act(async () => press('Correct this interpretation'));
+  const input = () => panel().findByProps({ accessibilityLabel: 'Correction wording' });
+  const said = 'I found sixths on my own before opening the hint.';
+  await act(async () => {
+    input().props.onChangeText(said);
+    press('Solved on your own');
+  });
+  await act(async () => press('Save correction'));
+  assert.equal(commands.length, 1);
+  assert.equal(input().props.value, said);
+  assert.ok(hasText(panel(), revisedElsewhere.interpretation));
+  assert.equal(buttons(panel(), 'Save correction').length, 0);
+  assert.equal(receipts.size, 0);
+  await act(async () => recorded(revisedElsewhere, null));
+  assert.equal(input().props.value, said);
+  assert.equal(buttons(panel(), 'Save correction').length, 0);
+  await act(async () => press('Use current interpretation'));
+  assert.equal(commands.length, 1);
+  assert.equal(input().props.value, said);
+  await act(async () => {
+    const save = buttons(panel(), 'Save correction')[0].props.onPress;
+    save();
+    save();
+  });
+  assert.equal(commands.length, 2);
+  assert.equal(commands[1].observationId, revisedElsewhere.id);
+  assert.equal(commands[1].status, 'independent');
+  assert.equal(input().props.value, said);
+  assert.equal(input().props.editable, false);
+  await act(async () => recorded(data.observations[0].current, commands[1].commandId));
+  assert.equal(input().props.value, said);
+  await act(async () => press('Retry saving correction'));
+  assert.equal(commands.length, 3);
+  assert.deepEqual(commands[2], commands[1]);
+  assert.equal(receipts.size, 1);
+  assert.equal(panel().findAllByProps({ accessibilityLabel: 'Correction wording' }).length, 0);
+  assert.ok(hasText(panel(), 'You'));
+  assert.ok(hasText(panel(), 'Tutor · Earlier interpretation'));
+  assert.ok(hasText(panel(), observation.interpretation));
+  assert.ok(hasText(panel(), `corrected: “${said}” — now read as: ${said}`));
+  assert.deepEqual(data.observations[0].current.evidence, observation.evidence);
 
   await act(async () => buttons(panel(), 'Read hint 1')[0].props.onPress());
   assert.ok(hasText(panel().findByProps({ testID: 'cited-evidence-record' }), hint.text));

@@ -269,6 +269,126 @@ test('Mac Back from a notebook passage restores the filtered search, selected ro
     assert.equal(find('search-filter-all')?.props.accessibilityState.selected, true);
   });
 
+test('Mac Concept map shows two appearances and opens a notebook backlink at the exact passage in the same window',
+  { timeout: 20_000 }, async (t) => {
+    const fixture = await mkdtemp(resolve('build', 'concept-map-'));
+    let runningHost: Awaited<ReturnType<typeof startHost>> | undefined;
+    let tree: ReactTestRenderer | undefined;
+    t.after(async () => {
+      try {
+        await act(async () => tree?.unmount());
+      } finally {
+        try { await runningHost?.stop(); }
+        finally { await rm(fixture, { recursive: true, force: true }); }
+      }
+    });
+    const host = runningHost = await startHost(resolve(fixture, 'library'));
+    const launch = { token: host.token, session: '', ...questionFile(resolve(fixture, 'home-questions.json')) };
+    Object.assign(globalThis, { learntTestLaunch: launch });
+    const { default: App } = await import(new URL('./mac-home-app.mjs?concept-map', import.meta.url).href);
+    const scrolls: { y: number; animated: boolean }[] = [];
+    await act(async () => {
+      tree = create(<App hostUrl={host.hostUrl} windowId={windowId} />, {
+        createNodeMock: ({ props }) => props.scrollEventThrottle === 16 && !props.testID
+          ? { scrollTo: (offset: typeof scrolls[number]) => scrolls.push(offset) } : null,
+      });
+    });
+    await until(() => launch.session, 'native bearer sign-in');
+    const api = createHostApi({ baseUrl: host.hostUrl, headers: () => ({ authorization: `Bearer ${launch.session}` }) });
+    const { result: { lesson: clockLesson } } = await api.createLesson('Distributed systems');
+    const { result: { lesson: signalLesson } } = await api.createLesson('GPS measurements');
+    const drift = 'Clock drift makes physical timestamps disagree across machines.';
+    const timing = 'The signal travel time determines the measured distance.';
+    const timingAgain = 'Signal timing gives another estimate of the distance.';
+    const compose = async (lessonId: string, pageId: string, title: string, ...passages: string[]) => {
+      await api.command(lessonId, {
+        kind: 'notebook.compose', commandId: newCommandId(), pageId, title,
+        blocks: passages.map((text, index) => ({ kind: 'passage', id: `${pageId}-${index}`, text })),
+      });
+      return { kind: 'notebook' as const, lessonId, pageId, blockId: `${pageId}-${passages.length - 1}`, revision: 1 };
+    };
+    await compose(clockLesson.id, 'overview', 'Experiment overview', 'Calibrate the equipment before taking a reading.');
+    const source = await compose(clockLesson.id, 'clock', 'Clock lab notes', 'Each machine has a physical clock.', drift);
+    const first = await compose(signalLesson.id, 'receiver', 'Receiver timing', timing);
+    const second = await compose(signalLesson.id, 'repeat', 'Repeat measurement', timingAgain);
+    const rings = { kind: 'object' as const, lessonId: signalLesson.id, objectId: 'rings', revision: 1 };
+    await api.command(signalLesson.id, {
+      kind: 'object.create', commandId: newCommandId(), objectId: rings.objectId,
+      object: { kind: 'text', x: 120, y: -60, width: 200, height: 60, text: 'The distance rings cross at two candidate positions.' },
+    });
+    const before = await api.snapshot(signalLesson.id);
+    for (const [left, right] of [[source, first], [second, rings]] as const) {
+      const { result } = await api.connectConcepts({ commandId: newCommandId(), source: left, target: right });
+      assert.ok(result.connectionId, 'the packaged Demo adapter saves the fixture relationship');
+    }
+    const graph = await api.concepts();
+    assert.deepEqual(graph.concepts.map(({ name, referenceCount }) => [name, referenceCount]),
+      [['Clock drift', 1], ['Signal timing', 2], ['Distance rings', 1]]);
+    assert.deepEqual((await api.snapshot(signalLesson.id)).objects, before.objects, 'saving edges preserves the arranged canvas');
+
+    const find = (id: string) => tree?.root.findAllByProps({ testID: id })[0];
+    const press = async (id: string) => {
+      const button = await until(() => find(id), id);
+      await act(async () => button.props.onPress());
+    };
+    const hasText = (root: typeof tree.root, value: string) =>
+      root.findAllByType('NativeText').some((text) => text.children.join('') === value);
+    await press('open-concept-map');
+    assert.equal(find('open-concept-map')?.props.accessibilityState.selected, true);
+    const board = await until(() => find('concept-graph'), 'global concept graph');
+    const nodes = board.findAllByType('NativePressable');
+    assert.deepEqual(nodes.map((item) => item.props.accessibilityLabel), ['Clock drift, 1 reference', 'Signal timing, 2 references', 'Distance rings, 1 reference']);
+    assert.ok(hasText(board, 'relates to') && hasText(board, 'explains'), 'the graph labels its connections');
+    assert.ok(nodes[1]!.props.style.at(-1).width > nodes[0]!.props.style.at(-1).width, 'distinct appearances size the nodes');
+    await act(async () => nodes[1]!.props.onPress());
+    const detail = await until(() => find('concept-details'), 'Signal timing details');
+    const appearances = detail.findAllByType('NativeView').filter((item) => item.props.testID === 'concept-appearance');
+    assert.equal(appearances.length, 2);
+    assert.ok(hasText(appearances[0]!, timing) && hasText(appearances[1]!, timingAgain));
+    await press('concept-connection-open');
+    await until(() => detail.findAllByProps({ accessibilityLabel: 'Canvas object at revision 1' })[0], 'native cited canvas preview');
+    const backlink = await until(() => find('concept-backlink'), 'notebook backlink');
+    assert.ok(hasText(backlink, drift));
+    console.log('Mac sidebar → global map → Signal timing, 2 distinct notebook appearances, and a native canvas preview.');
+    await press('concept-backlink-open');
+    assert.equal(find('concept-map'), undefined);
+    const notebook = await until(() => tree?.root.findAllByType('NativeView').find((item) =>
+      item.props.accessibilityLabel === 'Lesson notebook' && hasText(item, drift)), 'Clock lab notes in the same Mac root');
+    assert.equal(find('lesson-title')?.props.children, clockLesson.title);
+    const page = notebook.findAllByType('NativePressable').find((button) => hasText(button, 'Clock lab notes'));
+    assert.equal(page?.props.accessibilityState.selected, true);
+    const scroller = notebook.findAllByType('NativeScrollView').find((item) => item.props.scrollEventThrottle === 16)!;
+    const layout = (height: number, y = 0) => ({ nativeEvent: { layout: { height, y } } });
+    const [document, passage] = scroller.findAllByType('NativeView').filter((item) => item.props.onLayout);
+    assert.ok(passage && hasText(passage, drift) && !hasText(passage, 'Each machine has a physical clock.'));
+    await act(async () => {
+      scroller.props.onLayout(layout(400));
+      document!.props.onLayout(layout(1200));
+      passage.props.onLayout(layout(60, 380));
+    });
+    assert.deepEqual(scrolls, [{ y: 368, animated: false }]);
+    console.log('Notebook backlink → Distributed systems → Clock lab notes → exact second passage at 368 pt in the same window.');
+
+    // A newer host can return live photo placements before this client updates its protocol package.
+    const photo = { kind: 'photo', lessonId: signalLesson.id, objectId: 'receiver-photo' };
+    const evidence = { source: photo, available: true, quote: timing, lessonTitle: signalLesson.title };
+    const fetchHost = globalThis.fetch;
+    t.mock.method(globalThis, 'fetch', (input, init) => String(input).endsWith('/concepts')
+      ? Promise.resolve(Response.json({
+        concepts: [{ id: 'receiver', name: 'Receiver', referenceCount: 1, appearances: [evidence] }], connections: [],
+      }))
+      : fetchHost(input, init));
+    await press('open-concept-map');
+    await press('concept-node-receiver');
+    assert.equal(find('concept-appearance-open')?.props.accessibilityLabel, 'Open photo, GPS measurements');
+    await press('concept-appearance-open');
+    await until(() => find('search-target'), 'live photo destination');
+    assert.ok(tree!.root.findAll((item) => item.props.target?.kind === 'object').some((item) =>
+      item.props.target.lessonId === photo.lessonId && item.props.target.objectId === photo.objectId &&
+      item.props.target.revision === undefined));
+
+  });
+
 test('Mac Home persists isolated question retries, respects Settings, continues drafts and opens due practice',
   { timeout: 45_000 }, async () => {
     const fixture = await mkdtemp(resolve('build', 'home-journey-'));
