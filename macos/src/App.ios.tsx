@@ -111,6 +111,10 @@ export default function App() {
   useEffect(() => {
     if (api && !practice) return syncPracticeInBackground(api);
   }, [api, practice]);
+  // Offline practice while the Mac is unreachable keeps one connection, closed when it is no longer shown.
+  const offlinePaired = practice && phase.kind === 'unreachable' ? phase.paired : null;
+  const offline = useMemo(() => (offlinePaired ? connection(offlinePaired) : null), [offlinePaired]);
+  useEffect(() => () => offline?.remote?.close(), [offline]);
 
   const practiceEntry = <Pressable accessibilityRole="button" style={styles.practiceEntry} onPress={() => setPractice(true)}>
     <Text style={styles.link}>Offline practice</Text>
@@ -126,7 +130,7 @@ export default function App() {
     );
   } else if (practice && !link) {
     const paired = phase.kind === 'connected' ? phase.session.paired : phase.kind === 'unreachable' ? phase.paired : null;
-    body = <PracticeView api={phase.kind === 'connected' ? phase.session.conn.api : paired ? connection(paired).api : undefined}
+    body = <PracticeView api={phase.kind === 'connected' ? phase.session.conn.api : offline?.api}
       fingerprint={paired?.fingerprint} onClose={() => setPractice(false)}
       onPair={phase.kind === 'starting' ? undefined : () => { setPractice(false); unpair('Pair with the same Mac to upload the practice answers saved on this phone.'); }} />;
   } else if (phase.kind === 'unpaired' || phase.kind === 'starting' || link) {

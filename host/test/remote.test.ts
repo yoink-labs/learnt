@@ -217,3 +217,88 @@ it("bounds pending unauthenticated direct connections on /api/v1/remote and free
     for (const ws of pending) ws.terminate();
   }
 }, 15_000);
+
+async function pairRemote(host: Awaited<ReturnType<typeof startHost>>, name: string) {
+  const offer = host.host.issuePairing();
+  const pair = await fetch(`${host.origin}/api/v1/auth/pair`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: offer.code, name, remoteVersion: 1 }),
+  });
+  const paired = (await pair.json()) as PairResponse;
+  paired.remote!.direct = [{ url: host.origin, kind: "LAN" }];
+  return paired;
+}
+
+function remoteClient(host: Awaited<ReturnType<typeof startHost>>, paired: PairResponse, key = paired.remote!.key) {
+  const closes: number[] = [];
+  const client = new RemoteClient({
+    baseUrl: host.origin, fingerprint: paired.fingerprint, token: paired.token,
+    deviceId: paired.deviceId, hostName: "Test Mac", remote: { ...paired.remote!, key },
+  }, {
+    crypto: packetCrypto, sign: relaySign,
+    open(url, protocols) {
+      const ws = new WebSocket(url, protocols);
+      const socket: PacketSocket = {
+        onopen: null, onclose: null, onmessage: null,
+        send: (data) => ws.send(Buffer.from(data, "base64")),
+        close: () => ws.terminate(),
+      };
+      ws.on("error", () => ws.terminate());
+      ws.on("open", () => socket.onopen?.({}));
+      ws.on("close", (code) => {
+        closes.push(code);
+        socket.onclose?.({ code });
+      });
+      ws.on("message", (data) => socket.onmessage?.({ data: (data as Buffer).toString("base64") }));
+      return socket;
+    },
+  });
+  return { client, closes };
+}
+
+it("keeps sign-in routes, other origins and device management out of the encrypted channel", async () => {
+  const host = await startHost(tempDir(), { lan: true, tutor: null });
+  const paired = await pairRemote(host, "Tunnel phone");
+  const other = host.host.issuePairing();
+  const { client } = remoteClient(host, paired);
+  try {
+    expect((await client.request("/api/v1/session")).status).toBe(200);
+    const pairBody = JSON.stringify({ code: other.code, name: "Second phone" });
+    for (const path of [
+      "/api/v1/auth/pair", "/api/v1/auth/native", "/api/v1/lessons/../auth/pair", "/api/v1/../auth/bootstrap",
+      "/api/v1/%2e%2e/auth/bootstrap", "/api/v1/\tauth/pair", "/auth/bootstrap", "//127.0.0.1/api/v1/session",
+      "http://example.com/api/v1/session", "/api/v1\\..\\auth\\pair",
+    ]) {
+      expect((await client.request(path, { method: "POST", body: pairBody })).status, path).toBe(400);
+    }
+    // The unused pairing code is still valid: none of the refused requests reached the pairing route.
+    expect(host.host.devices.list()).toHaveLength(1);
+    expect((await client.request("/api/v1/devices")).status).toBe(403);
+    expect((await client.request(`/api/v1/devices/${paired.deviceId}`, { method: "DELETE" })).status).toBe(403);
+    expect((await client.request("/api/v1/session", { method: "TRACE" })).status).toBe(400);
+  } finally {
+    client.close();
+  }
+}, 15_000);
+
+it("refuses a channel that holds the bearer without the pairing key, and a revoked pairing at hello", async () => {
+  const host = await startHost(tempDir(), { lan: true, tutor: null });
+  const paired = await pairRemote(host, "Key phone");
+  const wrongKey = Buffer.alloc(32, 7).toString("base64url");
+  const stranger = remoteClient(host, paired, wrongKey);
+  try {
+    await expect(stranger.client.request("/api/v1/session")).rejects.toMatchObject({ status: 0 });
+    expect(stranger.client.isRevoked).toBe(false);
+    expect(stranger.closes).toContain(1008);
+  } finally {
+    stranger.client.close();
+  }
+
+  expect((await host.request("DELETE", `/api/v1/devices/${paired.deviceId}`, { headers: { origin: host.origin } })).status).toBe(200);
+  const revoked = remoteClient(host, paired);
+  try {
+    expect((await revoked.client.request("/api/v1/session")).status).toBe(401);
+    expect(revoked.client.isRevoked).toBe(true);
+  } finally {
+    revoked.client.close();
+  }
+}, 15_000);
