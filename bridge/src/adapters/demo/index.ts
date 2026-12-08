@@ -280,6 +280,18 @@ export class DemoAdapter implements TutorAdapter {
     }
     if (params.conceptComparison) return JSON.stringify(demoConceptConnection(params.conceptComparison));
     if (params.study) return demoStudy(thread.lessonId, params.study, sink);
+    const change = params.studyChange;
+    if (change && /\blimit the API integration drill to 20 minutes\b/i.test(params.text)) {
+      const activity = change.activities.find(({ id }) => id === "integration");
+      if (activity && activity.minutes !== 20) {
+        const result = sink.tool?.({
+          name: "propose_study_change", actionId: "demo-study-duration",
+          args: { id: activity.id, minutes: 20, revision: change.revision },
+        });
+        if (result?.ok) return "Let’s give the integration drill 20 minutes and focus on the main API flow. Review how that would affect your schedule below.";
+        if (result?.code === "stale_revision") return "The plan changed while I was preparing the suggestion. Review the current study plan before trying again.";
+      }
+    }
     if (/^what is idempotency\??$/i.test(params.text.trim())) {
       const term = "Idempotency";
       const definition = "Repeating an operation has the same effect as doing it once.";

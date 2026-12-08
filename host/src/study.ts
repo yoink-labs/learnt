@@ -1,13 +1,14 @@
 import {
   DEFAULT_REVIEW_INTERVALS, questionStatus, strongest, studyDate, type BridgeErrorBody, type FocusBundleOptions, type FocusBundleSelection, type OpenQuestionCommand, type ReviewInterval, type SharedFocusBundle, type SharedStudyPlan, type StudySchedule, type LessonEvent, type StudyChangedEvent, type StudyCommand, type StudyCommandResult,
   type QuestionState, type RevisedSlot, type StudyActivity, type StudyGoalSummary, type StudyItem, type StudyLibrary, type StudyPlan, type StudyProposal, type StudyTarget,
-  type AssistanceSeen, type StudySubmissionHelp, type StudyTiming, type StudyTurn,
+  type StudyTiming, type StudyTurn, type StudyChangeContext, type StudyChangeDecision, type StudyChangeProposal,
+  type AssistanceSeen, type StudySubmissionHelp,
 } from "@learnt/protocol";
 import { LEARNER } from "./canvas.ts";
 import { assessmentGoalEvidence } from "./assessment.ts";
 import type { ConceptStore } from "./concepts.ts";
 import { utcnow, type Row } from "./db.ts";
-import { InvalidPayload, parseSharedStudy, parseStudyProposal } from "./protocol.ts";
+import { InvalidPayload, parseSharedStudy, parseStudyChangeSuggestion, parseStudyProposal } from "./protocol.ts";
 import type { QuestionStore } from "./questions.ts";
 import { CommandRejected, newId, payloadHash, type Outcome, type Store } from "./store.ts";
 import type { LibrarySettings } from "./settings.ts";
@@ -79,6 +80,10 @@ function checkDeadline(timing: StudyTiming): void {
   if (timing.deadline < studyDate(timing.timezone)) {
     throw new CommandRejected("bad_request", "Choose a deadline today or later.", 400);
   }
+}
+
+function canEditDuration(item: StudyItem | undefined): item is StudyItem {
+  return !!item && !item.completed && !item.lessonId && !item.sharedWith;
 }
 
 export class StudyStore {
@@ -461,6 +466,131 @@ export class StudyStore {
     return { proposal, event: this.changed(goal.id, commandId, goal.revision + 1, "proposed") };
   }
 
+  private changeGoal(lessonId: string): Goal | undefined {
+    const row = this.db.get(
+      `SELECT * FROM study_goals WHERE deleted_at IS NULL AND archived_at IS NULL
+       AND proposal_json IS NOT NULL AND COALESCE(shared_schedule, '') <> 'fixed'
+       AND lesson_id = COALESCE((SELECT goal_id FROM study_sessions WHERE lesson_id = ?),
+         (SELECT goal_id FROM study_reviews WHERE lesson_id = ?), ?)`, lessonId, lessonId, lessonId,
+    );
+    return row && goalFromRow(row);
+  }
+
+  changeContext(lessonId: string): StudyChangeContext | undefined {
+    const goal = this.changeGoal(lessonId);
+    if (!goal) return;
+    const activities = this.planIn(goal).items.filter(canEditDuration).map(({ id, title, minutes, date }) => ({ id, title, minutes, date }));
+    if (activities.length) return { goalTitle: goal.title, revision: goal.revision, activities };
+  }
+
+  /** Called within the classroom tool transaction. Only the preview event is committed. */
+  suggestChangeIn(lessonId: string, messageId: string, args: unknown, commandId: string) {
+    const { id, minutes, revision } = parseStudyChangeSuggestion(args);
+    const goal = this.changeGoal(lessonId);
+    if (!goal || this.turnContext(lessonId, messageId)) {
+      throw new CommandRejected("study_not_ready", "Suggest a change during a conversation connected to an active study plan.", 409);
+    }
+    if (goal.revision !== revision) {
+      throw new CommandRejected("stale_revision", "The plan changed. Ask the learner to review the current plan.", 409);
+    }
+    const existing = this.db.get(
+      `SELECT 1 FROM events WHERE lesson_id = ? AND type = 'study.change_proposal'
+       AND json_extract(result_json, '$.messageId') = ?`, lessonId, messageId,
+    );
+    if (existing) throw new CommandRejected("study_change_exists", "This exchange already has a plan change proposal.", 409);
+    const plan = this.planIn(goal);
+    const item = plan.items.find((entry) => entry.id === id);
+    if (!canEditDuration(item)) {
+      throw new CommandRejected("study_activity_unavailable", "Only unstarted activities on this plan can change duration.", 409);
+    }
+    if (item.minutes === minutes) {
+      throw new CommandRejected("bad_request", "Suggest a different duration.", 400);
+    }
+    const { schedule } = this.projectDuration(goal, plan, { id, minutes });
+    const proposal: StudyChangeProposal = {
+      id: commandId, messageId, goalId: goal.id, goalTitle: goal.title, revision, activityId: id,
+      fromMinutes: item.minutes, toMinutes: minutes, schedule, status: "pending",
+    };
+    return { proposal, event: this.store.appendEvent(lessonId, "study.change_proposal", commandId, { ...proposal }) };
+  }
+
+  decideChange(lessonId: string, command: StudyChangeDecision): Outcome {
+    const digest = payloadHash(lessonId, { ...command });
+    return this.db.write(() => {
+      const previous = this.store.existingReceipt(command.commandId, digest);
+      if (previous) return { receipt: previous, events: [], fresh: false };
+      const row = this.db.get(
+        `SELECT result_json FROM events WHERE lesson_id = ? AND type = 'study.change_proposal'
+         AND json_extract(result_json, '$.id') = ? ORDER BY sequence DESC LIMIT 1`, lessonId, command.proposalId,
+      );
+      if (!row) throw new CommandRejected("not_found", "Plan change proposal not found in this lesson.", 404);
+      const proposal: StudyChangeProposal = JSON.parse(String(row.result_json));
+      const events: LessonEvent[] = [];
+      if (proposal.status === "pending") {
+        if (!this.db.get("SELECT 1 FROM turns WHERE learner_message_id = ? AND status = 'completed'", proposal.messageId)) {
+          throw new CommandRejected("study_not_ready", "Wait for the tutor reply to finish.", 409);
+        }
+        proposal.status = command.decision === "dismiss" ? "dismissed" : "stale";
+        if (command.decision === "accept") {
+          const goal = this.changeGoal(lessonId);
+          if (goal?.id === proposal.goalId && goal.revision === proposal.revision) {
+            const plan = this.planIn(goal);
+            const item = plan.items.find(({ id }) => id === proposal.activityId);
+            if (canEditDuration(item)) {
+              const { applied } = this.projectDuration(goal, plan, { id: item.id, minutes: proposal.toMinutes }, proposal.schedule);
+              if (applied) {
+                proposal.status = "applied";
+                events.push(this.changed(goal.id, command.commandId, goal.revision + 1, "edited"));
+              }
+            }
+          }
+        }
+        events.push(this.store.appendEvent(lessonId, "study.change_proposal", command.commandId, { ...proposal }));
+      }
+      const receipt = {
+        commandId: command.commandId, lessonId, sequence: Number(this.store.lessonRow(lessonId).last_sequence),
+        result: { status: proposal.status },
+      };
+      this.store.saveReceipt(command.commandId, lessonId, command.kind, digest, receipt);
+      return { receipt, events, fresh: true };
+    });
+  }
+
+  private projectDuration(goal: Goal, plan: StudyPlan, activity: { id: string; minutes: number }, expected?: StudyChangeProposal["schedule"]) {
+    // The scheduler can write shared objective links. Roll back the preview and any stale acceptance.
+    this.db.conn.exec("SAVEPOINT study_duration_preview");
+    let applied = false;
+    try {
+      this.editDurationIn(goal, plan, activity);
+      const projected = this.planIn(this.goal(goal.id));
+      const dates = new Map(projected.items.map((item) => [item.id, (item.sharedWith ?? item).date]));
+      const schedule = plan.items.flatMap((item) => {
+        const from = (item.sharedWith ?? item).date;
+        const to = dates.get(item.id) ?? null;
+        return item.id === activity.id || from !== to ? [{ activityId: item.id, title: item.title, from, to }] : [];
+      });
+      applied = !!expected && JSON.stringify(schedule) === JSON.stringify(expected);
+      return { schedule, applied };
+    } finally {
+      if (!applied) this.db.conn.exec("ROLLBACK TO study_duration_preview");
+      this.db.conn.exec("RELEASE study_duration_preview");
+    }
+  }
+
+  private editDurationIn(goal: Goal, plan: StudyPlan, { id, minutes }: { id: string; minutes: number }): void {
+    const item = plan.items.find((entry) => entry.id === id);
+    if (!goal.proposal || !canEditDuration(item)) {
+      throw new CommandRejected("study_activity_unavailable", "Only unstarted activities on this plan can change duration.", 409);
+    }
+    const proposal = { ...goal.proposal, activities: goal.proposal.activities.map((activity) => activity.id === id ? { ...activity, minutes } : activity) };
+    const dates = {
+      ...goal.dates,
+      ...this.fit(goal.id, goal.target, proposal.activities, goal.sharedSchedule === "flexible", plan.items, !goal.milestoneIds, true),
+    };
+    this.db.run("UPDATE study_goals SET proposal_json = ?, dates_json = ?, revision = revision + 1 WHERE lesson_id = ?",
+      JSON.stringify({ ...proposal, milestoneIds: goal.milestoneIds }), JSON.stringify(dates), goal.id);
+  }
+
   apply(command: StudyCommand): StudyOutcome {
     const digest = payloadHash("study", command);
     return this.db.write(() => {
@@ -523,27 +653,15 @@ export class StudyStore {
             throw new CommandRejected("fixed_schedule", "This plan follows the dates in the shared calendar.", 409);
           }
           const plan = this.planIn(goal);
-          const target = "timing" in command ? { ...goal.target, ...command.timing } : goal.target;
-          let proposal = goal.proposal;
           if ("activity" in command) {
-            const { id, minutes } = command.activity;
-            const item = plan.items.find((entry) => entry.id === id);
-            if (!proposal || !item || item.completed || item.lessonId || item.sharedWith) {
-              throw new CommandRejected("study_activity_unavailable", "Only unstarted activities on this plan can change duration.", 409);
-            }
-            proposal = { ...proposal, activities: proposal.activities.map((activity) => activity.id === id ? { ...activity, minutes } : activity) };
+            this.editDurationIn(goal, plan, command.activity);
           } else {
             checkDeadline(command.timing);
-          }
-          const dates = {
-            ...goal.dates,
-            ...this.fit(goal.id, target, proposal?.activities ?? [], goal.sharedSchedule === "flexible", plan.items,
-              !goal.milestoneIds, "activity" in command),
-          };
-          if ("activity" in command) {
-            this.db.run("UPDATE study_goals SET proposal_json = ?, dates_json = ?, revision = revision + 1 WHERE lesson_id = ?",
-              JSON.stringify({ ...proposal, milestoneIds: goal.milestoneIds }), JSON.stringify(dates), goal.id);
-          } else {
+            const target = { ...goal.target, ...command.timing };
+            const dates = {
+              ...goal.dates,
+              ...this.fit(goal.id, target, goal.proposal?.activities ?? [], goal.sharedSchedule === "flexible", plan.items, !goal.milestoneIds),
+            };
             this.db.run("UPDATE study_goals SET target_json = ?, dates_json = ?, revision = revision + 1 WHERE lesson_id = ?",
               JSON.stringify(target), JSON.stringify(dates), goal.id);
           }

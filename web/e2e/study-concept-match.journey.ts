@@ -112,6 +112,25 @@ test("keeps matched concept evidence through duration edits and recovery, and op
   expect(recovered.items).toEqual([{ ...plan.items[0], minutes: 10, date: "2026-01-07" }, plan.items[1]]);
   if (proof) await page.waitForTimeout(1200);
 
+  await test.step("Keep concept evidence when applying a duration proposal from the lesson", async () => {
+    await page.getByRole("link", { name: "Research conversation" }).click();
+    const message = page.getByRole("textbox", { name: "Message", exact: true });
+    await message.fill("The exercises feel long. Can we spend 9 minutes on clock drift?");
+    await message.press("Enter");
+    const preview = page.getByRole("region", { name: "Proposed plan change" });
+    await expect(preview).toContainText("Diagnose clock drift · 10 min → 9 min");
+    await expect(preview).toContainText("Schedule · 2026-01-07 → 2026-01-06");
+    await expect(preview).toContainText("Rate-limit budgeting · 2026-01-06 → Unscheduled");
+    await preview.getByRole("button", { name: "Apply change" }).click();
+    await page.getByRole("status").filter({ hasText: "Plan change applied." }).getByRole("link", { name: "Open study plan" }).click();
+    await expect(matched).toContainText("Due today · 9 min");
+    await expect(evidence).toHaveAttribute("href", conceptHref);
+    const applied = await readPlan();
+    expect(applied.revision).toBe(recovered.revision + 1);
+    expect(applied.proposal?.activities).toEqual([{ ...recovered.proposal?.activities[0], minutes: 9 }, recovered.proposal?.activities[1]]);
+    expect(applied.items.map(({ date }) => date)).toEqual(["2026-01-06", null]);
+  });
+
   await evidence.click();
   const appearances = page.getByRole("complementary", { name: "Clock drift", exact: true });
   await expect(appearances).toContainText(quote);
@@ -129,7 +148,8 @@ test("keeps matched concept evidence through duration edits and recovery, and op
   await page.goBack();
   await expect(appearances).toBeVisible();
   await page.goBack();
-  await gap.getByRole("button", { name: "Practice", exact: true }).click();
+  const overflowGap = page.getByRole("region", { name: "Beyond capacity" }).locator(".study-row").filter({ hasText: "Rate-limit budgeting" });
+  await overflowGap.getByRole("button", { name: "Practice", exact: true }).click();
   await expect(page.getByRole("region", { name: "Question", exact: true })).toContainText("How many requests remain in the shared budget?");
   expect(new URL(page.url()).hash).not.toContain(lessonId);
   if (proof) await page.waitForTimeout(2000);
