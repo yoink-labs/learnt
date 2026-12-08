@@ -2641,14 +2641,14 @@ test('Mac Study Plan switches active goals without writing or letting a late pla
     assert.equal(find(performanceChoice)?.props.accessibilityState.selected, true);
 
     await press(reliabilityChoice);
-    await until(() => isShown('View classroom submission in browser'), 'API reliability practice evidence');
+    await until(() => isShown('View classroom submission'), 'API reliability practice evidence');
     assert.ok(isShown('Completed · 25 min · Solved on your own'));
     assert.ok(isShown(`${followUpDate} · 15 min`));
     assert.ok(isShown('API reliability reference'));
     assert.equal(isShown('Rate-limit budgeting'), false);
     await press(performanceChoice);
     await until(() => isShown(performanceSchedule), 'return to API performance');
-    assert.equal(isShown('View classroom submission in browser'), false);
+    assert.equal(isShown('View classroom submission'), false);
     assert.deepEqual(writes, [], 'Browsing plans issues no host writes');
     assert.deepEqual(await api.studyPlan(reliability), originalReliability);
     assert.deepEqual(await api.studyPlan(performance), originalPerformance);
