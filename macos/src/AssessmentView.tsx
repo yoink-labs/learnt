@@ -401,7 +401,7 @@ function QuestionnaireComposer({ conn, original, busy, saveError, onSave, onCanc
       {saveError && <Text accessibilityRole="alert" style={styles.error}>{saveError}</Text>}
       <View style={styles.actions}>
         <Button label={busy ? 'Saving…' : original ? 'Save new version' : 'Save questionnaire'} primary
-          disabled={busy || !!authoring || !title.trim() || !objective.trim() || !selected.length} onPress={() => onSave({
+          disabled={busy || !!authoring || !title.trim() || !objective.trim()} onPress={() => onSave({
           title: title.trim(), objective: objective.trim(), format, goalId,
           items: selected.map(({ item }) => item),
         })} />
