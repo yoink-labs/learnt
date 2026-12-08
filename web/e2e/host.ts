@@ -121,6 +121,15 @@ class JourneyTutor extends DemoAdapter {
       sink.completed("The next version is ready.", DEMO_MODEL);
       return;
     }
+    if (params.text === "How do I add fractions with different denominators?") {
+      const prompt = String.raw`Start with $\frac{1}{4}$. Use a common denominator to find the sum.
+
+$$\frac{1}{4}  +  \frac{2}{3}$$`;
+      const opened = sink.question!({ ...FREEFORM_QUESTION, prompt });
+      if (!opened.ok) throw new Error(opened.message);
+      sink.completed("Try converting both fractions to twelfths.", DEMO_MODEL);
+      return;
+    }
     if (params.text === "Can we practice adding fractions?") {
       for (const prompt of ["What is 1/4 plus 2/3?", FREEFORM_QUESTION.prompt]) {
         const opened = sink.question!({ ...FREEFORM_QUESTION, prompt });
