@@ -21,25 +21,28 @@ import "./assessment.css";
 type WithoutId<T> = T extends unknown ? Omit<T, "commandId"> : never;
 const runPath = (id: string) => `/assessments/runs/${encodeURIComponent(id)}`;
 const ANSWER_MAX_LENGTH = 8000;
+type DraftReceipt = { revision: number; answer?: AssessmentAnswer };
+type DraftWrite = DraftReceipt | Promise<DraftReceipt>;
 
 function useAction() {
   const intents = useRef(new Intents());
   const lock = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  async function send(command: WithoutId<AssessmentCommand>) {
+    let result: AssessmentResult | undefined;
+    await intents.current.once(JSON.stringify(command), async (commandId) => {
+      result = await api.assessmentCommand({ ...command, commandId });
+    });
+    return result!;
+  }
   async function run(work: (send: (command: WithoutId<AssessmentCommand>) => Promise<AssessmentResult>) => Promise<void>) {
     if (lock.current) return false;
     lock.current = true;
     setBusy(true);
     setError(null);
     try {
-      await work(async (command) => {
-        let result: AssessmentResult | undefined;
-        await intents.current.once(JSON.stringify(command), async (commandId) => {
-          result = await api.assessmentCommand({ ...command, commandId });
-        });
-        return result!;
-      });
+      await work(send);
       return true;
     } catch (error) {
       setError(errorText(error));
@@ -49,7 +52,7 @@ function useAction() {
       setBusy(false);
     }
   }
-  return { run, busy, error };
+  return { run, send, busy, error };
 }
 
 export function AssessmentsPage({ runId, attemptId, demo }: { runId?: string; attemptId?: string; demo: boolean }) {
@@ -170,19 +173,42 @@ function RunPage({ id, attemptId }: { id: string; attemptId?: string }) {
     return () => { cancelled = true; clearTimeout(timer); };
   }, [id]);
 
-  async function act(next: AssessmentAction, draft?: AssessmentAnswer) {
+  async function refresh() {
+    const next = await api.assessmentRun(id).catch(() => null);
+    if (next) accept(next);
+  }
+
+  async function writeDraft(answer: AssessmentAnswer, expectedRevision: number) {
+    try {
+      const result = await action.send({ kind: "act", id, expectedRevision, action: { kind: "draft", answer } });
+      if (result.kind !== "run") throw new Error("The draft save returned an unexpected result.");
+      setRun((previous) => previous?.revision === expectedRevision ? {
+        ...previous,
+        revision: result.revision,
+        responses: previous.responses.map((response, index) => index === previous.index ? { ...response, draft: answer } : response),
+      } : previous);
+      return result.revision;
+    } catch (error) {
+      void refresh();
+      throw error;
+    }
+  }
+
+  async function act(next: AssessmentAction, draft?: AssessmentAnswer, draftWrite?: DraftWrite) {
     if (!run) return false;
     return action.run(async (send) => {
-      let expectedRevision = run.revision;
+      const receipt = await draftWrite;
+      let expectedRevision = Math.max(run.revision, receipt?.revision ?? 0);
+      const saved = receipt?.revision === expectedRevision ? receipt.answer : undefined;
       try {
-        if (draft !== undefined) {
-          const result = await send({ kind: "act", id, expectedRevision, action: { kind: "draft", answer: draft } });
-          if (result.kind === "run") expectedRevision = result.revision;
+        if (next.kind === "draft") {
+          if (next.answer !== saved) await writeDraft(next.answer, expectedRevision);
+        } else {
+          if (draft !== undefined && draft !== saved) expectedRevision = await writeDraft(draft, expectedRevision);
+          await send({ kind: "act", id, expectedRevision, action: next });
         }
-        await send({ kind: "act", id, expectedRevision, action: next });
       } finally {
-        const refreshed = await api.assessmentRun(id).catch(() => null);
-        if (refreshed) accept(refreshed);
+        await refresh();
       }
     });
   }
@@ -203,8 +229,9 @@ function RunPage({ id, attemptId }: { id: string; attemptId?: string }) {
         <div className="assessment-actions">
           <button className="btn btn--primary" disabled={action.busy} onClick={() => void act({ kind: "resume" })}>Resume round</button>
         </div>
-      </section> : item && response && <Pending key={`${run.index}/${response.state}`} index={run.index} total={run.responses.length} item={item}
-        response={response} pair={run.questionnaire.format === "pair"} act={act} busy={action.busy} />}
+      </section> : item && response && <Pending key={`${run.index}/${response.state}/${response.attempts.length}`} index={run.index}
+        total={run.responses.length} item={item} response={response} pair={run.questionnaire.format === "pair"}
+        revision={run.revision} perform={act} writeDraft={writeDraft} busy={action.busy} />}
     </>}
   </>;
 }
@@ -222,13 +249,13 @@ function AnswerField({ item, answer, change, busy }: {
   const [y, setY] = useState("");
   if (item.diagram) {
     const points = pointsOf(answer);
-    const add = (point: Point) => { if (points.length < 32) change([...points, point]); };
+    const add = (point: Point) => { if (!busy && points.length < 32) change([...points, point]); };
     return <div className="assessment-marking">
       <p className="meta">Click the diagram to mark each shared intersection. Submit with zero marks if there are none.</p>
-      <FrozenDiagram objects={item.diagram.objects} attempt={null} points={points} onMark={add} label="Frozen assessment diagram" />
+      <FrozenDiagram objects={item.diagram.objects} attempt={null} points={points} onMark={busy ? undefined : add} label="Frozen assessment diagram" />
       <div className="assessment-actions">
         <span>{points.length} {points.length === 1 ? "mark" : "marks"}</span>
-        <button className="btn btn--secondary btn--small" disabled={!points.length} onClick={() => change(points.slice(0, -1))}>Undo mark</button>
+        <button className="btn btn--secondary btn--small" disabled={busy || !points.length} onClick={() => change(points.slice(0, -1))}>Undo mark</button>
       </div>
       <details className="assessment-coordinates"><summary>Enter a position by coordinates</summary>
         <form className="assessment-actions" onSubmit={(event) => {
@@ -238,14 +265,14 @@ function AnswerField({ item, answer, change, busy }: {
         }}>
           <label>X <input type="number" step="any" required value={x} onChange={(event) => setX(event.target.value)} /></label>
           <label>Y <input type="number" step="any" required value={y} onChange={(event) => setY(event.target.value)} /></label>
-          <button className="btn btn--secondary btn--small">Add mark</button>
+          <button className="btn btn--secondary btn--small" disabled={busy}>Add mark</button>
         </form>
       </details>
     </div>;
   }
   if (item.options) {
     const selected = answer as number[];
-    return <fieldset className="assessment-options">
+    return <fieldset className="assessment-options" disabled={busy}>
       <legend>{item.kind === "single" ? "Choose one answer" : "Choose all that apply"}</legend>
       {item.options.map((option, index) => <label key={index} className="assessment-choice">
         <input type={item.kind === "single" ? "radio" : "checkbox"} name="answer" checked={selected.includes(index)}
@@ -258,7 +285,7 @@ function AnswerField({ item, answer, change, busy }: {
   const text = answer as string;
   if (item.kind === "numeric") return <div className="assessment-field">
     <label className="assessment-field">{label}
-      <input maxLength={ANSWER_MAX_LENGTH} value={text} onChange={(event) => change(event.target.value)} />
+      <input readOnly={busy} maxLength={ANSWER_MAX_LENGTH} value={text} onChange={(event) => change(event.target.value)} />
     </label>
     <div className="assessment-actions">
       <NumericEquation answer={text} disabled={busy} maxLength={ANSWER_MAX_LENGTH} onChange={change} />
@@ -266,7 +293,7 @@ function AnswerField({ item, answer, change, busy }: {
   </div>;
   return <label className="assessment-field">{label}
     <textarea rows={item.kind === "code" ? 9 : 4} className={item.kind === "code" ? "assessment-code" : undefined}
-      value={text} maxLength={ANSWER_MAX_LENGTH} spellCheck={item.kind !== "code"} onChange={(event) => change(event.target.value)} />
+      value={text} readOnly={busy} maxLength={ANSWER_MAX_LENGTH} spellCheck={item.kind !== "code"} onChange={(event) => change(event.target.value)} />
   </label>;
 }
 
@@ -275,21 +302,67 @@ function EvaluationCriteria({ item }: { item: AssessmentItem }) {
   return <div className="assessment-preview"><strong>Evaluation criteria</strong><Prose text={item.publicCriteria} /></div>;
 }
 
-function Pending({ item, response, index, total, pair, act, busy }: {
-  item: AssessmentItem; response: AssessmentResponse; index: number; total: number; pair: boolean; act: Act; busy: boolean;
+function Pending({ item, response, index, total, pair, revision, perform, writeDraft, busy }: {
+  item: AssessmentItem; response: AssessmentResponse; index: number; total: number; pair: boolean; revision: number; busy: boolean;
+  perform: (action: AssessmentAction, draft?: AssessmentAnswer, draftWrite?: DraftWrite) => Promise<boolean>;
+  writeDraft: (answer: AssessmentAnswer, expectedRevision: number) => Promise<number>;
 }) {
-  const [local, setLocal] = useState<AssessmentAnswer | undefined>();
+  const [local, setLocal] = useState<{ answer: AssessmentAnswer }>();
+  const [draftError, setDraftError] = useState<string | null>(null);
+  const queued = useRef<typeof local>(undefined);
+  const writing = useRef<Promise<DraftReceipt> | undefined>(undefined);
+  const acknowledged = useRef<DraftReceipt>();
   const [finishing, setFinishing] = useState(false);
   const empty = item.diagram || item.options ? [] : "";
-  const answer = local ?? response.draft ?? empty;
+  const answer = local?.answer ?? response.draft ?? empty;
   const submitted = response.state === "submitted";
   const latest = response.attempts.at(-1);
-  function saveDraft() { return act({ kind: "draft", answer }); }
+  function change(answer: AssessmentAnswer) {
+    if (busy) return;
+    const edit = { answer };
+    setLocal(edit);
+    setDraftError(null);
+    queued.current = edit;
+    writing.current ??= saveQueuedDrafts(Math.max(revision, acknowledged.current?.revision ?? 0));
+  }
+
+  async function saveQueuedDrafts(revision: number): Promise<DraftReceipt> {
+    let saved: AssessmentAnswer | undefined;
+    try {
+      // Only continue on revisions acknowledged for this question's own edits.
+      // A competing client invalidates the chain, even if another question is now pending.
+      while (queued.current) {
+        const edit = queued.current;
+        queued.current = undefined;
+        revision = await writeDraft(edit.answer, revision);
+        saved = edit.answer;
+        setLocal((current) => current === edit ? undefined : current);
+      }
+    } catch (error) {
+      queued.current = undefined;
+      saved = undefined;
+      setDraftError(`Draft could not be saved. ${errorText(error)}`);
+    } finally {
+      acknowledged.current = { revision, answer: saved };
+      writing.current = undefined;
+    }
+    return acknowledged.current;
+  }
+
+  const act: Act = async (next, draft) => {
+    const saved = await perform(next, draft, writing.current ?? acknowledged.current);
+    if (saved && next.kind === "draft") {
+      setLocal((current) => current === local ? undefined : current);
+      setDraftError(null);
+    }
+    return saved;
+  };
   return <section className="study-panel assessment-panel assessment-round">
     <div className="assessment-context"><strong>Question {index + 1} of {total}</strong><span>{item.skill.label}</span></div>
     <Prose text={item.prompt} copy />
     <EvaluationCriteria item={item} />
-    {submitted && latest ? <AttemptView item={item} attempt={latest} pair={pair} /> : <AnswerField item={item} answer={answer} change={setLocal} busy={busy} />}
+    {submitted && latest ? <AttemptView item={item} attempt={latest} pair={pair} /> : <AnswerField item={item} answer={answer} change={change} busy={busy} />}
+    {draftError && <p role="alert" className="assessment-error">{draftError}</p>}
     <div className="assessment-actions">
       {submitted ? <>
         <button className="btn btn--primary" disabled={busy} onClick={() => void act({ kind: "advance" })}>{index === total - 1 ? "Finish and debrief" : "Next question"}</button>
@@ -297,8 +370,8 @@ function Pending({ item, response, index, total, pair, act, busy }: {
       </> : <>
         <button className="btn btn--primary" disabled={busy || (item.diagram ? false : !answer.length)}
           onClick={() => void act({ kind: "submit", answer })}>Submit answer</button>
-        <button className="btn btn--secondary" disabled={busy || local === undefined || JSON.stringify(local) === JSON.stringify(response.draft)}
-          onClick={() => void saveDraft()}>Save draft</button>
+        <button className="btn btn--secondary" disabled={busy || local === undefined}
+          onClick={() => void act({ kind: "draft", answer })}>Save draft</button>
         {!latest && <button className="btn btn--secondary" disabled={busy} onClick={() => void act({ kind: "skip" })}>Skip question</button>}
       </>}
       <button className="btn btn--secondary" disabled={busy} onClick={() => void act({ kind: "pause" }, submitted || local === undefined ? undefined : answer)}>Pause round</button>

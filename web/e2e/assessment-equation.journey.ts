@@ -63,9 +63,8 @@ test("a numeric assessment preserves the exact equation across draft and graded 
   if (proof) await round.waitForTimeout(700);
   await useEquation.click();
   await expect(answer).toHaveValue(latex);
-  await saveDraft.click();
+  await expect.poll(async () => (await readRun()).responses[0]).toMatchObject({ draft: latex, attempts: [] });
   await expect(saveDraft).toBeDisabled();
-  expect((await readRun()).responses[0]).toMatchObject({ draft: latex, attempts: [] });
   if (proof) await round.waitForTimeout(800);
 
   await round.reload();
