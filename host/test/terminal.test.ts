@@ -412,6 +412,70 @@ it("records a clarification on the open question version once after a lost recei
   }
 });
 
+it("records terminal reasoning once on the displayed question version and keeps it out of attempt assistance", async () => {
+  const { browser, close, terminal } = await classroom(new FakeAdapter({ reply: "Find a common denominator." }));
+  try {
+    const lesson = await browser.createLesson("Share fraction reasoning");
+    const { turnId } = (await browser.send(lesson, "Teach me how to add fractions")).json().result;
+    await browser.waitSettled(lesson);
+    const questionId = "common_denominator";
+    const prompt = "What is the least common denominator of 1/4 and 1/6?";
+    for (const versionPrompt of ["What is a common denominator?", prompt]) {
+      browser.host.questions.apply(lesson, {
+        kind: "question.open", commandId: cid(), questionId, prompt: versionPrompt,
+        criteria: { kind: "numeric", value: 12, tolerance: 0 },
+        hints: ["List the first few multiples of each denominator."],
+      }, { author: "tutor", turnId });
+    }
+    const connection = await connectTerminal(browser.host.settings.dataDir, browser.port);
+    const before = await connection.api.snapshot(lesson);
+    const send = connection.api.command;
+    const commands: LessonCommand[] = [];
+    connection.api.command = async <R>(lessonId: string, command: LessonCommand) => {
+      commands.push(command);
+      const receipt = await send<R>(lessonId, command);
+      if (commands.length === 1) throw new HttpError(0, "network", "Lost thinking receipt.");
+      return receipt;
+    };
+
+    const text = "I listed multiples of 4  and 6 until they matched.";
+    const draft = "Keep my message draft";
+    const output = await terminal([
+      ":help", ":lessons", ":open 1", `:draft ${draft}`, ":think   ", `:think ${text}`, `:think ${text}`, ":retry", ":show", ":quit",
+    ].join("\n") + "\n", connection);
+    expect(output).toContain(":think <text>     Share your thinking on the open question");
+    expect(output).toContain("Use :think followed by your reasoning.");
+    expect(output).toContain("Lost thinking receipt. Use :retry to resend the same command.");
+    expect(output).toContain("Use :retry to resolve the pending command first.");
+    expect(output.match(/Thinking recorded\./g)).toHaveLength(1);
+    expect(output.split("Thinking recorded.")[1]).toContain(prompt);
+    expect(output.split("Thinking recorded.")[1]).toContain(`Message draft\n  ${draft}`);
+    expect(commands).toEqual([expect.objectContaining({
+      kind: "question.record", questionId, questionVersion: 2, evidence: { kind: "thought", text },
+    }), commands[0]]);
+
+    const [afterThought] = (await connection.api.questions(lesson)).questions;
+    expect(afterThought).toMatchObject({
+      attempts: [], evidence: [{ kind: "thought", author: "learner", questionId, questionVersion: 2, text }],
+    });
+    expect(isQuestionOpen(afterThought!)).toBe(true);
+    expect((await connection.api.snapshot(lesson)).messages).toEqual(before.messages);
+
+    const submitted = await terminal(":hint\n:check 12\n:quit\n", connection);
+    expect(submitted).toContain("Answer checked");
+    const [afterSubmit] = (await connection.api.questions(lesson)).questions;
+    const [thought, hint] = afterSubmit!.evidence;
+    expect(thought).toEqual(afterThought!.evidence[0]);
+    expect(hint).toMatchObject({ kind: "hint", questionVersion: 2 });
+    expect(afterSubmit!.attempts).toEqual([expect.objectContaining({
+      answer: "12", questionId, questionVersion: 2, result: expect.objectContaining({ correct: true }),
+      assistance: [{ kind: "hint", evidenceId: hint!.id, level: 1 }],
+    })]);
+  } finally {
+    await close();
+  }
+});
+
 it("retries a terminal skip with the same command after a lost receipt and resumes at the next question", async () => {
   const { browser, close, terminal } = await classroom();
   try {
