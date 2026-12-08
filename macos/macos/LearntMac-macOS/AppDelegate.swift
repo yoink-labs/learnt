@@ -193,6 +193,35 @@ final class LearntLaunch: RCTEventEmitter {
     }
   }
 
+  @objc(saveLessonPack:filename:json:resolver:rejecter:)
+  func saveLessonPack(_ windowId: String, filename: String, json: String,
+                      resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      guard let window = NSApp.windows.first(where: { Self.windowRoots.id(for: $0) == windowId }) else {
+        reject("E_PACK_EXPORT", "The window that opened this export has closed.", nil)
+        return
+      }
+      let panel = NSSavePanel()
+      panel.title = "Save lesson pack"
+      panel.nameFieldStringValue = filename
+      panel.allowedContentTypes = [.json]
+      panel.isExtensionHidden = false
+      panel.canCreateDirectories = true
+      panel.beginSheetModal(for: window) { result in
+        guard result == .OK, let destination = panel.url else {
+          resolve(false)
+          return
+        }
+        do {
+          try Data(json.utf8).write(to: destination, options: .atomic)
+          resolve(true)
+        } catch {
+          reject("E_PACK_EXPORT", "Could not save the lesson pack.", error)
+        }
+      }
+    }
+  }
+
   @objc(readPractice:rejecter:)
   func readPractice(resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
     do {
@@ -395,6 +424,73 @@ final class LearntLaunch: RCTEventEmitter {
   func closeRestoredLibrary(_ windowId: String, resolve: @escaping RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
     DispatchQueue.main.async {
       if !Self.stopRestoredHost(owner: windowId, completion: { resolve(nil) }) { resolve(nil) }
+    }
+  }
+
+  @objc(savePromptCollection:filename:json:resolver:rejecter:)
+  func savePromptCollection(_ windowId: String, filename: String, json: String,
+                            resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      guard let window = NSApp.windows.first(where: { Self.windowRoots.id(for: $0) == windowId }) else {
+        reject("E_PROMPT_DOWNLOAD", "The window that opened this download has closed.", nil)
+        return
+      }
+      let panel = NSSavePanel()
+      panel.title = "Save teaching prompts"
+      panel.nameFieldStringValue = filename
+      panel.allowedContentTypes = [.json]
+      panel.isExtensionHidden = false
+      panel.canCreateDirectories = true
+      panel.beginSheetModal(for: window) { result in
+        guard result == .OK, let destination = panel.url else { resolve(false); return }
+        do {
+          try Data(json.utf8).write(to: destination, options: .atomic)
+          resolve(true)
+        } catch {
+          reject("E_PROMPT_DOWNLOAD", "Could not save the teaching prompts.", error)
+        }
+      }
+    }
+  }
+
+  @objc(choosePromptCollection:maxBytes:resolver:rejecter:)
+  func choosePromptCollection(_ windowId: String, maxBytes: Int,
+                              resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      guard let window = NSApp.windows.first(where: { Self.windowRoots.id(for: $0) == windowId }) else {
+        reject("E_PROMPT_IMPORT", "The window that opened this import has closed.", nil)
+        return
+      }
+      let panel = NSOpenPanel()
+      panel.title = "Import teaching prompts"
+      panel.canChooseFiles = true
+      panel.canChooseDirectories = false
+      panel.allowsMultipleSelection = false
+      panel.allowedContentTypes = [.json]
+      panel.beginSheetModal(for: window) { result in
+        guard result == .OK, let source = panel.url else { resolve(nil); return }
+        do {
+          let info = try source.resourceValues(forKeys: [.isRegularFileKey])
+          guard info.isRegularFile == true else {
+            reject("E_PROMPT_IMPORT", "Choose a JSON prompt file.", nil)
+            return
+          }
+          let file = try FileHandle(forReadingFrom: source)
+          defer { try? file.close() }
+          let data = try file.read(upToCount: maxBytes + 1) ?? Data()
+          guard data.count <= maxBytes else {
+            reject("E_PROMPT_IMPORT", "Choose a prompt export of 250 KB or smaller.", nil)
+            return
+          }
+          guard let json = String(data: data, encoding: .utf8) else {
+            reject("E_PROMPT_IMPORT", "Choose a UTF-8 JSON prompt file.", nil)
+            return
+          }
+          resolve(json)
+        } catch {
+          reject("E_PROMPT_IMPORT", "Could not read the prompt file.", error)
+        }
+      }
     }
   }
 

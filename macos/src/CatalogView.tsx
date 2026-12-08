@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { NativeModules, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { HttpError, MAX_PACK_FILE_BYTES, newCommandId, type HostApi, type LessonPackManifest,
-  type PackagePermission, type PackagePreview, type PackageSource, type PackageSummary } from '@learnt/protocol';
+  type PackagePermission, type PackagePreview, type PackageSource, type PackageSummary, type PromptCollectionManifest } from '@learnt/protocol';
 import type { colors as themeColors } from './theme';
 
 const permissionNames: Record<PackagePermission, string> = {
@@ -14,6 +14,7 @@ const releaseKey = ({ id, version }: PackageSummary) => `${id}/${version}`;
 type CatalogApi = Pick<HostApi, 'catalog' | 'previewPackage' | 'installPackage' | 'openPackActivity'>;
 type Styles = ReturnType<typeof makeStyles>;
 type Result<T> = { value: T } | { error: string };
+type SavePrompts = (filename: string, json: string) => Promise<boolean>;
 type FileSource = Extract<PackageSource, { type: 'file' }>;
 type FilePreview = PackagePreview & { manifest: LessonPackManifest };
 const fileError = 'This file could not be read as a JSON lesson pack.';
@@ -25,12 +26,13 @@ async function previewFile(api: CatalogApi, source: FileSource): Promise<FilePre
   return { ...preview, manifest: preview.manifest };
 }
 
-export function CatalogView({ api, colors, scale, windowId, onLibraryChange, onOpenLesson }: {
+export function CatalogView({ api, colors, scale, windowId, onLibraryChange, onOpenLesson, savePrompts }: {
   api: CatalogApi; colors: typeof themeColors; scale: number; windowId: string;
-  onLibraryChange(): void; onOpenLesson(id: string): void;
+  onLibraryChange(): void; onOpenLesson(id: string): void; savePrompts: SavePrompts;
 }) {
   const [catalog, setCatalog] = useState<Result<PackageSummary[]>>();
   const [selected, setSelected] = useState<PackageSummary>();
+  const [kind, setKind] = useState<'lesson-pack' | 'prompt-collection'>('lesson-pack');
   const [retry, setRetry] = useState(0);
   const [file, setFile] = useState<{ source: FileSource; preview: FilePreview; commandId: string; imported?: boolean }>();
   const [fileErrorMessage, setFileErrorMessage] = useState<string>();
@@ -38,6 +40,9 @@ export function CatalogView({ api, colors, scale, windowId, onLibraryChange, onO
   const pending = useRef(false);
   const mounted = useRef(false);
   const styles = makeStyles(colors, scale);
+  const collections = kind === 'prompt-collection';
+  const section = collections ? 'prompt collections' : 'lesson packs';
+  const entries = catalog && 'value' in catalog ? catalog.value.filter((entry) => entry.kind === kind) : [];
   const needsCapability = file?.preview.dependencies.some(({ status }) => status !== 'installed');
   const canImport = file && !file.imported && !file.preview.issues.length && !needsCapability;
 
@@ -49,7 +54,7 @@ export function CatalogView({ api, colors, scale, windowId, onLibraryChange, onO
   useEffect(() => {
     let active = true;
     api.catalog().then(
-      ({ packages }) => { if (active) setCatalog({ value: packages.filter((pack) => pack.kind === 'lesson-pack') }); },
+      ({ packages }) => { if (active) setCatalog({ value: packages }); },
       (error: Error) => { if (active) setCatalog({ error: error.message }); },
     );
     return () => { active = false; };
@@ -126,11 +131,23 @@ export function CatalogView({ api, colors, scale, windowId, onLibraryChange, onO
       <View style={styles.header}>
         <Text accessibilityRole="header" style={styles.heading}>Catalog</Text>
         {(selected || file) && <Pressable accessibilityRole="button" style={styles.button} disabled={busy} onPress={backToPacks}>
-          <Text style={styles.action}>Back to lesson packs</Text>
+          <Text style={styles.action}>Back to {section}</Text>
         </Pressable>}
+        {!selected && !file && <View style={styles.sections}>
+          {(['lesson-pack', 'prompt-collection'] as const).map((entryKind) => (
+            <Pressable key={entryKind} accessibilityRole="button" accessibilityState={{ selected: entryKind === kind }}
+              style={styles.button} disabled={busy} onPress={() => setKind(entryKind)}>
+              <Text style={[styles.action, entryKind === kind && styles.activeSection]}>
+                {entryKind === 'lesson-pack' ? 'Lesson packs' : 'Prompt collections'}
+              </Text>
+            </Pressable>
+          ))}
+        </View>}
       </View>
-      {selected ? <PackPreview key={releaseKey(selected)} api={api} pack={selected} styles={styles}
-        onLibraryChange={onLibraryChange} /> : file ? (
+      {selected ? (selected.kind === 'prompt-collection'
+        ? <CollectionPreview key={releaseKey(selected)} api={api} collection={selected} styles={styles} savePrompts={savePrompts} />
+        : <PackPreview key={releaseKey(selected)} api={api} pack={selected} styles={styles}
+          onLibraryChange={onLibraryChange} />) : file ? (
         <ScrollView contentContainerStyle={styles.content} testID="catalog-pack-preview">
           <PackHeader pack={file.preview.manifest} styles={styles} />
           {file.imported && <Text accessibilityRole="header" style={styles.sectionTitle}>Lesson pack imported</Text>}
@@ -155,19 +172,19 @@ export function CatalogView({ api, colors, scale, windowId, onLibraryChange, onO
         </ScrollView>
       ) : (
         <ScrollView contentContainerStyle={styles.content}>
-          <View style={styles.group}>
+          {!collections && <View style={styles.group}>
             <Pressable accessibilityRole="button" testID="choose-lesson-pack" style={styles.button} disabled={busy} onPress={chooseFile}>
               <Text style={styles.action}>{busy ? 'Opening lesson pack…' : 'Import lesson pack from file'}</Text>
             </Pressable>
             {fileErrorMessage && <Text accessibilityRole="alert" style={styles.error}>{fileErrorMessage}</Text>}
-          </View>
-          <Text accessibilityRole="header" style={styles.sectionTitle}>Curated lesson packs</Text>
-          {!catalog ? <Text style={styles.meta}>Loading lesson packs…</Text> : 'error' in catalog ? (
+          </View>}
+          <Text accessibilityRole="header" style={styles.sectionTitle}>Curated {section}</Text>
+          {!catalog ? <Text style={styles.meta}>Loading {section}…</Text> : 'error' in catalog ? (
             <LoadError message={catalog.error} action="Retry loading catalog" styles={styles} onRetry={() => {
               setCatalog(undefined);
               setRetry((attempt) => attempt + 1);
             }} />
-          ) : catalog.value.length ? catalog.value.map((pack) => (
+          ) : entries.length ? entries.map((pack) => (
             <Pressable key={releaseKey(pack)} accessibilityRole="button"
               accessibilityLabel={`Preview ${pack.title}, version ${pack.version}, by ${pack.author}`}
               style={styles.pack} disabled={busy} onPress={() => { setFileErrorMessage(undefined); setSelected(pack); }}>
@@ -175,7 +192,7 @@ export function CatalogView({ api, colors, scale, windowId, onLibraryChange, onO
               <Text style={styles.meta}>{pack.author} · v{pack.version}</Text>
               <Text style={styles.body}>{pack.description}</Text>
             </Pressable>
-          )) : <Text style={styles.meta}>No curated lesson packs available.</Text>}
+          )) : <Text style={styles.meta}>No curated {section} available.</Text>}
         </ScrollView>
       )}
     </View>
@@ -308,6 +325,100 @@ function PreviewDetails({ preview, styles, requiresInstallation }: {
   </>;
 }
 
+function CollectionPreview({ api, collection, styles, savePrompts }: {
+  api: Pick<CatalogApi, 'previewPackage'>; collection: PackageSummary; styles: Styles; savePrompts: SavePrompts;
+}) {
+  const [result, setResult] = useState<Result<{ manifest: PromptCollectionManifest; issues: string[] }>>();
+  const [retry, setRetry] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState<Result<string>>();
+  const pending = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    void api.previewPackage({ type: 'catalog', kind: 'prompt-collection', id: collection.id, version: collection.version })
+      .then((preview) => {
+        if (!active) return;
+        const { manifest } = preview;
+        if (manifest.kind !== 'prompt-collection' || manifest.id !== collection.id || manifest.version !== collection.version) {
+          throw new Error('The host returned a different catalog release.');
+        }
+        setResult({ value: { manifest, issues: preview.issues } });
+      })
+      .catch((failure: unknown) => { if (active) setResult({ error: errorMessage(failure) }); });
+    return () => { active = false; };
+  }, [api, collection, retry]);
+
+  const preview = result && 'value' in result ? result.value : undefined;
+  const header = preview?.manifest ?? collection;
+
+  async function download() {
+    if (!preview || preview.issues.length || pending.current) return;
+    const { manifest } = preview;
+    pending.current = true;
+    setSaving(true);
+    setNotice(undefined);
+    try {
+      const filename = `${manifest.id}-${manifest.version}.json`;
+      if (await savePrompts(filename, JSON.stringify({ prompts: manifest.prompts }))) {
+        setNotice({ value: 'Prompts downloaded.' });
+      }
+    } catch (failure) {
+      setNotice({ error: errorMessage(failure) });
+    } finally {
+      pending.current = false;
+      setSaving(false);
+    }
+  }
+
+  return <ScrollView contentContainerStyle={styles.content} testID="catalog-collection-preview">
+    <View style={styles.group}>
+      <Text style={styles.meta}>Prompt collection · v{header.version}</Text>
+      <Text accessibilityRole="header" style={styles.heading}>{header.title}</Text>
+      <Text style={styles.meta}>By {header.author}</Text>
+      <Text style={styles.body}>{header.description}</Text>
+    </View>
+    {!result ? <Text style={styles.meta}>Loading preview…</Text> : 'error' in result ? (
+      <LoadError message={result.error} action="Retry loading preview" styles={styles} onRetry={() => {
+        setResult(undefined);
+        setRetry((attempt) => attempt + 1);
+      }} />
+    ) : <>
+      <View style={styles.group}>
+        <Text accessibilityRole="header" style={styles.sectionTitle}>Teaching prompts</Text>
+        {result.value.manifest.prompts.map(({ title, text }, index) => (
+          <View key={index} style={styles.pack}>
+            <Text style={styles.label}>{title}</Text>
+            <Text selectable style={styles.body}>{text}</Text>
+          </View>
+        ))}
+      </View>
+      {!!result.value.manifest.suggestedActivities?.length && <View style={styles.group}>
+        <Text accessibilityRole="header" style={styles.sectionTitle}>Suggested activities</Text>
+        {result.value.manifest.suggestedActivities.map((activity, index) => <Text key={index} style={styles.body}>{activity}</Text>)}
+      </View>}
+      {!!result.value.manifest.requiresPacks?.length && <View style={styles.group}>
+        <Text accessibilityRole="header" style={styles.sectionTitle}>Lesson packs used by the suggested activities</Text>
+        {result.value.manifest.requiresPacks.map(({ id, title, minimumVersion }) => (
+          <Text key={id} style={styles.body}>{title} · v{minimumVersion} or later</Text>
+        ))}
+      </View>}
+      {result.value.issues.length ? <View accessibilityRole="alert" style={styles.notice}>
+        <Text accessibilityRole="header" style={styles.warning}>Download is blocked</Text>
+        {result.value.issues.map((issue, index) => <Text key={index} style={styles.warning}>{issue}</Text>)}
+      </View> : <View style={styles.group}>
+        <Text style={styles.meta}>Import the downloaded file in Library settings → Prompts.</Text>
+        <Pressable accessibilityRole="button" accessibilityState={{ disabled: saving }} disabled={saving}
+          style={styles.button} onPress={() => void download()}>
+          <Text style={styles.action}>{saving ? 'Saving prompts…' : 'Download prompts'}</Text>
+        </Pressable>
+        {notice && ('error' in notice ? <Text accessibilityRole="alert" style={styles.error}>{notice.error}</Text>
+          : <Text accessibilityLiveRegion="polite" style={styles.meta}>{notice.value}</Text>)}
+      </View>}
+    </>}
+  </ScrollView>;
+}
+
 function LoadError({ message, action, styles, onRetry }: { message: string; action: string; styles: Styles; onRetry(): void }) {
   return <View style={styles.group}>
     <Text accessibilityRole="alert" style={styles.error}>{message}</Text>
@@ -329,6 +440,8 @@ function makeStyles(colors: typeof themeColors, scale: number) {
     button: { alignSelf: 'flex-start', paddingVertical: 6 },
     confirm: { alignSelf: 'flex-start', backgroundColor: colors.primary, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 6 },
     confirmLabel: { fontSize: 14 * scale, fontWeight: '600', color: colors.onPrimary },
+    sections: { flexDirection: 'row', flexWrap: 'wrap', gap: 16 },
+    activeSection: { fontWeight: '700', color: colors.text },
     group: { gap: 6 },
     pack: { backgroundColor: colors.subtle, borderRadius: 8, padding: 14, gap: 5 },
     notice: { backgroundColor: colors.warnBg, borderRadius: 8, padding: 14, gap: 5 },
