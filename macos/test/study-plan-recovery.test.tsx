@@ -58,7 +58,8 @@ async function mount(t: TestContext, suggestedDate: string | null, sharedSchedul
   function Fixture() {
     const [plan, setPlan] = useState(initial);
     return <StudyPlanView conn={conn} plan={plan} colors={colors} scale={1} visible
-      onOpen={() => assert.fail('Recovery should stay on the plan')} onImport={() => {}} onAssessment={() => {}} onSettings={() => {}}
+      onOpen={() => assert.fail('Recovery should stay on the plan')} onOpenConcept={() => assert.fail('Recovery should stay on the plan')}
+      onImport={() => {}} onAssessment={() => {}} onSettings={() => {}}
       refresh={() => {
         refreshes++;
         void api.studyPlan(plan.id).then(setPlan);
