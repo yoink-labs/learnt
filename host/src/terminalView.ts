@@ -6,12 +6,13 @@ import { checkedBoard } from "./chessRules.ts";
 import { isNumericResult, isQuestionOpen, layoutObjects, markPoint, QUESTION_KIND_LABEL, questionOptions, ringCircle, STATUS_TEXT, type Attempt, type CanvasObject, type Message, type PlacedObject, type QuestionState } from "@learnt/protocol";
 
 // Learner and tutor text can contain terminal escape codes. Preserve line breaks and LaTeX source.
-export function terminalText(text: string): string {
-  return stripVTControlCharacters(text).replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, "");
+export function terminalText(text: string, preserveTabs = false): string {
+  const controls = preserveTabs ? /[\x00-\x08\x0b-\x1f\x7f-\x9f]/g : /[\x00-\x09\x0b-\x1f\x7f-\x9f]/g;
+  return stripVTControlCharacters(text).replace(controls, "");
 }
 
-export function textBlock(label: string, text: string): string {
-  return `${label}\n  ${terminalText(text).replaceAll("\n", "\n  ")}`;
+export function textBlock(label: string, text: string, preserveTabs = false): string {
+  return `${label}\n  ${terminalText(text, preserveTabs).replaceAll("\n", "\n  ")}`;
 }
 
 export function proseBlock(label: string, text: string): string {
@@ -88,6 +89,10 @@ export function questionDescription(state: QuestionState | null): string {
   if (answerDraft && "choices" in answerDraft && answerDraft.choices.length && isQuestionOpen(state)) {
     const choices = answerDraft.choices.map((index) => index + 1).join(", ");
     sections.push(`Saved choices: ${choices}. Use :check to submit them.`);
+  }
+  if (question.kind === "code" && answerDraft && "answer" in answerDraft && answerDraft.answer && isQuestionOpen(state)) {
+    sections.push(textBlock("Saved code draft", answerDraft.answer, true));
+    sections.push("Use :check to submit it or :code to replace it.");
   }
   if (hint) sections.push(proseBlock("Latest hint", hint.text));
   if (reveal) sections.push(proseBlock("Revealed answer", reveal.text));

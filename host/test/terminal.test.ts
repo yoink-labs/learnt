@@ -126,6 +126,64 @@ it("checks numbered choices and submits multiline code with whitespace intact", 
   }
 });
 
+it("resumes unsubmitted code with exact whitespace and rejects a stale save", async () => {
+  const tutor = new FakeAdapter({ auto: false });
+  const { browser, close, terminal } = await classroom(tutor);
+  try {
+    const lesson = await browser.createLesson("Python code drafts");
+    const { turnId } = (await browser.send(lesson, "Ask me to write a Python function.")).json().result;
+    await expect.poll(() => tutor.sinks.has(turnId)).toBe(true);
+    const open = (prompt: string) => browser.host.questions.apply(lesson, {
+      kind: "question.open", commandId: cid(), questionId: "code", prompt,
+      criteria: { kind: "code", rubric: "Returns the input." },
+    }, { author: "tutor", turnId });
+    open("Write a function that returns its argument.");
+    tutor.release(turnId);
+    await browser.waitSettled(lesson);
+    const connection = await connectTerminal(browser.host.settings.dataDir, browser.port);
+    const questionState = async () => (await connection.api.questions(lesson)).questions[0]!;
+    const answer = "\ndef identity(n):\n\n\treturn n  \n";
+
+    const saved = await terminal(`:code\n${answer}\n:save\n:quit\n`);
+    expect(saved).toContain("Code draft saved. Use :check to submit it.");
+    expect(await questionState()).toMatchObject({ answerDraft: { answer }, attempts: [], evidence: [] });
+
+    const reopened = await terminal(":code\nDiscard these edits.\n:cancel\n:show\n:quit\n");
+    expect(reopened).toContain("Saved code draft\n  \n  def identity(n):\n  \n  \treturn n  \n  \nUse :check to submit it");
+    expect(await questionState()).toMatchObject({ answerDraft: { answer }, attempts: [] });
+
+    const checked = await terminal(":check\n:show\n:quit\n");
+    expect(checked).toContain("Answer submitted");
+    expect(checked.split("Answer submitted").at(-1)).not.toContain("Saved code draft");
+    const submitted = await questionState();
+    expect(submitted.attempts).toEqual([expect.objectContaining({ number: 1, questionVersion: 1, answer })]);
+    expect(submitted.answerDraft).toBeUndefined();
+
+    open("Write a new function that returns its argument.");
+    const save = connection.api.saveAnswerDraft;
+    connection.api.saveAnswerDraft = (...args) => {
+      open("Write a function that returns a copy of its argument.");
+      return save(...args);
+    };
+    const stale = await terminal(`:code\n${answer}\n:save\n:cancel\n:show\n:quit\n`, connection);
+    expect(stale).toContain("The question changed (now version 3).");
+    expect(stale).not.toContain("Code draft saved");
+    const revised = await questionState();
+    expect(revised.question.version).toBe(3);
+    expect(revised.attempts).toEqual(submitted.attempts);
+    expect(revised.answerDraft).toBeUndefined();
+    expect(browser.host.db.get("SELECT 1 FROM question_answer_drafts WHERE question_id = ?", "code")).toBeUndefined();
+
+    const cleared = await terminal(`:code\n${answer}\n:save\n:code\n:save\n:show\n:check\n:quit\n`);
+    expect(cleared).toContain("Saved code cleared.");
+    expect(cleared).not.toContain("Saved code draft");
+    expect(cleared).toContain("Use :code to enter your code first.");
+    expect(await questionState()).toMatchObject({ answerDraft: { answer: "" }, attempts: submitted.attempts });
+  } finally {
+    await close();
+  }
+});
+
 it("resumes unsubmitted choices and rejects a draft for an outdated question", async () => {
   const tutor = new FakeAdapter({ auto: false });
   const { browser, close, terminal } = await classroom(tutor);

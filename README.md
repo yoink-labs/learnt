@@ -72,6 +72,11 @@ Math appears as LaTeX source. For a typed question, use `:check <answer>`.
 For a choice question, use `:choose 1 3` to save a selection and resume it later,
 `:choose` to clear it, and `:check` to submit it. You can also submit choice
 numbers directly with `:check 1 3`.
+For a code question, enter `:code`, type your code across as many lines as needed,
+then enter `:save` on its own line to keep a draft. A new terminal session shows
+the saved code. Use `:check` to submit it, or use `:code` to enter a replacement.
+In code entry, `:check` submits directly and `:cancel` discards the current edits.
+To clear saved code, enter `:code` and then `:save` with an empty buffer.
 For a diagram question, review the ring centers, radii and candidate marks,
 place candidates with `:mark <x> <y>`, and use `:check` to submit them. Use
 `:skip` to move past an open question without submitting an answer. Type `:help`
