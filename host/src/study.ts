@@ -153,6 +153,7 @@ export class StudyStore {
       "SELECT activity_id, lesson_id FROM study_sessions WHERE goal_id = ?", goal.id,
     ).map((row) => [String(row.activity_id), String(row.lesson_id)]));
     const diagnosticLessonId = sessions.get(DIAGNOSTIC) ?? null;
+    const diagnosticFinishedAt = diagnosticLessonId ? this.store.diagnosticIn(diagnosticLessonId)?.finishedAt : null;
     const diagnostic = diagnosticLessonId ? this.questions.listIn(diagnosticLessonId).questions : [];
     const activities = goal.proposal?.activities ?? [];
     const { evidence: assessment, anchors } = calendar.current?.assessment ?? assessmentGoalEvidence(this.db, goal.id);
@@ -217,6 +218,7 @@ export class StudyStore {
       ...(researchTurnId ? { researchTurnId } : {}),
       ...(failure?.recovery ? { researchRecovery: failure.recovery } : {}),
       researchError, proposal: goal.proposal, items, diagnosticLessonId, sharedSchedule: goal.sharedSchedule,
+      ...(diagnosticFinishedAt && { diagnosticFinishedAt }),
       ...(goal.milestoneIds ? { milestoneIds: goal.milestoneIds } : {}),
       activeStudyMs, reviewIntervals: goal.intervals, reviews,
       availableMinutes, ...(reviewReservedMinutes ? { reviewReservedMinutes } : {}),
@@ -426,6 +428,7 @@ export class StudyStore {
       let change: StudyChangedEvent["result"]["change"] | undefined;
       let pending: PendingTurn | undefined;
       let sessionLessonId: string | undefined;
+      let diagnosticFinishedAt: string | undefined;
       const events: LessonEvent[] = [];
 
       if (command.kind === "study.create") {
@@ -532,6 +535,18 @@ export class StudyStore {
             pending = turn.pending;
             change = "started";
           }
+        } else if (command.kind === "study.finish_diagnostic") {
+          const diagnostic = this.store.diagnosticIn(command.lessonId);
+          if (diagnostic?.goalId !== goal.id) {
+            throw new CommandRejected("not_found", "Diagnostic not found for this goal.", 404);
+          }
+          diagnosticFinishedAt = diagnostic.finishedAt ?? utcnow();
+          if (!diagnostic.finishedAt) {
+            events.push(this.store.appendEvent(command.lessonId, "study.diagnostic_finished", command.commandId,
+              { goalId: goal.id, finishedAt: diagnosticFinishedAt }, diagnosticFinishedAt));
+            this.db.run("UPDATE study_goals SET revision = revision + 1 WHERE lesson_id = ?", goal.id);
+            change = "diagnostic_finished";
+          }
         } else {
           let id = command.activityId ?? DIAGNOSTIC;
           let activity = goal.proposal?.activities.find((item) => item.id === command.activityId);
@@ -566,7 +581,8 @@ export class StudyStore {
       }
 
       if (change) events.push(this.changed(goal.id, command.commandId, goal.revision, change));
-      const result: StudyCommandResult = { goalId: goal.id, revision: goal.revision, ...(sessionLessonId ? { sessionLessonId } : {}) };
+      const result: StudyCommandResult = { goalId: goal.id, revision: goal.revision,
+        ...(sessionLessonId && { sessionLessonId }), ...(diagnosticFinishedAt && { diagnosticFinishedAt }) };
       const receipt = {
         commandId: command.commandId, lessonId: goal.id,
         sequence: Number(this.store.lessonRow(goal.id).last_sequence), result: { ...result },
