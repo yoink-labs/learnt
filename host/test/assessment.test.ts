@@ -246,6 +246,50 @@ describe("assessment rounds", () => {
     ]);
   });
 
+  it("freezes a mixed questionnaire and returns the authored rubric only after the round", async () => {
+    const tutor = new FakeAdapter({ auto: false });
+    const host = await startHost(tempDir(), { tutor });
+    const lessonId = await host.createLesson("Request handling");
+    const { turnId } = (await host.send(lessonId, "Explain safe retries.")).json().result;
+    await expect.poll(() => tutor.sinks.has(turnId)).toBe(true);
+    const sink = tutor.sinks.get(turnId)!;
+    const skill = { id: "Safe retries", label: "Safe retries" };
+    const questionId = "timeout";
+    const savedPrompt = "When should a request time out?";
+    const savedQuestion = sink.question!({ questionId, prompt: savedPrompt, skill: { id: "timeouts", label: "Timeouts" },
+      criteria: { kind: "open_text", rubric: "Explain what bounds the wait." } });
+    expect(savedQuestion, JSON.stringify(savedQuestion)).toMatchObject({ ok: true });
+    const card = await host.post(`/api/v1/lessons/${lessonId}/commands`, { commandId: cid(), kind: "card.save", questionId });
+    expect(card.status, card.text).toBe(200);
+    sink.completed("Use a timeout appropriate to the operation.", "fake");
+    await host.waitSettled(lessonId);
+
+    const prompt = "How would you prevent a duplicate charge after a timeout?";
+    const publicCriteria = "Explain how the retry preserves the original operation.";
+    const rubric = "Full credit requires reuse of the original idempotency key.";
+    const cardId = card.json().result.card.id;
+    const { id, version } = await accepted(host, { kind: "save", questionnaire: {
+      title: "Payment retries", objective: "Explain safe retry behavior.", format: "independent", goalId: null,
+      items: [{ kind: "text", prompt, skill, publicCriteria, rubric }, { kind: "bank", cardId }],
+    } });
+    const library = await host.get(root);
+    const preview = library.json().questionnaires[0];
+    expect(preview).toMatchObject({ id, version, items: [
+      { kind: "text", prompt, skill, publicCriteria }, { prompt: savedPrompt, source: { cardId } },
+    ] });
+    expect(library.text).not.toContain(rubric);
+    const started = await accepted(host, { kind: "start", id, version });
+    const active = await run(host, started.id);
+    expect(active).toMatchObject({ state: "active", index: 0, questionnaire: preview });
+    expect(JSON.stringify(active)).not.toContain(rubric);
+    await act(host, started.id, active.revision, { kind: "finish" });
+    const finished = await run(host, started.id);
+    expect(finished).toMatchObject({ state: "finished", questionnaire: preview });
+    expect(finished.responses[0]?.rubric).toBe(rubric);
+    expect(finished.responses[1]?.rubric).toBe("Explain what bounds the wait.");
+    expect((await host.get(root)).text).not.toContain(rubric);
+  });
+
   it("holds the exact source glossary until debrief or deliberate pair reveal", async () => {
     const tutor = new FakeAdapter({ auto: false });
     const host = await startHost(tempDir(), { tutor });
