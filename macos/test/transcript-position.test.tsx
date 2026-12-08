@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { DEFAULT_APPEARANCE, createHostApi, type LessonSnapshot, type ReadingState, type ReadingUpdate,
+import { DEFAULT_APPEARANCE, createHostApi, type Attempt, type HintEvidence, type LessonObservations, type Observation, type Question,
+  type LessonSnapshot, type ReadingState, type ReadingUpdate,
   type ServerFrame, type SocketLike, type TranscriptAnchor } from '@learnt/protocol';
 import type { HostConnection } from '../src/host';
 import { LessonView } from '../src/LessonView';
@@ -182,4 +183,113 @@ test('Mac chat keeps an older turn and draft in place until Return to latest res
   }
   assert.ok(writes.some(({ anchor }) => anchor?.atEnd));
   assert.ok(writes.every(({ draft: savedDraft }) => savedDraft === undefined));
+});
+
+test('Mac chat opens only the observations behind a demo recommendation and follows the exact cited submission', async (t) => {
+  const lessonId = 'demo-evidence';
+  const stamp = '2026-12-07T12:00:00.000Z';
+  const skill = { id: 'fractions.common-denominator', label: 'Finding a common denominator' };
+  const question: Question = {
+    id: 'fractions-question', lessonId, version: 2, kind: 'open_text', skill, topic: 'fractions',
+    prompt: 'Explain how you would add one third and one sixth.', criteria: { kind: 'open_text' }, hintCount: 1,
+    author: 'tutor', turnId: 'introduce', createdAt: stamp, target: null,
+  };
+  const hint: HintEvidence = {
+    id: 'hint', lessonId, questionId: question.id, questionVersion: question.version, kind: 'hint', author: 'learner',
+    level: 1, text: 'Rewrite one third as two sixths before adding.', turnId: null, messageId: null, sequence: 5, createdAt: stamp,
+  };
+  const first: Attempt = {
+    id: 'first-answer', lessonId, questionId: question.id, questionVersion: question.version, number: 1, selected: [],
+    canvasSequence: 4, objectRevisions: {}, assistance: [], result: { kind: 'open_text', status: 'ungraded', correct: false, feedback: 'Answer saved.' },
+    answer: 'I would add the denominators.', submittedAt: stamp, revisionOf: null, sequence: 4,
+  };
+  const revision: Attempt = {
+    ...first, id: 'revised-answer', number: 2, answer: 'Two sixths plus one sixth is three sixths.',
+    assistance: [{ kind: 'hint', evidenceId: hint.id, level: 1 }], canvasSequence: 6, sequence: 6, revisionOf: first.id,
+  };
+  const observation: Observation = {
+    id: 'observed-step', lessonId, kind: 'observation', topic: 'fractions', skill, questionId: question.id,
+    interpretation: 'You found the common denominator after a hint.', status: 'with_help', unresolvedStep: 'Choose the denominator independently.',
+    evidence: [{ kind: 'attempt', id: revision.id }, { kind: 'evidence', id: hint.id }], said: null, author: 'tutor',
+    turnId: 'earlier-feedback', messageId: null, supersedes: null, sequence: 7, createdAt: stamp,
+  };
+  const snapshot: LessonSnapshot = {
+    schemaVersion: 1, latestSequence: 10, objects: [], turns: [],
+    lesson: { id: lessonId, title: 'Adding fractions', createdAt: stamp, updatedAt: stamp, latestSequence: 10 },
+    messages: [
+      { id: 'feedback', lessonId, author: 'tutor', turnId: 'earlier-feedback', text: 'You used sixths after the hint.', createdAt: stamp },
+      { id: 'recommendation', lessonId, author: 'tutor', turnId: 'practice', text: 'Try another pair with different denominators.', createdAt: stamp },
+      { id: 'unrelated', lessonId, author: 'tutor', turnId: 'other', text: 'The lesson title is Adding fractions.', createdAt: stamp },
+    ],
+  };
+  const data: LessonObservations = {
+    lessonId, topics: ['fractions'], observations: [
+      {
+        current: observation, history: [], local: true, lessonTitle: snapshot.lesson.title, exchanges: [],
+        exercises: [{ questionId: 'new-question', turnId: 'practice', prompt: 'Add one fourth and one eighth.' }],
+        evidence: [
+          { ref: { kind: 'attempt', id: revision.id }, lessonId, attempt: revision, summary: 'Attempt 2 after hint 1' },
+          { ref: { kind: 'evidence', id: hint.id }, lessonId, evidence: hint, summary: 'Hint 1 on finding a common denominator' },
+        ],
+      },
+      {
+        current: { ...observation, id: 'unrelated-observation', turnId: 'earlier-feedback', evidence: [],
+          skill: { id: 'equivalence', label: 'Equivalent fractions' } },
+        history: [], local: true, lessonTitle: snapshot.lesson.title, exchanges: [], exercises: [], evidence: [],
+      },
+    ],
+  };
+  const calls: string[] = [];
+  const hostUrl = 'http://127.0.0.1:8000';
+  const api = createHostApi({ baseUrl: hostUrl, fetch: async (url) => {
+    const path = new URL(String(url)).pathname;
+    const route = path.replace(`/api/v1/lessons/${lessonId}`, '');
+    calls.push(route);
+    switch (route) {
+      case '/snapshot': return Response.json(snapshot);
+      case '/observations': return Response.json(data);
+      case '/explorations': return Response.json({ origin: null, branches: [], suggestions: {}, pending: null });
+      case `/attempts/${revision.id}`: return Response.json({ attempt: revision, question, objects: [] });
+      case `/attempts/${first.id}`: return Response.json({ attempt: first, question, objects: [] });
+      default: return new Response(null, { status: 404 });
+    }
+  } });
+  const conn: HostConnection = {
+    hostUrl, api, openSocket: () => ({ onopen: null, onmessage: null, onclose: null, send() {}, close() {} }),
+    imageSource() { throw new Error('Unexpected image'); },
+  };
+  let tree: ReactTestRenderer;
+  await act(async () => {
+    tree = create(<LessonView conn={conn} lessonId={lessonId} windowId="window" positions={new Map()}
+      onOpen={() => {}} onStudy={() => {}} colors={colors} scale={1} appearance={DEFAULT_APPEARANCE} settingsOpen={false} />);
+  });
+  t.after(() => act(async () => tree.unmount()));
+  const [earlier, recommendation, unrelated] = tree.root.findAllByProps({ testID: 'tutor-message' });
+  const buttons = (node: typeof tree.root, label: string) => node.findAllByType('NativePressable').filter((button) =>
+    button.findAllByType('NativeText').some((text) => text.children.includes(label)));
+  const label = 'Why does the tutor think this?';
+  assert.ok(calls.includes('/observations'));
+  assert.equal(buttons(earlier, label).length, 1);
+  assert.equal(buttons(unrelated, label).length, 0);
+  assert.equal(tree.root.findAllByProps({ testID: 'reply-evidence' }).length, 0);
+  await act(async () => buttons(recommendation, label)[0].props.onPress());
+  const panel = () => recommendation.findByProps({ testID: 'reply-evidence' });
+  assert.equal(panel().findAllByProps({ testID: 'supporting-observation' }).length, 1);
+  const hasText = (node: typeof tree.root, text: string) => node.findAllByType('NativeText').some((item) => item.children.includes(text));
+  assert.ok(hasText(panel(), skill.label));
+  assert.ok(!hasText(panel(), 'Equivalent fractions'));
+  assert.ok(hasText(panel(), 'Attempt 2 after hint 1'));
+
+  await act(async () => buttons(panel(), 'Read hint 1')[0].props.onPress());
+  assert.ok(hasText(panel().findByProps({ testID: 'cited-evidence-record' }), hint.text));
+  await act(async () => buttons(panel(), 'Back to supporting observations')[0].props.onPress());
+  await act(async () => buttons(panel(), 'Open submission 2')[0].props.onPress());
+  assert.ok(hasText(panel().findByProps({ testID: 'evidence-submission' }), revision.answer!));
+  assert.ok(hasText(panel(), question.prompt));
+  assert.deepEqual(calls.filter((route) => route.startsWith('/attempts/')), [`/attempts/${revision.id}`]);
+  await act(async () => buttons(panel(), 'Open previous submission')[0].props.onPress());
+  assert.ok(hasText(panel().findByProps({ testID: 'evidence-submission' }), first.answer!));
+  assert.deepEqual(calls.filter((route) => route.startsWith('/attempts/')), [`/attempts/${revision.id}`, `/attempts/${first.id}`]);
+  await act(async () => buttons(recommendation, label)[0].props.onPress());
+  assert.equal(recommendation.findAllByProps({ testID: 'reply-evidence' }).length, 0);
 });
