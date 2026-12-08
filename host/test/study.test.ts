@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { DemoAdapter } from "@learnt/bridge";
-import { assessmentReadiness, createHostApi, dueStudyItems, studyDate, type SharedStudyPlan, type StudyPlan, type StudyShare, type StudyTarget } from "@learnt/protocol";
+import { assessmentReadiness, createHostApi, dueStudyItems, studyDate, type EvidenceInput, type SharedStudyPlan, type StudyPlan, type StudyShare, type StudyTarget } from "@learnt/protocol";
 import { describe, expect, it, vi } from "vitest";
 import sharp from "sharp";
 import { AssetStore } from "../src/assets.ts";
@@ -551,6 +551,33 @@ describe("study plans", () => {
     } finally {
       await ws.close();
     }
+  });
+
+  it("lets the tutor review a written answer submitted before the diagnostic finished", async () => {
+    const h = await startHost(tempDir(), { tutor: new DemoAdapter(0) });
+    const goal = await ready(h);
+    const lessonId = await start(h, goal.id);
+    await h.waitSettled(lessonId);
+    const path = `/api/v1/lessons/${lessonId}`;
+    const [, { question: second }] = (await h.get(`${path}/questions`)).json().questions;
+    const tutor = { author: "tutor" as const, turnId: String(h.host.db.get("SELECT id FROM turns WHERE lesson_id = ?", lessonId)?.id) };
+    h.host.questions.apply(lessonId, {
+      kind: "question.open", commandId: cid(), questionId: "written", prompt: "Explain cursor pagination.",
+      criteria: { kind: "open_text", rubric: "Mentions an opaque cursor." }, skill: second.skill,
+    }, tutor);
+    const submitted = await h.post(`${path}/commands`, {
+      kind: "question.submit", commandId: cid(), questionId: "written", questionVersion: 1, answer: "Return an opaque cursor.",
+    });
+    expect(submitted.status, submitted.text).toBe(200);
+    const attemptId = submitted.json().result.attempt.id;
+    expect((await h.post(commands, { commandId: cid(), kind: "study.finish_diagnostic", goalId: goal.id, lessonId })).status).toBe(200);
+    expect((await plan(h, goal.id)).items[1]?.evidence).toEqual({ status: "unknown", lessonId: null, attemptId: null });
+
+    const record = (evidence: EvidenceInput) => h.host.questions.apply(lessonId,
+      { kind: "question.record", commandId: cid(), questionId: "written", evidence }, tutor);
+    expect(() => record({ kind: "thought", text: "A late note." })).toThrow("This diagnostic is finished.");
+    record({ kind: "correction", attemptId, text: "Clear explanation.", interpretation: "independent" });
+    expect((await plan(h, goal.id)).items[1]?.evidence).toEqual({ status: "independent", lessonId, attemptId });
   });
 
   it("starts practice immediately from due work, tracks completion, and leaves overflow visible", async () => {

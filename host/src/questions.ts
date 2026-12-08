@@ -843,7 +843,8 @@ export class QuestionStore {
 
   private appendEvidenceIn(qrow: Row, input: EvidenceInput, actor: Actor, commandId: string, turnId: string | null, messageId: string | null, fields: Row) {
     const lessonId = s(qrow.lesson_id);
-    this.requireDiagnosticOpen(lessonId);
+    // A correction reads an attempt that is already submitted, so review can still land after the finish.
+    if (input.kind !== "correction") this.requireDiagnosticOpen(lessonId);
     const questionId = s(qrow.id);
     const now = utcnow();
     const row: Row = {
