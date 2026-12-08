@@ -50,7 +50,7 @@ describe("editable notebook", () => {
     const search = (await restarted.get("/api/v1/search?q=r%3Dct&filter=lessons")).json();
     expectValid(searchResponse, search);
     expect(search.results.map((hit: SearchResult) => hit.location)).toEqual(expect.arrayContaining(["first", "second"].map((pageId) =>
-      ({ kind: "notebook", lessonId: lesson, pageId, blockId: passage.id }))));
+      ({ kind: "notebook", lessonId: lesson, pageId, blockId: passage.id, passageRevision: 1 }))));
 
     expect((await restarted.get(url)).json().position).toEqual(position);
   });
@@ -148,6 +148,36 @@ describe("editable notebook", () => {
     await reconnected.close();
   });
 
+  it("paginates earlier wording for one passage by the revision that introduced it", async () => {
+    const host = await startHost(tempDir());
+    const lesson = await host.createLesson();
+    const history = `/api/v1/lessons/${lesson}/notebook/pages/notes/passages/p1/history`;
+    const compose = { kind: "notebook.compose", pageId: "notes" } as const;
+    await command(host, lesson, { ...compose, title: "Before rename", blocks: [passage] });
+    const rename = await command(host, lesson, { ...compose, expectedRevision: 1, title: "After rename" });
+    expect(rename.status).toBe(200);
+    for (let revision = 3; revision <= 13; revision++) {
+      const saved = await command(host, lesson, { ...compose, expectedRevision: revision - 1, blocks: [
+        { ...passage, text: `Wording at revision ${revision}` },
+        { ...passage, id: "other", text: `Neighboring passage ${revision}` },
+      ] });
+      expect(saved.status, saved.text).toBe(200);
+    }
+    const firstPage = await host.get(`${history}?revision=13`);
+    expect(firstPage.status, firstPage.text).toBe(200);
+    expect(firstPage.json()).toEqual({
+      beforeRevision: 3,
+      versions: Array.from({ length: 10 }, (_, i) => ({
+        revision: 12 - i, text: `Wording at revision ${12 - i}`, author: "learner",
+      })),
+    });
+    expect((await host.get(`${history}?revision=13&beforeRevision=3`)).json()).toEqual({
+      beforeRevision: null, versions: [{ revision: 1, text: passage.text, author: "learner" }],
+    });
+    expect((await host.get(`${history}?revision=2`)).json()).toEqual({ beforeRevision: null, versions: [] });
+    expect((await host.get(`${history.replace("/p1/", "/other/")}?revision=2`)).status).toBe(404);
+  });
+
   it("keeps live placements linked after renaming a tutor ring and preserves the original attempt and exchange", async () => {
     const host = await startHost(tempDir(), { tutor: new DemoAdapter(1) });
     const lesson = await host.createLesson("GPS");
@@ -169,14 +199,17 @@ describe("editable notebook", () => {
     const search = async (query: string) =>
       (await host.get(`/api/v1/search?q=${encodeURIComponent(query)}`)).json().results as SearchResult[];
     const match = (await search("r=ct")).find((hit) => hit.kind === "notebook");
-    expect(match?.location).toEqual({ kind: "notebook", lessonId: lesson, pageId: page.id, blockId: page.blocks[0]!.id });
+    expect(match?.location).toEqual({
+      kind: "notebook", lessonId: lesson, pageId: page.id, blockId: page.blocks[0]!.id, passageRevision: page.revision,
+    });
 
     const rename = await command(host, lesson, {
       kind: "notebook.compose", pageId: page.id, expectedRevision: page.revision, title: "Receiver geometry",
     });
     expect(rename.status, rename.text).toBe(200);
+    const renamedLocation = { ...match?.location, passageRevision: page.revision + 1 };
     expect((await search("r=ct")).find((hit) => hit.kind === "notebook")).toMatchObject({
-      title: "Receiver geometry", location: match?.location,
+      title: "Receiver geometry", location: renamedLocation,
     });
     const label = await command(host, lesson, { kind: "object.label", objectId: original.id, expectedRevision: original.revision, text: "Calibrated receiver range" });
     expect(label.status, label.text).toBe(200);
@@ -187,7 +220,7 @@ describe("editable notebook", () => {
       location: { kind: "notebook", lessonId: lesson, pageId: page.id, blockId: page.blocks[1]!.id },
       preview: { objects: expect.arrayContaining([expect.objectContaining({ id: original.id, text: "Calibrated receiver range" })]) },
     });
-    expect((await search("r=ct")).find((hit) => hit.kind === "notebook")?.location).toEqual(match?.location);
+    expect((await search("r=ct")).find((hit) => hit.kind === "notebook")?.location).toEqual(renamedLocation);
     const historical = (await host.get(`/api/v1/lessons/${lesson}/attempts/${attemptId}`)).json();
     const fromExchange = (await host.get(`/api/v1/lessons/${lesson}/canvas?atSequence=${page.source!.canvasSequence}`)).json();
     expect(historical.objects.find((object: { id: string }) => object.id === original.id)).toEqual(original);

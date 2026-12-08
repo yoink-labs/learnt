@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import {
-  assessmentReadiness, dueStudyItems, errorText, initialStudySchedule, Intents, studyDuration, SKILL_STATUS_TEXT, STUDY_DAYS, STUDY_SOURCE_LABEL, studyDate, studySourceDates,
+  assessmentReadiness, dueStudyItems, dueStudyReviews, errorText, initialStudySchedule, Intents, studyDuration, SKILL_STATUS_TEXT, STUDY_DAYS, STUDY_SOURCE_LABEL, studyDate, studyReviewLabel, studySourceDates,
   type StudyCommand, type StudyCommandResult, type StudyItem, type StudyLibrary, type StudyPlan, type StudyTarget, type StudyTiming,
 } from "@learnt/protocol";
 import { api } from "../api.ts";
@@ -228,6 +228,7 @@ export function HomeStudy() {
   const plan = library?.active;
   if (!plan) return null;
   const due = dueStudyItems(plan);
+  const reviews = dueStudyReviews(plan);
   return (
     <section className="section" aria-label="Due for your goal">
       <div className="section__head">
@@ -240,12 +241,24 @@ export function HomeStudy() {
           <span className="meta">Target {dateLabel(plan.deadline)}</span>
         </div>
         {plan.research !== "ready" && <p className="meta">{plan.research === "working" ? "The tutor is researching your goal." : "Open the plan to retry research."}</p>}
-        {plan.research === "ready" && !due.length && <p className="meta">Nothing due today.</p>}
+        {plan.research === "ready" && !due.length && !reviews.length && <p className="meta">Nothing due today.</p>}
         {due.map((item) => <div className="study-row" key={item.id}>
           <div><strong><Prose compact text={item.title} /></strong><div className="meta">{itemDate(item, plan.today)} · {item.minutes} min</div></div>
           <StartPractice item={item} busy={action.busy} start={() => {
             void action.run({ kind: "study.start", goalId: plan.id, activityId: item.id }).then(openSession);
           }} />
+        </div>)}
+        {reviews.map((review) => <div className="study-row" key={`review:${review.activityId}:${review.step}`}>
+          <div>
+            <strong><Prose compact text={review.title} /></strong>
+            <div className="meta">Spaced review · {studyReviewLabel(review)}</div>
+          </div>
+          {review.lessonId && !review.needsFresh
+            ? <a className="btn btn--secondary btn--small" href={lessonHref(review.lessonId)}>Resume review</a>
+            : <button type="button" className="btn btn--secondary btn--small" disabled={action.busy} onClick={() => {
+              void action.run({ kind: "study.review", goalId: plan.id, activityId: review.activityId,
+                step: review.step, fresh: review.needsFresh }).then(openSession);
+            }}>{review.needsFresh ? "Try a fresh problem" : "Start review"}</button>}
         </div>)}
         {action.failure && <p className="form-error" role="alert">{action.failure.message}</p>}
       </div>
@@ -448,7 +461,9 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
               </section>
               <div className="study-actions study-start">
                 {plan.diagnosticLessonId
-                  ? <a className="btn btn--primary" href={lessonHref(plan.diagnosticLessonId)}>Open diagnostic</a>
+                  ? plan.diagnosticFinishedAt
+                    ? <><strong>Diagnostic finished</strong> <a className="btn btn--secondary" href={lessonHref(plan.diagnosticLessonId)}>Review diagnostic</a></>
+                    : <a className="btn btn--primary" href={lessonHref(plan.diagnosticLessonId)}>Resume diagnostic</a>
                   : active && <button className="btn btn--primary" disabled={action.busy} onClick={() => start(plan)}>Start diagnostic</button>}
                 {active && plan.items.some((item) => !item.completed) && <button className="btn btn--secondary" disabled={action.busy}
                   onClick={() => start(plan, (sessions.find((item) => !item.completed) ?? overflow[0] ?? sharedItems.find((item) => !item.completed))?.id)}>Practice now</button>}

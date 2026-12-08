@@ -64,20 +64,21 @@ test("finds edited photo captions in the right lesson before and after restart",
   expect(await search("pivot")).toMatchObject([
     { kind: "asset", lessonId: first.lessonId, location: { kind: "object", objectId: object.id } },
   ]);
-  const revised = "Counterweight at the short end";
+  const revised = "Counterweight at the short end during calibration";
   await saveCaption("Edit caption", revised);
   expect(await search("pivot")).toEqual([]);
   expect(await search("counterweight")).toMatchObject([{ kind: "asset", lessonId: first.lessonId }]);
   if (proof) await dialog.screenshot({ path: testInfo.outputPath("saved-lesson-caption.png") });
 
+  const secondCaption = "Torque from the longer arm during calibration";
   await openAssets(second.path);
-  await saveCaption("Add caption", "Torque from the longer arm");
+  await saveCaption("Add caption", secondCaption);
   expect(await search("torque")).toMatchObject([
     { kind: "asset", lessonId: second.lessonId, location: { kind: "message", messageId: second.messageId, attachment: { hash, page: 0 } } },
   ]);
 
   await host.restart();
-  for (const [lesson, caption] of [[first, revised], [second, "Torque from the longer arm"]] as const) {
+  for (const [lesson, caption] of [[first, revised], [second, secondCaption]] as const) {
     const response = await page.request.get(api + lesson.path + "/assets");
     expect(response.ok()).toBe(true);
     const { assets }: { assets: LessonAsset[] } = await response.json();
@@ -102,6 +103,29 @@ test("finds edited photo captions in the right lesson before and after restart",
   await openResult("counterweight", "Go to photo on canvas", "caption-search-result.png");
   await expect(page.locator(`[data-object-id="${object.id}"]`)).toBeFocused();
   expect(new URLSearchParams(new URL(page.url()).hash.split("?")[1]).has("rev")).toBe(false);
+
+  const passage = "Use a known weight for calibration.";
+  await firstCommand({
+    commandId: "save-lever-notes", kind: "notebook.compose", pageId: "lever-notes", title: "Lever notes",
+    blocks: [
+      { id: "setup", kind: "passage", text: "Start by checking the measurement setup." },
+      { id: "reference", kind: "passage", text: passage },
+    ],
+  });
+  expect(await search("calibration")).toEqual(expect.arrayContaining([
+    expect.objectContaining({ kind: "asset", location: expect.objectContaining({ kind: "object" }) }),
+    expect.objectContaining({ kind: "asset", location: expect.objectContaining({ kind: "message" }) }),
+    expect.objectContaining({ kind: "notebook", location: expect.objectContaining({ blockId: "reference", passageRevision: 1 }) }),
+  ]));
+  await page.goto(`${host.origin}/#${first.path}?notebook=lever-notes&block=setup`);
+  await page.locator('[data-notebook-block="setup"]').getByRole("button", { name: "Connect", exact: true }).click();
+  const picker = page.getByRole("complementary", { name: "Lesson connections" });
+  await picker.getByRole("searchbox").fill("calibration");
+  const hits = picker.getByTestId("search-hit");
+  await expect(hits).toHaveCount(1);
+  await expect(hits).toContainText(passage);
+  await hits.getByRole("button").click();
+  await expect(picker.getByRole("button", { name: "Use this passage" })).toBeVisible();
 
   await firstCommand({ commandId: "delete-placement", kind: "object.delete", objectId: object.id, expectedRevision: object.revision });
   await openResult("counterweight", "Go to attachment in chat");

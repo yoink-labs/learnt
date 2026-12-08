@@ -49,7 +49,8 @@ async function mount(t: TestContext, pages: NotebookPage[], read: () => Promise<
     tree = create(<NotebookView {...props} pages={pages} />, {
       createNodeMock: (element) => {
         const label = element.props.accessibilityLabel;
-        const name = label?.startsWith('Edit equation: ') ? `Equation ${++equationTrigger}`
+        const name = element.type === 'NativeTextInput' && label?.startsWith('LaTeX') ? 'LaTeX input'
+          : label?.startsWith('Edit equation: ') ? `Equation ${++equationTrigger}`
           : label ?? element.props.children?.[0]?.props.children;
         return {
           focus: () => focused.push(name),
@@ -75,7 +76,9 @@ async function mount(t: TestContext, pages: NotebookPage[], read: () => Promise<
     positions, commands, offsets, focused, scroller, button, input,
     equationButtons: () => tree.root.findAllByType('NativePressable')
       .filter((node) => node.props.accessibilityLabel?.startsWith('Edit equation: ')),
-    latexField: () => tree.root.findAllByType('NativeTextInput').find((node) => node.props.accessibilityLabel === 'LaTeX'),
+    lineButton: (line: number) => tree.root.findAllByType('NativePressable')
+      .find((node) => node.props.accessibilityLabel === `Line ${line}`)!,
+    latexField: () => tree.root.findAllByType('NativeTextInput').find((node) => node.props.accessibilityLabel?.startsWith('LaTeX')),
     show: async (next: NotebookPage[], active = true) => {
       await act(async () => tree.update(<NotebookView {...props} active={active} pages={next} />));
     },
@@ -318,6 +321,58 @@ test('editing a quoted block equation preserves its Markdown continuation marker
   const command = view.commands[0];
   assert.ok(command?.kind === 'notebook.compose');
   assert.deepEqual(command.blocks, [{ id: 'math', kind: 'passage', text: '> Proof $$c\n> = b$$' }]);
+});
+
+test('inserting after line 1 focuses line 2 and reopens the saved derivation in aligned columns', async (t) => {
+  const lines = [String.raw`  2x + \frac{ 4 }{2} = 8 `, '  2x = 6', ' x = 3  '];
+  const separator = String.raw`\\`;
+  const passage = (rows: string[]) => `Solve for x.\n\n$$${rows.join(separator)}$$\n\nCheck the result.`;
+  const block = { id: 'math', kind: 'passage' as const, author: 'learner' as const, createdBy: 'learner' as const,
+    source: null, text: passage(lines) };
+  const savedPage = { ...mathPage, blocks: [block] };
+  const view = await mount(t, [savedPage]);
+  await act(async () => view.equationButtons()[0]!.props.onPress());
+  await act(async () => view.lineButton(1).props.onPress());
+  assert.equal(view.latexField()?.props.value, lines[0]);
+  const focusCount = view.focused.length;
+  await view.press('Insert after line 1');
+  assert.deepEqual(view.focused.slice(focusCount), ['LaTeX input']);
+  assert.equal(view.lineButton(2).props.accessibilityState.selected, true);
+  assert.equal(view.latexField()?.props.accessibilityLabel, 'LaTeX for line 2');
+  assert.equal(view.latexField()?.props.value, '');
+  assert.deepEqual(view.latexField()?.props.selection, { start: 0, end: 0 });
+
+  const inserted = '  2x + 2 = 8 ';
+  await act(async () => view.latexField()!.props.onChangeText(inserted));
+  await view.press('Save equation');
+  const command = view.commands[0];
+  assert.ok(command?.kind === 'notebook.compose');
+  const expected = [lines[0]!, inserted, ...lines.slice(1)];
+  assert.deepEqual(command.blocks, [{ id: block.id, kind: 'passage', text: passage(expected) }]);
+  assert.equal(view.latexField(), undefined);
+
+  const saved = command.blocks[0]!;
+  assert.ok(saved.kind === 'passage');
+  const reopened = await mount(t, [{ ...savedPage, revision: 2, blocks: [{ ...block, text: saved.text }] }]);
+  const equation = reopened.equationButtons()[0]!;
+  const cells = equation.findAllByType('NativeView').filter((node) => node.props.onLayout);
+  assert.equal(cells.length, expected.length * 2);
+  for (const cell of cells.filter((_, index) => index % 2 === 1)) {
+    const glyphs = cell.findAllByType('NativeText').map((node) => node.children.join('')).join('');
+    assert.match(glyphs, /^=/);
+  }
+  await act(async () => {
+    cells.forEach((cell, index) => cell.props.onLayout({ nativeEvent: { layout: { width: 30 + index * 10 } } }));
+  });
+  // Every equals sign starts after the same measured left column width.
+  for (const cell of cells.filter((_, index) => index % 2 === 0)) {
+    assert.deepEqual(cell.parent?.props.style[1], { width: 98 });
+  }
+  await act(async () => equation.props.onPress());
+  for (const [index, source] of expected.entries()) {
+    await act(async () => reopened.lineButton(index + 1).props.onPress());
+    assert.equal(reopened.latexField()?.props.value, source);
+  }
 });
 
 test('a failed equation save keeps the draft and a newer passage blocks a stale replacement', async (t) => {

@@ -50,7 +50,7 @@ const answerTransport: AnswerTransport = {
 export function useCanvas(lessonId: string, library?: string, selection?: {
   questionId: string | null;
   save: (questionId: string | null) => void;
-}) {
+}, diagnostic = false) {
   const saveSelection = selection?.save;
   const sync = useMemo(() => new CanvasSync(lessonId, browserTransport), [lessonId]);
   const history = useMemo(
@@ -111,10 +111,11 @@ export function useCanvas(lessonId: string, library?: string, selection?: {
     return answers.subscribe(setAnswerView);
   }, [answers]);
 
-  const selectedQuestionId = selection?.questionId ?? null;
+  const selectedQuestionId = diagnostic ? null : selection?.questionId ?? null;
   useLayoutEffect(() => {
+    answers.setAdvanceAfterSubmission(diagnostic);
     answers.restoreSelection(selectedQuestionId);
-  }, [answers, selectedQuestionId]);
+  }, [answers, diagnostic, selectedQuestionId]);
 
   useEffect(() => {
     setHistoryView(history.state);

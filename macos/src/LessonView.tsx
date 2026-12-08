@@ -1,6 +1,6 @@
 import { Prose } from "./markdown/Prose";
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Image, Linking, Pressable, requireNativeComponent, ScrollView, StyleSheet, Text, TextInput, View, type StyleProp, type ViewStyle } from 'react-native';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Image, Linking, Platform, Pressable, requireNativeComponent, ScrollView, StyleSheet, Text, TextInput, View, type StyleProp, type ViewStyle } from 'react-native';
 import {
   activeTurn,
   handoffLabel,
@@ -326,7 +326,8 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
   const focusMessage = targetMessage(target);
   /** Layout can resize the content after the target row reports its position. */
   const landed = useRef(false);
-  const followReplies = useRef(focusMessage === null);
+  const followReplies = useRef(focusMessage === null && target?.kind !== 'object');
+  const [hasUnseenActivity, setHasUnseenActivity] = useState(false);
 
   const messageTops = useRef(new Map<string, number>());
   const contentLaidOut = useRef(false);
@@ -338,6 +339,26 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
   };
 
   const items = state ? timeline(state) : [];
+  const lastItem = items.at(-1);
+  const activityKey = `${items.length}:${state?.messages.at(-1)?.id}:${lastItem?.kind}:${lastItem?.kind === 'provisional' ? lastItem.text.length : 0}`;
+  const previousActivity = useRef(activityKey);
+  useLayoutEffect(() => {
+    const changed = previousActivity.current !== activityKey;
+    previousActivity.current = activityKey;
+    if (Platform.OS === 'macos' && changed && positioned.current && !place.current.atEnd) {
+      setHasUnseenActivity(true);
+    }
+  }, [activityKey]);
+
+  const returnToLatest = () => {
+    landed.current = true;
+    followReplies.current = true;
+    place.current = { messageId: null, offset: 0, atEnd: true };
+    transcript.note(place.current);
+    setHasUnseenActivity(false);
+    scroller.current?.scrollToEnd({ animated: false });
+  };
+
   const placeInitial = () => {
     if (positioned.current || !contentLaidOut.current) return;
     const anchor = transcript.initial;
@@ -416,7 +437,7 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
   const send = async (text: string, isAnswer: boolean) => {
     const key = `send:${JSON.stringify([text, isAnswer])}`;
     if (intents.current.busy(key)) return;
-    followReplies.current = true;
+    if (target?.kind !== 'object') followReplies.current = true;
     if (focusMessage) place.current.atEnd = true;
     setSending(true);
     setSendError(null);
@@ -571,10 +592,12 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
       )}
       {exploreError && <Text accessibilityRole="alert" style={styles.sendErrorText}>{exploreError}</Text>}
       <LessonGlossary exchanges={glossaryExchanges(state?.messages ?? [])} onSource={onOpen} colors={colors} scale={scale} />
-      {transcript.initial !== undefined && (state || error) && <ScrollView
+      {transcript.initial !== undefined && (state || error) && <View style={styles.scroll}>
+      <ScrollView
         onScrollBeginDrag={studyTimer.activity}
         ref={scroller}
         style={styles.scroll}
+        testID="lesson-transcript"
         contentContainerStyle={styles.scrollContent}
         scrollEventThrottle={16}
         onScroll={({ nativeEvent: { contentOffset, layoutMeasurement, contentSize } }) => {
@@ -592,13 +615,14 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
             offset: atEnd ? 0 : Math.max(0, Math.round(contentOffset.y - (messageId ? top : 0))),
             atEnd,
           };
+          if (atEnd) setHasUnseenActivity(false);
           transcript.note(place.current);
         }}
         onContentSizeChange={() => {
           contentLaidOut.current = true;
           const wasPositioned = positioned.current;
           placeInitial();
-          if (wasPositioned && followReplies.current && place.current.atEnd && target?.kind !== 'object') scroller.current?.scrollToEnd({ animated: !reducedMotion && wasLoaded.current && !streaming });
+          if (wasPositioned && followReplies.current && place.current.atEnd) scroller.current?.scrollToEnd({ animated: !reducedMotion && wasLoaded.current && !streaming });
           if (state) wasLoaded.current = true;
         }}>
         {target?.kind === 'object' && (
@@ -659,7 +683,12 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
         })}
         {state && <PracticeHistory key={lessonId} api={conn.api} lessonId={lessonId} sequence={state.sequence}
           textStyle={styles.tutorText} labelStyle={styles.retry} />}
-      </ScrollView>}
+      </ScrollView>
+      {hasUnseenActivity && <Pressable accessibilityRole="button" accessibilityLabel="Return to latest"
+        style={[styles.button, styles.returnToLatest]} onPress={returnToLatest}>
+        <Text style={styles.buttonText}>Return to latest</Text>
+      </Pressable>}
+      </View>}
       {note && <WatchNote styles={styles} key={note.id} {...{ conn, lessonId, note }} connected={connection === 'live'} replying={!!streaming} />}
       <View style={styles.composer}>
         <Pressable accessibilityRole="button" accessibilityState={{ expanded: guidanceOpen }} onPress={() => setGuidanceOpen(!guidanceOpen)}>
@@ -852,6 +881,7 @@ function makeStyles(colors: typeof import('./theme').colors, scale: number) { re
   hidden: { display: 'none' },
   switchView: { color: colors.text, paddingHorizontal: 12, textDecorationLine: 'underline' },
   scroll: { flex: 1 },
+  returnToLatest: { position: 'absolute', right: 20, bottom: 12, height: 44 },
   exploration: { marginHorizontal: 20, marginTop: 8, padding: 8, gap: 4, backgroundColor: colors.subtle, borderRadius: 6 },
   explorationHeading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
   explorationList: { maxHeight: 138 },

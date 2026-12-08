@@ -1,13 +1,13 @@
 import { join } from "node:path";
 import { DemoAdapter } from "@learnt/bridge";
-import { assessmentReadiness, createHostApi, dueStudyItems, studyDate, type SharedStudyPlan, type StudyPlan, type StudyShare, type StudyTarget } from "@learnt/protocol";
+import { assessmentReadiness, createHostApi, dueStudyItems, studyDate, type EvidenceInput, type SharedStudyPlan, type StudyPlan, type StudyShare, type StudyTarget } from "@learnt/protocol";
 import { describe, expect, it, vi } from "vitest";
 import sharp from "sharp";
 import { AssetStore } from "../src/assets.ts";
 import { Database, MIGRATIONS } from "../src/db.ts";
 import { openPersonalBackup, savePersonalBackup } from "../src/personalBackup.ts";
 import { nextReviewDate } from "../src/scheduleStudy.ts";
-import { serverFrame } from "../src/protocol.ts";
+import { lessonSnapshot, serverFrame } from "../src/protocol.ts";
 import { nextStudyDay } from "../src/scheduleStudy.ts";
 import { FakeAdapter } from "./fakes.ts";
 import { cid, expectValid, startHost, tempDir, type Running } from "./harness.ts";
@@ -506,6 +506,78 @@ describe("study plans", () => {
     const otherQuestions = (await h.get(`/api/v1/lessons/${later}/questions`)).json().questions;
     expect(otherQuestions[0].question.id).not.toBe(q.id);
     expect(otherQuestions[0].question.skill.id).toBe(q.skill.id);
+  });
+
+  it("finishes only the linked diagnostic and retains the existing attempt", async () => {
+    const h = await startHost(tempDir(), { tutor: new DemoAdapter(0) });
+    const goal = await ready(h);
+    const lessonId = await start(h, goal.id);
+    const practiceId = await start(h, goal.id, "retries");
+    await h.waitSettled(lessonId);
+    const path = `/api/v1/lessons/${lessonId}`;
+    const [{ question: first }, { question: second }] = (await h.get(`${path}/questions`)).json().questions;
+    const submit = (question: typeof first, answer: string) => h.post(`${path}/commands`, {
+      kind: "question.submit", commandId: cid(), questionId: question.id, questionVersion: question.version, answer,
+    });
+    const submitted = await submit(first, "1");
+    expect(submitted.status, submitted.text).toBe(200);
+    const attemptId = submitted.json().result.attempt.id;
+    const finish = { commandId: cid(), kind: "study.finish_diagnostic", goalId: goal.id, lessonId };
+    expect((await h.post(commands, { ...finish, lessonId: practiceId })).status).toBe(404);
+
+    const before = await plan(h, goal.id);
+    const completed = await h.post(commands, finish);
+    expect(completed.status, completed.text).toBe(200);
+    const result = completed.json().result;
+    expect(result).toMatchObject({ revision: before.revision + 1, diagnosticFinishedAt: expect.any(String) });
+    expect((await h.post(commands, finish)).json()).toEqual(completed.json());
+    expect((await h.post(commands, { ...finish, commandId: cid() })).json().result).toEqual(result);
+    expect(await start(h, goal.id)).toBe(lessonId);
+    const late = await submit(second, "3");
+    expect(late.status, late.text).toBe(409);
+    const after = await plan(h, goal.id);
+    expect(after.diagnosticFinishedAt).toBe(result.diagnosticFinishedAt);
+    expect(after.items[0]?.evidence).toEqual({ status: "independent", lessonId, attemptId });
+    expect(after.items[1]?.evidence).toEqual({ status: "unknown", lessonId: null, attemptId: null });
+    const snapshot = (await h.get(`${path}/snapshot`)).json();
+    expectValid(lessonSnapshot, snapshot);
+    expect(snapshot.diagnostic).toEqual({ goalId: goal.id, finishedAt: result.diagnosticFinishedAt });
+    const ws = await h.connect();
+    try {
+      const frames = await ws.subscribe(lessonId, 0);
+      frames.forEach((frame) => expectValid(serverFrame, frame));
+      expect(frames.flatMap((frame) => frame.kind === "event" && frame.event.type === "study.diagnostic_finished"
+        ? [frame.event.result] : [])).toEqual([snapshot.diagnostic]);
+    } finally {
+      await ws.close();
+    }
+  });
+
+  it("lets the tutor review a written answer submitted before the diagnostic finished", async () => {
+    const h = await startHost(tempDir(), { tutor: new DemoAdapter(0) });
+    const goal = await ready(h);
+    const lessonId = await start(h, goal.id);
+    await h.waitSettled(lessonId);
+    const path = `/api/v1/lessons/${lessonId}`;
+    const [, { question: second }] = (await h.get(`${path}/questions`)).json().questions;
+    const tutor = { author: "tutor" as const, turnId: String(h.host.db.get("SELECT id FROM turns WHERE lesson_id = ?", lessonId)?.id) };
+    h.host.questions.apply(lessonId, {
+      kind: "question.open", commandId: cid(), questionId: "written", prompt: "Explain cursor pagination.",
+      criteria: { kind: "open_text", rubric: "Mentions an opaque cursor." }, skill: second.skill,
+    }, tutor);
+    const submitted = await h.post(`${path}/commands`, {
+      kind: "question.submit", commandId: cid(), questionId: "written", questionVersion: 1, answer: "Return an opaque cursor.",
+    });
+    expect(submitted.status, submitted.text).toBe(200);
+    const attemptId = submitted.json().result.attempt.id;
+    expect((await h.post(commands, { commandId: cid(), kind: "study.finish_diagnostic", goalId: goal.id, lessonId })).status).toBe(200);
+    expect((await plan(h, goal.id)).items[1]?.evidence).toEqual({ status: "unknown", lessonId: null, attemptId: null });
+
+    const record = (evidence: EvidenceInput) => h.host.questions.apply(lessonId,
+      { kind: "question.record", commandId: cid(), questionId: "written", evidence }, tutor);
+    expect(() => record({ kind: "thought", text: "A late note." })).toThrow("This diagnostic is finished.");
+    record({ kind: "correction", attemptId, text: "Clear explanation.", interpretation: "independent" });
+    expect((await plan(h, goal.id)).items[1]?.evidence).toEqual({ status: "independent", lessonId, attemptId });
   });
 
   it("starts practice immediately from due work, tracks completion, and leaves overflow visible", async () => {
