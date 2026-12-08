@@ -463,6 +463,53 @@ it("retries an interrupted graphical lesson after restart and preserves the foll
   }
 });
 
+it("stops a running terminal reply, rejects late output, and retries the same learner message", async () => {
+  const tutor = new FakeAdapter({ auto: false });
+  const { browser, close, terminal } = await classroom(tutor);
+  const message = "How does GPS find my position?";
+  const draft = "Why does the third ring help?";
+  try {
+    const lesson = await browser.createLesson("How GPS finds you");
+    await terminal(`:draft ${message}\n:send\n:draft ${draft}\n:quit\n`);
+    const { turns: [turn], messages: [original] } = await browser.snapshot(lesson);
+    expect(turn?.status).toBe("streaming");
+    await expect.poll(() => tutor.sinks.has(turn!.id)).toBe(true);
+
+    const transcript = await terminal(":stop extra\n:stop\n:show\n:stop\n:quit\n");
+    expect(transcript).toContain("The tutor is replying… Use :stop to stop it.");
+    expect(transcript).toContain("Use :stop on its own.");
+    expect(transcript).toContain("The tutor reply was stopped. Use :retry to try again.");
+    expect(transcript).toContain(`Message draft\n  ${draft}`);
+    expect(transcript).toContain("There is no running tutor reply to stop.");
+    expect(tutor.calls.filter(([method]) => method === "thread.cancel")).toEqual([
+      ["thread.cancel", expect.objectContaining({ turnId: turn!.id })],
+    ]);
+
+    const stopped = await browser.snapshot(lesson);
+    expect(stopped.turns).toEqual([expect.objectContaining({ id: turn!.id, status: "interrupted", reason: "cancelled" })]);
+    expect(tutor.sinks.get(turn!.id)!.tool!({
+      name: "ask_question", actionId: "late-question", args: {
+        questionId: "late_question", prompt: "Where do the rings meet?",
+        criteria: { kind: "open_text", rubric: "Explain the intersection." },
+      },
+    })).toMatchObject({ ok: false, code: "turn_ended" });
+    tutor.release(turn!.id);
+    const afterLateOutput = await browser.snapshot(lesson);
+    expect(afterLateOutput.latestSequence).toBe(stopped.latestSequence);
+    expect(afterLateOutput.messages).toEqual([original]);
+
+    tutor.auto = true;
+    expect(await terminal(":retry\n:quit\n")).toContain("Retrying the tutor reply.");
+    const settled = await browser.waitSettled(lesson);
+    expect(settled.turns).toHaveLength(2);
+    expect(settled.turns.at(-1)).toMatchObject({ status: "completed", learnerMessageId: original!.id });
+    expect(settled.messages).toEqual([original, expect.objectContaining({ author: "tutor", turnId: settled.turns.at(-1)!.id })]);
+    expect(await terminal(":quit\n")).toContain(`Message draft\n  ${draft}`);
+  } finally {
+    await close();
+  }
+});
+
 it("retries a command with the same commandId after a lost receipt", async () => {
   const { browser, close } = await classroom();
   try {
