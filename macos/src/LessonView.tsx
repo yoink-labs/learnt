@@ -41,6 +41,7 @@ import { Diagram } from './QuestionBankView';
 import { useLessonFeed } from './useLessonFeed';
 import { useTranscriptPosition } from './useTranscriptPosition';
 import { StudyTimer, useStudyTimer } from './StudyTimer';
+import { LessonConnections } from './ConceptMapView';
 import { NotebookView } from './NotebookView';
 import { EquationTools, type EquationEditorHandle } from './math/EquationTools';
 import { MathText } from './math/MathText';
@@ -238,13 +239,15 @@ function targetMessage(target: SearchLocation | undefined): string | null {
  * `target` (S14): a search result in this lesson. Its message is highlighted and scrolled to; a
  * diagram is shown at the revision found and links to its canvas location.
  */
-export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStudy, target, diagramPreview, colors, scale, appearance, shortcut, settingsOpen }: {
+export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStudy, onConnectionSource, initialNotebook, target, diagramPreview, colors, scale, appearance, shortcut, settingsOpen }: {
   conn: HostConnection;
   lessonId: string;
   windowId: string;
   positions: Map<string, TranscriptAnchor | null>;
   onOpen: (id: string, messageId?: string) => void;
   onStudy: () => void;
+  onConnectionSource?: (location: SearchLocation, notebook: boolean) => void;
+  initialNotebook?: boolean;
   target?: SearchLocation;
   diagramPreview?: DiagramPreview;
   colors: typeof import('./theme').colors;
@@ -312,8 +315,9 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
     }
     return kept;
   }, [notebookObjects]);
-  const [notebook, setNotebook] = useState(target?.kind === 'notebook');
+  const [notebook, setNotebook] = useState(initialNotebook || target?.kind === 'notebook');
   const [embedded, setEmbedded] = useState(false);
+  const [connectionsOpen, setConnectionsOpen] = useState(false);
   const showStudyTimer = !!state && !embedded && !settingsOpen;
   const studyTimer = useStudyTimer(conn.api, lessonId, showStudyTimer);
   const [request, setRequest] = useState<ClassroomRequest>({ mode: 'canvas', id: 0, draft: '' });
@@ -331,7 +335,7 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
   useEffect(() => {
     if (!shortcut || shortcut.id === lastShortcut.current) return;
     lastShortcut.current = shortcut.id;
-    if (settingsOpen || !state) return;
+    if (settingsOpen || connectionsOpen || !state) return;
     const { action, id } = shortcut;
     if (action === 'workspace') {
       if (embedded) {
@@ -544,7 +548,9 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
   }
 
   return (
-    <View style={styles.root} onTouchStart={studyTimer.activity} {...{ onKeyDown: studyTimer.activity }}>
+    <View style={styles.root}>
+    <View style={styles.root} accessibilityElementsHidden={connectionsOpen} pointerEvents={connectionsOpen ? 'none' : 'auto'}
+      onTouchStart={studyTimer.activity} {...{ onKeyDown: studyTimer.activity }}>
       <View style={styles.header}>
         <Text style={styles.title} numberOfLines={1} testID="lesson-title">{state?.title ?? 'Loading…'}</Text>
         <View style={styles.headerActions}>
@@ -560,11 +566,12 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
             }}>
               <Text style={styles.buttonSecondaryText}>Open classroom canvas in browser</Text>
             </Pressable>
-            <Pressable accessibilityRole="link" onPress={() => {
-              Linking.openURL(`${conn.hostUrl}/#/lessons/${encodeURIComponent(lessonId)}?connections=1`).catch((err) => setSendError(errorText(err)));
+            {onConnectionSource && <Pressable accessibilityRole="button" testID="open-lesson-connections" onPress={() => {
+              input.current?.blur();
+              setConnectionsOpen(true);
             }}>
-              <Text style={styles.buttonSecondaryText}>Connections in browser</Text>
-            </Pressable>
+              <Text style={styles.buttonSecondaryText}>Connections</Text>
+            </Pressable>}
             <Pressable onPress={() => setNotebook(!notebook)} accessibilityRole="button" accessibilityState={{ selected: notebook }}>
               <Text style={styles.switchView}>{notebook ? 'Chat' : 'Notebook'}</Text>
             </Pressable>
@@ -579,7 +586,7 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
       <View style={styles.content}>
       <View style={notebook && !embedded ? styles.workspace : styles.hidden} accessibilityElementsHidden={!notebook || embedded}>
         <NotebookView conn={conn} lessonId={lessonId} pages={state?.notebook} objects={notebookObjects}
-          active={notebook && !embedded} target={target?.kind === 'notebook' ? target : undefined}
+          active={notebook && !embedded && !connectionsOpen} target={target?.kind === 'notebook' ? target : undefined}
           mathKeyboard={mathKeyboard} equationEditor={notebookEditor}
           openCanvas={(id) => openClassroom('canvas', id)} />
       </View>
@@ -630,7 +637,7 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
         contentContainerStyle={styles.scrollContent}
         scrollEventThrottle={16}
         onScroll={({ nativeEvent: { contentOffset, layoutMeasurement, contentSize } }) => {
-          if (!positioned.current || embedded || notebook || settingsOpen || !layoutMeasurement.height) return;
+          if (!positioned.current || embedded || notebook || settingsOpen || connectionsOpen || !layoutMeasurement.height) return;
           const atEnd = contentSize.height - layoutMeasurement.height - contentOffset.y < 8;
           let messageId: string | null = null;
           let top = -Infinity;
@@ -814,6 +821,14 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
       </View>}
       </View>
     </View>
+    {connectionsOpen && onConnectionSource && <View style={styles.connections}>
+      <LessonConnections conn={conn} lessonId={lessonId} colors={colors} scale={scale}
+        onClose={() => setConnectionsOpen(false)} onOpen={(location) => {
+          transcript.flush();
+          onConnectionSource(location, notebook);
+        }} />
+    </View>}
+    </View>
   );
 }
 
@@ -889,6 +904,7 @@ function WatchNote({ conn, lessonId, note, connected, replying, styles }: {
 
 function makeStyles(colors: typeof import('./theme').colors, scale: number) { return StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.canvas },
+  connections: { ...StyleSheet.absoluteFill, backgroundColor: colors.canvas },
   content: { flex: 1 },
   nativeChat: { flex: 1 },
   embedded: { ...StyleSheet.absoluteFillObject },

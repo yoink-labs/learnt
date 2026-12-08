@@ -107,24 +107,31 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
   const windowPositions = conn ? transcriptPositions.current.get(conn) ?? new Map<string, TranscriptAnchor | null>() : null;
   if (conn && windowPositions) transcriptPositions.current.set(conn, windowPositions);
 
-  const openLesson = (id: string, messageId?: string) => {
+  const [resumeNotebook, setResumeNotebook] = useState(false);
+  const openLesson = (id: string, messageId?: string, notebook = false) => {
     setSearchReturn(undefined);
     setSelected(id);
     setPanel('lesson');
+    setResumeNotebook(notebook);
     setSearchResult(messageId ? { location: { kind: 'message', lessonId: id, messageId } } : undefined);
     if (messageId) setJump((n) => n + 1);
     setSettings(null);
   };
 
   /** Where a search result landed: a message or diagram in the selected lesson, or a saved card. */
-  const [searchResult, setSearchResult] = useState<Pick<SearchResult, 'location' | 'preview'>>();
+  type SourceResult = Pick<SearchResult, 'location' | 'preview'> & {
+    connectionOrigin?: { lessonId: string; notebook: boolean };
+  };
+  const [searchResult, setSearchResult] = useState<SourceResult>();
   const target = searchResult?.location;
+  const connectionOrigin = searchResult?.connectionOrigin;
   /** Bumped per jump, so opening the same lesson again re-lands on the new target. */
   const [jump, setJump] = useState(0);
 
-  const openResult = (result: Pick<SearchResult, 'location' | 'preview'>, search?: SearchReturn) => {
+  const openResult = (result: SourceResult, search?: SearchReturn) => {
     setSearchReturn(result.location.kind === 'notebook' ? search : undefined);
     setSearchResult(result);
+    setResumeNotebook(false);
     setJump((n) => n + 1);
     if (result.location.kind === 'card') {
       setPanel('bank');
@@ -442,6 +449,14 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
             } else openLesson(id, message);
           }} />}
         {conn && reachability !== 'denied' && <View key={conn.hostUrl} style={[styles.main, settingsOpen && styles.hidden]}>
+          {panel === 'lesson' && target && target.kind !== 'card' && target.lessonId === selected && connectionOrigin && (
+            <View style={styles.libraryBanner}>
+              <Pressable accessibilityRole="button" testID="back-to-connection-lesson"
+                onPress={() => openLesson(connectionOrigin.lessonId, undefined, connectionOrigin.notebook)}>
+                <Text style={styles.link}>Back to original lesson</Text>
+              </Pressable>
+            </View>
+          )}
           {panel === 'lesson' && searchReturn && target?.kind === 'notebook' && target.lessonId === selected && (
             <View style={styles.libraryBanner}>
               <Pressable accessibilityRole="button" testID="back-to-search" onPress={() => {
@@ -510,6 +525,8 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
             settingsOpen={settingsOpen}
             onOpen={openLesson}
             onStudy={() => { setPanel('plan'); refresh(); }}
+            onConnectionSource={(location, notebook) => openResult({ location, connectionOrigin: { lessonId: selected, notebook } })}
+            initialNotebook={resumeNotebook}
             target={target && target.kind !== 'card' && target.lessonId === selected ? target : undefined}
             diagramPreview={target?.kind === 'object' && target.lessonId === selected ? searchResult?.preview : undefined}
           />
