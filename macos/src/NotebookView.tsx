@@ -12,6 +12,7 @@ import type { ConnectionPassage } from './ConnectPassages';
 import { Prose, type ProseEquation } from './markdown/Prose';
 import { EquationEditor, EquationTools, type EquationEditorHandle, type Selection } from './math/EquationTools';
 import { NotebookDiagram } from './NotebookDiagram';
+import { NotebookPackExport } from './NotebookPackExport';
 import { NotebookScroll } from './NotebookScroll';
 import { colors } from './theme';
 import { useNotebookPosition } from './useNotebookPosition';
@@ -38,9 +39,12 @@ const outlineKeys = [
 ];
 const EMPTY_PAGES: NotebookPage[] = [];
 
-export function NotebookView({ conn, lessonId, pages: loadedPages, objects, target, active, openCanvas, onConnect, mathKeyboard, equationEditor }: {
+export function NotebookView({ conn, lessonId, lessonTitle, windowId, pages: loadedPages, objects, target, active,
+  openCanvas, onConnect, mathKeyboard, equationEditor, palette = colors, scale = 1 }: {
   conn: HostConnection;
   lessonId: string;
+  lessonTitle: string;
+  windowId: string;
   pages?: NotebookPage[];
   objects: CanvasObject[];
   target?: Target;
@@ -49,9 +53,17 @@ export function NotebookView({ conn, lessonId, pages: loadedPages, objects, targ
   onConnect?: (passage: ConnectionPassage) => void;
   mathKeyboard?: boolean;
   equationEditor?: React.Ref<EquationEditorHandle>;
+  palette?: typeof colors;
+  scale?: number;
 }) {
   const { initial, save: savePosition } = useNotebookPosition(conn, lessonId, active);
   const pages = loadedPages ?? EMPTY_PAGES;
+  const [exportOpen, setExportOpen] = useState(false);
+  const exporting = active && exportOpen;
+  const shareable = pages.filter((entry) => entry.blocks.some((block) => block.kind === 'passage' && block.text.trim()));
+  useEffect(() => {
+    if (!active) setExportOpen(false);
+  }, [active]);
   const [selected, setSelected] = useState<string>();
   const pageButtons = useRef(new Map<string, View>());
   const refocus = useRef<{ pageId: string; previous: string[]; nextIndex: number }>(undefined);
@@ -329,8 +341,11 @@ export function NotebookView({ conn, lessonId, pages: loadedPages, objects, targ
     );
   };
 
-  return (
-    <View style={styles.root} accessibilityLabel="Lesson notebook">
+  return <>
+    {exporting && <NotebookPackExport conn={conn} lessonId={lessonId} lessonTitle={lessonTitle} windowId={windowId}
+      pages={shareable} palette={palette} scale={scale} close={() => setExportOpen(false)} />}
+    <View style={[styles.root, exporting && styles.hidden]} accessibilityLabel="Lesson notebook"
+      accessibilityElementsHidden={exporting}>
       <View style={styles.outline}>
         <View style={styles.outlineHeader}>
           <Text style={styles.body} accessibilityRole="header">Pages</Text>
@@ -352,12 +367,15 @@ export function NotebookView({ conn, lessonId, pages: loadedPages, objects, targ
             </Pressable>
           ))}
         </ScrollView>
-        {page && <View style={styles.outlineActions}>
-          <Button disabled={busy || order[0] === page.id} onPress={() => move(page.id, -1)}>Move page up</Button>
-          <Button disabled={busy || order.at(-1) === page.id} onPress={() => move(page.id, 1)}>Move page down</Button>
-        </View>}
+        <View style={styles.outlineActions}>
+          {page && <>
+            <Button disabled={busy || order[0] === page.id} onPress={() => move(page.id, -1)}>Move page up</Button>
+            <Button disabled={busy || order.at(-1) === page.id} onPress={() => move(page.id, 1)}>Move page down</Button>
+          </>}
+          <Button disabled={busy || editingText || !shareable.length} onPress={() => setExportOpen(true)}>Export lesson pack</Button>
+        </View>
       </View>
-      <NotebookScroll key={pageId} active={active} offset={pageId ? offset : undefined} onPosition={(scrollTop) => {
+      <NotebookScroll key={pageId} active={active && !exporting} offset={pageId ? offset : undefined} onPosition={(scrollTop) => {
         if (!pageId) return;
         if (jump) handledTarget.current = target;
         lastPosition.current = { pageId, scrollTop };
@@ -431,7 +449,7 @@ export function NotebookView({ conn, lessonId, pages: loadedPages, objects, targ
           ) : <Text style={styles.secondary}>{loadedPages && initial !== undefined && !waitingForPage ? 'Add a page to start your notebook.' : 'Loading notebook…'}</Text>}
       </NotebookScroll>
     </View>
-  );
+  </>;
 }
 
 function equationFormat(node: ProseEquation): typeof delimit {
@@ -557,6 +575,7 @@ function TutorEdit({ conn, lessonId, page, busy, undo }: {
 
 const styles = StyleSheet.create({
   root: { flex: 1, flexDirection: 'row', minHeight: 0 },
+  hidden: { display: 'none' },
   outline: { width: 164, flexShrink: 0, backgroundColor: colors.sidebar, borderRightWidth: 1, borderRightColor: colors.hairline },
   outlineHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 10 },
   outlineActions: { padding: 10, gap: 8 },

@@ -11,7 +11,9 @@ export const ActivityIndicator = 'NativeActivityIndicator';
 export const AccessibilityInfo = { announceForAccessibility() {} };
 export const useColorScheme = () => 'light';
 export const requireNativeComponent = (name: string) => name;
-type TestRuntime = typeof globalThis & { learntTestLaunch?: {
+type TestRuntime = typeof globalThis & {
+  learntSaveLessonPack?(windowId: string, filename: string, json: string): Promise<boolean>;
+  learntTestLaunch?: {
   token: string | null;
   session?: string;
   chooseLessonPack?(windowId: string, maxBytes: number): Promise<string | null>;
@@ -21,6 +23,8 @@ type TestRuntime = typeof globalThis & { learntTestLaunch?: {
 let savedLessons: string | null = null;
 export const NativeModules = {
   LearntLaunch: {
+    saveLessonPack: async (windowId: string, filename: string, json: string) =>
+      (globalThis as TestRuntime).learntSaveLessonPack?.(windowId, filename, json) ?? false,
     takeToken: async () => {
       const launch = (globalThis as TestRuntime).learntTestLaunch;
       if (!launch) return 'test-launch-token';

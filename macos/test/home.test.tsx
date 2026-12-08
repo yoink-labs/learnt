@@ -1819,6 +1819,173 @@ test('Mac transcript recovers pins across lost requests, lost receipts and anoth
     }
   });
 
+test('Mac Notebook exports selected teaching pages into a fresh library without private attempts',
+  { timeout: 30_000 }, async (t) => {
+    const fixture = await mkdtemp(resolve('build', 'notebook-export-'));
+    let tree: ReactTestRenderer | undefined;
+    const hosts: Awaited<ReturnType<typeof startHost>>[] = [];
+    t.after(async () => {
+      try {
+        await act(async () => tree?.unmount());
+        await Promise.all(hosts.map((host) => host.stop()));
+      } finally {
+        delete (globalThis as { learntSaveLessonPack?: unknown }).learntSaveLessonPack;
+        await rm(fixture, { recursive: true, force: true });
+      }
+    });
+    const host = await startHost(resolve(fixture, 'source'));
+    hosts.push(host);
+    const launch = { token: host.token, session: '', ...questionFile(resolve(fixture, 'home-questions.json')) };
+    const destination = resolve(fixture, 'teaching-pack.json');
+    let cancelSave = true;
+    Object.assign(globalThis, {
+      learntTestLaunch: launch,
+      async learntSaveLessonPack(owner: string, filename: string, json: string) {
+        assert.equal(owner, windowId);
+        assert.match(filename, /^share-[a-f0-9]{24}-1\.0\.0\.json$/);
+        if (cancelSave) return false;
+        await writeFile(destination, json);
+        return true;
+      },
+    });
+    const { default: App } = await import(new URL('./mac-home-app.mjs?run=notebook-export', import.meta.url).href);
+    await act(async () => { tree = create(<App hostUrl={host.hostUrl} windowId={windowId} />); });
+    await until(() => launch.session, 'native bearer sign-in');
+    const api = createHostApi({ baseUrl: host.hostUrl, headers: () => ({ authorization: `Bearer ${launch.session}` }) });
+    const { result: { lesson } } = await api.createLesson('Simple machines');
+    const selectedTitle = 'Fixed pulleys';
+    const passage = 'A fixed pulley changes the direction of the pull. Trace the rope from the load to the free end.';
+    const excludedPassage = 'My private Notebook reflection';
+    const privateAnswer = '371.562';
+    const creditTitle = 'Pulley teaching notes';
+    const revisedCreditTitle = 'Workshop pulley teaching notes';
+    const author = 'Workshop Studio';
+    const imageTitle = 'Pulley sketch';
+    const caption = 'Follow the rope from the hanging load to the free end.';
+    const sharp = createRequire(hostBundle)('sharp');
+    const diagram = Buffer.from('<svg width="360" height="150" xmlns="http://www.w3.org/2000/svg"><rect width="360" height="150" fill="#e7f2f7"/><path d="M55 20H305 M180 20V45 M123 121V86a57 57 0 0 1 114 0v42" fill="none" stroke="#1e4560" stroke-width="5"/><circle cx="180" cy="84" r="35" fill="#f6c971" stroke="#1e4560" stroke-width="5"/><circle cx="180" cy="84" r="6" fill="#1e4560"/><rect x="102" y="114" width="42" height="25" rx="4" fill="#357991"/><path d="m227 119 10 13 10-13" fill="none" stroke="#1e4560" stroke-width="5"/></svg>');
+    const image = await api.uploadImage(new Blob([await sharp(diagram).png().toBuffer()], { type: 'image/png' }));
+    await api.command(lesson.id, {
+      kind: 'object.create', commandId: newCommandId(), objectId: 'pulley',
+      importSource: { name: imageTitle, source: 'web' },
+      object: { kind: 'image', assetHash: image.hash, text: imageTitle, x: 0, y: 0, width: 360, height: 150 },
+    });
+    await api.captionAsset(lesson.id, image.hash, caption);
+    await api.command(lesson.id, {
+      kind: 'notebook.compose', commandId: newCommandId(), pageId: 'pulleys', title: selectedTitle,
+      blocks: [{ kind: 'passage', id: 'principle', text: passage }, { kind: 'diagram', id: 'sketch', objectIds: ['pulley'] }],
+    });
+    await api.command(lesson.id, {
+      kind: 'notebook.compose', commandId: newCommandId(), pageId: 'private', title: 'Practice notes',
+      blocks: [{ kind: 'passage', id: 'reflection', text: excludedPassage }],
+    });
+    await api.command(lesson.id, { kind: 'message.send', commandId: newCommandId(), text: 'How do I add fractions?' });
+    const question = await until(async () => (await api.questions(lesson.id)).questions[0]?.question, 'Demo fractions question');
+    const { result: { attempt } } = await api.command<SubmitAnswerResult>(lesson.id, {
+      kind: 'question.submit', commandId: newCommandId(), questionId: question.id, questionVersion: question.version, answer: privateAnswer,
+    });
+    assert.equal(attempt.answer, privateAnswer);
+
+    const root = () => tree!.root;
+    const exportPanel = () => root().findAllByType('NativeView').find((node) => node.props.accessibilityLabel === 'Lesson pack export');
+    const button = (label: string) => (exportPanel() ?? root()).findAllByType('NativePressable').find((node) =>
+      node.props.accessibilityRole === 'button' && node.findAllByType('NativeText').some((text) => text.children.join('') === label));
+    const press = async (label: string) => {
+      const action = await until(() => {
+        const candidate = button(label);
+        return candidate && !candidate.props.disabled && candidate;
+      }, `enabled ${label}`);
+      await act(async () => action.props.onPress());
+    };
+    const checkbox = (label: string) => exportPanel()!.findAllByType('NativePressable').find((node) =>
+      node.props.accessibilityRole === 'checkbox' && node.props.accessibilityLabel === label)!;
+    const changeField = async (label: string, value: string) => {
+      const input = exportPanel()!.findAllByType('NativeTextInput').find((node) => node.props.accessibilityLabel === label)!;
+      await act(async () => input.props.onChangeText(value));
+    };
+    const text = (value: string) => exportPanel()!.findAllByType('NativeText').some((node) => node.children.join('') === value);
+    const capture = async (name: string) => {
+      const directory = process.env.LEARNT_NOTEBOOK_EXPORT_PROOF_DIR;
+      if (!directory) return;
+      const json = tree!.toJSON();
+      await writeFile(resolve(directory, name + '.json'), JSON.stringify(json));
+    };
+
+    const open = await until(() => root().findAllByProps({ testID: `lesson-${lesson.id}` })[0], 'lesson in sidebar');
+    await act(async () => open.props.onPress());
+    await press('Notebook');
+    await press('Export lesson pack');
+    assert.equal(button('Preview export')?.props.disabled, true);
+    assert.deepEqual([checkbox(selectedTitle), checkbox('Practice notes')].map((row) => row.props.accessibilityState.checked),
+      [false, false]);
+    await changeField('Source title', creditTitle);
+    await changeField('Author or creator', author);
+    await capture('00-options');
+    await act(async () => checkbox(selectedTitle).props.onPress());
+    await capture('01-selection');
+    await press('Preview export');
+    assert.ok(text(passage));
+    assert.ok(text(`${creditTitle} · ${author}`));
+    assert.ok(text(`${selectedTitle} · ${caption}`));
+    assert.ok(!text(excludedPassage));
+    const previewImage = () => exportPanel()!.findAllByType('NativeImage').find((node) => node.props.accessibilityLabel === imageTitle);
+    assert.match(previewImage()?.props.source.uri, /^data:image\/png;base64,/);
+    await capture('02-preview');
+
+    const imageToggle = `Include ${imageTitle}`;
+    await act(async () => checkbox(imageToggle).props.onPress());
+    assert.equal(checkbox(imageToggle).props.accessibilityState.checked, false);
+    assert.equal(previewImage(), undefined);
+    assert.ok(!text(`${selectedTitle} · ${caption}`));
+    await press('Edit selection');
+    await changeField('Source title', revisedCreditTitle);
+    await press('Preview export');
+    assert.ok(text(`${revisedCreditTitle} · ${author}`));
+    assert.equal(checkbox(imageToggle).props.accessibilityState.checked, false);
+    assert.equal(previewImage(), undefined);
+    await capture('03-omitted');
+    await press('Save lesson pack');
+    assert.ok(!text('Lesson pack saved'));
+    await assert.rejects(readFile(destination), { code: 'ENOENT' });
+    cancelSave = false;
+    await press('Save lesson pack');
+    assert.ok(text('Lesson pack saved'));
+    const bytes = await readFile(destination, 'utf8');
+    const manifest = JSON.parse(bytes);
+    assert.deepEqual(manifest.sources, [{ id: 'teaching-material', title: revisedCreditTitle, author }]);
+    assert.deepEqual(manifest.activities, [{
+      id: 'page-1', title: selectedTitle, prompt: 'Review Fixed pulleys.', explanation: passage,
+      sourceIds: ['teaching-material'], capabilities: [],
+    }]);
+    assert.equal(manifest.assets, undefined);
+    for (const excluded of [image.hash, imageTitle, caption, excludedPassage, privateAnswer, attempt.id, lesson.id]) {
+      assert.ok(!bytes.includes(excluded));
+    }
+
+    const fresh = await startHost(resolve(fixture, 'recipient'));
+    hosts.push(fresh);
+    const session = await fetch(fresh.hostUrl + '/api/v1/auth/native', {
+      method: 'POST', headers: { authorization: `Bearer ${fresh.token}` },
+    });
+    assert.ok(session.ok);
+    const { token } = await session.json();
+    const recipient = createHostApi({ baseUrl: fresh.hostUrl, headers: () => ({ authorization: `Bearer ${token}` }) });
+    const source = { type: 'file' as const, manifest };
+    const preview = await recipient.previewPackage(source);
+    assert.deepEqual(preview.issues, []);
+    await recipient.installPackage({ kind: 'package.install', commandId: newCommandId(), source, previewToken: preview.token });
+    const opened = await recipient.openPackActivity({ id: manifest.id, version: manifest.version, activityId: 'page-1' });
+    const snapshot = await recipient.snapshot(opened.lessonId);
+    assert.deepEqual(snapshot.packMaterial?.activity, manifest.activities[0]);
+    assert.deepEqual(snapshot.packMaterial?.sources, manifest.sources);
+    assert.deepEqual(snapshot.messages, []);
+    assert.deepEqual((await recipient.questions(opened.lessonId)).questions, []);
+    assert.deepEqual((await recipient.bank()).cards, []);
+    assert.deepEqual((await recipient.lessonAssets(opened.lessonId)).assets, []);
+    await capture('04-saved');
+    console.log('Mac Notebook exported one selected passage and credit. The saved manifest omitted the declined image and private attempt, and opened in a fresh library.');
+  });
+
 test('Mac edits an unstarted duration, refits overflow and preserves a stale draft', { timeout: 30_000 }, async () => {
   const fixture = await mkdtemp(resolve('build', 'study-duration-'));
   const realFetch = globalThis.fetch;

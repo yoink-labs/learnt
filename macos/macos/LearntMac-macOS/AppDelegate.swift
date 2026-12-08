@@ -193,6 +193,35 @@ final class LearntLaunch: RCTEventEmitter {
     }
   }
 
+  @objc(saveLessonPack:filename:json:resolver:rejecter:)
+  func saveLessonPack(_ windowId: String, filename: String, json: String,
+                      resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      guard let window = NSApp.windows.first(where: { Self.windowRoots.id(for: $0) == windowId }) else {
+        reject("E_PACK_EXPORT", "The window that opened this export has closed.", nil)
+        return
+      }
+      let panel = NSSavePanel()
+      panel.title = "Save lesson pack"
+      panel.nameFieldStringValue = filename
+      panel.allowedContentTypes = [.json]
+      panel.isExtensionHidden = false
+      panel.canCreateDirectories = true
+      panel.beginSheetModal(for: window) { result in
+        guard result == .OK, let destination = panel.url else {
+          resolve(false)
+          return
+        }
+        do {
+          try Data(json.utf8).write(to: destination, options: .atomic)
+          resolve(true)
+        } catch {
+          reject("E_PACK_EXPORT", "Could not save the lesson pack.", error)
+        }
+      }
+    }
+  }
+
   @objc(readPractice:rejecter:)
   func readPractice(resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
     do {
