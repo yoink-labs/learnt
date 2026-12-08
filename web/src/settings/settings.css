@@ -150,3 +150,34 @@
 .learning-totals strong { font-size: 1.6rem; line-height: 1; font-variant-numeric: tabular-nums; }
 .learning-totals span, .learning-minutes label { font-size: .75rem; color: var(--text-secondary); }
 .learning-minutes input { width: 7rem; }
+.settings-connection-identity {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 1rem;
+}
+
+.settings-detail {
+  display: grid;
+  gap: .5rem;
+  padding: 1rem;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.settings-table-scroll { overflow-x: auto; }
+.settings-data-table { width: 100%; border-collapse: collapse; text-align: left; }
+.settings-data-table th, .settings-data-table td { padding: .65rem .85rem; border-bottom: 1px solid var(--border-hairline); }
+.settings-data-table tbody tr:last-child > * { border-bottom: 0; }
+.settings-data-table small { display: block; margin-top: .2rem; font-weight: normal; }
+.settings-route-toggle { display: inline-flex; gap: .35rem; align-items: center; }
+.settings-storage-bar { display: flex; overflow: hidden; min-height: .75rem; border-radius: .35rem; }
+.settings-storage-bar .database, .settings-storage-legend .database { background: #6366f1; }
+.settings-storage-bar .images, .settings-storage-legend .images { background: #0891b2; }
+.settings-storage-bar .other, .settings-storage-legend .other { background: #ca8a04; }
+.settings-storage-legend { display: flex; flex-wrap: wrap; gap: .75rem; margin: 0; padding: 0; list-style: none; }
+.settings-storage-legend li { display: flex; gap: .35rem; align-items: center; }
+.settings-storage-legend li span { width: .65rem; height: .65rem; border-radius: 50%; }
+.pairing-dialog__body { padding: 1rem; }
+.pairing-dialog__details { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; }
+.pairing-dialog__qr { display: block; width: 10rem; height: 10rem; }
+.settings-deletion-preview { padding: .75rem; border: 1px solid var(--border-default); border-radius: var(--radius-sm); }

@@ -153,6 +153,6 @@ export async function check(paired: PairedHost, conn: PhoneConnection): Promise<
     if ((err as { status?: number }).status === 401) {
       return { kind: 'revoked', message: "This phone's pairing was revoked or has expired. Pair it again from Devices on the Mac." };
     }
-    return { kind: 'unreachable', message: `Can't reach the Mac at ${where}. Make sure learnt is running and one of its routes is available.` };
+    return { kind: 'unreachable', message: conn.remote?.connectionIssue ?? `Can't reach the Mac at ${where}. Make sure learnt is running and one of its routes is available.` };
   }
 }

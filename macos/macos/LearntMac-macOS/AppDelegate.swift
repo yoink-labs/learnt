@@ -201,6 +201,17 @@ final class LearntLaunch: RCTEventEmitter {
     UserDefaults.standard.set(json, forKey: Self.appearanceKey)
   }
 
+  @objc(readPracticeCacheLimit:rejecter:)
+  func readPracticeCacheLimit(resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
+    resolve(UserDefaults.standard.integer(forKey: "learnt.practiceCacheLimitMB"))
+  }
+
+  @objc(writePracticeCacheLimit:resolver:rejecter:)
+  func writePracticeCacheLimit(_ limit: NSNumber, resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
+    UserDefaults.standard.set(limit.intValue, forKey: "learnt.practiceCacheLimitMB")
+    resolve(nil)
+  }
+
   private func offlineFile(_ name: String) throws -> URL {
     let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
     let directory = support.appendingPathComponent(Bundle.main.bundleIdentifier ?? "dev.learnt.mac", isDirectory: true)
@@ -332,6 +343,51 @@ final class LearntLaunch: RCTEventEmitter {
       }
       Self.browserSessions[hostUrl] = token
       resolve(nil)
+    }
+  }
+
+  @objc(exportLibrary:windowId:resolver:rejecter:)
+  func exportLibrary(_ hostUrl: String, windowId: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      guard let window = NSApp.windows.first(where: { Self.windowRoots.id(for: $0) == windowId }),
+            let token = Self.browserSessions[hostUrl], let origin = URL(string: hostUrl),
+            origin.scheme == "http", origin.host == "127.0.0.1" || origin.host == "localhost",
+            origin.port != nil, (origin.path.isEmpty || origin.path == "/"), origin.user == nil, origin.password == nil,
+            origin.query == nil, origin.fragment == nil else {
+        reject("E_EXPORT", "Open Settings in a connected learnt window.", nil)
+        return
+      }
+      let panel = NSSavePanel()
+      panel.title = "Export learnt library"
+      panel.nameFieldStringValue = "learnt-library.zip"
+      panel.canCreateDirectories = true
+      panel.beginSheetModal(for: window) { result in
+        guard result == .OK, let destination = panel.url else { resolve(nil); return }
+        var request = URLRequest(url: origin.appendingPathComponent("api/v1/library/data/export"))
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        URLSession.shared.downloadTask(with: request) { file, response, error in
+          guard error == nil, let file, let response = response as? HTTPURLResponse,
+                response.statusCode == 200, response.mimeType == "application/zip" else {
+            reject("E_EXPORT", "Could not export the library. Check that the Mac host is reachable and its images are available.", error)
+            return
+          }
+          do {
+            let fm = FileManager.default
+            if fm.fileExists(atPath: destination.path) {
+              let staging = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: destination, create: true)
+              defer { try? fm.removeItem(at: staging) }
+              let replacement = staging.appendingPathComponent(destination.lastPathComponent)
+              try fm.copyItem(at: file, to: replacement)
+              _ = try fm.replaceItemAt(destination, withItemAt: replacement)
+            } else {
+              try fm.moveItem(at: file, to: destination)
+            }
+            resolve(destination.path)
+          } catch {
+            reject("E_EXPORT", "Could not save the library export at the selected location.", error)
+          }
+        }.resume()
+      }
     }
   }
 

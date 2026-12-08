@@ -3,6 +3,8 @@ import { LockIcon } from "../components/icons.tsx";
 import { AppSidebar } from "../components/AppSidebar.tsx";
 import { navigate } from "../router.ts";
 import { Appearance } from "./Appearance.tsx";
+import { DevicesConnection } from "./DevicesConnection.tsx";
+import { LibraryData } from "./LibraryData.tsx";
 import { Models } from "./Models.tsx";
 import { Learning, StudyTimeSettings } from "./Learning.tsx";
 import { Profile } from "./Profile.tsx";
@@ -23,12 +25,13 @@ export function Settings({ section, appearance, changeAppearance, signOut }: {
   const locked = connection !== "online";
   const hostOwned = section !== "appearance";
   const active = SECTIONS[section];
+  const devicesSection = section === "devices";
   return <div className="app-shell settings-shell">
     <AppSidebar active="settings" lessons={snapshot?.lessons ?? []} classroomId={snapshot?.lessons[0]?.id}
-      demo={snapshot?.tutor.adapter === "demo"} offline={offline} />
+      demo={snapshot?.tutor.adapter === "demo"} offline={offline} offlineLabel={devicesSection ? "Settings unavailable" : undefined} />
     <main className="settings-main">
       {offline && <div className="settings-banner" role="alert">
-        <div><span className="settings-warning-dot" /><strong>{snapshot?.host ?? "The Mac host"} is unreachable.</strong>
+        <div><span className="settings-warning-dot" /><strong>{devicesSection ? `Settings from ${snapshot?.host ?? "the Mac host"} are unavailable.` : `${snapshot?.host ?? "The Mac host"} is unreachable.`}</strong>
           <span> {lastSeen ? `Last seen ${new Date(lastSeen).toLocaleString()}.` : "No previous connection."} Host settings are read-only.</span></div>
         <button className="btn btn--secondary btn--small" type="button" disabled={refreshing} onClick={() => void refresh()}>Retry</button>
       </div>}
@@ -44,7 +47,7 @@ export function Settings({ section, appearance, changeAppearance, signOut }: {
           <nav>
             {matched.map((id) => <a key={id} className={id === section ? "active" : ""} aria-current={id === section ? "page" : undefined}
               href={`#/settings/${id}`} onClick={() => setQuery("")}>
-              <span>{SECTIONS[id].label}</span>{offline && id !== "appearance" && <span aria-label="Locked" title="Host unreachable"><LockIcon /></span>}
+              <span>{SECTIONS[id].label}</span>{offline && id !== "appearance" && <span aria-label="Locked" title="Host settings unavailable"><LockIcon /></span>}
             </a>)}
           </nav>
           {!matched.length && <p className="setting-description">No settings match.</p>}
@@ -54,7 +57,9 @@ export function Settings({ section, appearance, changeAppearance, signOut }: {
             <div className="settings-header"><div><h1>{active.title}</h1><p>{active.description}</p></div>
               <span className="setting-scope">{hostOwned ? offline ? "Host locked" : "Host · Mac" : "Per device"}</span>
             </div>
-            {section === "appearance" ? <Appearance value={appearance} change={changeAppearance} /> : snapshot ?
+            {section === "devices" && !signedOut ? <DevicesConnection locked={locked} /> :
+              section === "library" && !signedOut ? <LibraryData locked={locked} /> :
+              section === "appearance" ? <Appearance value={appearance} change={changeAppearance} /> : snapshot ?
               section === "prompts" ? <Prompts snapshot={snapshot} save={save} offline={locked} saving={saving} /> :
                 <fieldset className="settings-host-fields" disabled={locked || saving}>
                   {section === "profile" && <Profile snapshot={snapshot} save={save} signOut={() => { clearSession(); signOut(); }} />}

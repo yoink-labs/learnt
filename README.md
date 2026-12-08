@@ -163,7 +163,11 @@ The launcher hands the app a single-use launch token in its environment, or (for
 
 ## Pair a phone
 
-On Home, **Devices → Pair a phone** shows a single-use code (`XXXX-XXXX`, Crockford base32 without I, L, O, U; valid five minutes), the Mac's fingerprint, the addresses a phone can use and a `learnt://pair?host=…&code=…&fp=…` link. The phone sends `POST /api/v1/auth/pair {code, name}` (no `Origin`) and gets its own bearer token. The host keeps only its SHA-256, so the token survives host restarts until the device is revoked from the same dialog. Revoking ends the device's HTTP access (401) and closes its open event sockets with code 4401. A device bearer can use the lesson API and the event socket but can't manage devices. Five wrong codes burn the active code. More than 20 failed attempts a minute refuses all attempts for a while.
+On Home, **Devices** opens **Settings → Devices and connection**. **Pair a device** shows a QR code and a single-use code (`XXXX-XXXX`, Crockford base32 without I, L, O, U; valid five minutes), the Mac's fingerprint, the addresses a phone can use and a `learnt://pair?host=…&code=…&fp=…` link. The phone sends `POST /api/v1/auth/pair {code, name}` (no `Origin`) and gets its own bearer token. The host keeps only its SHA-256, so the token survives host restarts until the device is revoked from Settings. Revoking ends the device's HTTP access (401) and closes its open event sockets with code 4401. A device bearer can use the lesson API and the event socket but can't manage devices. Five wrong codes burn the active code. More than 20 failed attempts a minute refuses all attempts for a while.
+In **Devices and connection**, use **Test connection** to check the Mac’s listener or relay and view its latency. Turning off a route closes its active connections. Paired iPhones with another reachable route reconnect there. A direct listener test checks reachability from the Mac. The phone must still be on a network that can reach the address.
+
+In **Library and data**, review storage and sort through referenced and unreferenced assets. The native Mac app can save and open personal backups and manage its offline downloads. Export ZIP saves current study material as Markdown, canvas SVG and stored images. To delete a lesson, preview the affected content and confirm. The preview protects lessons with saved cards, study-plan links or explorations.
+
 
 A host fingerprint is the first 10 bytes of SHA-256 of the host's persistent ID, in uppercase hex, as five groups of four separated by `-`. The phone pins it at pairing.
 

@@ -547,7 +547,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
           </Pressable>}
         </View>}
         {settingsOpen && <Settings key={`settings-${conn?.hostUrl ?? ''}`} initialSection={settings === 'models' ? 'models' : undefined} conn={conn} appearance={appearance} change={change} colors={colors}
-          macShortcuts={shortcuts} captureShortcut={capture}
+          macShortcuts={shortcuts} captureShortcut={capture} windowId={windowId}
           choosePromptFile={() => NativeModules.LearntLaunch.choosePromptCollection(windowId, MAX_PROMPT_SHARE_BYTES)}
           backup={{ available: personalBackupAvailable, restoredTitle, onOpen: openRestored, onReturn: returnToOriginal,
             onReturnToLesson: panel === 'lesson' && selected ? () => setSettings(null) : undefined }}
