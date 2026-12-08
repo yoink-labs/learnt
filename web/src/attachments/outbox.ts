@@ -1,4 +1,4 @@
-import { HttpError, type DraftSelection, type HostApi, type PhotoAnswerTarget, type SelectionAttachment, type SendMessageCommand } from "@learnt/protocol";
+import { HttpError, type DraftSelection, type HostApi, type PhotoAnswerTarget, type Point, type SelectionAttachment, type SendMessageCommand } from "@learnt/protocol";
 import type { PickedFile } from "./files.ts";
 
 export interface AttachmentIntent {
@@ -17,12 +17,18 @@ export interface PausedComposerDraft {
   photoTarget?: PhotoAnswerTarget;
 }
 
+export interface CanvasPhotoIntent {
+  commandId: string;
+  point: Point;
+  file: PickedFile;
+}
+
 // A copied tab can restore a released draft during this grace period.
 const PAUSED_DRAFT_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
 
 function openOutbox(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open("learnt-attachment-outbox", 3);
+    const request = indexedDB.open("learnt-attachment-outbox", 4);
     request.onupgradeneeded = () => {
       const db = request.result;
       if (!db.objectStoreNames.contains("pending")) {
@@ -32,6 +38,11 @@ function openOutbox(): Promise<IDBDatabase> {
         ? request.transaction!.objectStore("paused-composer")
         : db.createObjectStore("paused-composer");
       if (!parked.indexNames.contains("releasedAt")) parked.createIndex("releasedAt", "releasedAt");
+      if (!db.objectStoreNames.contains("canvas-photos")) {
+        const photos = db.createObjectStore("canvas-photos", { autoIncrement: true });
+        photos.createIndex("scope", "scope");
+        photos.createIndex("commandId", "commandId", { unique: true });
+      }
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
@@ -60,6 +71,7 @@ type StoredFile = Omit<PickedFile, "file"> & {
 };
 type StoredIntent = Omit<AttachmentIntent, "files"> & { files: (PickedFile | StoredFile)[] };
 type StoredComposer = Omit<PausedComposerDraft, "files"> & { files: StoredFile[]; releasedAt?: number };
+type StoredCanvasPhoto = Omit<CanvasPhotoIntent, "file"> & { scope: string; file: StoredFile };
 
 function storedFiles(files: PickedFile[]): Promise<StoredFile[]> {
   // Private WebKit stores bytes in IndexedDB but can reject File values.
@@ -92,6 +104,32 @@ export const attachmentOutbox = {
     return transaction("readwrite", (store) => store.put({ ...intent, files }));
   },
   remove: (id: string) => transaction("readwrite", (store) => store.delete(id)),
+};
+
+export const canvasPhotoOutbox = {
+  async load(scope: string) {
+    const entries = await transaction<StoredCanvasPhoto[]>("readonly", (store) => store.index("scope").getAll(scope), "canvas-photos");
+    return entries.map(({ file, ...entry }) => ({ ...entry, file: restoreFile(file) }));
+  },
+  async save(scope: string, intents: CanvasPhotoIntent[]) {
+    const files = await storedFiles(intents.map((intent) => intent.file));
+    const [first, ...rest] = intents.map((intent, index) => ({ ...intent, scope, file: files[index]! }));
+    if (!first) return;
+    await transaction("readwrite", (store) => {
+      const write = store.add(first);
+      for (const entry of rest) store.add(entry);
+      return write;
+    }, "canvas-photos");
+  },
+  remove(commandId: string) {
+    return transaction("readwrite", (store) => {
+      const read = store.index("commandId").getKey(commandId);
+      read.onsuccess = () => {
+        if (read.result !== undefined) store.delete(read.result);
+      };
+      return read;
+    }, "canvas-photos");
+  },
 };
 
 export const pausedComposer = {

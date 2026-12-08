@@ -1339,6 +1339,7 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
   const canvas = (
     <CanvasPane
       lessonId={lessonId}
+      library={library}
       work={work}
       notebookLinks={view.view.selectedObjectId && pageForObject(pages ?? [], view.view.selectedObjectId).map((page) => (
         <button key={page.id} type="button" className="btn btn--secondary btn--small"
