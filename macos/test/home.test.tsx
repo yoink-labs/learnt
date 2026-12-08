@@ -12,8 +12,7 @@ import { test } from 'node:test';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { createHostApi, dueStudyItems, newCommandId, studyDate, type CanvasObject, type KeepReplyCommand,
-  type ObjectCommandResult, type SaveCardResult, type SharedFocusBundle, type StudyCommand, type StudyCommandResult,
-  type SubmitAnswerResult } from '@learnt/protocol';
+  type ObjectCommandResult, type SharedFocusBundle, type StudyCommand, type StudyCommandResult, type SubmitAnswerResult } from '@learnt/protocol';
 import type { HomeAttempt } from '../src/homeQuestionStorage';
 
 const hostBundle = resolve('../host/dist/learnt.mjs');
@@ -131,7 +130,7 @@ test('Mac Revisit opens the older source message in its lesson without creating 
     const { result: { attempt } } = await api.command<SubmitAnswerResult>(lesson.id, {
       kind: 'question.submit', commandId: newCommandId(), questionId: question.id, questionVersion: question.version, answer: '3/7',
     });
-    const { result: { card } } = await api.command<SaveCardResult>(lesson.id, {
+    await api.command(lesson.id, {
       kind: 'card.save', commandId: newCommandId(), questionId: question.id,
     });
     await send('What should I remember about this?');
@@ -140,6 +139,8 @@ test('Mac Revisit opens the older source message in its lesson without creating 
       return snapshot.messages.filter((message) => message.author === 'tutor').length === 2 ? snapshot : undefined;
     }, 'a newer Demo tutor reply');
     assert.notEqual(before.messages.at(-1)?.text, source.text);
+    const card = (await api.bank()).cards.find(({ card }) => card.questionId === question.id)?.card;
+    assert.ok(card);
     const saved = await api.revisitCard(lesson.id, card.id);
     assert.equal(saved.exchange.messageId, source.id);
     assert.equal(saved.firstAttempt?.id, attempt.id);
