@@ -24,6 +24,59 @@ async function classroom(tutor: TutorAdapter = new DemoAdapter(0), dir = tempDir
   return { browser, close, terminal };
 }
 
+it("reopens the lesson glossary and inspects the exact exchange without leaving the question", async () => {
+  const tutor = new FakeAdapter({ auto: false });
+  const { browser, close, terminal } = await classroom(tutor);
+  async function explain(lesson: string, prompt: string, term: string, definition: string, example: string) {
+    const { turnId } = (await browser.send(lesson, prompt)).json().result;
+    await expect.poll(() => tutor.sinks.has(turnId)).toBe(true);
+    const glossary = { term, definition, example };
+    const sink = tutor.sinks.get(turnId)!;
+    expect(sink.tool!({ name: "save_glossary_term", actionId: cid(), args: glossary }).ok).toBe(true);
+    tutor.opts.reply = `${definition} ${example}`;
+    tutor.release(turnId);
+    const saved = await browser.waitSettled(lesson);
+    expect(saved.messages.at(-1)?.glossary).toEqual([glossary]);
+    return turnId;
+  }
+  try {
+    const other = await browser.createLesson("Triangles");
+    await explain(other, "What is a hypotenuse?", "Hypotenuse",
+      "The hypotenuse is the longest side of a right triangle.", "In a 3–4–5 triangle, it is 5 units long.");
+    const lesson = await browser.createLesson("Fractions");
+    const turnId = await explain(lesson, "What is a denominator?", "Denominator",
+      "The denominator counts the equal parts in one whole.", "In 3/4, the denominator is 4.");
+    const question = "What is the denominator of 2/5?";
+    const draft = "I want to draw the five equal parts.";
+    // Add a later reply to ensure the source resolves to the defining exchange.
+    tutor.auto = true;
+    tutor.opts.reply = "The top number is the numerator.";
+    await browser.send(lesson, "What is the top number called?");
+    await browser.waitSettled(lesson);
+    browser.host.questions.apply(lesson, {
+      kind: "question.open", commandId: cid(), questionId: "denominator", prompt: question,
+      criteria: { kind: "single_choice", options: ["2", "5"], key: [1] },
+    }, { author: "tutor", turnId });
+    await terminal(`:choose 2\n:draft ${draft}\n:quit\n`);
+    const reopened = await terminal(":glossary\n:source 1\n:show\n:quit\n");
+    const [, glossaryAndSource] = reopened.split("Lesson glossary\n");
+    const [lookup, afterLookup] = glossaryAndSource!.split("\nFractions\n\nTranscript\n");
+    expect(lookup).toContain(
+      "Term\n  Denominator\nDefinition\n  The denominator counts the equal parts in one whole.\n" +
+      "Example\n  In 3/4, the denominator is 4.\n  Source · :source 1\n" +
+      "Cited exchange\n  Fractions\nYou\n  What is a denominator?\nTutor\n" +
+      "  The denominator counts the equal parts in one whole. In 3/4, the denominator is 4.",
+    );
+    expect(lookup).not.toContain("The top number");
+    expect(reopened).not.toContain("Hypotenuse");
+    expect(afterLookup).toContain(question);
+    expect(afterLookup).toContain("Saved choices: 2.");
+    expect(afterLookup).toContain(`Message draft\n  ${draft}`);
+  } finally {
+    await close();
+  }
+});
+
 it.each([false, true])("returns to a paused choice question (revised: %s)", async (revised) => {
   const tutor = new FakeAdapter({ auto: false, reply: "A quarter is one of four equal parts." });
   const { browser, close, terminal } = await classroom(tutor);

@@ -3,7 +3,7 @@ import { clearLine, createInterface, cursorTo } from "node:readline";
 import type { Readable, Writable } from "node:stream";
 import WebSocket from "ws";
 import {
-  activeQuestion, HttpError, isQuestionOpen, markBox, MARK_SIZE, newCommandId, openLessonFeed, questionOptions, WORLD_LIMIT,
+  activeQuestion, glossaryExchanges, HttpError, isQuestionOpen, markBox, MARK_SIZE, newCommandId, openLessonFeed, questionOptions, WORLD_LIMIT,
   type AnswerInput, type CancelTurnResult, type Lesson, type LessonCommand, type LessonFeedState, type LessonQuestions, type LessonSnapshot,
   type Message, type PracticeCardResult, type QuestionState, type ReadingState, type RecordEvidenceResult, type RelatedLesson, type SaveCardResult, type SubmitAnswerResult, type Turn,
 } from "@learnt/protocol";
@@ -19,6 +19,7 @@ const HELP = `Terminal classroom
   :lessons          List lessons
   :open <number>    Open a lesson from the list
   :resume           Continue the most recent lesson
+  :glossary         Show terms explained in the current lesson
   :source <number>  Inspect a cited exchange in place
   :resume-lesson <number>  Resume the lesson from a tutor citation
   :show             Refresh transcript, question, draft, and diagram
@@ -116,18 +117,22 @@ export async function runTerminal(
   let seenMessages = new Set<string>();
   let seenTurns = new Map<string, Turn["status"]>();
   // Keep printed command targets stable across refreshes, feed updates, and lesson switches.
-  const sources: RelatedLesson[] = [];
+  const sources: Pick<RelatedLesson, "lessonId" | "messageId">[] = [];
+
+  function sourceNumber(source: (typeof sources)[number]): number {
+    const index = sources.findIndex(({ lessonId, messageId }) => lessonId === source.lessonId && messageId === source.messageId);
+    return index === -1 ? sources.push(source) : index + 1;
+  }
 
   function renderMessage(message: Message): string {
     const source = message.relatedLesson;
     if (message.author !== "tutor" || !source) return transcriptLine(message);
-    const index = sources.findIndex(({ lessonId, messageId }) => lessonId === source.lessonId && messageId === source.messageId);
-    return transcriptLine(message, index === -1 ? sources.push(source) : index + 1);
+    return transcriptLine(message, sourceNumber(source));
   }
 
   async function citedExchange(verb: string, arg: string) {
     const source = /^[1-9]\d*$/.test(arg) ? sources[Number(arg) - 1] : undefined;
-    if (!source) throw new Error(`Use ${verb} with a citation number shown in a tutor reply.`);
+    if (!source) throw new Error(`Use ${verb} with a citation number shown in a tutor reply or the glossary.`);
     const snapshot = await api.snapshot(source.lessonId).catch((err: unknown) => {
       if (err instanceof HttpError && err.status === 404) return null;
       throw err;
@@ -433,6 +438,22 @@ export async function runTerminal(
     if (!current) throw new Error("Open a lesson with :resume or :lessons and :open.");
     const view = current;
     const lessonId = view.snapshot.lesson.id;
+    if (verb === ":glossary") {
+      const { messages } = await api.snapshot(lessonId);
+      const exchanges = glossaryExchanges(messages);
+      write("Lesson glossary");
+      if (!exchanges.length) write("  No terms saved for this lesson yet.");
+      for (const { lessonId, messageId, terms } of exchanges) {
+        const number = sourceNumber({ lessonId, messageId });
+        for (const { term, definition, example } of terms) {
+          write(textBlock("Term", term));
+          write(textBlock("Definition", definition));
+          write(textBlock("Example", example));
+          write(`  Source · :source ${number}`);
+        }
+      }
+      return true;
+    }
     if (verb === ":show") {
       current = await review(lessonId, view.draft, view.scope, api, view.focus);
       display(current);
