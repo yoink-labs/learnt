@@ -223,8 +223,9 @@ function PackPreview({ api, pack, styles, onLibraryChange }: {
   const preview = selection?.preview;
   const manifest = preview?.manifest ?? pack;
   const installed = preview?.installedVersion === manifest.version;
-  const requiresInstallation = preview?.dependencies.some(({ status }) => status !== 'installed');
-  const canInstall = preview?.manifest.kind === 'lesson-pack' && !installed && !requiresInstallation && !preview.issues.length;
+  const toolAvailable = preview?.dependencies.some(({ status }) => status === 'available');
+  const toolUnavailable = preview?.dependencies.some(({ status }) => status === 'unavailable');
+  const canInstall = preview?.manifest.kind === 'lesson-pack' && !installed && !toolUnavailable && !preview.issues.length;
 
   function reloadPreview() {
     setResult(undefined);
@@ -244,7 +245,9 @@ function PackPreview({ api, pack, styles, onLibraryChange }: {
       });
       const saved = receipt.result.installed.find(({ manifest }) => manifest.kind === 'lesson-pack' && manifest.id === pack.id);
       if (!saved) throw new Error('The host did not confirm the installation.');
-      setResult({ value: { ...selection, preview: { ...selection.preview, installedVersion: saved.manifest.version } } });
+      const dependencies = selection.preview.dependencies.map((dependency) =>
+        dependency.status === 'available' ? { ...dependency, status: 'installed' as const } : dependency);
+      setResult({ value: { ...selection, preview: { ...selection.preview, dependencies, installedVersion: saved.manifest.version } } });
       onLibraryChange();
     } catch (error) {
       setInstallError(errorMessage(error));
@@ -265,7 +268,7 @@ function PackPreview({ api, pack, styles, onLibraryChange }: {
           <Text accessibilityRole="header" style={styles.sectionTitle}>Activities</Text>
           {result.value.preview.manifest.activities.map(({ id, title }) => <Text key={id} style={styles.body}>{title}</Text>)}
         </View>}
-        <PreviewDetails preview={result.value.preview} styles={styles} requiresInstallation={requiresInstallation} />
+        <PreviewDetails preview={result.value.preview} styles={styles} />
         {installed && <Text style={styles.label}>Installed in your library</Text>}
         {needsReview && installError ? (
           <LoadError message={installError} action="Review updated preview" styles={styles} onRetry={reloadPreview} />
@@ -273,7 +276,8 @@ function PackPreview({ api, pack, styles, onLibraryChange }: {
           {installError && <Text accessibilityRole="alert" style={styles.error}>{installError}</Text>}
           {canInstall && <Pressable accessibilityRole="button" testID="confirm-catalog-install" style={styles.confirm}
             disabled={installing} onPress={install}>
-            <Text style={styles.confirmLabel}>{installing ? 'Installing lesson pack…' : 'Confirm installation'}</Text>
+            <Text style={styles.confirmLabel}>{installing ? 'Installing lesson pack…'
+              : toolAvailable ? 'Confirm installation of pack and required tools' : 'Confirm installation'}</Text>
           </Pressable>}
         </>}
       </>}
@@ -290,9 +294,7 @@ function PackHeader({ pack, styles }: { pack: PackageSummary; styles: Styles }) 
   </View>;
 }
 
-function PreviewDetails({ preview, styles, requiresInstallation }: {
-  preview: PackagePreview; styles: Styles; requiresInstallation?: boolean;
-}) {
+function PreviewDetails({ preview, styles }: { preview: PackagePreview; styles: Styles }) {
   return <>
     <View style={styles.group}>
       <Text accessibilityRole="header" style={styles.sectionTitle}>Pack permissions</Text>
@@ -317,10 +319,9 @@ function PreviewDetails({ preview, styles, requiresInstallation }: {
         </View>
       ))}
     </View>
-    {(preview.issues.length > 0 || requiresInstallation) && <View style={styles.notice}>
+    {preview.issues.length > 0 && <View style={styles.notice}>
       <Text accessibilityRole="header" style={styles.warning}>Installation blocked</Text>
       {preview.issues.map((issue, index) => <Text key={index} style={styles.warning}>{issue}</Text>)}
-      {requiresInstallation && <Text style={styles.warning}>All required capabilities must already be installed.</Text>}
     </View>}
   </>;
 }

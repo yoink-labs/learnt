@@ -16,7 +16,7 @@ import React from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { MAX_PACK_FILE_BYTES, createHostApi, dueStudyItems, newCommandId, notebookBlockInput, studyDate,
   type AssessmentCommand, type AssessmentDraft, type CanvasObject, type KeepReplyCommand, type LessonPackManifest,
-  type ObjectCommandResult, type SaveCardCommand, type SaveCardResult, type SharedFocusBundle, type StudyCommand,
+  type ObjectCommandResult, type PackageReceipt, type SaveCardCommand, type SaveCardResult, type SharedFocusBundle, type StudyCommand,
   type StudyCommandResult, type SubmitAnswerResult } from '@learnt/protocol';
 import { AssessmentView } from '../src/AssessmentView';
 import type { HostConnection } from '../src/host';
@@ -105,7 +105,7 @@ function questionFile(path: string) {
   };
 }
 
-test('Mac Catalog installs a curated content pack only after confirmation and opens it from the library',
+test('Mac Catalog confirms curated packs and tools with a current preview',
   { timeout: 20_000 }, async (t) => {
     const capability = {
       ...gridTool, id: 'survey-grid', title: 'Survey Grid', tool: 'survey-grid', version: '2.1.0',
@@ -122,12 +122,17 @@ test('Mac Catalog installs a curated content pack only after confirmation and op
       requires: [],
       activities: gridPack.activities.map((activity) => ({ ...activity, capabilities: [] })),
     };
+    const availableTool = { ...gridTool, version: '1.1.0' };
     const availablePack = {
-      ...gridPack, id: 'guided-grid', title: 'Guided Coordinate Grid',
+      ...gridPack, id: contentPack.id, version: '1.1.0', title: 'Guided Coordinate Grid',
+      requires: [{ id: availableTool.id, minimumVersion: availableTool.version }],
     };
+    let toolInFeed = true;
     const feed = createServer((_request, response) => {
       response.setHeader('content-type', 'application/json');
-      response.end(JSON.stringify({ schemaVersion: 1, packages: [pack, capability, contentPack, availablePack] }));
+      response.end(JSON.stringify({ schemaVersion: 1,
+        packages: [pack, capability, contentPack, availablePack, ...(toolInFeed ? [availableTool] : [])],
+      }));
     }).listen(0, '127.0.0.1');
     t.after(() => new Promise<void>((resolve, reject) => feed.close((err) => err ? reject(err) : resolve())));
     await once(feed, 'listening');
@@ -143,6 +148,7 @@ test('Mac Catalog installs a curated content pack only after confirmation and op
       const launch = { token: host.token, session: '', ...questionFile(resolve(fixture, 'home-questions.json')) };
       Object.assign(globalThis, { learntTestLaunch: launch });
       const catalogRequests: { path: string; method: string; body?: BodyInit | null }[] = [];
+      const installResponses: { status: number; body: unknown }[] = [];
       let previewToken: string | undefined;
       globalThis.fetch = async (input, init) => {
         const url = new URL(String(input));
@@ -150,9 +156,13 @@ test('Mac Catalog installs a curated content pack only after confirmation and op
           catalogRequests.push({ path: url.pathname, method: init?.method ?? 'GET', body: init?.body });
         }
         const response = await realFetch(input, init);
-        if (url.origin === host?.hostUrl && url.pathname === `${API_PREFIX}/catalog/preview`
-          && typeof init?.body === 'string' && JSON.parse(init.body).id === contentPack.id) {
-          previewToken = (await response.clone().json()).token;
+        if (url.origin === host?.hostUrl) {
+          if (url.pathname === `${API_PREFIX}/catalog/preview` && response.ok) {
+            previewToken = (await response.clone().json()).token;
+          }
+          if (url.pathname === `${API_PREFIX}/catalog/install`) {
+            installResponses.push({ status: response.status, body: await response.clone().json() });
+          }
         }
         return response;
       };
@@ -205,13 +215,6 @@ test('Mac Catalog installs a curated content pack only after confirmation and op
         await act(async () => button.props.onPress());
       };
       const installs = () => catalogRequests.filter(({ path }) => path === `${API_PREFIX}/catalog/install`);
-      await previewPack(availablePack);
-      await until(() => previewText().includes('Installation blocked'), 'the available capability still requires installation');
-      assert.ok(previewText().includes('Ready to install'));
-      assert.equal(find('confirm-catalog-install'), undefined);
-      assert.equal(installs().length, 0);
-      await backToPacks();
-
       await previewPack(contentPack);
       const confirm = await until(() => find('confirm-catalog-install'), 'the content pack confirmation');
       assert.ok(previewText().includes('No capabilities required.'));
@@ -253,6 +256,66 @@ test('Mac Catalog installs a curated content pack only after confirmation and op
       assert.deepEqual(opened.messages, []);
       assert.equal(installs().length, 1);
       t.diagnostic('Catalog preview wrote zero packages. Confirmation wrote one package event. The library entry opened the activity with empty learning history.');
+
+      await act(async () => find('open-catalog')?.props.onPress());
+      await previewPack(availablePack);
+      const upgrade = await until(() => find('confirm-catalog-install'), 'confirmation for a pack with an available tool');
+      const [guidedActivity] = availablePack.activities;
+      for (const expected of [guidedActivity.title, `Used by ${guidedActivity.title}`, availableTool.title,
+        'Ready to install', 'Read the activity’s position and content', 'Confirm installation of pack and required tools']) {
+        assert.ok(previewText().includes(expected), `Preview should show ${expected}`);
+      }
+      const staleToken = previewToken;
+      assert.ok(staleToken);
+      assert.equal(installs().length, 1);
+      assert.deepEqual(await api.installedPackages(), library, 'Review leaves the prior installation untouched');
+
+      toolInFeed = false;
+      await act(async () => upgrade.props.onPress());
+      assert.equal(installResponses[1].status, 409);
+      assert.equal((installResponses[1].body as { error: { code: string } }).error.code, 'package_preview_changed');
+      assert.equal(JSON.parse(String(installs()[1].body)).previewToken, staleToken);
+      assert.equal(find('confirm-catalog-install'), undefined);
+      const review = tree!.root.findAllByType('NativePressable').find((button) =>
+        button.findAllByType('NativeText').some((label) => label.children.join('') === 'Review updated preview'));
+      assert.ok(review);
+      await act(async () => review.props.onPress());
+      await until(() => previewText().includes('Installation blocked'), 'the fresh preview with the unavailable tool');
+      assert.notEqual(previewToken, staleToken);
+      assert.ok(previewText().includes('Unavailable'));
+      assert.equal(find('confirm-catalog-install'), undefined);
+      assert.equal(installs().length, 2);
+      assert.deepEqual(await api.installedPackages(), library, 'Both failed confirmation and fresh review preserve the prior version');
+      assert.deepEqual(await api.installedPackDependencyIssues({ id: contentPack.id, version: contentPack.version }), { issues: [] });
+
+      toolInFeed = true;
+      await backToPacks();
+      await previewPack(availablePack);
+      const confirmBoth = await until(() => find('confirm-catalog-install'), 'the reviewed upgrade and tool');
+      const reviewedToken = previewToken;
+      assert.ok(reviewedToken);
+      await act(async () => {
+        const confirmation = confirmBoth.props.onPress();
+        confirmBoth.props.onPress();
+        await confirmation;
+      });
+      assert.ok(previewText().includes('Installed in your library'));
+      assert.ok(previewText().includes('Installed'));
+      assert.equal(installs().length, 3);
+      const upgradeCommand = JSON.parse(String(installs()[2].body));
+      assert.equal(upgradeCommand.previewToken, reviewedToken);
+      assert.notEqual(upgradeCommand.commandId, JSON.parse(String(installs()[1].body)).commandId);
+      assert.equal(installResponses[2].status, 200);
+      const receipt = installResponses[2].body as PackageReceipt;
+      assert.equal(receipt.commandId, upgradeCommand.commandId);
+      assert.deepEqual(receipt.result.installed.map(({ manifest }) => [manifest.kind, manifest.id, manifest.version]), [
+        ['capability', availableTool.id, availableTool.version],
+        ['lesson-pack', availablePack.id, availablePack.version],
+      ]);
+      assert.deepEqual(await api.installedPackages(), { latestSequence: 3, packages: receipt.result.installed });
+      assert.deepEqual((await api.packageEvents(library.latestSequence)).events.map(({ commandId }) => commandId),
+        [upgradeCommand.commandId, upgradeCommand.commandId]);
+      t.diagnostic('Mac Catalog required fresh review when the tool disappeared. The prior pack stayed usable. One confirmed upgrade returned both installs.');
     } finally {
       globalThis.fetch = realFetch;
       try { await act(async () => tree?.unmount()); }
