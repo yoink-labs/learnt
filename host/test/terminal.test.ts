@@ -199,6 +199,44 @@ it("checks a typed answer against the browser-created question and keeps LaTeX i
   }
 });
 
+it("shows the first answer and revision with their own help after the lesson advances and reopens", async () => {
+  const { browser, close, terminal } = await classroom();
+  try {
+    const lesson = await browser.createLesson("Fraction revisions");
+    await browser.send(lesson, "Teach me how to add fractions");
+    await browser.waitSettled(lesson);
+    const [firstStep, nextStep] = FRACTIONS_FIXTURE.steps;
+
+    const shown = await terminal(":check 6\n:hint\n:check 12\n:show\n:quit\n");
+    const { questions } = (await browser.get(`/api/v1/lessons/${lesson}/questions`)).json() as LessonQuestions;
+    const [first, revision] = questions[0]!.attempts;
+    const [hint] = questions[0]!.evidence;
+    expect(first).toMatchObject({ answer: "6", revisionOf: null, result: { correct: false }, assistance: [] });
+    expect(revision).toMatchObject({
+      answer: "12", revisionOf: first!.id, result: { correct: true },
+      assistance: [
+        { kind: "feedback", attemptId: first!.id, status: "incorrect" },
+        { kind: "hint", evidenceId: hint!.id, level: 1 },
+      ],
+    });
+    const history = [
+      "Answer history\n",
+      "First answer (attempt 1, version 1)\n  6",
+      `Check\n  ${first!.result.feedback}`,
+      "Help before submission\n  None recorded.\n",
+      "Revised answer (attempt 2, version 1)\n  12",
+      `Check\n  ${revision!.result.feedback}`,
+      `Help before submission\n  Feedback on attempt 1 (Not yet)\n  Hint 1\n    ${firstStep.hints[0]}`,
+    ].join("\n");
+    expect(shown).toContain(history);
+    const reopened = await terminal(":quit\n");
+    expect(reopened).toContain(proseBlock("Question (typed answer, version 1)", nextStep.prompt));
+    expect(reopened).toContain(history);
+  } finally {
+    await close();
+  }
+});
+
 it("records a terminal hint before the first attempt and preserves the attempt after a reveal and reopen", async () => {
   const { browser, close, terminal } = await classroom();
   try {
@@ -240,7 +278,7 @@ it("records a terminal hint before the first attempt and preserves the attempt a
     const reopened = await terminal(":quit\n");
     expect(reopened).toContain(`Latest hint\n  ${step.hints[0]}`);
     expect(reopened).toContain(`Revealed answer\n  ${step.solution}`);
-    expect(reopened).toContain(`Last check\n  ${attempt!.result.feedback}`);
+    expect(reopened).toContain(`Check\n  ${attempt!.result.feedback}\nHelp before submission\n  Hint 1\n    ${step.hints[0]}`);
     expect(await questionState()).toEqual(afterReveal);
   } finally {
     await close();
@@ -420,6 +458,53 @@ it("retries an interrupted graphical lesson after restart and preserves the foll
       expect.objectContaining({ id: result.messageId, turnId, text: question }),
     ]);
     expect((await terminal(":quit\n"))).toContain(`Message draft\n  ${draft}`);
+  } finally {
+    await close();
+  }
+});
+
+it("stops a running terminal reply, rejects late output, and retries the same learner message", async () => {
+  const tutor = new FakeAdapter({ auto: false });
+  const { browser, close, terminal } = await classroom(tutor);
+  const message = "How does GPS find my position?";
+  const draft = "Why does the third ring help?";
+  try {
+    const lesson = await browser.createLesson("How GPS finds you");
+    await terminal(`:draft ${message}\n:send\n:draft ${draft}\n:quit\n`);
+    const { turns: [turn], messages: [original] } = await browser.snapshot(lesson);
+    expect(turn?.status).toBe("streaming");
+    await expect.poll(() => tutor.sinks.has(turn!.id)).toBe(true);
+
+    const transcript = await terminal(":stop extra\n:stop\n:show\n:stop\n:quit\n");
+    expect(transcript).toContain("The tutor is replying… Use :stop to stop it.");
+    expect(transcript).toContain("Use :stop on its own.");
+    expect(transcript).toContain("The tutor reply was stopped. Use :retry to try again.");
+    expect(transcript).toContain(`Message draft\n  ${draft}`);
+    expect(transcript).toContain("There is no running tutor reply to stop.");
+    expect(tutor.calls.filter(([method]) => method === "thread.cancel")).toEqual([
+      ["thread.cancel", expect.objectContaining({ turnId: turn!.id })],
+    ]);
+
+    const stopped = await browser.snapshot(lesson);
+    expect(stopped.turns).toEqual([expect.objectContaining({ id: turn!.id, status: "interrupted", reason: "cancelled" })]);
+    expect(tutor.sinks.get(turn!.id)!.tool!({
+      name: "ask_question", actionId: "late-question", args: {
+        questionId: "late_question", prompt: "Where do the rings meet?",
+        criteria: { kind: "open_text", rubric: "Explain the intersection." },
+      },
+    })).toMatchObject({ ok: false, code: "turn_ended" });
+    tutor.release(turn!.id);
+    const afterLateOutput = await browser.snapshot(lesson);
+    expect(afterLateOutput.latestSequence).toBe(stopped.latestSequence);
+    expect(afterLateOutput.messages).toEqual([original]);
+
+    tutor.auto = true;
+    expect(await terminal(":retry\n:quit\n")).toContain("Retrying the tutor reply.");
+    const settled = await browser.waitSettled(lesson);
+    expect(settled.turns).toHaveLength(2);
+    expect(settled.turns.at(-1)).toMatchObject({ status: "completed", learnerMessageId: original!.id });
+    expect(settled.messages).toEqual([original, expect.objectContaining({ author: "tutor", turnId: settled.turns.at(-1)!.id })]);
+    expect(await terminal(":quit\n")).toContain(`Message draft\n  ${draft}`);
   } finally {
     await close();
   }
