@@ -4,7 +4,7 @@ import type { Readable, Writable } from "node:stream";
 import WebSocket from "ws";
 import {
   activeQuestion, HttpError, isQuestionOpen, markBox, MARK_SIZE, newCommandId, openLessonFeed, questionOptions, WORLD_LIMIT,
-  type Lesson, type LessonCommand, type LessonFeedState, type LessonQuestions, type LessonSnapshot, type QuestionState, type ReadingState,
+  type CancelTurnResult, type Lesson, type LessonCommand, type LessonFeedState, type LessonQuestions, type LessonSnapshot, type QuestionState, type ReadingState,
   type RecordEvidenceResult, type SubmitAnswerResult, type Turn,
 } from "@learnt/protocol";
 import { MAX_MESSAGE } from "./protocol.ts";
@@ -31,6 +31,7 @@ const HELP = `Terminal classroom
   :mark <x> <y>     Add a candidate mark for a diagram question
   :unmark <id>      Remove a candidate mark shown in the diagram
   :check            Submit the candidate marks you last reviewed
+  :stop             Stop the running tutor reply
   :retry            Retry a command with a lost receipt or an interrupted tutor reply
 ${PRACTICE_HELP}
 ${STUDY_HELP}
@@ -40,8 +41,9 @@ ${BANK_HELP}
 
 function turnLine(turn: Turn, latest: boolean): string {
   switch (turn.status) {
-    case "streaming": return "The tutor is replying…";
-    case "interrupted": return "The tutor reply was interrupted." + (latest ? " Use :retry to try again." : "");
+    case "streaming": return "The tutor is replying… Use :stop to stop it.";
+    case "interrupted": return (turn.reason === "cancelled" ? "The tutor reply was stopped." : "The tutor reply was interrupted.")
+      + (latest ? " Use :retry to try again." : "");
     case "failed": return textBlock("The tutor could not reply.", turn.error?.message ?? "See the host for details.");
     case "completed": return "";
   }
@@ -213,6 +215,8 @@ export async function runTerminal(
           write(diagramDescription(view.snapshot.objects, question));
         }
       }
+    } else if (command.kind === "turn.cancel") {
+      if ((result as CancelTurnResult).status !== "interrupted") write("The tutor is no longer replying.");
     } else if (command.kind === "turn.retry") {
       write("Retrying the tutor reply.");
     } else {
@@ -230,7 +234,7 @@ export async function runTerminal(
       codeLines = undefined;
       return true;
     }
-    if (codeLines && line !== ":check" && !(pending && line === ":retry")) {
+    if (codeLines && line !== ":check" && line !== ":stop" && !(pending && line === ":retry")) {
       codeLines.push(line);
       return true;
     }
@@ -281,6 +285,13 @@ export async function runTerminal(
     if (pending) throw new Error("Use :retry to resolve the pending command first.");
     const question = view.question?.question;
     switch (verb) {
+      case ":stop": {
+        if (arg) throw new Error("Use :stop on its own.");
+        const turn = (await api.snapshot(lessonId)).turns.find(({ status }) => status === "streaming");
+        if (!turn) throw new Error("There is no running tutor reply to stop.");
+        await dispatch(view, { commandId: newCommandId(), kind: "turn.cancel", turnId: turn.id });
+        break;
+      }
       case ":skip":
         if (arg) throw new Error("Use :skip on its own.");
         if (!view.question || !isQuestionOpen(view.question)) throw new Error("No question is open. Use :show to refresh.");
