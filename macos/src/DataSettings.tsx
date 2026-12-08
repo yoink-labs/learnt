@@ -54,7 +54,7 @@ export function DeviceSettings({ conn, locked, palette, scale }: Props) {
         ? 'This host does not provide diagnostics.' : 'Host readiness is unavailable.');
     });
     return () => { active = false; };
-  }, [api, diagnosticsRetry]);
+  }, [api, diagnosticsRetry, locked]);
   const readiness = diagnostics && hostDiagnosticLabels(diagnostics);
 
   useEffect(() => {
@@ -231,7 +231,10 @@ export function NativeLibraryData({ conn, locked, palette, scale, children, back
     setBusy(true);
     setError('');
     try { await action(); }
-    catch (failure) { setError((failure as Error).message); }
+    catch (failure) {
+      if (failure instanceof HttpError && failure.code === 'lesson_changed') setPreview(undefined);
+      setError((failure as Error).message);
+    }
     finally { setBusy(false); }
   }
 

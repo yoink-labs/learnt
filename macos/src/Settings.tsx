@@ -162,13 +162,13 @@ export function Settings({ conn, windowId, appearance, change, macShortcuts, cap
       {showAppearance && <Button label="Appearance" active={section === 'appearance'} act={() => { setSection('appearance'); setSearch(''); }} />}
       {showPrompts && <Button label={offline ? 'Prompts · Locked' : 'Prompts'} active={section === 'prompts'}
         act={() => { setSection('prompts'); setSearch(''); }} />}
-      {showDevices && <Button label="Devices and connection" active={section === 'devices'}
+      {showDevices && <Button label={offline ? 'Devices and connection · Locked' : 'Devices and connection'} active={section === 'devices'}
         act={() => { setSection('devices'); setSearch(''); }} />}
       {showLearning && <Button label={offline ? 'Learning · Locked' : 'Learning'} active={section === 'learning'}
         act={() => { setSection('learning'); setSearch(''); }} />}
       {showTime && <Button label={offline ? 'Study time · Locked' : 'Study time'} active={section === 'study-time'}
         act={() => { setSection('study-time'); setSearch(''); }} />}
-      {showLibrary && <Button label="Library and data" active={section === 'library'} act={() => { setSection('library'); setSearch(''); }} />}
+      {showLibrary && <Button label={offline && Platform.OS === 'macos' ? 'Library and data · Locked' : 'Library and data'} active={section === 'library'} act={() => { setSection('library'); setSearch(''); }} />}
       {!showProfile && !showModels && !showAppearance && !showPrompts && !showLearning && !showTime && !showLibrary && !showDevices
         && <Text style={styles.meta}>No settings match.</Text>}
     </View>
@@ -178,10 +178,10 @@ export function Settings({ conn, windowId, appearance, change, macShortcuts, cap
         snapshot ? <ProfileSettings snapshot={snapshot} save={save} locked={locked || checkingHost}
           readOnly={offline || signedOut} palette={palette} scale={TEXT_SIZES[appearance.textSize]} />
         : <Text style={styles.meta}>{offline ? 'No host settings were cached.' : signedOut ? 'Sign in to view host settings.' : 'Loading settings…'}</Text>
-      ) : section === 'devices' && !signedOut ? <DeviceSettings key={conn?.hostUrl} conn={conn} locked={locked} palette={palette} scale={TEXT_SIZES[appearance.textSize]} />
-        : section === 'library' ? <NativeLibraryData key={conn?.hostUrl} conn={conn} locked={locked} palette={palette}
+      ) : section === 'devices' && !signedOut ? <DeviceSettings key={conn?.hostUrl} conn={conn} locked={locked || checkingHost} palette={palette} scale={TEXT_SIZES[appearance.textSize]} />
+        : section === 'library' ? <NativeLibraryData key={conn?.hostUrl} conn={conn} locked={locked || checkingHost} palette={palette}
           scale={TEXT_SIZES[appearance.textSize]} backupVersion={backupVersion} windowId={windowId}>
-          {backup && <LibraryBackup {...backup} conn={conn} locked={locked} palette={palette} scale={TEXT_SIZES[appearance.textSize]}
+          {backup && <LibraryBackup {...backup} conn={conn} locked={locked || checkingHost} palette={palette} scale={TEXT_SIZES[appearance.textSize]}
             onSaved={() => setBackupVersion((version) => version + 1)} />}
         </NativeLibraryData>
       : section === 'learning' || section === 'study-time' ? <>

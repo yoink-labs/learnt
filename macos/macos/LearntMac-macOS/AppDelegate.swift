@@ -349,7 +349,7 @@ final class LearntLaunch: RCTEventEmitter {
   @objc(exportLibrary:windowId:resolver:rejecter:)
   func exportLibrary(_ hostUrl: String, windowId: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
     DispatchQueue.main.async {
-      guard let window = NSApp.keyWindow, Self.windowRoots.id(for: window) == windowId,
+      guard let window = NSApp.windows.first(where: { Self.windowRoots.id(for: $0) == windowId }),
             let token = Self.browserSessions[hostUrl], let origin = URL(string: hostUrl),
             origin.scheme == "http", origin.host == "127.0.0.1" || origin.host == "localhost",
             origin.port != nil, (origin.path.isEmpty || origin.path == "/"), origin.user == nil, origin.password == nil,
@@ -374,7 +374,11 @@ final class LearntLaunch: RCTEventEmitter {
           do {
             let fm = FileManager.default
             if fm.fileExists(atPath: destination.path) {
-              _ = try fm.replaceItemAt(destination, withItemAt: file)
+              let staging = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: destination, create: true)
+              defer { try? fm.removeItem(at: staging) }
+              let replacement = staging.appendingPathComponent(destination.lastPathComponent)
+              try fm.copyItem(at: file, to: replacement)
+              _ = try fm.replaceItemAt(destination, withItemAt: replacement)
             } else {
               try fm.moveItem(at: file, to: destination)
             }

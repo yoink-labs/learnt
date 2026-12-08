@@ -89,6 +89,12 @@ it("keeps pairing available after a diagnostics-only failure and locks it when S
     expect(container.textContent).toContain("Host readiness is unavailable.");
     await act(async () => root.render(<DevicesConnection locked />));
     expect(pairing.disabled).toBe(true);
+    diagnostics.mockResolvedValue({
+      host: { reachable: true }, database: { readable: true }, provider: { ready: true, demo: true },
+    });
+    await act(async () => root.render(<DevicesConnection locked={false} />));
+    expect(pairing.disabled).toBe(false);
+    expect(container.textContent).toContain("Library database · Readable");
   } finally {
     await act(async () => root.unmount());
     diagnostics.mockRestore();

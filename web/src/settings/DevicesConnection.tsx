@@ -28,7 +28,7 @@ export function DevicesConnection({ locked }: { locked: boolean }) {
         ? "This host does not provide diagnostics." : "Host readiness is unavailable.");
     });
     return () => { active = false; };
-  }, [diagnosticsRetry]);
+  }, [diagnosticsRetry, locked]);
   const readiness = diagnostics && hostDiagnosticLabels(diagnostics);
 
   useEffect(() => {

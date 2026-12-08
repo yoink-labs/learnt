@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { LibraryAsset, LibraryData, SavedPersonalBackup } from "@learnt/protocol";
 import type { Database } from "./db.ts";
 import { dbPath } from "./config.ts";
+import { packAssetHashes } from "./backup.ts";
 
 export function libraryData(db: Database, location: string): LibraryData {
   const dbFile = dbPath({ dataDir: location });
@@ -33,6 +34,10 @@ export function libraryData(db: Database, location: string): LibraryData {
       if (!asset) continue;
       asset.lessons.push({ id: String(row.id), title: String(row.title) });
       asset.references += Number(row.refs);
+    }
+    for (const { asset_hash } of db.all(packAssetHashes)) {
+      const asset = assets.get(String(asset_hash));
+      if (asset) asset.references++;
     }
     let imageBytes = 0;
     let otherAssetBytes = 0;

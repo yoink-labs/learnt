@@ -46,20 +46,20 @@ test('Mac device settings reports authenticated readiness while Settings is unav
     assert.ok(found, `Missing button ${label}`);
     return found;
   };
-  assert.equal(button('Pair a device').props.disabled, false);
+  assert.equal(deviceRequests, 0);
   await act(async () => finishSettings(Response.json({}, { status: 500 })));
   assert.match(text(), /Settings from the Mac host are unavailable/);
   assert.match(text(), /Host · Reachable/);
   assert.match(text(), /Library database · Unable to read/);
   assert.match(text(), /Tutor provider · Unavailable/);
-  assert.equal(button('Pair a device').props.disabled, true);
+  assert.match(text(), /Devices and connection · Locked/);
+  assert.match(text(), /Library and data · Locked/);
   for (const message of ['Host readiness is unavailable.', 'This host does not provide diagnostics.']) {
     await act(async () => button('Refresh readiness').props.onPress());
     assert.ok(text().includes(message));
     assert.doesNotMatch(text(), /Host · Reachable|Library database ·|Tutor provider ·|Database fault/);
-    assert.equal(button('Pair a device').props.disabled, true);
+    assert.equal(deviceRequests, 0);
   }
-  assert.equal(deviceRequests, 1);
 });
 
 test('Mac library export uses the library and window that opened Settings', async (t) => {

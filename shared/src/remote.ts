@@ -96,6 +96,8 @@ export class EncryptedRecords {
 
   flush() { return this.outgoing; }
 
+  finishReading() { return this.incoming; }
+
   close() { this.closed = true; }
 
   private stop() {

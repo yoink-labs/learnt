@@ -54,7 +54,9 @@ export class HostRemote {
     });
     if (peer) {
       peer.kind = kind;
-      peer.disable = () => socket.close(1012, `${kind} disabled on the Mac`);
+      peer.disable = () => {
+        void peer.notifyRouteDisabled().finally(() => socket.close(1012, `${kind} disabled on the Mac`));
+      };
     }
     if (!peer) return socket.close(4401, "Pairing unavailable");
     this.direct.add(peer);
@@ -127,7 +129,7 @@ export class HostRemote {
       void Promise.all(peers.map(async (peer) => {
         await peer.notifyRouteDisabled();
         peer.close();
-      })).finally(() => socket?.close(1000, "Relay disabled on the Mac"));
+      })).finally(() => socket?.close(4004, "Relay disabled on the Mac"));
     }
   }
 

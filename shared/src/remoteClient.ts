@@ -22,6 +22,9 @@ const unreachable = () => new HttpError(0, "network", "Can't reach the Mac over 
 const revoked = () => new HttpError(401, "unauthorized", "This phone's pairing was revoked on the Mac.");
 const requestTimeout = 10_000;
 const routeDisabledClose = 4403;
+const routeUnavailable = (kind: RouteKind) => kind === "Relay"
+  ? "Relay could not reach the Mac. Check whether Relay is enabled in Mac Settings."
+  : `${kind} could not reach the Mac. Check the network and whether this route is enabled.`;
 
 function timeout<T>(work: Promise<T>, ms: number, close: () => void): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -94,7 +97,7 @@ export class RemoteClient {
   private emit() { for (const listener of this.listeners) listener(); }
 
   select(preferred: RouteKind | null) {
-    if (preferred === this.preferred && (preferred === null || this.route === preferred)) return;
+    if (this.channel && preferred === this.preferred && (preferred === null || this.route === preferred)) return;
     this.preferred = preferred;
     this.failed = null;
     this.failures.clear();
@@ -131,6 +134,8 @@ export class RemoteClient {
             if (code === SIGNED_OUT_CLOSE) {
               this.isRevoked = true;
               this.stopped = true;
+            } else if (code !== routeDisabledClose) {
+              this.failures.set(candidate.kind, routeUnavailable(candidate.kind));
             }
             this.emit();
           });
@@ -140,7 +145,7 @@ export class RemoteClient {
             if (channel.closeCode === SIGNED_OUT_CLOSE) throw revoked();
             throw unreachable();
           }
-          this.failures.delete(candidate.kind);
+          this.failures.clear();
           this.channel = channel;
           this.emit();
           return channel;
@@ -151,11 +156,7 @@ export class RemoteClient {
             this.emit();
             throw error;
           }
-          if (generation === this.generation && !this.failures.has(candidate.kind)) {
-            this.failures.set(candidate.kind, candidate.kind === "Relay"
-              ? "Relay could not reach the Mac. Check whether Relay is enabled in Mac Settings."
-              : `${candidate.kind} could not reach the Mac. Check the network and whether this route is enabled.`);
-          }
+          if (generation === this.generation) this.failures.set(candidate.kind, routeUnavailable(candidate.kind));
         }
       }
       if (generation === this.generation) this.emit();
@@ -274,7 +275,7 @@ class Channel {
     };
     wire.onmessage = ({ data }) => this.records.read(data);
     // An outer transport close is not proof of local pairing revocation.
-    wire.onclose = () => this.close();
+    wire.onclose = () => { void this.records.finishReading().then(() => this.close()); };
     void this.ready.catch(() => {});
     this.refuse = refused;
   }

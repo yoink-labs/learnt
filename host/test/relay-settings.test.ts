@@ -93,6 +93,19 @@ it("disables an active relay route, falls back, and closes the revoked device se
     expect((await host.post("/api/v1/devices/routes/Relay/check", {})).json()).toMatchObject({ ok: false, detail: "Disabled on this Mac." });
     expect((await api.session()).fingerprint).toBe(paired.fingerprint);
     expect(client.route).toBe("LAN");
+    if (lan) {
+      client.select(null);
+      await vi.waitFor(() => expect(client?.route).toBe("LAN"));
+      const updateLan = (enabled: boolean) => host!.request("PUT", "/api/v1/devices/routes/LAN", {
+        headers: { origin: host!.origin }, body: { enabled },
+      });
+      expect((await updateLan(false)).status).toBe(200);
+      await vi.waitFor(() => expect(client?.connectionIssue).toBe("LAN was disabled on the Mac."));
+      expect((await updateLan(true)).status).toBe(200);
+      client.select(null);
+      await vi.waitFor(() => expect(client?.route).toBe("LAN"));
+      expect(client.connectionIssue).toBeNull();
+    }
     const enable = await host.request("PUT", "/api/v1/devices/routes/Relay", {
       headers: { origin: host.origin }, body: { enabled: true },
     });
