@@ -469,11 +469,11 @@ export function strongest(a: StatusBasis, b: StatusBasis): StatusBasis {
  * on it, and a hint asked for in chat applies to it.
  */
 export function activeQuestion<T extends Pick<QuestionState, "attempts" | "evidence"> & { question: Pick<Question, "version"> & Partial<Pick<Question, "target" | "practiceOf">> }>(
-  states: readonly T[],
+  states: readonly T[], advanceAfterSubmission = false,
 ): T | null {
   const open = (q: T) =>
     !q.attempts.some((a) => a.questionVersion === q.question.version &&
-      (a.result.correct || ("kind" in a.result && (a.result.kind === "open_text" || a.result.kind === "code")))) &&
+      (advanceAfterSubmission || a.result.correct || ("kind" in a.result && (a.result.kind === "open_text" || a.result.kind === "code")))) &&
     !q.evidence.some((e) => e.questionVersion === q.question.version && e.kind === "skip");
   // A fresh exercise (S12) or a practice question (S13) is the newest thing the tutor offered: it comes first while open.
   return [...states].reverse().find((q) => (q.question.target || q.question.practiceOf) && open(q)) ?? states.find(open) ?? states.at(-1) ?? null;

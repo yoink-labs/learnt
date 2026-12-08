@@ -249,6 +249,15 @@ describe("the question card's history in plain language", () => {
     expect(currentQuestion({ questions: pilot(), selected: null })?.question.id).toBe("q3");
   });
 
+  it("resumes a diagnostic at an unanswered question after an incorrect attempt", () => {
+    const [first, second] = pilot();
+    first!.attempts = [attempt("q1", 1, 5, "incorrect")];
+    second!.attempts = [];
+    const questions = [first!, second!];
+    expect(currentQuestion({ questions, selected: null })?.question.id).toBe("q1");
+    expect(currentQuestion({ questions, selected: null, advanceAfterSubmission: true })?.question.id).toBe("q2");
+  });
+
   it("a fresh question offers Hint, Show answer and Skip; no history yet", () => {
     const html = card({ questions: [question("q1", "s")] });
     expect(text(html)).toContain("Not tested yet");

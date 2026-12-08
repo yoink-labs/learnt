@@ -260,6 +260,7 @@ export const lessonSnapshot = obj({
   objects: (v, p) => arr(canvasObject)(v, p),
   notebook: optional((v, p) => arr(notebookPage)(v, p)),
   coaching: optional((v, p) => coachingState(v, p)),
+  diagnostic: optional(obj({ goalId: str(), finishedAt: nullable(str()) })),
 });
 
 // ---------------------------------------------------------------- commands
@@ -1052,7 +1053,8 @@ export const lessonEvent = union("type", {
   "exploration.changed": event("exploration.changed", exploration),
   "exploration.suggested": event("exploration.suggested", obj({ messageId: str(), topic: str() })),
   "study.changed": event("study.changed", obj({ revision: int({ min: 1 }),
-    change: lit("created", "research", "proposed", "edited", "archived", "started", "rescheduled") })),
+    change: lit("created", "research", "proposed", "edited", "archived", "started", "rescheduled", "diagnostic_finished") })),
+  "study.diagnostic_finished": event("study.diagnostic_finished", obj({ goalId: objectIdCheck, finishedAt: str() })),
   "card.saved": event("card.saved", obj({ card: bankCard })),
   "notebook.page_changed": event("notebook.page_changed", obj({ pageId: objectIdCheck, page: nullable(notebookPage) })),
   "notebook.reordered": event("notebook.reordered", obj({ pageIds: notebookPageIds })),
@@ -1391,6 +1393,7 @@ const studyCommands = union("kind", {
   }),
   "study.reschedule": studyCommand("study.reschedule", { goalId, expectedRevision: studyRevision, activityId, date: calendarDate }),
   "study.start": studyCommand("study.start", { goalId, activityId: optional(activityId) }),
+  "study.finish_diagnostic": studyCommand("study.finish_diagnostic", { goalId, lessonId: objectIdCheck }),
 });
 
 export const parseStudyTimeUpdate = (value: unknown) => parse<import("@learnt/protocol").StudyTimeUpdate>(union("kind", {

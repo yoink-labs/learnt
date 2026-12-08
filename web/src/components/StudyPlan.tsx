@@ -508,7 +508,9 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
               </section>
               <div className="study-actions study-start">
                 {plan.diagnosticLessonId
-                  ? <a className="btn btn--primary" href={lessonHref(plan.diagnosticLessonId)}>Open diagnostic</a>
+                  ? plan.diagnosticFinishedAt
+                    ? <><strong>Diagnostic finished</strong> <a className="btn btn--secondary" href={lessonHref(plan.diagnosticLessonId)}>Review diagnostic</a></>
+                    : <a className="btn btn--primary" href={lessonHref(plan.diagnosticLessonId)}>Resume diagnostic</a>
                   : active && <button className="btn btn--primary" disabled={action.busy} onClick={() => start(plan)}>Start diagnostic</button>}
                 {active && plan.items.some((item) => !item.completed) && <button className="btn btn--secondary" disabled={action.busy}
                   onClick={() => start(plan, (sessions.find((item) => !item.completed) ?? overflow[0] ?? sharedItems.find((item) => !item.completed))?.id)}>Practice now</button>}

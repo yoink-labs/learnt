@@ -51,6 +51,7 @@ export interface AnswerTransport {
 
 export interface AnswerView {
   questions: QuestionState[];
+  advanceAfterSubmission?: boolean;
   /** The question being submitted, while its request is in flight. */
   submitting: string | null;
   error: string | null;
@@ -126,6 +127,10 @@ export class AnswerStore {
   /** Apply a saved view without publishing a new selection. */
   restoreSelection(questionId: string | null): void {
     if (this.view.selected !== questionId) this.set({ selected: questionId });
+  }
+
+  setAdvanceAfterSubmission(advance: boolean): void {
+    if (advance !== !!this.view.advanceAfterSubmission) this.set({ advanceAfterSubmission: advance });
   }
 
   refresh(): Promise<void> {
@@ -431,8 +436,8 @@ export class AnswerStore {
 }
 
 /** The card's question: the picked one if it still exists, else the active one. */
-export function currentQuestion(view: Pick<AnswerView, "questions" | "selected">): QuestionState | null {
-  return view.questions.find((q) => q.question.id === view.selected) ?? activeQuestion(view.questions);
+export function currentQuestion(view: Pick<AnswerView, "questions" | "selected" | "advanceAfterSubmission">): QuestionState | null {
+  return view.questions.find((q) => q.question.id === view.selected) ?? activeQuestion(view.questions, view.advanceAfterSubmission);
 }
 
 function merge(list: Attempt[], a: Attempt): Attempt[] {
