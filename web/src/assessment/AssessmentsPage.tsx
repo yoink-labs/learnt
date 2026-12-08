@@ -11,6 +11,7 @@ import { api } from "../api.ts";
 import { AppSidebar } from "../components/AppSidebar.tsx";
 import { AssessmentGlossary } from "../components/Glossary.tsx";
 import { FrozenDiagram } from "../bank/FrozenDiagram.tsx";
+import { NumericEquation } from "../math/NumericEquation.tsx";
 import { navigate } from "../router.ts";
 import { AssessmentEditor } from "./AssessmentEditor.tsx";
 import "../components/study.css";
@@ -19,6 +20,7 @@ import "./assessment.css";
 
 type WithoutId<T> = T extends unknown ? Omit<T, "commandId"> : never;
 const runPath = (id: string) => `/assessments/runs/${encodeURIComponent(id)}`;
+const ANSWER_MAX_LENGTH = 8000;
 
 function useAction() {
   const intents = useRef(new Intents());
@@ -213,7 +215,9 @@ function pointsOf(answer: AssessmentAnswer | null): Point[] {
   return Array.isArray(answer) && typeof answer[0] !== "number" ? answer as Point[] : [];
 }
 
-function AnswerField({ item, answer, change }: { item: AssessmentItem; answer: AssessmentAnswer; change: (answer: AssessmentAnswer) => void }) {
+function AnswerField({ item, answer, change, busy }: {
+  item: AssessmentItem; answer: AssessmentAnswer; change: (answer: AssessmentAnswer) => void; busy: boolean;
+}) {
   const [x, setX] = useState("");
   const [y, setY] = useState("");
   if (item.diagram) {
@@ -252,10 +256,18 @@ function AnswerField({ item, answer, change }: { item: AssessmentItem; answer: A
   }
   const label = item.unit ? `Answer in ${item.unit}` : "Your answer";
   const text = answer as string;
-  return <label className="assessment-field">{label}{item.kind === "numeric"
-    ? <input maxLength={8000} value={text} onChange={(event) => change(event.target.value)} />
-    : <textarea rows={item.kind === "code" ? 9 : 4} className={item.kind === "code" ? "assessment-code" : undefined}
-      value={text} maxLength={8000} spellCheck={item.kind !== "code"} onChange={(event) => change(event.target.value)} />}</label>;
+  if (item.kind === "numeric") return <div className="assessment-field">
+    <label className="assessment-field">{label}
+      <input maxLength={ANSWER_MAX_LENGTH} value={text} onChange={(event) => change(event.target.value)} />
+    </label>
+    <div className="assessment-actions">
+      <NumericEquation answer={text} disabled={busy} maxLength={ANSWER_MAX_LENGTH} onChange={change} />
+    </div>
+  </div>;
+  return <label className="assessment-field">{label}
+    <textarea rows={item.kind === "code" ? 9 : 4} className={item.kind === "code" ? "assessment-code" : undefined}
+      value={text} maxLength={ANSWER_MAX_LENGTH} spellCheck={item.kind !== "code"} onChange={(event) => change(event.target.value)} />
+  </label>;
 }
 
 function EvaluationCriteria({ item }: { item: AssessmentItem }) {
@@ -277,7 +289,7 @@ function Pending({ item, response, index, total, pair, act, busy }: {
     <div className="assessment-context"><strong>Question {index + 1} of {total}</strong><span>{item.skill.label}</span></div>
     <Prose text={item.prompt} />
     <EvaluationCriteria item={item} />
-    {submitted && latest ? <AttemptView item={item} attempt={latest} pair={pair} /> : <AnswerField item={item} answer={answer} change={setLocal} />}
+    {submitted && latest ? <AttemptView item={item} attempt={latest} pair={pair} /> : <AnswerField item={item} answer={answer} change={setLocal} busy={busy} />}
     <div className="assessment-actions">
       {submitted ? <>
         <button className="btn btn--primary" disabled={busy} onClick={() => void act({ kind: "advance" })}>{index === total - 1 ? "Finish and debrief" : "Next question"}</button>
