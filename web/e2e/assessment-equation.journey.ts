@@ -53,6 +53,8 @@ test("a numeric assessment preserves the exact equation across draft and graded 
   const keys = editor.getByRole("group", { name: "On-screen math keyboard" });
   await keys.getByRole("button", { name: "Fraction", exact: true }).click();
   await expect(source).toHaveValue("\\frac{a}{b}");
+  await expect.poll(() => source.evaluate((field: HTMLTextAreaElement) =>
+    field.value.slice(field.selectionStart, field.selectionEnd))).toBe("a");
   if (proof) await round.waitForTimeout(500);
   const latex = " \\frac{22}{24} ";
   await source.fill(latex);
