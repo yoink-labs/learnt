@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, NativeModules, useColorScheme, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { ANNOTATION_INKS, pruneMissingRecentLessons, TEXT_SIZES, type Lesson, type LessonPackManifest, type SearchResult, type StudyPlan } from '@learnt/protocol';
+import { ANNOTATION_INKS, MAX_PROMPT_SHARE_BYTES, pruneMissingRecentLessons, TEXT_SIZES, type Lesson, type LessonPackManifest, type SearchResult, type StudyPlan } from '@learnt/protocol';
 import { connect, connectRestoredLibrary, type MacHostConnection, type RestoredLibraryLaunch } from './host';
 import { LessonView } from './LessonView';
 import { HomeView } from './HomeView';
@@ -455,6 +455,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
         </View>}
         {settingsOpen && <Settings key={`settings-${conn?.hostUrl ?? ''}`} initialSection={settings === 'models' ? 'models' : undefined} conn={conn} appearance={appearance} change={change} colors={colors}
           macShortcuts={shortcuts} captureShortcut={capture}
+          choosePromptFile={() => NativeModules.LearntLaunch.choosePromptCollection(windowId, MAX_PROMPT_SHARE_BYTES)}
           backup={{ available: personalBackupAvailable, restoredTitle, onOpen: openRestored, onReturn: returnToOriginal,
             onReturnToLesson: panel === 'lesson' && selected ? () => setSettings(null) : undefined }}
           open={(id, message, goal) => {
@@ -514,7 +515,8 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
         ) : panel === 'assessment' ? (
           <AssessmentView key={assessmentTarget?.attemptId ?? assessmentTarget?.runId ?? 'library'} conn={conn} target={assessmentTarget} onOpenLesson={openLesson} />
         ) : panel === 'catalog' ? (
-          <CatalogView api={conn.api} colors={colors} scale={scale} />
+          <CatalogView api={conn.api} colors={colors} scale={scale}
+            savePrompts={(filename, json) => NativeModules.LearntLaunch.savePromptCollection(windowId, filename, json)} />
         ) : panel === 'search' ? (
           <SearchView
             conn={conn}

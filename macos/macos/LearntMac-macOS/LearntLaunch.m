@@ -18,6 +18,8 @@ RCT_EXTERN_METHOD(setBrowserSession:(NSString *)token hostUrl:(NSString *)hostUr
 RCT_EXTERN_METHOD(choosePersonalBackup:(BOOL)save resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(startRestoredLibrary:(NSString *)dataDir windowId:(NSString *)windowId resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(closeRestoredLibrary:(NSString *)windowId resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(savePromptCollection:(NSString *)windowId filename:(NSString *)filename json:(NSString *)json resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(choosePromptCollection:(NSString *)windowId maxBytes:(NSInteger)maxBytes resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 @end
 
 @interface RCT_EXTERN_MODULE(LearntClassroomManager, RCTViewManager)
