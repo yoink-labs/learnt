@@ -2,9 +2,10 @@ import { firstAnswerText, questionOptions, type BankEntry, type CardRevisit, typ
 import { diagramDescription, proseBlock, terminalText, textBlock, transcriptLine } from "./terminalView.ts";
 
 export const BANK_HELP = `  :bank             List saved cards across lessons
-  :revisit <number> Open a saved card from the list`;
+  :revisit <number> Open a saved card from the list
+  :bank-practice <number>  Start fresh online practice for a saved card`;
 
-function describeCard({ lessonTitle, question, messages, objects, canvasSequence, firstAttempt, correction }: CardRevisit): string {
+function describeCard({ lessonTitle, question, messages, objects, canvasSequence, firstAttempt, correction, practice }: CardRevisit): string {
   return [
     `Revisit · ${terminalText(lessonTitle).replaceAll("\n", " ")}`,
     "Original exchange",
@@ -15,13 +16,24 @@ function describeCard({ lessonTitle, question, messages, objects, canvasSequence
     textBlock("First answer (preserved)", firstAnswerText(firstAttempt).replaceAll("\t", "    ")),
     ...(firstAttempt ? [proseBlock("First check", firstAttempt.result.feedback)] : []),
     ...(correction ? [proseBlock("Tutor correction", correction.text)] : []),
+    ...(practice.length ? ["Linked practice", ...practice.flatMap(({ question, attempts }, index) => [
+      proseBlock(`Practice ${index + 1}`, question.prompt),
+      ...(attempts.length ? attempts.flatMap((attempt) => [
+        textBlock(`Attempt ${attempt.number} (question version ${attempt.questionVersion})`, firstAnswerText(attempt).replaceAll("\t", "    ")),
+        proseBlock(attempt.result.status === "ungraded" ? "Submitted" : "Practice check", attempt.result.feedback),
+      ]) : ["  No attempts yet."]),
+    ])] : []),
   ].join("\n\n");
 }
 
-export function terminalBank(api: Pick<HostApi, "bank" | "revisitCard">, write: (text: string) => void) {
+export function terminalBank(
+  api: Pick<HostApi, "bank" | "revisitCard">,
+  write: (text: string) => void,
+  startPractice: (lessonId: string, cardId: string) => Promise<void>,
+) {
   let cards: BankEntry[] = [];
 
-  return async (verb: ":bank" | ":revisit", arg: string): Promise<void> => {
+  return async (verb: ":bank" | ":revisit" | ":bank-practice", arg: string): Promise<void> => {
     if (verb === ":bank") {
       if (arg) throw new Error("Use :bank on its own.");
       cards = [];
@@ -30,13 +42,17 @@ export function terminalBank(api: Pick<HostApi, "bank" | "revisitCard">, write: 
         "Saved cards",
         ...cards.map(({ lessonTitle, question }, index) =>
           proseBlock(`${index + 1}. ${terminalText(lessonTitle).replaceAll("\n", " ")}`, question.prompt)),
-        "Use :revisit <number> to open a saved card.",
+        "Use :revisit <number> to revisit a card or :bank-practice <number> to start fresh online practice.",
       ].join("\n") : "No saved cards yet.");
       return;
     }
 
     const entry = /^[1-9]\d*$/.test(arg) ? cards[Number(arg) - 1] : undefined;
-    if (!entry) throw new Error("Use :bank, then :revisit with a listed card number.");
+    if (!entry) throw new Error(`Use :bank, then ${verb} with a listed card number.`);
+    if (verb === ":bank-practice") {
+      await startPractice(entry.card.lessonId, entry.card.id);
+      return;
+    }
     write(describeCard(await api.revisitCard(entry.card.lessonId, entry.card.id)));
   };
 }
