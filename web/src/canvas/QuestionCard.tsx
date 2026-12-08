@@ -177,7 +177,7 @@ export function QuestionCard({ view, answers, markCount, marking, viewing, submi
         <span>{question.skill.label}</span> · <strong>{statusLine(state)}</strong>
       </p>
       <div className="question-card__prompt">
-        <Prose text={question.prompt} />
+        <Prose text={question.prompt} copy />
       </div>
       {latestHint && !viewing && (
         <div className="question-help" role="status" data-testid="hint-shown">

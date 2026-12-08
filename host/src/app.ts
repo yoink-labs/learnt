@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import { hostname } from "node:os";
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Duplex } from "node:stream";
-import { CHESS_CAPABILITY, OPEN_TEXT_PRACTICE_V1, SEARCH_FILTERS, isBankCommand, isCoachingCommand, isHistoryCommand, isObjectCommand, isObservationCommand, isQuestionCommand, type HostDiagnostics, type PairingOffer, type ServerFrame, type TutorInfo } from "@learnt/protocol";
+import { CHESS_CAPABILITY, OPEN_TEXT_PRACTICE_V1, SEARCH_FILTERS, isBankCommand, isCoachingCommand, isHistoryCommand, isObjectCommand, isObservationCommand, isQuestionCommand, searchLink, type HostDiagnostics, type PairingOffer, type ServerFrame, type TutorInfo } from "@learnt/protocol";
 import type { TutorAdapter } from "@learnt/bridge";
 import { WebSocketServer, type WebSocket } from "ws";
 import {
@@ -321,8 +321,13 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     }
     const lessonId = url.searchParams.get("lesson") ?? "";
     store.lessonRow(lessonId);
+    const questionId = url.searchParams.get("question");
+    const version = Number(url.searchParams.get("version"));
+    const path = questionId && Number.isSafeInteger(version) && version >= 1
+      ? searchLink({ kind: "question", lessonId, questionId, version, messageId: null })
+      : searchLink({ kind: "lesson", lessonId });
     res.writeHead(303, {
-      location: "/?mac=1#/lessons/" + encodeURIComponent(lessonId),
+      location: "/?mac=1#" + path,
       "set-cookie": `${SESSION_COOKIE}=${session}; HttpOnly; Path=/; SameSite=strict`,
       "cache-control": "no-store",
       "referrer-policy": "no-referrer",
