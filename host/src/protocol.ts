@@ -996,6 +996,7 @@ export const lessonCommand = union("kind", {
   "canvas.keep_reply": obj({
     commandId, kind: lit("canvas.keep_reply"), messageId: objectIdCheck, x: coord, y: coord, reuseExisting: optional(lit(true)),
   }),
+  "study.change_decide": obj({ commandId, kind: lit("study.change_decide"), proposalId: objectIdCheck, decision: lit("accept", "dismiss") }),
   ...objectCommands,
   ...historyCommands,
   ...questionCommands,
@@ -1055,6 +1056,12 @@ export const lessonEvent = union("type", {
   "study.changed": event("study.changed", obj({ revision: int({ min: 1 }),
     change: lit("created", "research", "proposed", "edited", "archived", "started", "rescheduled", "diagnostic_finished") })),
   "study.diagnostic_finished": event("study.diagnostic_finished", obj({ goalId: objectIdCheck, finishedAt: str() })),
+  "study.change_proposal": event("study.change_proposal", obj({
+    id: objectIdCheck, messageId: str(), goalId: str(), goalTitle: str(), revision: int({ min: 1 }),
+    activityId: str(), fromMinutes: int({ min: 1 }), toMinutes: int({ min: 1 }),
+    schedule: arr(obj({ activityId: str(), title: str(), from: nullable(str()), to: nullable(str()) }), { min: 1, max: 16 }),
+    status: lit("pending", "applied", "dismissed", "stale"),
+  })),
   "card.saved": event("card.saved", obj({ card: bankCard })),
   "notebook.page_changed": event("notebook.page_changed", obj({ pageId: objectIdCheck, page: nullable(notebookPage) })),
   "notebook.reordered": event("notebook.reordered", obj({ pageIds: notebookPageIds })),
@@ -1375,9 +1382,13 @@ export function parseSharedStudy(value: unknown): StudyShare {
 }
 
 const editStudyTiming = studyCommand("study.edit", { goalId, expectedRevision: studyRevision, timing: obj(studyTiming) });
+const activityDuration = { id: activityId, minutes: boundedInt(1, STUDY_ACTIVITY_MAX_MINUTES) };
 const editStudyDuration = studyCommand("study.edit", {
-  goalId, expectedRevision: studyRevision, activity: obj({ id: activityId, minutes: boundedInt(1, STUDY_ACTIVITY_MAX_MINUTES) }),
+  goalId, expectedRevision: studyRevision, activity: obj(activityDuration),
 });
+export const parseStudyChangeSuggestion = (value: unknown) => parse<{ id: string; minutes: number; revision: number }>(
+  obj({ ...activityDuration, revision: studyRevision }), value, "args",
+);
 
 const studyCommands = union("kind", {
   "study.import": studyCommand("study.import", { share: sharedStudy, timing: optional(obj(studyTiming)) }),

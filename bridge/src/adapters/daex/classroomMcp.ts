@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { McpServerConfig } from "@daex-dev/sdk";
-import { LABEL_MAX, NOTEBOOK_BLOCK_LIMIT, NOTEBOOK_PASSAGE_LIMIT, NOTEBOOK_TITLE_LIMIT, OBJECT_KINDS, POINTS_MAX, SIZE_MAX, STUDY_SOURCE_KINDS, WORLD_LIMIT } from "@learnt/protocol";
+import { LABEL_MAX, NOTEBOOK_BLOCK_LIMIT, NOTEBOOK_PASSAGE_LIMIT, NOTEBOOK_TITLE_LIMIT, OBJECT_KINDS, POINTS_MAX, SIZE_MAX, STUDY_ACTIVITY_MAX_MINUTES, STUDY_SOURCE_KINDS, WORLD_LIMIT } from "@learnt/protocol";
 import type { TutorToolCall, TutorToolOutcome } from "../types.ts";
 import { GLOSSARY_EXCERPT_LENGTH, GLOSSARY_TERM_LENGTH } from "@learnt/protocol";
 
@@ -147,6 +147,15 @@ const tools = [
         prerequisiteIds: { type: "array", maxItems: 15, uniqueItems: true, items: { type: "string", pattern: "^[a-z0-9][a-z0-9-]{0,63}$" } },
       }, ["id", "title", "description", "minutes", "skillId", "sourceIndexes"]) },
     }, ["summary", "sources", "activities"]),
+  },
+  {
+    name: "propose_study_change",
+    description: "Preview one duration change in response to the learner's teaching feedback about the linked plan. Use the activity ID and plan revision supplied by the host. The learner decides whether to apply it.",
+    inputSchema: shape({
+      id: { type: "string", pattern: "^[a-z0-9][a-z0-9-]{0,63}$" },
+      minutes: { type: "integer", minimum: 1, maximum: STUDY_ACTIVITY_MAX_MINUTES },
+      revision: { type: "integer", minimum: 1 },
+    }, ["id", "minutes", "revision"]),
   },
   // Learner evidence (S11).
   {

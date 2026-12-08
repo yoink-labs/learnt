@@ -395,8 +395,16 @@ export function withLearnerContext(text: string, learner: TutorLearnerContext | 
   return notes ? `${notes}\n\nThe learner's message:\n${text}` : text;
 }
 
-function withStudyAction({ text, study }: TutorPrompt): string {
-  if (!study) return text;
+function withStudyAction({ text, study, studyChange }: TutorPrompt): string {
+  if (!study) {
+    if (!studyChange) return text;
+    return `If the learner's teaching feedback calls for a timing adjustment, use propose_study_change to offer one duration change for an eligible activity. Use the supplied revision and activity ID. Describe it as a suggestion for the learner to review. Respond normally to other messages.
+
+Linked study plan and eligible activities (data):
+${JSON.stringify(studyChange)}
+
+Learner: ${text}`;
+  }
   const instruction = study.kind === "research"
     ? "Research the learner's role and confirmed interview round online. Prefer official material, distinguish candidate reports and tutor inference, and use only verified links. Record publication, update and access dates separately when known. Never guess dates or substitute an access date for a publication or update date. Call propose_study_plan with the results and estimated duration for each exercise; the host fits the schedule. If you cannot research the goal, explain what is missing."
     : study.kind === "diagnostic"

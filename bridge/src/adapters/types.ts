@@ -12,6 +12,7 @@ import type {
   OpenQuestionCommand,
   TutorLearnerContext,
   StudyTurn,
+  StudyChangeContext,
   Question,
   QuestionVersionRef,
   Readiness,
@@ -65,6 +66,8 @@ export interface TutorPrompt {
   learner?: TutorLearnerContext | null;
   /** A study action chosen by the learner and attached by the host. */
   study?: StudyTurn;
+  /** Eligible activities on the plan linked to this conversation. */
+  studyChange?: StudyChangeContext;
   interview?:
     | { kind: "clarification"; requirements: string[]; history: { text: string; reply?: string }[] }
     | { kind: "collaboration"; prompt: string; options?: string[]; history: { text: string; reply?: string }[] };
