@@ -16,7 +16,7 @@ test("copies inline and block LaTeX from a graded question without submitting th
   const proof = process.env.LEARNT_E2E_PROOF === "1";
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: host.origin });
   await page.goto(host.signIn);
-  await page.getByRole("textbox", { name: "Your question", exact: true }).fill("How do I add fractions with different denominators?");
+  await page.getByRole("textbox", { name: "Your question", exact: true }).fill("Give me a fraction addition question with LaTeX equations.");
   await page.getByRole("button", { name: "Start lesson", exact: true }).click();
 
   const card = page.getByTestId("question-card");

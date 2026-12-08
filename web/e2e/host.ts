@@ -121,7 +121,7 @@ class JourneyTutor extends DemoAdapter {
       sink.completed("The next version is ready.", DEMO_MODEL);
       return;
     }
-    if (params.text === "How do I add fractions with different denominators?") {
+    if (params.text === "Give me a fraction addition question with LaTeX equations.") {
       const prompt = String.raw`Start with $\frac{1}{4}$. Use a common denominator to find the sum.
 
 $$\frac{1}{4}  +  \frac{2}{3}$$`;
