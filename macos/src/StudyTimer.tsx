@@ -1,23 +1,39 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AppState, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { AppState, NativeEventEmitter, NativeModules, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { STUDY_CLOCK_LABEL, StudyClock, studyDuration, studyTargetLabel, type HostApi, type StudyClockView } from '@learnt/protocol';
 type ThemeColors = typeof import('./theme').colors;
 
-export function useStudyTimer(api: HostApi, lessonId: string, ready: boolean) {
+export function useStudyTimer(api: HostApi, lessonId: string, ready: boolean, windowId?: string) {
   const timer = useRef<StudyClock | null>(null);
   const [view, setView] = useState<StudyClockView | null>(null);
 
   useEffect(() => {
     if (!ready) return;
-    const clock = new StudyClock(api, lessonId, AppState.currentState === 'active', setView);
+    const clock = new StudyClock(api, lessonId, windowId === undefined && AppState.currentState === 'active', setView);
     timer.current = clock;
-    const subscription = AppState.addEventListener('change', (state) => clock.focus(state === 'active'));
+    let live = true;
+    let receivedFocusEvent = false;
+    const native = NativeModules.LearntLaunch;
+    const subscription = windowId === undefined
+      ? AppState.addEventListener('change', (state) => clock.focus(state === 'active'))
+      : new NativeEventEmitter(native).addListener('LearntWindowFocus', (event: { windowId: string; focused: boolean }) => {
+        if (event.windowId !== windowId) return;
+        receivedFocusEvent = true;
+        clock.focus(event.focused);
+      });
+    if (windowId !== undefined) {
+      // The window may already be key when this lesson opens. Prefer any event received during the lookup.
+      void native.isWindowFocused(windowId).then((focused: boolean) => {
+        if (live && !receivedFocusEvent) clock.focus(focused);
+      }, () => {});
+    }
     return () => {
+      live = false;
       subscription.remove();
       timer.current = null;
       clock.close();
     };
-  }, [api, lessonId, ready]);
+  }, [api, lessonId, ready, windowId]);
 
   return { timer, view, activity: () => timer.current?.activity() };
 }

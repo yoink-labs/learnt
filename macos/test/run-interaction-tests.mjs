@@ -7,7 +7,7 @@ await mkdir('build', { recursive: true });
 const directory = await mkdtemp('build/interaction-tests-');
 const home = process.argv.includes('--home');
 const suites = home ? ['home'] : ['notebook', 'notebook-source', 'profile-settings', 'assessment', 'lesson-draft', 'lesson-exploration', 'appearance', 'learning-settings', 'offline-lessons', 'math-copy', 'transcript-position', 'pdf-citations', 'offline-practice', 'library-question', 'catalog-prompts'];
-if (!home) suites.push('study-plan-recovery', 'study-plan-timing', 'study-plan-readiness');
+if (!home) suites.push('study-plan-recovery', 'study-plan-timing', 'study-plan-readiness', 'study-timer-focus');
 const selected = process.argv.slice(2).filter((arg) => arg !== '--home');
 if (selected.length) {
   for (const suite of selected) {

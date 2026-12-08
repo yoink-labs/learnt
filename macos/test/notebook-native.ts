@@ -13,6 +13,7 @@ export const useColorScheme = () => 'light';
 export const requireNativeComponent = (name: string) => name;
 type TestRuntime = typeof globalThis & {
   learntSaveLessonPack?(windowId: string, filename: string, json: string): Promise<boolean>;
+  learntIsWindowFocused?(windowId: string): Promise<boolean>;
   learntTestLaunch?: {
   token: string | null;
   session?: string;
@@ -37,6 +38,8 @@ export const NativeModules = {
       if (launch) launch.session = token;
     },
     setShortcuts() {},
+    isWindowFocused: async (windowId: string) =>
+      (globalThis as TestRuntime).learntIsWindowFocused?.(windowId) ?? false,
     chooseLessonPack: async (windowId: string, maxBytes: number) =>
       (globalThis as TestRuntime).learntTestLaunch?.chooseLessonPack?.(windowId, maxBytes) ?? null,
     readAppearance: async () => null,
