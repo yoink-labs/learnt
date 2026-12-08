@@ -94,6 +94,8 @@ export interface StudyGoalSummary {
 
 export interface StudyItem extends StudyActivity {
   date: string | null;
+  /** For an overdue session, the next valid date or null when no slot fits. */
+  suggestedDate?: string | null;
   /** The other goal owns this objective. Its date is null when it cannot fit by this goal's deadline. */
   sharedWith?: { goalId: string; goalTitle: string; activityId: string; date: string | null };
   lessonId: string | null;

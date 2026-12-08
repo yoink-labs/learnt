@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test as base } from "@playwright/test";
 import { build } from "esbuild";
-import type { HostEvent, ResearchResolution } from "./host.ts";
+import type { HostEvent, ResearchResolution, SetClock } from "./host.ts";
 
 const webRoot = fileURLToPath(new URL("../", import.meta.url));
 
@@ -23,6 +23,7 @@ interface JourneyHost extends Endpoints {
   startFreshLibrary(): Promise<Endpoints>;
   removeLessonWhileStopped(id: string): void;
   finishResearch(attempt: number, outcome: ResearchResolution["outcome"]): Promise<void>;
+  setClock(date: Date): Promise<void>;
 }
 
 export const test = base.extend<{ host: JourneyHost; catalogUrl: string }>({
@@ -106,6 +107,23 @@ export const test = base.extend<{ host: JourneyHost; catalogUrl: string }>({
           await stop();
           dataDir = await freshDirectory();
           return start(new URL(endpoints.origin).port);
+        },
+        async setClock(date) {
+          const running = child;
+          if (!running?.connected) throw new Error("Journey host is offline.");
+          const time = date.getTime();
+          const messages = on(running, "message", { signal: AbortSignal.timeout(5000), close: ["exit"] });
+          try {
+            await new Promise<void>((resolve, reject) => {
+              running.send({ kind: "set-clock", time } satisfies SetClock, (error) => error ? reject(error) : resolve());
+            });
+            for await (const [message] of messages as AsyncIterable<[HostEvent]>) {
+              if (message.kind === "clock-set" && message.time === time) return;
+            }
+            throw new Error("Journey host exited before setting the clock.");
+          } finally {
+            await messages.return?.();
+          }
         },
         async finishResearch(attempt, outcome) {
           const running = child;
