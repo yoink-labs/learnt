@@ -131,6 +131,7 @@ function Shape({ object, viewport, selected, highlighted, imageSource, correct }
 
   // Text belongs inside its note/box, or beside the outline for a diagram primitive.
   const label = object.kind === 'chess' && object.chess ? '' : object.text;
+  const labelStyle = { fontSize: labelSize, color: tutor ? colors.tutorInk : colors.text };
   const labelLeft = object.kind === 'ring' ? start.x + width / 2 + 7 : start.x + 5;
   const labelTop = object.kind === 'ring' ? start.y + height / 2 - labelSize - 2 : start.y + 4;
   return (
@@ -144,8 +145,9 @@ function Shape({ object, viewport, selected, highlighted, imageSource, correct }
           width: object.kind === 'ring' ? Math.max(72, width / 2) : Math.max(16, width - 10),
           maxHeight: object.kind === 'ring' ? undefined : height,
         }]}>
-          {(tutor || object.sourceMessageId) && !object.transcription ? <Prose text={label} style={{ fontSize: labelSize, color: tutor ? colors.tutorInk : colors.text }} />
-            : <MathText text={label} style={{ fontSize: labelSize, fontWeight: '600', color: tutor ? colors.tutorInk : colors.text }} />}
+          {object.transcription?.format === 'text' ? <Text style={labelStyle} selectable>{label}</Text>
+            : (tutor || object.sourceMessageId) && !object.transcription ? <Prose text={label} style={labelStyle} />
+            : <MathText text={label} style={{ ...labelStyle, fontWeight: '600' }} />}
         </View>
       )}
     </>

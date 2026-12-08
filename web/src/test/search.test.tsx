@@ -71,6 +71,19 @@ describe("search results", () => {
     expect(html).toContain("Preview of Ring · Satellite A in How GPS finds you");
   });
 
+  it("preserves literal transcription markup in search titles and frozen previews", () => {
+    const text = "Write **these** $$symbols$$";
+    const photo = { ...ring("photo", 0, ""), kind: "image" as const };
+    const line: CanvasObject = { ...ring("line", 210, text), kind: "text", anchorId: photo.id,
+      transcription: { format: "text", photoRevision: 1, line: 1 } };
+    for (const focusId of [line.id, photo.id]) {
+      const html = render({ response: response([{ ...diagram, title: text, preview: { focusId, objects: [photo, line] } }]) });
+      expect(html).toContain(`class="search-hit__title">${text}<`);
+      expect(html).toContain(`class="cobj__line-text">${text}<`);
+      expect(html).not.toContain("katex");
+    }
+  });
+
   it("previews the selected result in place, with Open going to its stable location", () => {
     const html = render({ selected: "diagram:ring_a" });
     expect(html).toContain('data-testid="search-preview"');
