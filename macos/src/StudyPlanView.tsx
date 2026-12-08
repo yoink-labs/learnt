@@ -5,6 +5,7 @@ import {
   SKILL_STATUS_TEXT, STUDY_SOURCE_LABEL, studyDuration, studyReviewLabel, studySourceDates, type StudyCommand, type StudyPlan, type StudySource,
 } from '@learnt/protocol';
 import { StudySharing } from './StudySharing';
+import { StudyGoalForm } from './StudyGoalForm';
 import { Prose } from './markdown/Prose';
 import type { HostConnection } from './host';
 import type { AssessmentTarget } from './AssessmentView';
@@ -45,7 +46,8 @@ export function StudyPlanView({ conn, plan, onOpen, onImport, onAssessment, onSe
 
   const sharing = <StudySharing key={plan?.id ?? 'empty'} conn={conn} plan={plan} colors={colors} scale={scale} onImport={onImport} />;
   if (!plan) return <ScrollView contentContainerStyle={styles.page}>
-    {sharing}<Text style={styles.meta}>Create a study goal in the browser to see it here.</Text>
+    <StudyGoalForm conn={conn} colors={colors} scale={scale} onSaved={onImport} />
+    {sharing}
   </ScrollView>;
 
   const readiness = assessmentReadiness(plan);
