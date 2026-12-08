@@ -295,8 +295,7 @@ test('Mac Home persists isolated question retries, respects Settings, continues 
       assert.ok(sessionId);
       assert.equal((await api.snapshot(sessionId)).turns[0]?.status, 'completed');
       await press('open-home');
-      const due = await node('home-due-retries');
-      assert.equal(due.props.accessibilityLabel, 'Resume Safe retries');
+      await until(() => find('home-due-retries')?.props.accessibilityLabel === 'Resume Safe retries', 'resumable due practice');
       await press('home-due-retries');
       await until(() => find('lesson-title')?.props.children === 'Safe retries', 'resumed due classroom');
       assert.equal((await api.studyPlan(goalId)).items.find((item) => item.id === 'retries')?.lessonId, sessionId);
@@ -387,6 +386,7 @@ test('Mac Home starts the only due review, resumes it, and hides finished and up
       };
       const emptyDue = () => tree?.root.findAllByType('NativeText').find((item) => item.props.children === 'Nothing due today.');
       const reviewButton = 'home-review-retries-0';
+      const reviewAction = (label: string) => until(() => find(reviewButton)?.props.accessibilityLabel === label, label);
       await answer(sessionId, '2');
       const completedPractice = await api.studyPlan(goalId);
       assert.deepEqual(dueStudyItems(completedPractice), []);
@@ -405,7 +405,7 @@ test('Mac Home starts the only due review, resumes it, and hides finished and up
       await press('open-home');
       assert.deepEqual(dueStudyItems(duePlan), []);
       assert.deepEqual(duePlan.reviews.map(({ status }) => status), ['due']);
-      assert.equal((await node(reviewButton)).props.accessibilityLabel, 'Start review: Safe retries');
+      await reviewAction('Start review: Safe retries');
       assert.equal(emptyDue(), undefined);
       assert.equal(find('home-due-retries'), undefined);
 
@@ -434,7 +434,7 @@ test('Mac Home starts the only due review, resumes it, and hides finished and up
       console.log('One due review and zero due activities → Start review opens the exact study.review receipt lesson');
 
       await press('open-home');
-      assert.equal((await node(reviewButton)).props.accessibilityLabel, 'Resume review: Safe retries');
+      await reviewAction('Resume review: Safe retries');
       await press(reviewButton);
       await opened(startedReview);
       assert.deepEqual(reviewCommands, [{ step: 0, fresh: false }]);
@@ -443,7 +443,7 @@ test('Mac Home starts the only due review, resumes it, and hides finished and up
       await answer(startedReview, '6', false);
       await until(async () => (await api.studyPlan(goalId)).reviews[0]?.needsFresh, 'review ready for a fresh problem');
       await press('open-home');
-      assert.equal((await node(reviewButton)).props.accessibilityLabel, 'Try a fresh problem: Safe retries');
+      await reviewAction('Try a fresh problem: Safe retries');
       await press(reviewButton);
       await until(async () => (await api.questions(startedReview)).questions.length === 2, 'fresh question in the same review');
       await opened(startedReview);
