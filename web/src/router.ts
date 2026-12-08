@@ -17,7 +17,7 @@ export type Route =
   | { name: "settings"; section: Section }
   | { name: "study"; goalId?: string; creating?: boolean }
   | { name: "lesson"; lessonId: string; target?: LessonTarget; connections?: true }
-  | { name: "concepts" }
+  | { name: "concepts"; conceptId?: string }
   | { name: "bank"; cardId?: string }
   | { name: "assessments"; runId?: string; attemptId?: string }
   | { name: "library"; query: string; filter: SearchFilter }
@@ -63,7 +63,12 @@ export function parseRoute(hash: string): Route {
     const filter = query.get("filter") ?? "all";
     return { name: "library", query: query.get("q") ?? "", filter: (SEARCH_FILTERS as readonly string[]).includes(filter) ? (filter as SearchFilter) : "all" };
   }
-  if (/^#\/concepts\/?$/.test(hash)) return { name: "concepts" };
+  const concept = /^#\/concepts(?:\/([^/?#]+))?\/?$/.exec(hash);
+  if (concept) {
+    if (!concept[1]) return { name: "concepts" };
+    const conceptId = decodeId(concept[1]);
+    return conceptId ? { name: "concepts", conceptId } : { name: "home" };
+  }
   const bank = /^#\/bank(?:\/([^/?#]+))?\/?$/.exec(hash.split("?")[0]!);
   if (bank) {
     if (!bank[1]) return { name: "bank" };

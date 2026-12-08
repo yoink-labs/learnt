@@ -13,7 +13,7 @@ export type HostEvent =
 
 export type ResearchResolution = {
   turnId: string;
-  outcome: "fail" | "succeed" | "dated";
+  outcome: "fail" | "succeed" | "dated" | "concept-match";
 };
 export type SetClock = { kind: "set-clock"; time: number };
 
@@ -192,6 +192,18 @@ class JourneyTutor extends DemoAdapter {
       send({ kind: "research-ready", attempt: this.nextAttempt++, turnId: params.turnId });
       return;
     }
+    if (params.text === "The exercises feel long. Can we spend 9 minutes on clock drift?") {
+      const change = params.studyChange;
+      const activity = change?.activities.find(({ id }) => id === "clocks");
+      if (!change || activity?.minutes !== 10) throw new Error("Expected the recovered clock drift activity.");
+      const result = sink.tool!({
+        name: "propose_study_change", actionId: "shorten-clock-drift",
+        args: { id: activity.id, minutes: 9, revision: change.revision },
+      });
+      if (!result.ok) throw new Error(result.message);
+      sink.completed("Review the shorter duration for clock drift.", DEMO_MODEL);
+      return;
+    }
     if (params.text === "What is idempotency?") {
       sink.question?.({
         questionId: "retry-charge-count", prompt: "Two requests use the same idempotency key. How many charges should result?",
@@ -281,6 +293,32 @@ class JourneyTutor extends DemoAdapter {
       const result = research.sink.tool!({ name: "propose_study_plan", actionId: "dated-proposal", args: { ...datedResearch } });
       if (!result.ok) throw new Error(result.message);
       research.sink.completed("Your plan is ready. Each activity links to its research sources.", DEMO_MODEL);
+    } else if (outcome === "concept-match") {
+      const { study } = research.params;
+      const match = study?.kind === "research" && study.libraryConcepts.find(({ name }) => name === "Clock drift");
+      if (!match) throw new Error("The saved clock drift concept was missing from research.");
+      const proposal: StudyProposal = {
+        summary: "Revisit clock drift in the library and practice sharing a request budget. The interview format is unconfirmed.",
+        sources: [
+          { title: "Clock synchronization reference", url: "https://example.com/clocks", kind: "reference" },
+          { title: "Request limits reference", url: "https://example.com/limits", kind: "reference" },
+        ],
+        activities: [
+          { id: "clocks", title: "Diagnose clock drift", description: "Revisit how clock drift makes timestamps disagree across machines.",
+            skillId: "backend.clock-drift", conceptId: match.id, minutes: 15, sourceIndexes: [0] },
+          { id: "limits", title: "Rate-limit budgeting", description: "Practice sharing a request budget across workers.",
+            skillId: "backend.rate-limits", minutes: 25, sourceIndexes: [1] },
+        ],
+      };
+      const call = { name: "propose_study_plan", args: proposal };
+      const invalid = research.sink.tool!({
+        ...call, actionId: "unknown-concept",
+        args: { ...proposal, activities: [proposal.activities[0], { ...proposal.activities[1], conceptId: "999999" }] },
+      });
+      if (invalid.ok || invalid.code !== "bad_request") throw new Error("An unknown concept ID was accepted.");
+      const saved = research.sink.tool!({ ...call, actionId: "matched-proposal" });
+      if (!saved.ok) throw new Error(saved.message);
+      research.sink.completed("Your plan is ready. Revisit your clock drift lesson, then practice request budgeting.", DEMO_MODEL);
     } else {
       super.send(research.params, research.sink);
     }
