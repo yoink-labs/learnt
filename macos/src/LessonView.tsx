@@ -490,7 +490,7 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
     setEmbedded(false);
   };
   const showStudyTimer = !!state && !embedded && !settingsOpen;
-  const studyTimer = useStudyTimer(conn.api, lessonId, showStudyTimer);
+  const studyTimer = useStudyTimer(conn.api, lessonId, showStudyTimer, windowId);
   const [request, setRequest] = useState<ClassroomRequest>();
   const classroomRequest: ClassroomRequest = request ?? (openDiagnostic
     ? { mode: 'chat', id: 1, draft: '' }

@@ -28,12 +28,16 @@ export interface Attachment extends AttachmentSource {
 /** An exact page from the PDF source that informed a saved tutor reply. */
 export type PdfCitation = Pick<Attachment, "hash" | "name"> & { page: number };
 
-export interface AssetReference {
-  kind: "message" | "canvas" | "history" | "attempt" | "notebook" | "card";
+export type AssetReference = {
   id: string;
   label: string;
+} & ({
+  kind: "message" | "canvas" | "history" | "attempt" | "notebook" | "card";
   sequence?: number;
-}
+} | {
+  kind: "assessment";
+  runId: string;
+});
 
 export interface LessonAsset extends ImageAsset, AttachmentSource {
   addedAt: string;

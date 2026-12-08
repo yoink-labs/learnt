@@ -26,6 +26,7 @@ export interface QuestionCardProps {
   onMarkTool(): void;
   onCheck(): void;
   onPause?(question: NonNullable<ReturnType<typeof currentQuestion>>): void;
+  pauseDisabled?: boolean;
   draftScope?: string;
   hidden?: boolean;
   readOnly?: boolean;
@@ -41,7 +42,7 @@ export interface QuestionCardProps {
   saving?: string | null;
 }
 
-export function QuestionCard({ view, answers, markCount, marking, viewing, submittedQuestion, onMarkTool, onCheck, onWhy, savedCards, onSave, saving, onPause, draftScope, hidden, readOnly, finished, indexedVersion }: QuestionCardProps) {
+export function QuestionCard({ view, answers, markCount, marking, viewing, submittedQuestion, onMarkTool, onCheck, onWhy, savedCards, onSave, saving, onPause, pauseDisabled, draftScope, hidden, readOnly, finished, indexedVersion }: QuestionCardProps) {
   const [confirmReveal, setConfirmReveal] = useState<string | null>(null);
   /** Typed answers being written, per question (S12). */
   const [typed, setTyped] = useState<Record<string, string>>(() => {
@@ -289,7 +290,8 @@ export function QuestionCard({ view, answers, markCount, marking, viewing, submi
           <button type="button" className="btn btn--secondary btn--small" disabled={busy || skipped} onClick={() => record({ kind: "skip" })} data-testid="skip-question">
             {skipped ? "Skipped" : "Skip"}
           </button>
-          {onPause && <button type="button" className="btn btn--secondary btn--small" disabled={busy} data-testid="practice-freeform" onClick={() => {
+          {/* Keep the action row in place while the tutor is replying so a tap on a step can finish. */}
+          {onPause && <button type="button" className="btn btn--secondary btn--small" disabled={busy || pauseDisabled} data-testid="practice-freeform" onClick={() => {
             setConfirmReveal(null);
             onPause(state);
           }}>Practice freeform</button>}
