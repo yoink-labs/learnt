@@ -8,11 +8,13 @@ import {
 } from "@learnt/protocol";
 import { api, newCommandId } from "../api.ts";
 import { errorText } from "../chat.ts";
+import type { ConnectionSeed } from "../concepts/Concepts.tsx";
 import { EquationEditor } from "../math/EquationEditor.tsx";
 import { replaceEquation, type EquationTarget } from "../math/equationEdit.ts";
 import { DiagramArt, DiagramCaption } from "./Diagram.tsx";
 import { currentPassage, passagePatch, type PassageDraft } from "./model.ts";
 import { NotebookPackExport } from "./NotebookPackExport.tsx";
+import { PassageHistory } from "./PassageHistory.tsx";
 import { useNotebookPosition } from "./useNotebookPosition.ts";
 import "./notebook.css";
 
@@ -33,11 +35,12 @@ interface Props {
   run(command: NotebookIntent): Promise<boolean>;
   label(objectId: string, revision: number, text: string): Promise<boolean>;
   openCanvas(objectId: string): void;
+  connect(seed: ConnectionSeed, trigger: HTMLButtonElement): void;
 }
 
 const ident = () => newCommandId();
 
-export function NotebookPane({ active, lessonId, lessonTitle, pages, objects, target, busy, mathKeyboard, error, run, label, openCanvas }: Props) {
+export function NotebookPane({ active, lessonId, lessonTitle, pages, objects, target, busy, mathKeyboard, error, run, label, openCanvas, connect }: Props) {
   const { initial, save } = useNotebookPosition(lessonId);
   const [selected, setSelected] = useState<{ id: string; scrollTop: number }>();
   const [draft, setDraft] = useState<PassageDraft | null>(null);
@@ -241,14 +244,22 @@ export function NotebookPane({ active, lessonId, lessonTitle, pages, objects, ta
           {block.createdBy === "tutor" || block.author === "tutor" ? (
             <div className="notebook-passage__byline"><span className="badge badge--tutor">Tutor</span>{block.author === "learner" && <small>Edited by you</small>}</div>
           ) : null}
-          <div className="notebook-prose">{block.text ? <Prose text={block.text} onEditEquation={!draft ? (target, trigger) => {
+          <div className="notebook-prose">{block.text ? <Prose text={block.text} copy onEditEquation={!draft ? (target, trigger) => {
             if (!busy) setEquation({ draft: edit, target, trigger, saved: true });
           } : undefined} /> : "Empty passage"}</div>
           <div className="notebook__actions">
             <button type="button" className="link-btn" disabled={!!draft} onClick={() => startDraft(edit)}>Edit passage</button>
+            <button type="button" className="link-btn" disabled={busy || !block.text.trim()} onClick={(event) => connect({
+              source: { kind: "notebook", lessonId, pageId: page.id, blockId: block.id, revision: page.revision },
+              preview: block.text.slice(0, 250),
+            }, event.currentTarget)}>Connect</button>
             {!addingDiagram && <button type="button" className="link-btn" disabled={page.blocks.length >= NOTEBOOK_BLOCK_LIMIT} onClick={() => startDiagram(block.id)}>Place diagram beside passage</button>}
             {source && <SourceLink lessonId={lessonId} pageId={page.id} blockId={block.id} source={source} />}
           </div>
+          {page.revision > 1 && (
+            <PassageHistory key={`${lessonId}:${page.id}:${page.revision}`}
+              lessonId={lessonId} pageId={page.id} blockId={block.id} revision={page.revision} />
+          )}
           {addingDiagram?.after === block.id && diagramPicker}
         </section>
       );

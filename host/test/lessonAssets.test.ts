@@ -297,6 +297,9 @@ it("lets the tutor inspect only the current chat attachments, place them, or tra
   expect(call("read_photo", { attachment: 3 })).toMatchObject({ ok: false });
   expect(call("place_photo", { hash: a.hash })).toMatchObject({ ok: false });
   expect(call("write_transcription", { attachment: 2, lines: [] })).toMatchObject({ ok: false });
+  for (const badLine of [{ text: " ", uncertainty: "Faint" }, { text: "Add one", latex: "x+1" }, { uncertainty: "Faint" }]) {
+    expect(call("write_transcription", { attachment: 2, lines: [{ latex: "x=1" }, badLine] })).toMatchObject({ ok: false });
+  }
   expect((await host.snapshot(lesson)).objects).toHaveLength(0);
   const placed = call("place_photo", {}) as { ok: true; value: { id: string } };
   expect(placed).toMatchObject({ ok: true, value: { assetHash: a.hash, sourceMessageId: response.json().result.messageId } });
@@ -520,6 +523,6 @@ it("follows a learner’s words to answer, place and transcribe in the demo less
   expect(placed.objects).toMatchObject([{ kind: "image", assetHash: hash }]);
   expect(placed.messages.at(-1)?.text).toContain("placed");
   const transcribed = await send("Transcribe this handwritten work.");
-  expect(transcribed.objects.filter((object) => object.transcription)).toHaveLength(3);
+  expect(transcribed.objects.filter((object) => object.transcription)).toHaveLength(4);
   expect(transcribed.messages.at(-1)?.text).toContain("sample transcription");
 });

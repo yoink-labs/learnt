@@ -59,3 +59,83 @@ test('asks for clarification on the current Mac assessment item and displays the
   assert.ok(text.includes(reply));
   assert.equal(input().props.value, '');
 });
+
+test('records a debrief outcome on the selected open submission', async (t) => {
+  const hostUrl = 'http://127.0.0.1:8000';
+  const skill = { id: 'retries', label: 'Safe retries' };
+  const feedback = 'Reuse the original key after a timeout.';
+  const run: AssessmentRun = {
+    id: 'round', assessmentId: 'assessment', version: 1, title: 'API reliability', state: 'finished',
+    index: 0, revision: 4, completed: 1, skipped: 0, remaining: 0, readiness: null,
+    skills: [{ skill, status: 'unknown', attemptId: null, index: 0 }],
+    questionnaire: {
+      id: 'assessment', version: 1, title: 'API reliability', objective: 'Review retries.', format: 'independent',
+      goalId: null, items: [{ kind: 'text', prompt: 'How would you retry?', skill, hintCount: 0, canReveal: false }],
+    },
+    responses: [{
+      draft: null, state: 'completed', support: [], notes: [],
+      attempts: [
+        { id: 'first', answer: 'Make a new key', submittedAt: '', revisionOf: null, support: [] },
+        { id: 'revision', answer: 'Keep the same key', submittedAt: '', revisionOf: 'first', support: [] },
+      ],
+    }],
+  };
+  const api = createHostApi({ baseUrl: hostUrl, fetch: async (url, init) => {
+    if (url === `${hostUrl}/api/v1/assessments/runs/round`) return Response.json(run);
+    assert.equal(url, `${hostUrl}/api/v1/assessments/commands`);
+    const { commandId, ...command } = JSON.parse(String(init?.body)) as AssessmentCommand;
+    assert.ok(commandId);
+    const note = { kind: 'feedback', text: feedback, outcome: 'independent' } as const;
+    assert.deepEqual(command, {
+      kind: 'act', id: 'round', expectedRevision: 4,
+      action: { kind: 'note', index: 0, attemptId: 'revision', note },
+    });
+    run.responses[0]!.notes.push({ id: 'review', attemptId: 'revision', note });
+    run.skills[0] = { skill, status: 'independent', attemptId: 'revision', index: 0 };
+    return Response.json({ kind: 'run', id: run.id, revision: ++run.revision });
+  } });
+  const conn: HostConnection = {
+    api, hostUrl, imageSource() { throw new Error('Unexpected image'); }, openSocket() { throw new Error('Unexpected socket'); },
+  };
+  let tree!: ReactTestRenderer;
+  const scrollPositions: number[] = [];
+  const contentView = {};
+  await act(async () => {
+    tree = create(<AssessmentView conn={conn} target={{ runId: run.id, index: 0, attemptId: 'revision' }} onOpenLesson={() => {}} />, {
+      createNodeMock: ({ type, props }) => {
+        if (type === 'NativeScrollView') return { scrollTo: ({ y }: { y: number }) => scrollPositions.push(y) };
+        if (type === 'NativeView' && typeof props.onLayout === 'function') return {
+          measureLayout: (relativeTo: unknown, success: (x: number, y: number) => void) => {
+            assert.equal(relativeTo, contentView);
+            success(0, 320);
+          },
+        };
+        return contentView;
+      },
+    });
+  });
+  t.after(async () => { await act(async () => tree.unmount()); });
+  const cited = tree.root.findAllByType('NativeView').find((node) => typeof node.props.onLayout === 'function');
+  assert.ok(cited);
+  assert.ok(cited.findAllByType('NativeText').some((node) => node.children.join('') === 'Keep the same key'));
+  await act(async () => cited.props.onLayout());
+  assert.deepEqual(scrollPositions, [320]);
+  async function press(label: string) {
+    const button = tree.root.findAllByType('NativePressable').find((node) =>
+      node.findAllByType('NativeText').map((text) => text.children.join('')).join('') === label);
+    assert.ok(button, label);
+    await act(async () => button.props.onPress());
+  }
+  await press('Notes and vocabulary (0)');
+  await press('Review feedback');
+  await press('Submission 2');
+  await press('Solved on your own');
+  await act(async () => tree.root.findByProps({ accessibilityLabel: 'Feedback' }).props.onChangeText(feedback));
+  await press('Save feedback');
+  await press('Hide notes and vocabulary');
+  const content = tree.root.findAllByType('NativeText')
+    .map((text) => text.children.filter((child) => typeof child === 'string').join('')).filter(Boolean).join('\n');
+  assert.match(content, /Safe retries · Solved on your own/);
+  assert.match(content, /Make a new key\nOpen response recorded for review\./);
+  assert.match(content, /Keep the same key\nSolved on your own\nReuse the original key after a timeout\./);
+});

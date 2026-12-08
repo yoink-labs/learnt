@@ -242,6 +242,7 @@ export class Store {
         SELECT 'canvas', o.id, json_extract(o.state_json, '$.text'), l.id, l.title FROM canvas_objects o
         JOIN scoped l ON l.id = o.lesson_id
         WHERE o.deleted = 0 AND o.kind IN ('text', 'rect', 'ellipse', 'image')
+          AND json_extract(o.state_json, '$.transcription.format') IS NOT 'text'
           AND (json_type(o.state_json, '$.transcription') IS NULL OR EXISTS (
             SELECT 1 FROM canvas_objects p WHERE p.id = json_extract(o.state_json, '$.anchorId') AND p.deleted = 0
           ))

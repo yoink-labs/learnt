@@ -42,7 +42,7 @@ export type SearchLocation =
   | { kind: "message"; lessonId: string; messageId: string; attachment?: { hash: string; page: number } }
   | { kind: "question"; lessonId: string; questionId: string; version: number; messageId: string | null }
   | { kind: "object"; lessonId: string; objectId: string; revision?: number }
-  | { kind: "notebook"; lessonId: string; pageId: string; blockId?: string }
+  | { kind: "notebook"; lessonId: string; pageId: string; blockId?: string; passageRevision?: number }
   | { kind: "card"; lessonId: string; cardId: string; questionVersion: number };
 
 /** The neighbourhood of a diagram hit, current as of the indexed revision, so it can be recognised. */
@@ -65,6 +65,15 @@ export interface SearchResult {
   equation?: { latex: string; display: boolean };
   /** Diagram results: the object and what is drawn around it. */
   preview?: DiagramPreview;
+}
+
+/** Diagram titles use the focused object's text, falling back to its first nonempty label. */
+export function literalDiagramTitle(result: SearchResult): boolean {
+  if (result.kind !== "diagram" || !result.preview) return false;
+  const { focusId, objects } = result.preview;
+  const focus = objects.find((object) => object.id === focusId);
+  const label = focus?.text.trim() ? focus : objects.find((object) => object.anchorId === focusId && object.text.trim());
+  return label?.transcription?.format === "text";
 }
 
 export interface SearchResponse {

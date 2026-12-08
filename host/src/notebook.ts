@@ -5,6 +5,7 @@ import {
   type NotebookBlock,
   type NotebookCommand,
   type NotebookPage,
+  type NotebookPassageHistory,
   type NotebookOrderEvent,
   type NotebookPageEvent,
   type NotebookPosition,
@@ -24,6 +25,15 @@ export function notebookPages(db: Database, lessonId: string): NotebookPage[] {
       WHERE p.lesson_id = ? AND p.deleted = 0 ORDER BY p.position`,
     lessonId,
   ).map((row) => JSON.parse(String(row.page_json)) as NotebookPage);
+}
+
+export function notebookPageAt(db: Database, lessonId: string, pageId: string, revision?: number): NotebookPage | null {
+  const row = revision === undefined
+    ? db.get(`SELECT r.page_json FROM notebook_pages p
+        JOIN notebook_revisions r ON r.lesson_id = p.lesson_id AND r.page_id = p.id AND r.revision = p.revision
+        WHERE p.lesson_id = ? AND p.id = ? AND p.deleted = 0`, lessonId, pageId)
+    : db.get("SELECT page_json FROM notebook_revisions WHERE lesson_id = ? AND page_id = ? AND revision = ?", lessonId, pageId, revision);
+  return row?.page_json ? JSON.parse(String(row.page_json)) as NotebookPage : null;
 }
 
 export class NotebookStore {
@@ -125,9 +135,38 @@ export class NotebookStore {
   }
 
   revision(lessonId: string, id: string, revision: number): NotebookPage {
-    const row = this.db.get("SELECT page_json FROM notebook_revisions WHERE lesson_id = ? AND page_id = ? AND revision = ?", lessonId, id, revision);
-    if (!row?.page_json) throw new CommandRejected("not_found", "Page revision not found in this lesson.", 404);
-    return JSON.parse(String(row.page_json)) as NotebookPage;
+    const page = notebookPageAt(this.db, lessonId, id, revision);
+    if (!page) throw new CommandRejected("not_found", "Page revision not found in this lesson.", 404);
+    return page;
+  }
+
+  passageHistory(lessonId: string, pageId: string, blockId: string, revision: number, beforeRevision: number): NotebookPassageHistory {
+    const page = this.revision(lessonId, pageId, revision);
+    if (!page.blocks.some((block) => block.id === blockId && block.kind === "passage")) {
+      throw new CommandRejected("not_found", "Passage not found on this page revision.", 404);
+    }
+    const limit = 10;
+    // Keep the first revision of each run of identical wording and authorship.
+    // The latest run is the live passage at the requested revision.
+    const rows = this.db.all(
+      `WITH passages AS (
+         SELECT r.revision, b.value ->> '$.text' AS text, b.value ->> '$.author' AS author
+           FROM notebook_revisions r
+           LEFT JOIN json_each(r.page_json, '$.blocks') b ON b.value ->> '$.id' = ? AND b.value ->> '$.kind' = 'passage'
+          WHERE r.lesson_id = ? AND r.page_id = ? AND r.revision <= ?
+       ), changes AS (
+         SELECT revision, text, author FROM (
+           SELECT *, lag(text) OVER by_revision AS prior_text, lag(author) OVER by_revision AS prior_author
+             FROM passages WINDOW by_revision AS (ORDER BY revision)
+         ) WHERE text IS NOT prior_text OR author IS NOT prior_author
+       )
+       SELECT revision, text, author FROM changes
+        WHERE text IS NOT NULL AND revision < ? AND revision < (SELECT max(revision) FROM changes)
+        ORDER BY revision DESC LIMIT ?`,
+      blockId, lessonId, pageId, revision, beforeRevision, limit + 1,
+    ) as NotebookPassageHistory["versions"];
+    const versions = rows.slice(0, limit);
+    return { versions, beforeRevision: rows.length > limit ? versions.at(-1)!.revision : null };
   }
 
   private undo(lessonId: string, command: Extract<NotebookCommand, { kind: "notebook.undo" }>) {
@@ -193,8 +232,10 @@ export async function notebookRoute(
 ): Promise<RouteResult | null> {
   const positionRoute = /^\/lessons\/([^/]+)\/notebook\/position$/.exec(route);
   const revisionRoute = /^\/lessons\/([^/]+)\/notebook\/pages\/([^/]+)\/revisions\/(\d+)$/.exec(route);
-  if (!positionRoute && !revisionRoute) return null;
-  const lessonId = decodeURIComponent((positionRoute ?? revisionRoute)![1]!);
+  const passageRoute = /^\/lessons\/([^/]+)\/notebook\/pages\/([^/]+)\/passages\/([^/]+)\/history$/.exec(route);
+  const match = positionRoute ?? revisionRoute ?? passageRoute;
+  if (!match) return null;
+  const lessonId = decodeURIComponent(match[1]!);
   const get = method === "GET" || method === "HEAD";
   if (positionRoute && (get || method === "PUT")) {
     const client = parseClientId(query.get("client"));
@@ -207,6 +248,18 @@ export async function notebookRoute(
     const invalid = objectIdCheck(pageId, "pageId");
     if (invalid || !Number.isSafeInteger(revision) || revision < 1) throw new InvalidPayload(invalid ?? "Invalid page revision.");
     return { status: 200, body: { page: notebook.revision(lessonId, pageId, revision) } };
+  }
+  if (passageRoute && get) {
+    const pageId = decodeURIComponent(passageRoute[2]!);
+    const blockId = decodeURIComponent(passageRoute[3]!);
+    const revision = Number(query.get("revision"));
+    const beforeRevision = Number(query.get("beforeRevision") ?? revision);
+    const invalid = objectIdCheck(pageId, "pageId") ?? objectIdCheck(blockId, "blockId");
+    if (invalid) throw new InvalidPayload(invalid);
+    if (!Number.isSafeInteger(revision) || revision < 1 || !Number.isSafeInteger(beforeRevision) || beforeRevision < 1 || beforeRevision > revision) {
+      throw new InvalidPayload("Invalid passage history revision.");
+    }
+    return { status: 200, body: notebook.passageHistory(lessonId, pageId, blockId, revision, beforeRevision) };
   }
   return { status: 405, body: { error: { code: "bad_request", message: "Method not allowed" } } };
 }
