@@ -10,6 +10,7 @@ import { syncPracticeInBackground } from './practiceStorage';
 import { PracticeView } from './PracticeView';
 import { QuestionBankView } from './QuestionBankView';
 import { SearchView, type SearchReturn } from './SearchView';
+import { CatalogView } from './CatalogView';
 import { palette } from './theme';
 import { Settings } from './Settings';
 import { OfflineLessons } from './OfflineLessons';
@@ -51,7 +52,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
   const [packsError, setPacksError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(lessonId ?? null);
   /** The active sidebar destination. */
-  const [panel, setPanel] = useState<'home' | 'lesson' | 'bank' | 'search' | 'plan' | 'assessment' | 'practice'>(lessonId ? 'lesson' : 'home');
+  const [panel, setPanel] = useState<'home' | 'lesson' | 'bank' | 'search' | 'plan' | 'assessment' | 'practice' | 'catalog'>(lessonId ? 'lesson' : 'home');
   const [searchReturn, setSearchReturn] = useState<SearchReturn>();
   const openSearch = () => {
     if (panel !== 'search') setSearchReturn(undefined);
@@ -367,6 +368,12 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
           style={[styles.lessonRow, panel === 'search' && styles.lessonRowActive]}>
           <Text style={styles.lessonTitle}>Search library</Text>
         </Pressable>
+        {conn && <Pressable accessibilityRole="button" testID="open-catalog"
+          onPress={() => { setSettings(null); setPanel('catalog'); }}
+          accessibilityState={{ selected: panel === 'catalog' && !settingsOpen }}
+          style={[styles.lessonRow, panel === 'catalog' && !settingsOpen && styles.lessonRowActive]}>
+          <Text style={styles.lessonTitle}>Catalog</Text>
+        </Pressable>}
         {conn && <Pressable accessibilityRole="link" style={styles.lessonRow} onPress={() => {
           setConceptError(null);
           Linking.openURL(`${conn.hostUrl}/#/concepts`).catch(() => setConceptError('Could not open the concept map in the browser.'));
@@ -474,6 +481,8 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
           </>
         ) : panel === 'assessment' ? (
           <AssessmentView key={assessmentTarget?.attemptId ?? assessmentTarget?.runId ?? 'library'} conn={conn} target={assessmentTarget} onOpenLesson={openLesson} />
+        ) : panel === 'catalog' ? (
+          <CatalogView api={conn.api} colors={colors} scale={scale} />
         ) : panel === 'search' ? (
           <SearchView
             conn={conn}
