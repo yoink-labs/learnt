@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import {
   assessmentReadiness, dueStudyItems, dueStudyReviews, errorText, initialStudySchedule, Intents, studyDuration, SKILL_STATUS_TEXT, STUDY_DAYS, STUDY_SOURCE_LABEL, studyDate, studyReviewLabel, studySourceDates,
-  type StudyCommand, type StudyCommandResult, type StudyItem, type StudyLibrary, type StudyPlan, type StudyTarget, type StudyTiming,
+  type StudyAttemptReference, type StudyCommand, type StudyCommandResult, type StudyHelpKind, type StudyItem, type StudyLibrary, type StudyPlan, type StudyTarget, type StudyTiming,
 } from "@learnt/protocol";
 import { api } from "../api.ts";
 import { Prose } from "../markdown/Prose.tsx";
@@ -18,6 +18,20 @@ type StudyAction = StudyIntent | { kind: "turn.cancel"; goalId: string; turnId: 
 
 const goalHref = (id: string) => `#/study/${encodeURIComponent(id)}`;
 const lessonHref = (id: string) => `#/lessons/${encodeURIComponent(id)}`;
+
+const HELP_LABELS: Record<StudyHelpKind, string> = {
+  hint: "Hint", reveal: "Revealed solution", feedback: "Earlier feedback", clarification: "Clarification",
+  coaching: "Coaching", collaboration: "Collaboration",
+};
+
+function StudyAttemptLink({ submission, label }: { submission: StudyAttemptReference; label?: string }) {
+  const { attemptId, assessment, lessonId } = submission;
+  if (!attemptId) return null;
+  const href = assessment ? `#/assessments/runs/${encodeURIComponent(assessment.runId)}` : lessonId ? lessonHref(lessonId) : null;
+  return href && <a className="study-link" href={`${href}?attempt=${encodeURIComponent(attemptId)}`}>
+    {label ?? (assessment ? "View assessment submission" : "View attempt")}
+  </a>;
+}
 
 function dateLabel(date: string): string {
   return new Date(date + "T00:00:00Z").toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
@@ -497,10 +511,16 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                   <h2 className="study-panel__heading">Per-skill evidence</h2>
                   {plan.items.map((item) => <div className="study-row study-skill" key={item.id}>
                     <div><strong><Prose compact text={item.title} /></strong><div className="meta">{SKILL_STATUS_TEXT[item.evidence.status]}</div></div>
-                    {item.evidence.assessment && <a className="study-link"
-                      href={`#/assessments/runs/${encodeURIComponent(item.evidence.assessment.runId)}?attempt=${encodeURIComponent(item.evidence.attemptId!)}`}>View assessment submission</a>}
-                    {item.evidence.lessonId && item.evidence.attemptId && <a className="study-link"
-                      href={`${lessonHref(item.evidence.lessonId)}?attempt=${encodeURIComponent(item.evidence.attemptId)}`}>View attempt</a>}
+                    <StudyAttemptLink submission={item.evidence} />
+                    {!!item.subsequentHelp?.length && <div className="study-skill__help">
+                      <strong>Help used on later work</strong>
+                      <ul>
+                        {item.subsequentHelp.map((submission) => <li key={submission.attemptId}>
+                          <span>{submission.assistance.map((kind) => HELP_LABELS[kind]).join(" · ")}</span>
+                          <StudyAttemptLink submission={submission} label="View later submission" />
+                        </li>)}
+                      </ul>
+                    </div>}
                   </div>)}
                 </section>
                 <section className="study-panel">
