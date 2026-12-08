@@ -152,65 +152,6 @@ function Appearance({ conn, evidence, onOpen, width, styles, testID }: {
   </View>;
 }
 
-export function LessonConnections({ conn, lessonId, colors, scale, onOpen, onClose }: {
-  conn: HostConnection; lessonId: string; colors: Palette; scale: number; onOpen: OpenSource; onClose: () => void;
-}) {
-  const styles = makeStyles(colors, scale);
-  const [load, setLoad] = useState<ConceptGraph | string>();
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    let active = true;
-    conn.api.concepts(lessonId).then(
-      (graph) => { if (active) setLoad(graph); },
-      (error: Error) => { if (active) setLoad(error.message); },
-    );
-    return () => { active = false; };
-  }, [conn, lessonId, attempt]);
-
-  return <View style={styles.root} testID="lesson-connections">
-    <View style={[styles.header, styles.detailHead]}>
-      <Text accessibilityRole="header" style={styles.title}>Lesson connections</Text>
-      <Pressable accessibilityRole="button" testID="close-lesson-connections" style={styles.action} onPress={onClose}>
-        <Text style={styles.actionText}>Close</Text>
-      </Pressable>
-    </View>
-    {typeof load === 'string' ? <View style={styles.status}>
-      <Text accessibilityRole="alert" style={styles.error}>{load}</Text>
-      <Pressable accessibilityRole="button" style={styles.action} onPress={() => { setLoad(undefined); setAttempt(attempt + 1); }}>
-        <Text style={styles.actionText}>Retry</Text>
-      </Pressable>
-    </View> : !load ? <Text style={[styles.meta, styles.status]}>Loading connections…</Text> :
-      <ScrollView contentContainerStyle={styles.detailContent}>
-        {(['From this lesson', 'Backlinks'] as const).map((heading) => {
-          const incoming = heading === 'Backlinks';
-          const edges = load.connections.filter((edge) => (incoming ? edge.target : edge.source).source.lessonId === lessonId);
-          const side = incoming ? 'incoming' : 'outgoing';
-          return <View key={heading} style={styles.relations} testID={`lesson-connections-${side}`}>
-            <Text accessibilityRole="header" style={styles.section}>{heading}</Text>
-            {!edges.length && <Text style={styles.meta}>{incoming ? 'No links to this lesson yet.' : 'No links from this lesson yet.'}</Text>}
-            {edges.map((edge) => {
-              const from = load.concepts.find((node) => node.id === edge.from)?.name;
-              const to = load.concepts.find((node) => node.id === edge.to)?.name;
-              return <View key={edge.id} style={styles.connection} testID="lesson-connection">
-                <Text style={styles.evidenceTitle}>{from} {edge.relation} {to}</Text>
-                <Prose text={edge.explanation} style={styles.body} />
-                <View style={styles.evidencePair}>
-                  {[edge.source, edge.target].map((evidence, index) => {
-                    const endpoint = index === 0 ? 'source' : 'target';
-                    return <View key={endpoint} style={styles.endpoint}>
-                      <Appearance conn={conn} evidence={evidence} onOpen={onOpen} width={240} styles={styles}
-                        testID={`lesson-connection-${side}-${endpoint}`} />
-                    </View>;
-                  })}
-                </View>
-              </View>;
-            })}
-          </View>;
-        })}
-      </ScrollView>}
-  </View>;
-}
-
 export function ConceptMapView({ conn, colors, scale, onOpen }: {
   conn: MacHostConnection; colors: Palette; scale: number; onOpen: OpenSource;
 }) {
@@ -281,6 +222,65 @@ export function ConceptMapView({ conn, colors, scale, onOpen }: {
             })}
           </ScrollView>}
         </View>}
+  </View>;
+}
+
+export function LessonConnections({ conn, lessonId, colors, scale, onOpen, onClose }: {
+  conn: HostConnection; lessonId: string; colors: Palette; scale: number; onOpen: OpenSource; onClose: () => void;
+}) {
+  const styles = makeStyles(colors, scale);
+  const [load, setLoad] = useState<ConceptGraph | string>();
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let active = true;
+    conn.api.concepts(lessonId).then(
+      (graph) => { if (active) setLoad(graph); },
+      (error: Error) => { if (active) setLoad(error.message); },
+    );
+    return () => { active = false; };
+  }, [conn, lessonId, attempt]);
+
+  return <View style={styles.root} testID="lesson-connections">
+    <View style={[styles.header, styles.detailHead]}>
+      <Text accessibilityRole="header" style={styles.title}>Lesson connections</Text>
+      <Pressable accessibilityRole="button" testID="close-lesson-connections" style={styles.action} onPress={onClose}>
+        <Text style={styles.actionText}>Close</Text>
+      </Pressable>
+    </View>
+    {typeof load === 'string' ? <View style={styles.status}>
+      <Text accessibilityRole="alert" style={styles.error}>{load}</Text>
+      <Pressable accessibilityRole="button" style={styles.action} onPress={() => { setLoad(undefined); setAttempt(attempt + 1); }}>
+        <Text style={styles.actionText}>Retry</Text>
+      </Pressable>
+    </View> : !load ? <Text style={[styles.meta, styles.status]}>Loading connections…</Text> :
+      <ScrollView contentContainerStyle={styles.detailContent}>
+        {(['From this lesson', 'Backlinks'] as const).map((heading) => {
+          const incoming = heading === 'Backlinks';
+          const edges = load.connections.filter((edge) => (incoming ? edge.target : edge.source).source.lessonId === lessonId);
+          const side = incoming ? 'incoming' : 'outgoing';
+          return <View key={heading} style={styles.relations} testID={`lesson-connections-${side}`}>
+            <Text accessibilityRole="header" style={styles.section}>{heading}</Text>
+            {!edges.length && <Text style={styles.meta}>{incoming ? 'No links to this lesson yet.' : 'No links from this lesson yet.'}</Text>}
+            {edges.map((edge) => {
+              const from = load.concepts.find((node) => node.id === edge.from)?.name;
+              const to = load.concepts.find((node) => node.id === edge.to)?.name;
+              return <View key={edge.id} style={styles.connection} testID="lesson-connection">
+                <Text style={styles.evidenceTitle}>{from} {edge.relation} {to}</Text>
+                <Prose text={edge.explanation} style={styles.body} />
+                <View style={styles.evidencePair}>
+                  {[edge.source, edge.target].map((evidence, index) => {
+                    const endpoint = index === 0 ? 'source' : 'target';
+                    return <View key={endpoint} style={styles.endpoint}>
+                      <Appearance conn={conn} evidence={evidence} onOpen={onOpen} width={240} styles={styles}
+                        testID={`lesson-connection-${side}-${endpoint}`} />
+                    </View>;
+                  })}
+                </View>
+              </View>;
+            })}
+          </View>;
+        })}
+      </ScrollView>}
   </View>;
 }
 
