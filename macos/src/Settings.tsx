@@ -22,6 +22,7 @@ interface Props {
   colors: typeof colors;
   open: (lesson: string, message?: string, goal?: boolean) => void;
   initialSection?: keyof typeof headings;
+  choosePromptFile?: () => Promise<string | null>;
   backup?: Pick<ComponentProps<typeof LibraryBackup>, 'available' | 'restoredTitle' | 'onOpen' | 'onReturn' | 'onReturnToLesson'>;
 }
 
@@ -37,7 +38,7 @@ const headings = {
   library: 'Library and data',
 };
 
-export function Settings({ conn, appearance, change, macShortcuts, captureShortcut, colors: palette, open, backup, initialSection }: Props) {
+export function Settings({ conn, appearance, change, macShortcuts, captureShortcut, colors: palette, open, backup, initialSection, choosePromptFile }: Props) {
   const [section, setSection] = useState<keyof typeof headings>(initialSection ?? (backup?.restoredTitle ? 'library' : 'models'));
   const [search, setSearch] = useState('');
   const [cache, setCache] = useState(() => conn ? lastSeenByHost.get(conn.hostUrl) : undefined);
@@ -183,7 +184,8 @@ export function Settings({ conn, appearance, change, macShortcuts, captureShortc
           <Text style={styles.meta}>{offline ? 'No host settings were cached.' : 'Loading settings…'}</Text>}
       </> : section === 'prompts' ? <>
         {error !== '' && <Text style={styles.error} accessibilityRole="alert">{error}</Text>}
-        {snapshot && <PromptSettings conn={conn} snapshot={snapshot} colors={palette} scale={TEXT_SIZES[appearance.textSize]} locked={locked} save={save} />}
+        {snapshot && <PromptSettings conn={conn} snapshot={snapshot} colors={palette} scale={TEXT_SIZES[appearance.textSize]}
+          locked={locked} save={save} choosePromptFile={choosePromptFile} />}
       </> : section === 'appearance' ? <>
         <Row name="Theme" by={localBy('theme')} local>{(['light', 'dark', 'system'] as const).map((theme) =>
           <Button key={theme} label={theme[0]!.toUpperCase() + theme.slice(1)} active={appearance.theme === theme} act={() => change({ theme })} />)}</Row>
