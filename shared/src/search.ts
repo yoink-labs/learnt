@@ -125,7 +125,7 @@ export function searchLink(location: SearchLocation): string {
 }
 
 /** Open the exchange alongside the canvas as it was when the tutor composed the material. */
-export function notebookSourceLink(lessonId: string, source: NotebookSource): string {
+export function notebookSourceLink(lessonId: string, source: Pick<NotebookSource, "messageId" | "canvasSequence">): string {
   return `${searchLink({ kind: "message", lessonId, messageId: source.messageId })}&at=${source.canvasSequence}`;
 }
 

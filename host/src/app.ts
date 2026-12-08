@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import { hostname } from "node:os";
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Duplex } from "node:stream";
-import { CHESS_CAPABILITY, OPEN_TEXT_PRACTICE_V1, SEARCH_FILTERS, isBankCommand, isCoachingCommand, isHistoryCommand, isObjectCommand, isObservationCommand, isQuestionCommand, searchLink, type HostDiagnostics, type PairingOffer, type ServerFrame, type TutorInfo } from "@learnt/protocol";
+import { CHESS_CAPABILITY, OPEN_TEXT_PRACTICE_V1, SEARCH_FILTERS, isBankCommand, isCoachingCommand, isHistoryCommand, isObjectCommand, isObservationCommand, isQuestionCommand, notebookSourceLink, searchLink, type HostDiagnostics, type PairingOffer, type ServerFrame, type TutorInfo } from "@learnt/protocol";
 import type { TutorAdapter } from "@learnt/bridge";
 import { WebSocketServer, type WebSocket } from "ws";
 import {
@@ -324,8 +324,13 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     store.lessonRow(lessonId);
     const questionId = url.searchParams.get("question");
     const version = Number(url.searchParams.get("version"));
+    const messageId = url.searchParams.get("message");
+    const at = url.searchParams.get("at");
+    const canvasSequence = Number(at);
     const path = questionId && Number.isSafeInteger(version) && version >= 1
       ? searchLink({ kind: "question", lessonId, questionId, version, messageId: null })
+      : messageId && at && Number.isSafeInteger(canvasSequence) && canvasSequence >= 0
+      ? notebookSourceLink(lessonId, { messageId, canvasSequence })
       : searchLink({ kind: "lesson", lessonId });
     res.writeHead(303, {
       location: "/?mac=1#" + path,

@@ -34,6 +34,7 @@ import {
   type ObjectCommandResult,
   type PackLessonMaterial,
   type QuestionVersionRef,
+  type NotebookSource,
   type StudyChangeDecision,
   type StudyChangeProposal,
   type TimelineItem,
@@ -345,6 +346,7 @@ interface ClassroomRequest {
   mode: 'chat' | 'canvas' | 'attach' | 'assets';
   objectId?: string;
   question?: QuestionVersionRef;
+  notebookSource?: Pick<NotebookSource, 'messageId' | 'canvasSequence'>;
   id: number;
   draft: string;
 }
@@ -479,7 +481,13 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
   const diagnostic = state?.diagnostic;
   const openDiagnostic = !!diagnostic && !target;
   const [embeddedOverride, setEmbedded] = useState<boolean>();
-  const embedded = embeddedOverride ?? (openDiagnostic || !!question);
+  const [notebookSource, setNotebookSource] = useState<ClassroomRequest['notebookSource']>();
+  const embedded = !!notebookSource || (embeddedOverride ?? (openDiagnostic || !!question));
+  const closeClassroom = () => {
+    if (notebookSource) setEmbeddedShortcut(undefined);
+    setNotebookSource(undefined);
+    setEmbedded(false);
+  };
   const showStudyTimer = !!state && !embedded && !settingsOpen;
   const studyTimer = useStudyTimer(conn.api, lessonId, showStudyTimer);
   const [request, setRequest] = useState<ClassroomRequest>();
@@ -504,7 +512,7 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
     const { action, id } = shortcut;
     if (action === 'workspace') {
       if (embedded) {
-        setEmbedded(false);
+        closeClassroom();
         setNotebook(true);
       } else openClassroom('canvas');
     } else if (embedded) {
@@ -751,7 +759,7 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
           {diagnostic && <Pressable onPress={() => onStudy(diagnostic.goalId)} accessibilityRole="button" testID="diagnostic-study-plan">
             <Text style={styles.buttonSecondaryText}>Back to study plan</Text>
           </Pressable>}
-          <Pressable onPress={() => embedded ? setEmbedded(false) : openClassroom('canvas')} accessibilityRole="button">
+          <Pressable onPress={() => embedded ? closeClassroom() : openClassroom('canvas')} accessibilityRole="button">
             <Text style={styles.buttonSecondaryText}>{embedded ? (notebook ? 'Back to notebook' : 'Back to chat') : 'Canvas'}</Text>
           </Pressable>
           {!embedded && <Pressable onPress={() => openClassroom('assets')} accessibilityRole="button">
@@ -787,6 +795,10 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
           active={notebook && !embedded && !connectionPanelOpen} target={target?.kind === 'notebook' ? target : undefined}
           mathKeyboard={mathKeyboard} equationEditor={notebookEditor}
           onConnect={onConnectionSource && setConnectionSeed}
+          openSource={({ messageId, canvasSequence }) => {
+            setEmbeddedShortcut(undefined);
+            setNotebookSource({ messageId, canvasSequence });
+          }}
           openCanvas={(id) => openClassroom('canvas', id)} />
       </View>
       <View style={[styles.nativeChat, embedded && styles.concealed, notebook && styles.hidden]} accessibilityElementsHidden={embedded} pointerEvents={embedded ? 'none' : 'auto'}>
@@ -1029,9 +1041,15 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
         </Pressable>}
       </View>
       </View>
-      {state && <View style={[styles.embedded, !embedded && styles.concealed]}
-        accessibilityElementsHidden={!embedded} pointerEvents={embedded ? 'auto' : 'none'}>
-        <EmbeddedClassroom style={styles.content} deviceAppearance={appearance} shortcut={embeddedShortcut} request={{ ...classroomRequest, lessonId, windowId, hostUrl: conn.hostUrl }} />
+      {state && <View style={[styles.embedded, (!embedded || !!notebookSource) && styles.concealed]}
+        accessibilityElementsHidden={!embedded || !!notebookSource} pointerEvents={embedded && !notebookSource ? 'auto' : 'none'}>
+        <EmbeddedClassroom style={styles.content} deviceAppearance={appearance} shortcut={notebookSource ? undefined : embeddedShortcut}
+          request={{ ...classroomRequest, lessonId, windowId, hostUrl: conn.hostUrl }} />
+      </View>}
+      {/* The citation gets its own classroom so Back keeps the live classroom and notebook state. */}
+      {notebookSource && <View style={styles.embedded}>
+        <EmbeddedClassroom style={styles.content} deviceAppearance={appearance} shortcut={embeddedShortcut}
+          request={{ mode: 'canvas', id: 0, draft: '', notebookSource, lessonId, windowId, hostUrl: conn.hostUrl }} />
       </View>}
       </View>
     </View>
