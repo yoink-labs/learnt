@@ -12,7 +12,8 @@ import { test } from 'node:test';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { createHostApi, dueStudyItems, newCommandId, studyDate, type CanvasObject, type KeepReplyCommand,
-  type ObjectCommandResult, type SaveCardResult, type StudyCommandResult, type SubmitAnswerResult } from '@learnt/protocol';
+  type ObjectCommandResult, type SaveCardResult, type SharedFocusBundle, type StudyCommand, type StudyCommandResult,
+  type SubmitAnswerResult } from '@learnt/protocol';
 import type { HomeAttempt } from '../src/homeQuestionStorage';
 
 const hostBundle = resolve('../host/dist/learnt.mjs');
@@ -950,6 +951,202 @@ test('Mac transcript recovers pins across lost requests, lost receipts and anoth
       }
     }
   });
+
+test('Mac edits an unstarted duration, refits overflow and preserves a stale draft', { timeout: 30_000 }, async () => {
+  const fixture = await mkdtemp(resolve('build', 'study-duration-'));
+  const realFetch = globalThis.fetch;
+  let host: Awaited<ReturnType<typeof startHost>> | undefined;
+  let tree: ReactTestRenderer | undefined;
+  try {
+    const before = new Date('2026-01-05T23:59:00Z');
+    const after = new Date('2026-01-06T00:01:00Z');
+    host = await startHost(resolve(fixture, 'library'), { before, after });
+    const { hostUrl, token } = host;
+    const launch = { token, session: '', ...questionFile(resolve(fixture, 'home-questions.json')) };
+    Object.assign(globalThis, { learntTestLaunch: launch });
+    const { default: App } = await import(new URL('./mac-home-app.mjs?run=duration', import.meta.url).href);
+    await act(async () => { tree = create(<App hostUrl={hostUrl} windowId={windowId} />); });
+    await until(() => launch.session, 'native bearer sign-in');
+    const api = createHostApi({ baseUrl: hostUrl, headers: () => ({ authorization: `Bearer ${launch.session}` }), fetch: realFetch });
+    const writes: { command: StudyCommand; status: number }[] = [];
+    let beforeMacWrite: (() => Promise<unknown>) | undefined;
+    globalThis.fetch = async (input, init) => {
+      if (input === `${hostUrl}/api/v1/study/commands` && typeof init?.body === 'string') {
+        const write = beforeMacWrite;
+        beforeMacWrite = undefined;
+        await write?.();
+        const response = await realFetch(input, init);
+        writes.push({ command: JSON.parse(init.body), status: response.status });
+        return response;
+      }
+      return realFetch(input, init);
+    };
+
+    const today = studyDate('UTC', before);
+    const tomorrow = studyDate('UTC', after);
+    const timing = { deadline: tomorrow, timezone: 'UTC', availability: Array<number>(7).fill(30) };
+    const share: SharedFocusBundle = {
+      format: 'learnt.study-plan', version: 2, prompts: [], milestoneIds: ['integration'], timeline: { kind: 'flexible' },
+      target: { title: 'API interview practice', description: 'Practice safe API requests.', deadline: tomorrow, timezone: 'UTC' },
+      proposal: {
+        summary: 'Practice retries before API integration.',
+        sources: [{ kind: 'official', title: 'Stripe API', url: 'https://docs.stripe.com/api/idempotent_requests' }],
+        activities: [
+          { id: 'retries', title: 'Safe retries', description: 'Handle a lost response.',
+            skillId: 'backend.idempotency', minutes: 30, sourceIndexes: [0] },
+          { id: 'integration', title: 'API integration drill', description: 'Use retries in a payment API.',
+            skillId: 'backend.integration', minutes: 45, sourceIndexes: [0], prerequisiteIds: ['retries'] },
+        ],
+      },
+    };
+    const { result: { goalId } } = await api.studyCommand({ kind: 'study.import', commandId: newCommandId(), timing, share });
+    const original = await api.studyPlan(goalId);
+    const find = (predicate: Parameters<ReactTestRenderer['root']['findAll']>[0]) => tree?.root.findAll(predicate)[0];
+    const field = () => find((node) => node.props.accessibilityLabel === 'Estimated minutes');
+    const text = (pattern: RegExp) => find((node) => node.type === 'NativeText'
+      && pattern.test(React.Children.toArray(node.props.children).join('')));
+    const control = (label: string) => find((node) => node.type === 'NativePressable'
+      && (node.props.accessibilityLabel === label || node.props.testID === label
+        || node.findAll((child) => child.type === 'NativeText' && child.props.children === label).length > 0));
+    const press = async (label: string) => {
+      const button = await until(() => control(label), label);
+      assert.ok(!button.props.disabled, `${label} is enabled`);
+      await act(async () => { button.props.onPress(); });
+    };
+    const enter = async (value: string) => {
+      const input = await until(field, 'estimated minutes field');
+      await act(async () => { input.props.onChangeText(value); });
+    };
+    const editLabel = 'Edit duration for API integration drill';
+    const expectedWrite = (index: number, status: number, expectedRevision: number, minutes: number, target = goalId) => {
+      const { command, status: actualStatus } = writes[index]!;
+      const { commandId, ...payload } = command;
+      assert.ok(commandId);
+      assert.equal(actualStatus, status);
+      assert.deepEqual(payload, { kind: 'study.edit', goalId: target, expectedRevision, activity: { id: 'integration', minutes } });
+    };
+
+    await press('open-study-plan');
+    await until(() => text(/Beyond capacity · 45 min/), 'overflow estimate');
+    await until(() => text(/75 min planned/), 'original planned minutes');
+    await press(editLabel);
+    assert.equal(field()?.props.value, '45');
+    assert.equal(control('Save and refit')?.props.disabled, true);
+    await enter('0');
+    assert.equal(control('Save and refit')?.props.disabled, true);
+    await enter('20');
+    await press('Save and refit');
+    await until(() => text(new RegExp(`${tomorrow} · 20 min`)), 'refitted integration date');
+    assert.ok(text(new RegExp(`${today} · 30 min`)));
+    assert.ok(text(/50 min planned/));
+    assert.equal(text(/Beyond capacity/), undefined);
+    assert.equal(field(), undefined);
+    expectedWrite(0, 200, original.revision, 20);
+    const refitted = await api.studyPlan(goalId);
+    assert.deepEqual(refitted.items.map(({ date }) => date), [today, tomorrow]);
+    console.log('Mac duration fixture: 45-minute overflow moved onto the calendar at 20 minutes, with 50 minutes planned.');
+
+    await press(editLabel);
+    await enter('22');
+    beforeMacWrite = () => api.studyCommand({ kind: 'study.edit', commandId: newCommandId(), goalId, expectedRevision: refitted.revision,
+      activity: { id: 'integration', minutes: 25 } });
+    await press('Save and refit');
+    await until(() => text(/The plan changed. The current estimate is 25 min/), 'stale draft review');
+    expectedWrite(1, 409, refitted.revision, 22);
+    assert.equal(field()?.props.value, '22');
+    assert.equal(control('Save and refit'), undefined);
+    const newer = await api.studyPlan(goalId);
+    assert.equal(newer.items[1]?.minutes, 25);
+    await press('Use latest plan');
+    assert.equal(field()?.props.value, '22');
+    await press('Save and refit');
+    await until(() => text(new RegExp(`${tomorrow} · 22 min`)), 'reviewed duration on the latest revision');
+    expectedWrite(2, 200, newer.revision, 22);
+    console.log('Mac duration fixture: the host rejected the stale revision with 409, and the 22-minute draft survived for explicit review.');
+
+    const { result: { sessionLessonId } } = await api.studyCommand({
+      kind: 'study.start', commandId: newCommandId(), goalId, activityId: 'retries',
+    });
+    assert.ok(sessionLessonId);
+    const question = await until(async () => (await api.questions(sessionLessonId)).questions[0]?.question, 'Demo practice question');
+    await press('Refresh library');
+    await until(() => control('Open lesson'), 'started practice');
+    assert.equal(control('Edit duration for Safe retries'), undefined);
+    await api.command(sessionLessonId, { kind: 'question.submit', commandId: newCommandId(),
+      questionId: question.id, questionVersion: question.version, answer: '2' });
+    await press('Refresh library');
+    await until(() => text(/Completed · 30 min/), 'completed practice');
+    assert.equal(control('Edit duration for Safe retries'), undefined);
+    assert.ok(control(editLabel));
+
+    const current = await api.studyPlan(goalId);
+    await api.studyCommand({ kind: 'study.archive', commandId: newCommandId(), goalId, expectedRevision: current.revision });
+    const { result: { goalId: fixedGoal } } = await api.studyCommand({ kind: 'study.import', commandId: newCommandId(), share: {
+      ...share, timeline: { kind: 'fixed', dates: { retries: today, integration: tomorrow } },
+    } });
+    await press('open-study-plan');
+    await until(() => text(/Fixed calendar/), 'fixed-date plan');
+    assert.equal(control('Edit duration for Safe retries'), undefined);
+    assert.equal(control(editLabel), undefined);
+    assert.equal(writes.length, 3);
+    console.log('Mac duration fixture: started and completed practice and fixed-date activities offered no editor.');
+
+    const fixed = await api.studyPlan(fixedGoal);
+    await api.studyCommand({ kind: 'study.archive', commandId: newCommandId(), goalId: fixed.id, expectedRevision: fixed.revision });
+    const replacementDate = '2026-01-07';
+    const { result: { goalId: missedGoal } } = await api.studyCommand({
+      kind: 'study.import', commandId: newCommandId(),
+      timing: { ...timing, deadline: replacementDate, availability: [0, 25, 0, 20, 0, 0, 0] },
+      share: {
+        ...share, target: { ...share.target, deadline: replacementDate },
+        proposal: { ...share.proposal, activities: [
+          { ...share.proposal.activities[1]!, minutes: 25, prerequisiteIds: [] },
+        ] },
+      },
+    });
+    const readMissed = () => api.studyPlan(missedGoal);
+    assert.equal((await readMissed()).items[0]?.date, today);
+    host.advanceClock();
+    const overdue = await until(async () => {
+      const plan = await readMissed();
+      return plan.today === tomorrow && plan;
+    }, 'plan after midnight');
+    assert.equal(overdue.items[0]?.suggestedDate, null);
+    await press('open-study-plan');
+    await until(() => text(/No slot fits this session/), 'initial recovery constraint');
+    assert.equal(control('Accept new date'), undefined);
+
+    await press(editLabel);
+    await enter('20');
+    await press('Save and refit');
+    await until(() => text(new RegExp(`Proposed date ${replacementDate}`)), 'replacement date after shortening');
+    assert.ok(text(new RegExp(`${today} · 20 min`)));
+    expectedWrite(3, 200, overdue.revision, 20, missedGoal);
+    const shortened = await readMissed();
+    assert.deepEqual(shortened.items.map(({ date, minutes, suggestedDate }) => ({ date, minutes, suggestedDate })),
+      [{ date: today, minutes: 20, suggestedDate: replacementDate }]);
+
+    await press('Accept new date');
+    await until(() => text(new RegExp(`${replacementDate} · 20 min`)), 'accepted recovery on the calendar');
+    assert.equal((await readMissed()).items[0]?.date, replacementDate);
+    assert.equal(writes.length, 5);
+    const { command, status } = writes[4]!;
+    const { commandId, ...payload } = command;
+    assert.ok(commandId);
+    assert.equal(status, 200);
+    assert.deepEqual(payload, { kind: 'study.reschedule', goalId: missedGoal, expectedRevision: shortened.revision,
+      activityId: 'integration', date: replacementDate });
+    console.log('Mac duration and recovery fixture: shortening overdue work exposed a date, and only acceptance moved the booking.');
+  } finally {
+    globalThis.fetch = realFetch;
+    if (tree) await act(async () => tree?.unmount());
+    try { await host?.stop(); }
+    finally {
+      Reflect.deleteProperty(globalThis, 'learntTestLaunch');
+      await rm(fixture, { recursive: true, force: true });
+    }
+  }
+});
 
 test('Home questions survive two windows, slow writes and a damaged file', async () => {
   let file: string | null = null;

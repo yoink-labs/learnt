@@ -7,6 +7,7 @@ import {
   composerHint,
   composerMode,
   errorText,
+  focused as focusedObservations,
   glossaryExchanges,
   Intents,
   layoutObjects,
@@ -17,10 +18,12 @@ import {
   timeline,
   turnNotice,
   WORLD_LIMIT,
+  whyByTurn,
   type CanvasObject,
   type CommandReceipt,
   type DeviceAppearance,
   type LessonExplorations,
+  type LessonObservations,
   type DiagramPreview,
   type SearchLocation,
   type EffectiveInstructions,
@@ -43,6 +46,7 @@ import { MathText } from './math/MathText';
 import { LessonGlossary } from './Glossary';
 import { PdfCitations } from './PdfCitations';
 import { PracticeHistory } from './PracticeHistory';
+import { LessonEvidence } from './LessonEvidence';
 
 const MESSAGE_LIMIT = 20_000;
 type LessonStyles = ReturnType<typeof makeStyles>;
@@ -51,8 +55,8 @@ function time(iso: string) {
   return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
-function Action({ label, onPress, disabled, styles, link }: { label: string; onPress: () => void; disabled?: boolean; styles: LessonStyles; link?: boolean }) {
-  return <Pressable accessibilityRole={link ? 'link' : 'button'} accessibilityState={{ disabled }} onPress={onPress} disabled={disabled}
+function Action({ label, onPress, disabled, styles, link, expanded }: { label: string; onPress: () => void; disabled?: boolean; styles: LessonStyles; link?: boolean; expanded?: boolean }) {
+  return <Pressable accessibilityRole={link ? 'link' : 'button'} accessibilityState={{ disabled, expanded }} onPress={onPress} disabled={disabled}
     style={({ pressed }) => [styles.action, pressed && styles.actionPressed, disabled && styles.buttonDisabled]}>
     <Text style={styles.retry}>{label}</Text>
   </Pressable>;
@@ -111,9 +115,9 @@ function KeepReply({ conn, lessonId, messageId, objects, savedId, sequence, open
   </>;
 }
 
-function Item({ item, conn, turn, explore, keep, suggestion, openLesson, styles }: {
+function Item({ item, conn, turn, explore, keep, evidence, suggestion, openLesson, styles }: {
   item: TimelineItem; conn: HostConnection; turn?: Turn; explore?: (id: string) => void;
-  keep?: React.ReactNode; suggestion?: string; openLesson: (lessonId: string, messageId?: string) => void; styles: LessonStyles;
+  keep?: React.ReactNode; evidence?: React.ReactNode; suggestion?: string; openLesson: (lessonId: string, messageId?: string) => void; styles: LessonStyles;
 }) {
   if (item.kind === 'message') {
     const m = item.message;
@@ -152,6 +156,7 @@ function Item({ item, conn, turn, explore, keep, suggestion, openLesson, styles 
           <Action styles={styles} label="Resume lesson" onPress={() => openLesson(related.lessonId)} />
         </View>}
         {suggestion && <Text style={styles.meta}>Suggested exploration · {suggestion}</Text>}
+        {evidence}
         {action}
         {keep}
       </View>
@@ -254,6 +259,20 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
   const draftState = useLessonDraft(conn, lessonId, connection === 'live');
   const { draft, selection } = draftState;
   const transcript = useTranscriptPosition(conn, lessonId, windowId, positions);
+  const [observations, setObservations] = useState<LessonObservations | null>(null);
+  const [evidenceReply, setEvidenceReply] = useState<string | null>(null);
+  const sequence = state?.sequence;
+  useEffect(() => {
+    if (sequence === undefined) return;
+    let active = true;
+    conn.api.observations(lessonId).then(
+      (data) => { if (active) setObservations(data); },
+      () => { /* A later lesson event or reconnect retries the read. */ },
+    );
+    return () => { active = false; };
+  }, [conn, lessonId, sequence, connection]);
+  const lessonObservations = observations?.lessonId === lessonId ? observations : null;
+  const evidenceByTurn = useMemo(() => whyByTurn(lessonObservations), [lessonObservations]);
   const [explorations, setExplorations] = useState<LessonExplorations | null>(null);
   const [exploreError, setExploreError] = useState<string | null>(null);
   const [exploreBusy, setExploreBusy] = useState(false);
@@ -649,8 +668,16 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
           const turn = item.kind === 'message' && item.message.author === 'learner' ? turnsByMessage.get(item.message.id)
             : state?.turns[item.kind === 'message' ? item.message.turnId : item.turnId];
           const message = item.kind === 'message' ? item.message : null;
+          const evidenceIds = message?.author === 'tutor' ? evidenceByTurn.get(message.turnId) : undefined;
+          const evidenceOpen = evidenceReply === message?.id;
           const row = <Item styles={styles} key={item.kind === 'message' ? item.message.id : `provisional-${item.turnId}`} item={item} conn={conn} turn={turn} openLesson={openFromHere}
             explore={explorations && !exploreBusy ? startExploration : undefined}
+            evidence={message && evidenceIds && <>
+              <Action styles={styles} label="Why does the tutor think this?" expanded={evidenceOpen}
+                onPress={() => setEvidenceReply(evidenceOpen ? null : message.id)} />
+              {evidenceOpen && <LessonEvidence views={focusedObservations(lessonObservations, evidenceIds)} conn={conn}
+                colors={colors} scale={scale} onMessage={openFromHere} />}
+            </>}
             keep={state && message?.author === 'tutor' ? <KeepReply conn={conn} lessonId={lessonId} messageId={message.id}
               objects={notebookObjects} sequence={state.sequence} savedId={keptReplies.get(message.id)}
               openCanvas={(id) => openClassroom('canvas', id)} styles={styles} /> : undefined}
