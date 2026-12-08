@@ -10,6 +10,8 @@ import { Diagram } from './QuestionBankView';
 
 type Palette = typeof import('./theme').colors;
 type Styles = ReturnType<typeof makeStyles>;
+// Photos address a live canvas placement in libraries serving the newer protocol.
+type AppearanceSource = ConceptSource | { kind: 'photo'; lessonId: string; objectId: string };
 type OpenSource = (location: SearchLocation) => void;
 const rowHeight = 206;
 const nodeRadius = (references: number) => Math.min(78, 48 + 10 * Math.sqrt(Math.max(0, references - 1)));
@@ -122,13 +124,13 @@ function CanvasAppearance({ conn, source, width, styles }: {
 }
 
 function Appearance({ conn, evidence, onOpen, width, styles, testID }: {
-  conn: MacHostConnection; evidence: ConceptEvidence; onOpen: OpenSource; width: number; styles: Styles; testID: string;
+  conn: MacHostConnection; evidence: Omit<ConceptEvidence, 'source'> & { source: AppearanceSource }; onOpen: OpenSource; width: number; styles: Styles; testID: string;
 }) {
   const [preview, setPreview] = useState(false);
   const { source, lessonTitle, quote, available } = evidence;
-  const label = source.kind === 'notebook' ? 'Notebook passage' : source.kind === 'message' ? 'Chat passage' : 'Canvas object';
+  const label = source.kind === 'notebook' ? 'Notebook passage' : source.kind === 'message' ? 'Chat passage' : source.kind === 'photo' ? 'Photo' : 'Canvas object';
   const action = source.kind === 'notebook' ? 'Open in notebook' : source.kind === 'message' ? 'Open in chat'
-    : preview ? 'Hide canvas object' : 'View canvas object';
+    : source.kind === 'photo' ? 'Open photo' : preview ? 'Hide canvas object' : 'View canvas object';
   return <View style={styles.evidence} testID={testID}>
     <Text style={styles.evidenceTitle}>{lessonTitle}</Text>
     <Text style={styles.meta}>{source.kind === 'object' ? `${label} · Revision ${source.revision}` : label}</Text>
@@ -140,6 +142,7 @@ function Appearance({ conn, evidence, onOpen, width, styles, testID }: {
           kind: 'notebook', lessonId: source.lessonId, pageId: source.pageId,
           blockId: source.blockId, passageRevision: source.revision,
         });
+        else if (source.kind === 'photo') onOpen({ kind: 'object', lessonId: source.lessonId, objectId: source.objectId });
         else onOpen(source);
       }}>
       <Text style={styles.actionText}>{action}</Text>

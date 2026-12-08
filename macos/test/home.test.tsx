@@ -284,6 +284,25 @@ test('Mac Concept map shows two appearances and opens a notebook backlink at the
     });
     assert.deepEqual(scrolls, [{ y: 368, animated: false }]);
     console.log('Notebook backlink → Distributed systems → Clock lab notes → exact second passage at 368 pt in the same window.');
+
+    // A newer host can return live photo placements before this client updates its protocol package.
+    const photo = { kind: 'photo', lessonId: signalLesson.id, objectId: 'receiver-photo' };
+    const evidence = { source: photo, available: true, quote: timing, lessonTitle: signalLesson.title };
+    const fetchHost = globalThis.fetch;
+    t.mock.method(globalThis, 'fetch', (input, init) => String(input).endsWith('/concepts')
+      ? Promise.resolve(Response.json({
+        concepts: [{ id: 'receiver', name: 'Receiver', referenceCount: 1, appearances: [evidence] }], connections: [],
+      }))
+      : fetchHost(input, init));
+    await press('open-concept-map');
+    await press('concept-node-receiver');
+    assert.equal(find('concept-appearance-open')?.props.accessibilityLabel, 'Open photo, GPS measurements');
+    await press('concept-appearance-open');
+    await until(() => find('search-target'), 'live photo destination');
+    assert.ok(tree!.root.findAll((item) => item.props.target?.kind === 'object').some((item) =>
+      item.props.target.lessonId === photo.lessonId && item.props.target.objectId === photo.objectId &&
+      item.props.target.revision === undefined));
+
   });
 
 test('Mac Home persists isolated question retries, respects Settings, continues drafts and opens due practice',
