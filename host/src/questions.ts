@@ -106,6 +106,15 @@ export function choiceKey(criteria: Extract<AnswerCriteria, { key: unknown }>): 
   return criteria.kind === "true_false" ? [criteria.key ? 0 : 1] : criteria.key;
 }
 
+function gradeChoiceAnswer(criteria: Extract<AnswerCriteria, { key: unknown }>, choices: number[]): AnswerResult {
+  const options = questionOptions(criteria)!;
+  const key = choiceKey(criteria);
+  const correct = choices.length === key.length && key.every((index) => choices.includes(index));
+  return { kind: "choice", status: correct ? "correct" : "incorrect", correct, choices,
+    labels: choices.map((index) => options[index]!),
+    feedback: correct ? "Your selection is correct." : "Check the options and try again." };
+}
+
 export function toQuestion(row: Row): Question {
   const criteria = criteriaOf(row);
   let presentation: Question["criteria"];
@@ -595,11 +604,7 @@ export class QuestionStore {
           || (criteria.kind !== "multiple_choice" && choices.length !== 1)) {
           throw new InvalidPayload("Select valid choices for this question.");
         }
-        const key = choiceKey(criteria);
-        const correct = choices.length === key.length && key.every((index) => choices.includes(index));
-        result = { kind: "choice", status: correct ? "correct" : "incorrect", correct, choices,
-          labels: choices.map((index) => options[index]!),
-          feedback: correct ? "Your selection is correct." : "Check the options and try again." };
+        result = gradeChoiceAnswer(criteria, choices);
       } else if (criteria.kind !== "ring_intersection") {
         if (cmd.choices !== undefined || cmd.markIds?.length) throw new InvalidPayload("This question takes a typed answer.");
         if (cmd.answer === undefined || !cmd.answer.trim()) throw new InvalidPayload("body.answer: type your answer first");
@@ -733,7 +738,9 @@ export class QuestionStore {
 
   private insertAttemptIn(attempt: Attempt, commandId: string): LessonEvent {
     this.requireDiagnosticOpen(attempt.lessonId);
-    if (!(attempt.offline && "kind" in attempt.result && attempt.result.kind === "open_text")) {
+    const preservesDraft = attempt.offline && "kind" in attempt.result
+      && (attempt.result.kind === "open_text" || attempt.result.kind === "choice");
+    if (!preservesDraft) {
       this.db.run("DELETE FROM question_answer_drafts WHERE question_id = ? AND question_version = ?", attempt.questionId, attempt.questionVersion);
     }
     const event = this.store.appendEvent(attempt.lessonId, "attempt.submitted", commandId, { attempt });
@@ -787,7 +794,9 @@ export class QuestionStore {
       result = gradeNumericAnswer(criteria, answer, parseNumberAnswer(answer)!);
     } else if (criteria.kind === "open_text" && answer !== null) {
       result = { kind: "open_text", status: "ungraded", correct: false, feedback: "Your response was saved for tutor review." };
-    } else if (criteria.kind === "ring_intersection" && answer === null) {
+    } else if (criteria.kind === "single_choice" && "choices" in upload.answer) {
+      result = gradeChoiceAnswer(criteria, upload.answer.choices);
+    } else if (criteria.kind === "ring_intersection" && "marks" in upload.answer) {
       const rings = criteria.ringIds.map((id) => objects.find((object) => object.id === id)!);
       result = gradeRingAnswer(rings.map(ringCircle), selected, criteria.tolerance);
     } else {

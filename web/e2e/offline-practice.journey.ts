@@ -117,3 +117,115 @@ test("downloads an open response, retries its sync and gets feedback on the froz
   await expect(historical.getByRole("textbox", { name: "Your answer" })).toHaveValue(answer);
   await expect(historical.getByTestId("answer-result")).toContainText("You kept the original key.");
 });
+
+test("saves a single-choice answer before reveal and syncs it once after losing the acknowledgement", async ({ page, context, host }, testInfo) => {
+  const prompt = "Which Python type stores key-value pairs?";
+  const explanation = "A dictionary maps each key to a value.";
+  await page.goto(host.signIn);
+  await page.getByRole("textbox", { name: "Your question", exact: true }).fill("Prepare dictionary practice");
+  await page.getByRole("button", { name: "Start lesson" }).click();
+  await expect(page.getByTestId("tutor-message")).toContainText("The dictionary question is ready.");
+  const lesson = host.origin + "/api/v1" + new URL(page.url()).hash.slice(1).split("?")[0];
+  const command = async (data: Record<string, unknown>) => {
+    const response = await page.request.post(lesson + "/commands", { headers: { Origin: host.origin }, data });
+    expect(response.ok(), await response.text()).toBe(true);
+  };
+  const readQuestion = async () => {
+    const response = await context.request.get(lesson + "/questions");
+    expect(response.ok(), await response.text()).toBe(true);
+    const result: LessonQuestions = await response.json();
+    return result.questions.find(({ question }) => question.id === "dictionary-choice")!;
+  };
+  await command({ commandId: "save-dictionary", kind: "card.save", questionId: "dictionary-choice" });
+
+  const practiceUrl = host.origin + "/#/practice";
+  await page.goto(practiceUrl);
+  await page.getByRole("textbox", { name: "Practice goal" }).fill("Python collections");
+  await page.getByRole("button", { name: "Prepare questions" }).click();
+  const card = page.getByRole("checkbox", { name: /Which Python type stores key-value pairs/ });
+  await expect(card).toBeVisible();
+  await card.check();
+  const downloadRequest = page.waitForResponse("**/api/v1/practice/downloads");
+  await page.getByRole("button", { name: "Download selected questions" }).click();
+  const download = await (await downloadRequest).json();
+  expect(download.questions).toEqual([expect.objectContaining({
+    kind: "single_choice", version: 1, prompt, explanation,
+    criteria: { kind: "single_choice", options: ["List", "Dictionary", "Tuple"], key: [1] },
+  })]);
+  const selected = { cardId: download.questions[0].cardId, version: 1 };
+  for (const capability of [undefined, "open_text_v1"]) {
+    const query = new URLSearchParams({ goal: "Python collections", ...(capability && { capability }) });
+    const recommendations = await page.request.get(host.origin + "/api/v1/practice?" + query);
+    expect(recommendations.ok()).toBe(true);
+    expect(await recommendations.json()).toMatchObject({ cards: [] });
+    const legacyDownload = await page.request.post(host.origin + "/api/v1/practice/downloads", {
+      headers: { Origin: host.origin }, data: { goal: "Python collections", cards: [selected], capability },
+    });
+    expect(legacyDownload.status()).toBe(400);
+  }
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+  await command({ commandId: "revise-dictionary", kind: "message.send", text: "Revise dictionary practice" });
+  await expect.poll(async () => (await readQuestion()).question.version).toBe(2);
+
+  await host.stop();
+  await page.reload();
+  await expect(page.getByText("Mac unreachable. Answers stay on this device.")).toBeVisible();
+  await page.getByRole("button", { name: "Open practice" }).click();
+  const save = page.getByRole("button", { name: "Save answer" });
+  await expect(save).toBeDisabled();
+  await expect(page.getByText(explanation)).toHaveCount(0);
+  await page.getByRole("radio", { name: "List" }).check();
+  await page.getByRole("radio", { name: "Dictionary" }).check();
+  await expect(page.getByRole("radio", { name: "List" })).not.toBeChecked();
+  await save.click();
+  await expect(page.getByText(/Answer saved on this device/)).toContainText("Explanation unopened");
+
+  await page.reload();
+  await page.getByRole("button", { name: "Open practice" }).click();
+  const option = page.getByRole("radio", { name: "Dictionary" });
+  await expect(option).toBeChecked();
+  await expect(option).toBeDisabled();
+  await page.getByRole("button", { name: "Reveal explanation" }).click();
+  await expect(page.getByText(explanation)).toBeVisible();
+  await expect(page.getByText(/Answer saved on this device/)).toContainText("Explanation opened after answering");
+  if (process.env.LEARNT_E2E_PROOF === "1") {
+    await page.screenshot({ path: testInfo.outputPath("single-choice-offline.png") });
+  }
+  await page.getByRole("button", { name: "Finish practice" }).click();
+  await expect(page.getByText(/Answers are waiting to sync/)).toBeVisible();
+
+  const uploads: PracticeUpload[] = [];
+  await page.route("**/api/v1/practice/attempts", async (route) => {
+    uploads.push(route.request().postDataJSON());
+    if (uploads.length > 1) return route.continue();
+    const response = await route.fetch({ maxRetries: 0 });
+    expect(response.ok(), await response.text()).toBe(true);
+    await route.abort();
+  });
+  await host.restart();
+  await expect(page.getByText(/All answers synced/)).toBeVisible({ timeout: 12000 });
+  await expect(page.getByText("Dictionary", { exact: true })).toBeVisible();
+  expect(uploads).toHaveLength(2);
+  expect(uploads[0]).toEqual(uploads[1]);
+  expect(uploads[0]).toMatchObject({ questionVersion: 1, answer: { choices: [1] }, revealOrder: "after" });
+
+  const invalidAnswers = [{ choices: [] }, { choices: [1, 2] }, { choices: [3] }, { choices: [1.5] },
+    { choices: [1], text: "Dictionary" }, { text: "Dictionary" }, { marks: [] }];
+  for (const [index, answer] of invalidAnswers.entries()) {
+    const response = await page.request.post(host.origin + "/api/v1/practice/attempts", {
+      headers: { Origin: host.origin }, data: { ...uploads[0], attemptId: "invalid-choice-" + index, answer },
+    });
+    expect(response.status()).toBe(400);
+  }
+  const original = await readQuestion();
+  expect(original.attempts).toHaveLength(1);
+  expect(original.attempts[0]).toMatchObject({
+    id: uploads[0]!.attemptId, questionVersion: 1, assistance: [],
+    result: { kind: "choice", choices: [1], labels: ["Dictionary"], correct: true },
+    offline: { revealOrder: "after" },
+  });
+  const reveals = original.evidence.filter((item) => item.kind === "reveal");
+  expect(reveals).toHaveLength(1);
+  expect(reveals[0]).toMatchObject({ questionVersion: 1, text: explanation });
+  expect(reveals[0]!.sequence).toBeGreaterThan(original.attempts[0]!.sequence);
+});

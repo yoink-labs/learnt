@@ -132,12 +132,13 @@ export function createHostApi(opts: HostApiOptions = {}) {
     session: (signal?: AbortSignal) => call<SessionInfo>("/session", { signal }),
     diagnostics: () => call<HostDiagnostics>("/diagnostics"),
     tutor: () => call<TutorInfo>("/tutor"),
-    practiceChoices: (goal: string, goalId?: string, capability?: typeof OPEN_TEXT_PRACTICE_V1) =>
+    // Keep the open-text opt-in readable by hosts that predate single-choice downloads.
+    practiceChoices: (goal: string, goalId?: string, capability?: typeof OPEN_TEXT_PRACTICE_V1, singleChoice = false) =>
       call<{ goal: string; cards: PracticeChoice[] }>(`/practice?${new URLSearchParams({
-        goal, ...(goalId ? { goalId } : {}), ...(capability ? { capability } : {}),
+        goal, ...(goalId ? { goalId } : {}), ...(capability ? { capability } : {}), ...(singleChoice ? { singleChoice: "1" } : {}),
       })}`),
-    practiceDownload: (goal: string, cards: { cardId: string; version: number }[], capability?: typeof OPEN_TEXT_PRACTICE_V1) =>
-      call<PracticeDownload>("/practice/downloads", { method: "POST", body: JSON.stringify({ goal, cards, capability }) }),
+    practiceDownload: (goal: string, cards: { cardId: string; version: number }[], capability?: typeof OPEN_TEXT_PRACTICE_V1, singleChoice = false) =>
+      call<PracticeDownload>("/practice/downloads", { method: "POST", body: JSON.stringify({ goal, cards, capability, ...(singleChoice && { singleChoice }) }) }),
     practiceUpload: (upload: PracticeUpload) =>
       call<{ attemptId: string }>("/practice/attempts", { method: "POST", body: JSON.stringify(upload) }),
     practiceFeedback: (downloadId: string, attemptId: string) =>
