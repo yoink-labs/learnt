@@ -4,7 +4,7 @@ import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { DemoAdapter, FRACTIONS_FIXTURE, GPS_FIXTURE, type TutorAdapter, type TutorPrompt, type TurnSink } from "@learnt/bridge";
-import { commonIntersections, HttpError, studyDate, type LessonCommand, type LessonQuestions, type PracticeUpload } from "@learnt/protocol";
+import { commonIntersections, HttpError, isQuestionOpen, studyDate, type LessonCommand, type LessonQuestions, type PracticeUpload } from "@learnt/protocol";
 import { describe, expect, it } from "vitest";
 import { proseBlock } from "../src/terminalView.ts";
 import { runTerminal } from "../src/terminal.ts";
@@ -280,6 +280,59 @@ it("records a terminal hint before the first attempt and preserves the attempt a
     expect(reopened).toContain(`Revealed answer\n  ${step.solution}`);
     expect(reopened).toContain(`Check\n  ${attempt!.result.feedback}\nHelp before submission\n  Hint 1\n    ${step.hints[0]}`);
     expect(await questionState()).toEqual(afterReveal);
+  } finally {
+    await close();
+  }
+});
+
+it("records a clarification on the open question version once after a lost receipt and preserves the message draft", async () => {
+  const tutor = new FakeAdapter({ reply: "Start by finding a common denominator." });
+  const { browser, close, terminal } = await classroom(tutor);
+  try {
+    const lesson = await browser.createLesson("Clarify fractions");
+    const { turnId } = (await browser.send(lesson, "Teach me how to add fractions")).json().result;
+    await browser.waitSettled(lesson);
+    const connection = await connectTerminal(browser.host.settings.dataDir, browser.port);
+    const questionId = "common_denominator";
+    const prompt = "Which common denominator would you use?";
+    const openQuestion = (prompt: string) => browser.host.questions.apply(lesson, {
+      kind: "question.open", commandId: cid(), questionId, prompt,
+      criteria: { kind: "numeric", value: 12, tolerance: 0 },
+    }, { author: "tutor", turnId });
+    openQuestion("What is the common denominator?");
+    openQuestion(prompt);
+    const before = await connection.api.snapshot(lesson);
+    const text = "Why use 12  instead of 6?";
+    const draft = "Keep my message draft";
+    const send = connection.api.command;
+    const commands: LessonCommand[] = [];
+    connection.api.command = async <R>(lessonId: string, command: LessonCommand) => {
+      commands.push(command);
+      const receipt = await send<R>(lessonId, command);
+      if (commands.length === 1) throw new HttpError(0, "network", "Lost clarification receipt.");
+      return receipt;
+    };
+
+    const output = await terminal([
+      ":lessons", ":open 1", `:draft ${draft}`, ":ask   ", `:ask ${text}`, `:ask ${text}`, ":retry", ":show", ":quit",
+    ].join("\n") + "\n", connection);
+    expect(output).toContain("Use :ask followed by your clarification question.");
+    expect(output).toContain("Lost clarification receipt. Use :retry to resend the same command.");
+    expect(output).toContain("Use :retry to resolve the pending command first.");
+    expect(output.match(/Clarification recorded\./g)).toHaveLength(1);
+    expect(output.split("Clarification recorded.")[1]).toContain(prompt);
+    expect(commands).toEqual([expect.objectContaining({
+      kind: "question.record", questionId, questionVersion: 2, evidence: { kind: "clarification", text },
+    }), commands[0]]);
+
+    const [after] = (await connection.api.questions(lesson)).questions;
+    expect(after).toMatchObject({
+      attempts: [], evidence: [{ kind: "clarification", author: "learner", questionId, questionVersion: 2, text }],
+    });
+    expect(isQuestionOpen(after!)).toBe(true);
+    expect((await connection.api.snapshot(lesson)).messages).toEqual(before.messages);
+    expect(await terminal(":quit\n")).toContain(`Message draft\n  ${draft}`);
+    expect(await terminal(`:skip\n:ask ${text}\n:quit\n`)).toContain("No question is open. Use :show to refresh.");
   } finally {
     await close();
   }

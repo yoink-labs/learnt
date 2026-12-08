@@ -116,6 +116,15 @@ it("lists due reviews and opens, resumes, and refreshes the review lesson", asyn
       const reopened = (await studyReview.mock.results.at(-1)?.value)?.result.sessionLessonId;
       if (!reopened) throw new Error("The reconnected fixture did not return a review lesson.");
       await host.waitSettled(reopened);
+      const [before] = (await api.questions(reopened)).questions;
+      const clarification = "Does the current page count?";
+      input.write(`:show\n:ask ${clarification}\n`);
+      await expect.poll(() => reconnectedTranscript).toContain("Clarification recorded.");
+      expect(reconnectedTranscript).toContain("Message draft\n  Count the remaining pages");
+      const [after] = (await api.questions(reopened)).questions;
+      expect(after).toMatchObject({ attempts: [], evidence: [{
+        kind: "clarification", text: clarification, questionId: before!.question.id, questionVersion: before!.question.version,
+      }] });
       const response = await host.send(reopened, "I am checking the pagination example.");
       expect(response.status, response.text).toBe(200);
       await expect.poll(() => reconnectedTranscript).toContain("I am checking the pagination example.");
