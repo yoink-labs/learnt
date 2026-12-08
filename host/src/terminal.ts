@@ -5,7 +5,7 @@ import WebSocket from "ws";
 import {
   activeQuestion, HttpError, isQuestionOpen, markBox, MARK_SIZE, newCommandId, openLessonFeed, questionOptions, WORLD_LIMIT,
   type CancelTurnResult, type Lesson, type LessonCommand, type LessonFeedState, type LessonQuestions, type LessonSnapshot,
-  type PracticeCardResult, type QuestionState, type ReadingState, type RecordEvidenceResult, type SaveCardResult, type SubmitAnswerResult, type Turn,
+  type Message, type PracticeCardResult, type QuestionState, type ReadingState, type RecordEvidenceResult, type RelatedLesson, type SaveCardResult, type SubmitAnswerResult, type Turn,
 } from "@learnt/protocol";
 import { MAX_MESSAGE } from "./protocol.ts";
 import { BANK_HELP, terminalBank } from "./terminalBank.ts";
@@ -19,6 +19,8 @@ const HELP = `Terminal classroom
   :lessons          List lessons
   :open <number>    Open a lesson from the list
   :resume           Continue the most recent lesson
+  :source <number>  Inspect a cited exchange in place
+  :resume-lesson <number>  Resume the lesson from a tutor citation
   :show             Refresh transcript, question, draft, and diagram
   <text>            Save text as your message draft
   :draft <text>     Set the draft explicitly; :draft clears it
@@ -56,7 +58,7 @@ interface OpenLesson {
   snapshot: LessonSnapshot;
   question: QuestionState | null;
   questions: LessonQuestions["questions"];
-  draft: Pick<ReadingState, "draft" | "draftAt">;
+  draft: Pick<ReadingState, "draft" | "draftAt"> & { unsaved?: true };
   scope?: QuestionScope;
 }
 
@@ -97,6 +99,27 @@ export async function runTerminal(
   let reviewedSequence = 0;
   let seenMessages = new Set<string>();
   let seenTurns = new Map<string, Turn["status"]>();
+  // Keep printed command targets stable across refreshes, feed updates, and lesson switches.
+  const sources: RelatedLesson[] = [];
+
+  function renderMessage(message: Message): string {
+    const source = message.relatedLesson;
+    if (message.author !== "tutor" || !source) return transcriptLine(message);
+    const index = sources.findIndex(({ lessonId, messageId }) => lessonId === source.lessonId && messageId === source.messageId);
+    return transcriptLine(message, index === -1 ? sources.push(source) : index + 1);
+  }
+
+  async function citedExchange(verb: string, arg: string) {
+    const source = /^[1-9]\d*$/.test(arg) ? sources[Number(arg) - 1] : undefined;
+    if (!source) throw new Error(`Use ${verb} with a citation number shown in a tutor reply.`);
+    const snapshot = await api.snapshot(source.lessonId).catch((err: unknown) => {
+      if (err instanceof HttpError && err.status === 404) return null;
+      throw err;
+    });
+    const cited = snapshot?.messages.find(({ id }) => id === source.messageId);
+    if (!snapshot || !cited) throw new Error("The cited exchange is no longer available.");
+    return { snapshot, cited };
+  }
 
   function flushUpdates(): boolean {
     if (!feed) return false;
@@ -108,7 +131,7 @@ export async function runTerminal(
       for (const message of state.messages) {
         if (seenMessages.has(message.id)) continue;
         seenMessages.add(message.id);
-        updates.push(transcriptLine(message));
+        updates.push(renderMessage(message));
       }
       let completed = false;
       const turns = Object.values(state.turns);
@@ -159,7 +182,7 @@ export async function runTerminal(
     seenTurns = new Map(snapshot.turns.map((turn) => [turn.id, turn.status]));
     write(`\n${terminalText(snapshot.lesson.title)}\n\nTranscript`);
     if (!snapshot.messages.length) write("  No messages yet.");
-    for (const message of snapshot.messages) write(transcriptLine(message));
+    for (const message of snapshot.messages) write(renderMessage(message));
     const last = snapshot.turns.at(-1);
     if (last && last.status !== "completed") write(turnLine(last, true));
     if (typeof scope === "object" && !question) {
@@ -191,6 +214,10 @@ export async function runTerminal(
   async function open(lessonId: string, scope?: QuestionScope, nextConnection = connection): Promise<void> {
     const practice = typeof scope === "object";
     if (pending && !practice) throw new Error("Resolve the pending command with :retry before opening another lesson.");
+    if (!practice && current?.draft.unsaved) {
+      const { draft, draftAt } = current.draft;
+      current.draft = await api.saveReading(current.snapshot.lesson.id, { clientId: CLIENT_ID, draft, draftAt });
+    }
     const { api: lessonApi, headers, eventsUrl } = nextConnection;
     const reading = await lessonApi.saveReading(lessonId, { clientId: CLIENT_ID, opened: true });
     const draft = practice && current?.snapshot.lesson.id === lessonId ? current.draft : reading;
@@ -324,6 +351,19 @@ export async function runTerminal(
         else write("No lessons yet. Start one in the graphical classroom.");
         return true;
       }
+      case ":source":
+      case ":resume-lesson": {
+        const { snapshot, cited } = await citedExchange(verb, arg);
+        if (verb === ":resume-lesson") await open(snapshot.lesson.id);
+        else {
+          write(textBlock("Cited exchange", snapshot.lesson.title));
+          for (const message of snapshot.messages) {
+            if (message.turnId === cited.turnId) write(transcriptLine(message));
+          }
+          write(`Resume lesson · :resume-lesson ${arg}`);
+        }
+        return true;
+      }
     }
     if (verb === ":retry" && pending) {
       await dispatch(pending.lessonId, pending.command);
@@ -439,7 +479,7 @@ export async function runTerminal(
         const draft = verb === ":draft" ? line.trimStart().slice(":draft".length).trimStart() : line;
         if (draft.length > MAX_MESSAGE) throw new Error(`Message drafts can be up to ${MAX_MESSAGE} characters.`);
         const draftAt = Math.max(Date.now(), view.draft.draftAt + 1);
-        view.draft = { draft, draftAt };
+        view.draft = { draft, draftAt, unsaved: true };
         try {
           view.draft = await api.saveReading(lessonId, { clientId: CLIENT_ID, draft, draftAt });
           write(view.draft.draft ? "Draft saved. Use :send to submit it." : "Draft cleared.");

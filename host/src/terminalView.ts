@@ -19,8 +19,16 @@ export function proseBlock(label: string, text: string): string {
   return textBlock(label, terminalProse(terminalText(text.replaceAll("\t", "    "))));
 }
 
-export function transcriptLine(message: Message): string {
-  return message.author === "tutor" ? proseBlock("Tutor", message.text) : textBlock("You", message.text);
+export function transcriptLine(message: Message, sourceNumber?: number): string {
+  if (message.author !== "tutor") return textBlock("You", message.text);
+  const reply = proseBlock("Tutor", message.text);
+  if (!message.relatedLesson || sourceNumber === undefined) return reply;
+  const title = terminalText(message.relatedLesson.lessonTitle).replaceAll("\n", " ");
+  return [
+    reply,
+    `  Earlier material · ${title} · :source ${sourceNumber}`,
+    `  Resume lesson · :resume-lesson ${sourceNumber}`,
+  ].join("\n");
 }
 
 function submittedAnswer({ answer, result, selected }: Attempt): string {
