@@ -20,7 +20,7 @@ export type AuthoredQuestion =
       solution?: string;
     } & (
       | { kind: "single" | "multiple"; options: string[]; key: number[] }
-      | { kind: "text" | "code"; rubric: string }
+      | { kind: "text" | "code"; publicCriteria?: string; rubric: string }
     ));
 
 export interface AssessmentDraft {
@@ -35,6 +35,7 @@ export interface AssessmentItem {
   kind: "numeric" | "diagram" | "single" | "multiple" | "text" | "code";
   prompt: string;
   skill: QuestionSkill;
+  publicCriteria?: string;
   options?: string[];
   unit?: string;
   diagram?: { objects: CanvasObject[]; sequence: number };

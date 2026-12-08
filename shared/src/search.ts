@@ -105,7 +105,7 @@ export function searchLink(location: SearchLocation): string {
       return location.attachment ? `${message}&asset=${encodeURIComponent(location.attachment.hash)}&page=${location.attachment.page}` : message;
     }
     case "question":
-      return location.messageId ? `${lesson}?message=${encodeURIComponent(location.messageId)}` : lesson;
+      return `${lesson}?question=${encodeURIComponent(location.questionId)}&version=${location.version}${location.messageId ? `&message=${encodeURIComponent(location.messageId)}` : ""}`;
     case "object":
       return `${lesson}?object=${encodeURIComponent(location.objectId)}${location.revision === undefined ? "" : `&rev=${location.revision}`}`;
     case "notebook":

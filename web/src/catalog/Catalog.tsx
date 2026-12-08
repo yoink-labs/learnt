@@ -61,7 +61,7 @@ function PackMaterials({ pack, openActivity, busy, verified }: {
           <ActivityContent activity={activity} />
           <p className="catalog-meta">Sources · {activity.sourceIds.map((id) => pack.sources.find((credit) => credit.id === id)?.title).join(", ")}</p>
           <PackFiles files={(pack.assets ?? []).filter(({ id }) => activity.assetIds?.includes(id))}
-            sources={pack.sources} display={openActivity ? "library" : verified ? "inline" : undefined} />
+            sources={pack.sources} activity={activity} display={openActivity ? "library" : verified ? "inline" : undefined} />
         </details>
         {openActivity && <button className="btn btn--secondary btn--small" type="button" disabled={busy}
           aria-label={`Open lesson: ${activity.title}`} onClick={() => openActivity(activity.id)}>Open lesson</button>}

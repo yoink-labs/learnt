@@ -386,6 +386,10 @@ export const historyCommands = {
     commandId, kind: lit("canvas.undo_tutor"), gestureId: str({ min: 1, max: 160 }),
     previewToken: pattern(/^[a-f0-9]{64}$/, "expected a preview token"),
   }),
+  "canvas.confirm_undo": obj({
+    commandId, kind: lit("canvas.confirm_undo"), gestureId: str({ min: 1, max: 160 }),
+    previewToken: pattern(/^[a-f0-9]{64}$/, "expected a preview token"),
+  }),
   "canvas.redo": obj({ commandId, kind: lit("canvas.redo"), expectedGestureId: optional(str({ min: 1, max: 160 })) }),
 } satisfies Record<string, Check>;
 
@@ -860,6 +864,7 @@ export const bankCard = obj({
 const bankEntryShape = {
   card: bankCard,
   lessonTitle: str(),
+  goalTitles: optional(arr(str())),
   question,
   firstAttempt: nullable(attempt),
   attempts: int({ min: 0 }),
@@ -1413,13 +1418,14 @@ const authoredPrompt = {
   prompt: assessmentText, skill: obj({ id: assessmentLabel, label: assessmentLabel }),
   hint: optional(assessmentText), solution: optional(assessmentText),
 };
+const writtenAssessmentCriteria = { publicCriteria: optional(assessmentText), rubric: assessmentText };
 const assessmentQuestion = union("kind", {
   keep: obj({ kind: lit("keep"), index: int({ min: 0 }) }),
   bank: obj({ kind: lit("bank"), cardId: objectIdCheck }),
   single: obj({ kind: lit("single"), ...authoredPrompt, ...assessmentOptions }),
   multiple: obj({ kind: lit("multiple"), ...authoredPrompt, ...assessmentOptions }),
-  text: obj({ kind: lit("text"), ...authoredPrompt, rubric: assessmentText }),
-  code: obj({ kind: lit("code"), ...authoredPrompt, rubric: assessmentText }),
+  text: obj({ kind: lit("text"), ...authoredPrompt, ...writtenAssessmentCriteria }),
+  code: obj({ kind: lit("code"), ...authoredPrompt, ...writtenAssessmentCriteria }),
 });
 const assessmentAnswer: Check = (value, path) => typeof value === "string"
   ? str({ max: 8000 })(value, path)

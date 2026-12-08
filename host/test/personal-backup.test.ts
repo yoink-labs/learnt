@@ -4,9 +4,15 @@ import { join } from "node:path";
 import sharp from "sharp";
 import { expect, it } from "vitest";
 import { DemoAdapter, gpsIds } from "@learnt/bridge";
-import { commonIntersections, createHostApi, markBox, ringCircle, type LessonQuestions } from "@learnt/protocol";
+import { commonIntersections, createHostApi, filterBank, markBox, ringCircle, type LessonQuestions, type SaveCardResult } from "@learnt/protocol";
+import { AssetStore } from "../src/assets.ts";
+import { BankStore } from "../src/bank.ts";
+import { CanvasStore, LEARNER } from "../src/canvas.ts";
 import { dbPath } from "../src/config.ts";
 import { Database, MIGRATIONS } from "../src/db.ts";
+import { updateLessonAsset } from "../src/lessonAssets.ts";
+import { savePersonalBackup } from "../src/personalBackup.ts";
+import { QuestionStore } from "../src/questions.ts";
 import { Store } from "../src/store.ts";
 import { cid, startHost, tempDir, type Running } from "./harness.ts";
 
@@ -122,6 +128,92 @@ it("restores the original card diagram, saved notebook and historical image in a
   });
   expect(restoredBytes.status).toBe(200);
   expect(readFileSync(join(dataDir, "assets", hash))).toEqual(readFileSync(join(source, "assets", hash)));
+});
+
+it.each([
+  { version: 58, pending: ["0059_asset_captions.sql", "0060_bank_objective_lesson.sql"] },
+  { version: 59, pending: ["0060_bank_objective_lesson.sql"] },
+])("upgrades a populated $version library directly and from its personal backup", async ({ version, pending }) => {
+  const dataDir = tempDir();
+  const db = new Database(dbPath({ dataDir }));
+  const lessonTitle = "Reliable retries";
+  const ownerTitle = "Platform interview";
+  const linkedTitle = "Payments certification";
+  const caption = version === 59 ? "Payment sequence sketch" : "";
+  const prompt = "How many charges succeed?";
+  const bytes = await sharp({ create: { width: 8, height: 8, channels: 3, background: "#336688" } }).png().toBuffer();
+  let lessonId: string;
+  let cardId: string;
+  let hash: string;
+  try {
+    db.migrate(MIGRATIONS.filter(([name]) => Number(name.slice(0, 4)) <= version));
+    const store = new Store(db);
+    const canvas = new CanvasStore(store);
+    const questions = new QuestionStore(store, canvas);
+    const bank = new BankStore(store, canvas);
+    const owner = store.createLesson(cid(), ownerTitle).receipt.lessonId;
+    const linked = store.createLesson(cid(), linkedTitle).receipt.lessonId;
+    lessonId = store.createLesson(cid(), lessonTitle).receipt.lessonId;
+    const { messageId, turnId } = store.sendMessage(lessonId, {
+      commandId: cid(), kind: "message.send", text: "Show me how to retry a payment safely.",
+    }).receipt.result as { messageId: string; turnId: string };
+    ({ hash } = await new AssetStore(db, dataDir).import(bytes));
+    db.write(() => {
+      for (const [id, title] of [[owner, ownerTitle], [linked, linkedTitle]] as const) {
+        db.run("INSERT INTO study_goals (lesson_id, target_json) VALUES (?, ?)", id, JSON.stringify({ title }));
+      }
+      db.run("INSERT INTO study_sessions (goal_id, activity_id, lesson_id, first_message_id) VALUES (?, 'retries', ?, ?)",
+        owner, lessonId, messageId);
+      db.run("INSERT INTO study_objective_links (goal_id, activity_id, owner_id, owner_activity_id, lesson_id) VALUES (?, 'charges', ?, 'retries', ?)",
+        linked, owner, lessonId);
+      db.run("INSERT INTO lesson_assets (lesson_id, asset_hash, name, source, added_at) VALUES (?, ?, 'Payment sketch', 'web', 'now')",
+        lessonId, hash);
+    });
+    if (caption) updateLessonAsset(store, lessonId, hash, 0, { caption });
+    const questionId = "payment-retry";
+    questions.apply(lessonId, {
+      kind: "question.open", commandId: cid(), questionId, prompt, criteria: { kind: "numeric", value: 1, tolerance: 0 },
+    }, { author: "tutor", turnId });
+    store.completeTurn(turnId, prompt, "demo");
+    questions.apply(lessonId, {
+      kind: "question.submit", commandId: cid(), questionId, questionVersion: 1, answer: "1",
+    }, LEARNER);
+    const saved = bank.apply(lessonId, { kind: "card.save", commandId: cid(), questionId }, LEARNER);
+    cardId = (saved.receipt.result as unknown as SaveCardResult).card.id;
+  } finally {
+    db.close();
+  }
+
+  const path = join(tempDir(), "Payment practice.learntbackup");
+  const saved = await savePersonalBackup({ dataDir }, path);
+  const upgrade = new Database(dbPath({ dataDir }));
+  try {
+    expect(upgrade.migrate()).toEqual(pending);
+    expect(upgrade.migrate()).toEqual([]);
+  } finally {
+    upgrade.close();
+  }
+
+  const active = await startHost(dataDir);
+  const { dataDir: restoredDir } = await native(active).restorePersonalBackup(path, saved.fingerprint);
+  const restored = await startHost(restoredDir, { signedIn: false });
+  expect(readFileSync(join(restoredDir, "assets", hash))).toEqual(bytes);
+  for (const host of [active, restored]) {
+    const api = native(host);
+    expect(host.host.db.all("SELECT version, name FROM schema_migrations WHERE version IN (59, 60) ORDER BY version")).toEqual([
+      { version: 59, name: "0059_asset_captions.sql" }, { version: 60, name: "0060_bank_objective_lesson.sql" },
+    ]);
+    const { cards } = await api.bank();
+    for (const title of [ownerTitle, linkedTitle]) {
+      expect(filterBank(cards, title).map(({ card }) => card.id)).toEqual([cardId]);
+    }
+    expect(await api.revisitCard(lessonId, cardId)).toMatchObject({ question: { prompt }, firstAttempt: { answer: "1" } });
+    expect((await api.search(lessonTitle)).results).toContainEqual(expect.objectContaining({ kind: "lesson", lessonId }));
+    expect((await api.lessonAssets(lessonId)).assets).toMatchObject([{ hash, caption }]);
+    if (!caption) await api.captionAsset(lessonId, hash, "Payment sequence sketch");
+    expect((await api.search("payment sequence")).results).toContainEqual(expect.objectContaining({ kind: "asset", lessonId }));
+    expect(host.host.db.all("PRAGMA foreign_key_check")).toEqual([]);
+  }
 });
 
 it.each([

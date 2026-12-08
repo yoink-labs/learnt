@@ -12,8 +12,8 @@
 .notebook-canvas-notice { position: absolute; z-index: 2; left: 12px; top: 12px; max-width: calc(100% - 24px); }
 .notebook { flex: 1; display: flex; min-width: 0; min-height: 0; }
 .notebook-outline { display: flex; flex-direction: column; flex: 0 0 clamp(145px, 15vw, 218px); background: var(--bg-sidebar); border-right: 1px solid var(--border-hairline); padding: 14px 10px; min-height: 0; gap: 10px; }
-.notebook-outline header { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding-inline: 5px; }
-.notebook-outline h2 { margin: 0; font-size: 12px; font-weight: 600; }
+.notebook-outline > header { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding-inline: 5px; }
+.notebook-outline > header h2 { margin: 0; font-size: 12px; font-weight: 600; }
 .notebook-outline ol { list-style: none; overflow: auto; margin: 0; padding: 2px; }
 .notebook-outline li + li { margin-top: 3px; }
 .notebook-outline li button { display: flex; align-items: baseline; text-align: left; gap: 7px; width: 100%; padding: 8px 7px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-secondary); font: inherit; font-size: 12px; cursor: pointer; }
@@ -70,7 +70,7 @@
 @media (max-width: 700px) {
   .classroom--notebook .split__pane:first-child { border-left: 0; }
   .notebook-outline { flex-basis: 106px; padding: 8px 4px; }
-  .notebook-outline header { flex-wrap: wrap; }
+  .notebook-outline > header { flex-wrap: wrap; }
   .notebook-outline li button { padding-inline: 4px; }
 }
 

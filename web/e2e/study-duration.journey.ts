@@ -89,3 +89,46 @@ test("shortens an unstarted activity and refits the saved plan", async ({ page, 
   await expect(row.getByRole("link", { name: "Resume" })).toBeVisible();
   await expect(row.getByRole("button", { name: "Edit duration" })).toHaveCount(0);
 });
+
+test("updates an overdue activity’s recovery slot when its estimate changes", async ({ page, host }) => {
+  const monday = new Date("2026-01-05T12:00:00Z");
+  const tuesday = new Date("2026-01-06T12:00:00Z");
+  await host.setClock(monday);
+  await page.clock.setFixedTime(monday);
+  await page.goto(host.signIn);
+  await page.getByRole("link", { name: "Study plan", exact: true }).click();
+  await page.getByRole("textbox", { name: "Goal", exact: true }).fill("Backend interview practice");
+  await page.getByRole("textbox", { name: "Role or interview details" }).fill("Practice payment APIs before an interview.");
+  await page.getByLabel("Deadline").fill("2026-01-07");
+  await page.getByRole("spinbutton", { name: "Mon minutes" }).fill("25");
+  await page.getByRole("spinbutton", { name: "Tue minutes" }).fill("30");
+  await page.getByRole("spinbutton", { name: "Wed minutes" }).fill("20");
+  await page.getByRole("button", { name: "Research and build plan" }).click();
+  await host.finishResearch(1, "dated");
+  const scheduled = page.locator("section").filter({ has: page.getByRole("heading", { name: "Scheduled sessions" }) });
+  const missed = scheduled.locator(".study-row").filter({ hasText: "Cursor pagination" });
+  await expect(missed).toContainText("Due today · 25 min");
+
+  await host.setClock(tuesday);
+  await page.clock.setFixedTime(tuesday);
+  await page.reload();
+  await expect(missed).toContainText("Overdue · Jan 5 · 25 min");
+  await expect(missed).toContainText("No slot fits this session before the target date.");
+  await missed.getByRole("button", { name: "Edit duration" }).click();
+  await missed.getByRole("spinbutton", { name: "Estimated minutes" }).fill("20");
+  await missed.getByRole("button", { name: "Save and refit" }).click();
+  await expect(missed).toContainText("Overdue · Jan 5 · 20 min");
+  await expect(missed).toContainText("Proposed date Jan 7");
+  await expect(scheduled.locator(".study-row").filter({ hasText: "Safe retries and idempotency" })).toContainText("Due today · 30 min");
+
+  const goalId = new URL(page.url()).hash.split("/").at(-1);
+  const response = await page.request.get(`${host.origin}/api/v1/study/${goalId}`);
+  expect(response.ok()).toBe(true);
+  const saved: StudyPlan = await response.json();
+  expect(saved.items.find(({ id }) => id === "paging")).toMatchObject({
+    date: "2026-01-05", minutes: 20, suggestedDate: "2026-01-07", lessonId: null,
+  });
+  await missed.getByRole("button", { name: "Accept new date" }).click();
+  await expect(missed).toContainText("Jan 7 · 20 min");
+  await expect(missed).not.toContainText("Overdue");
+});

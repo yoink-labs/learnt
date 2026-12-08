@@ -131,7 +131,7 @@ describe("saving an exchange (the learner, from the question card)", () => {
 
     const listed = await bank(g.host, `/api/v1/lessons/${g.lesson}/cards`);
     expect(listed.cards).toHaveLength(1);
-    expect(listed.cards[0]).toMatchObject({ card, lessonTitle: "How GPS finds you", firstAttempt: first, attempts: 1, status: { status: "difficulty" } });
+    expect(listed.cards[0]).toMatchObject({ card, lessonTitle: "How GPS finds you", goalTitles: [], firstAttempt: first, attempts: 1, status: { status: "difficulty" } });
     // The link back to the exchange: the tutor reply that asked the question.
     const asked = (await g.host.snapshot(g.lesson)).messages.find((m) => m.author === "tutor")!;
     expect(listed.cards[0]!.exchange).toEqual({ turnId: asked.turnId, messageId: asked.id });
@@ -468,6 +468,137 @@ describe("migration 0015", () => {
                 VALUES ('card3', 'l', 'q', 1, 'tutor', 'c3', 4, 'a')`))).toThrow();
       expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
       expect(() => db.run("UPDATE questions SET prompt = 'x'")).toThrow(/immutable/);
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe("study goal titles on bank cards", () => {
+  it("resolves current goal titles across direct, review, and shared-objective relationships, updates on rename, and excludes unrelated cards", async () => {
+    const host = await startHost(tempDir(), { tutor: null, adapter: "demo" });
+    const deadline = new Date(Date.now() + 21 * 86_400_000).toISOString().slice(0, 10);
+    const timing = {
+      deadline,
+      timezone: "UTC",
+      availability: [90, 90, 90, 90, 90, 90, 90],
+    };
+    const retries = {
+      id: "retries", title: "Safe retries", skillId: "backend.idempotency",
+      description: "Trace a retry.", minutes: 30, sourceIndexes: [0],
+    };
+    const paging = {
+      id: "paging", title: "Cursor pagination", skillId: "backend.pagination",
+      description: "Walk through page boundaries.", minutes: 25, sourceIndexes: [0],
+    };
+    const studyCmd = async (body: Record<string, unknown>) => {
+      const r = await host.post("/api/v1/study/commands", { commandId: cid(), ...body });
+      expect(r.status, r.text).toBe(200);
+      return r.json().result as { goalId: string; sessionLessonId?: string };
+    };
+    const importGoal = (title: string, activities: Array<typeof retries>) =>
+      studyCmd({
+        kind: "study.import",
+        timing,
+        share: {
+          format: "learnt.study-plan", version: 1, timeline: { kind: "flexible" },
+          target: { title, description: "Practice.", deadline, timezone: "UTC" },
+          proposal: {
+            summary: "Practice.",
+            sources: [{ kind: "official", title: "Docs", url: "https://example.com" }],
+            activities,
+          },
+        },
+      });
+    const saveFirstQuestion = async (lessonId: string) => {
+      await host.waitSettled(lessonId);
+      const list = (await questions(host, lessonId)).questions;
+      expect(list.length).toBeGreaterThan(0);
+      const q = list[0]!.question;
+      return (await ok(host, lessonId, { kind: "card.save", questionId: q.id })).result.card.id as string;
+    };
+
+    const owner = (await importGoal("Platform interview", [retries, paging])).goalId;
+    const linked = (await importGoal("Payments cert", [{ ...retries, id: "charge-retries" }])).goalId;
+    const sharedLesson = (await studyCmd({ kind: "study.start", goalId: linked, activityId: "charge-retries" })).sessionLessonId!;
+    const pagingLesson = (await studyCmd({ kind: "study.start", goalId: owner, activityId: "paging" })).sessionLessonId!;
+    const unrelatedLesson = await host.createLesson("Unrelated");
+    await host.send(unrelatedLesson, "How does GPS work?");
+    const reviewLesson = await host.createLesson("Review");
+    await host.send(reviewLesson, "How does GPS work?");
+    host.host.db.write(() => {
+      host.host.db.run(
+        "INSERT INTO study_reviews (goal_id, skill_id, step, lesson_id, due_date) VALUES (?, ?, 0, ?, ?)",
+        owner, "backend.pagination", reviewLesson, deadline,
+      );
+    });
+    await host.send(owner, "How does GPS work?");
+
+    const sharedCard = await saveFirstQuestion(sharedLesson);
+    const pagingCard = await saveFirstQuestion(pagingLesson);
+    const unrelatedCard = await saveFirstQuestion(unrelatedLesson);
+    const reviewCard = await saveFirstQuestion(reviewLesson);
+    const goalLessonCard = await saveFirstQuestion(owner);
+
+    const titlesByCard = async () =>
+      Object.fromEntries((await bank(host)).cards.map((c) => [c.card.id, c.goalTitles]));
+
+    expect(await titlesByCard()).toEqual({
+      [sharedCard]: ["Payments cert", "Platform interview"],
+      [pagingCard]: ["Platform interview"],
+      [unrelatedCard]: [],
+      [reviewCard]: ["Platform interview"],
+      [goalLessonCard]: ["Platform interview"],
+    });
+
+    // Renaming a goal updates goalTitles immediately; the old title no longer appears.
+    host.host.db.write(() => {
+      host.host.db.run(
+        "UPDATE study_goals SET target_json = json_set(target_json, '$.title', ?) WHERE lesson_id = ?",
+        "Payments systems exam", linked,
+      );
+    });
+    expect((await titlesByCard())[sharedCard]).toEqual(["Payments systems exam", "Platform interview"]);
+
+    const deleteGoal = (id: string) => host.host.db.write(() => {
+      host.host.db.run("UPDATE study_goals SET deleted_at = CURRENT_TIMESTAMP WHERE lesson_id = ?", id);
+    });
+    deleteGoal(linked);
+    expect((await titlesByCard())[sharedCard]).toEqual(["Platform interview"]);
+
+    // A surviving linked goal no longer uses a deleted owner's lesson.
+    host.host.db.write(() => {
+      host.host.db.run("UPDATE study_goals SET deleted_at = NULL WHERE lesson_id = ?", linked);
+    });
+    deleteGoal(owner);
+    expect(await titlesByCard()).toEqual({
+      [sharedCard]: [], [pagingCard]: [], [reviewCard]: [], [goalLessonCard]: [], [unrelatedCard]: [],
+    });
+  });
+
+  it("uses the study_objective_links_lesson index for bank lookups", () => {
+    const db = new Database(join(tempDir(), "upgrade-0060.sqlite3"));
+    try {
+      db.migrate();
+      const plan = db.all(
+        `EXPLAIN QUERY PLAN
+         SELECT DISTINCT json_extract(goal.target_json, '$.title') AS title
+         FROM study_goals goal
+         WHERE goal.deleted_at IS NULL AND (
+           goal.lesson_id = ? OR goal.lesson_id IN (
+             SELECT goal_id FROM study_sessions WHERE lesson_id = ?
+             UNION ALL
+             SELECT goal_id FROM study_reviews WHERE lesson_id = ?
+             UNION ALL
+             SELECT link.goal_id FROM study_objective_links link
+             JOIN study_goals owner ON owner.lesson_id = link.owner_id AND owner.deleted_at IS NULL
+             WHERE link.lesson_id = ?
+           )
+         )
+         ORDER BY title`,
+        "lsn_1", "lsn_1", "lsn_1", "lsn_1",
+      ).map((row) => String(row.detail));
+      expect(plan.some((line) => line.includes("USING INDEX study_objective_links_lesson"))).toBe(true);
     } finally {
       db.close();
     }

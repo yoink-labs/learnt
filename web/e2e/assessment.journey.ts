@@ -290,5 +290,113 @@ for (const format of ["pair", "independent"] as const) {
     await expect(reveal).toHaveCount(0);
     await rejectHelp(1, "hint", "There are no more hints");
     await rejectHelp(1, "reveal", "There is no authored solution");
+
+    const attemptId = beforeReview.responses[0]!.attempts[0]!.id;
+    await page.getByRole("link", { name: "Open study plan" }).click();
+    await page.getByRole("link", { name: "View assessment submission" }).click();
+    await expect(page).toHaveURL(`${host.origin}/#/assessments/runs/${id}?attempt=${attemptId}`);
+    await expect(page.locator(`[id="${attemptId}"]`)).toBeInViewport();
   });
 }
+
+test("previews public evaluation criteria and freezes them in the running version", async ({ context, host }, testInfo) => {
+  const author = await context.newPage();
+  const url = `${host.origin}/#/assessments`;
+  const api = `${host.origin}/api/v1/assessments`;
+  const title = "Reliable API requests";
+  const prompt = "How should a client decide when to stop retrying?";
+  const criteria = "Explain your stopping rule and how it protects the user.";
+  const updatedCriteria = "Compare two stopping rules and justify your choice.";
+  const rubric = "Award credit for a deadline, capped backoff, and transient error classification.";
+  const hint = "Think about the user's time budget.";
+  const solution = "Stop at the first permanent error or when the deadline expires.";
+  const proof = process.env.LEARNT_E2E_PROOF === "1";
+
+  async function writeQuestion(publicCriteria: string) {
+    await author.getByRole("button", { name: "Write a question" }).click();
+    await author.getByLabel("Answer format").selectOption("text");
+    await author.getByLabel("Skill", { exact: true }).fill("Retry budgets");
+    await author.getByLabel("Prompt", { exact: true }).fill(prompt);
+    await author.getByLabel("Public evaluation criteria (optional)").fill(publicCriteria);
+    await author.getByLabel("Private rubric").fill(rubric);
+    await author.getByLabel("Hint (optional)").fill(hint);
+    await author.getByLabel("Solution (optional)").fill(solution);
+    await author.getByRole("button", { name: "Add question" }).click();
+  }
+
+  function expectPublicPayload(payload: unknown) {
+    const json = JSON.stringify(payload);
+    expect(json).not.toMatch(/"(?:rubric|criteria|key|hints|solution)"/);
+    for (const text of [rubric, hint, solution]) expect(json).not.toContain(text);
+  }
+
+  await author.goto(host.signIn);
+  await author.goto(url);
+  await author.getByRole("button", { name: "New questionnaire" }).click();
+  await author.getByLabel("Title", { exact: true }).fill(title);
+  await author.getByLabel("Objective", { exact: true }).fill("Explain trade-offs in API retry policies.");
+  await writeQuestion(criteria);
+  await author.getByRole("button", { name: "Write a question" }).click();
+  await author.getByLabel("Skill", { exact: true }).fill("Safe retries");
+  await author.getByLabel("Prompt", { exact: true }).fill("Which failures should a client retry?");
+  await author.getByLabel("Choices, one per line").fill("Temporary failures\nAll failures");
+  await author.getByRole("radio", { name: "Temporary failures" }).check();
+  await author.getByRole("button", { name: "Add question" }).click();
+  await author.getByRole("button", { name: "Save questionnaire" }).click();
+  await expect(author.getByText(/Version 1 · 2 questions/)).toBeVisible();
+
+  const page = await context.newPage();
+  await page.goto(url);
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  const preview = page.locator(".assessment-preview--start");
+  await expect(preview.getByText(criteria)).toBeVisible();
+  for (const text of [rubric, hint, solution]) await expect(preview).not.toContainText(text);
+  const library = await page.request.get(api);
+  expect(library.ok()).toBe(true);
+  const published = await library.json();
+  const [version] = published.questionnaires;
+  expect(version.items[0].publicCriteria).toBe(criteria);
+  expectPublicPayload(published);
+  if (proof) {
+    await page.screenshot({ path: testInfo.outputPath("public-criteria-preview.png") });
+    await page.waitForTimeout(1800);
+  }
+
+  await preview.getByRole("button", { name: "Start round" }).click();
+  await expect(page).toHaveURL(/#\/assessments\/runs\/[^/]+$/);
+  const runId = page.url().split("/").at(-1)!;
+  await expect(page.getByText(criteria)).toBeVisible();
+
+  await author.getByRole("button", { name: "New version" }).click();
+  await author.getByRole("button", { name: "Remove question 1" }).click();
+  await writeQuestion(updatedCriteria);
+  await author.getByRole("button", { name: "Move question 2 earlier" }).click();
+  await author.getByRole("button", { name: "Save questionnaire" }).click();
+  await expect(author.getByText(/Version 2 · 2 questions/)).toBeVisible();
+
+  await page.getByRole("link", { name: "← Assessments" }).click();
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  await expect(preview.getByText(updatedCriteria)).toBeVisible();
+  if (proof) await page.waitForTimeout(1800);
+  await page.getByRole("link", { name: "Open round", exact: true }).click();
+  await expect(page.getByText("Independent round · Version 1")).toBeVisible();
+  await expect(page.getByText(criteria)).toBeVisible();
+  await expect(page.getByText(updatedCriteria)).toHaveCount(0);
+  await page.getByLabel("Your answer").fill("Set a deadline and stop when the retry budget runs out.");
+  await page.getByRole("button", { name: "Submit answer" }).click();
+  await expect(page.getByText("Answer recorded. Feedback is held for the debrief.")).toBeVisible();
+  const active = await page.request.get(`${api}/runs/${runId}`);
+  expect(active.ok()).toBe(true);
+  const run: AssessmentRun = await active.json();
+  expect(run.state).toBe("active");
+  expect(run.questionnaire).toEqual(version);
+  expect(run.responses[0]?.attempts).toHaveLength(1);
+  expectPublicPayload(run);
+
+  if (proof) {
+    await page.waitForTimeout(1800);
+    const video = page.video();
+    await page.close();
+    await video?.saveAs(testInfo.outputPath("public-criteria-flow.webm"));
+  }
+});
