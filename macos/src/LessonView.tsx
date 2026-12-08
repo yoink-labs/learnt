@@ -28,6 +28,7 @@ import {
   type SearchLocation,
   type EffectiveInstructions,
   type HttpError,
+  type Observation,
   type ObjectCommandResult,
   type TimelineItem,
   type TranscriptAnchor,
@@ -260,17 +261,31 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
   const { draft, selection } = draftState;
   const transcript = useTranscriptPosition(conn, lessonId, windowId, positions);
   const [observations, setObservations] = useState<LessonObservations | null>(null);
+  const [evidenceRefresh, refreshEvidence] = useState(0);
+  const observationRead = useRef(0);
   const [evidenceReply, setEvidenceReply] = useState<string | null>(null);
   const sequence = state?.sequence;
   useEffect(() => {
     if (sequence === undefined) return;
-    let active = true;
+    const read = ++observationRead.current;
     conn.api.observations(lessonId).then(
-      (data) => { if (active) setObservations(data); },
+      (data) => { if (read === observationRead.current) setObservations(data); },
       () => { /* A later lesson event or reconnect retries the read. */ },
     );
-    return () => { active = false; };
-  }, [conn, lessonId, sequence, connection]);
+    return () => { observationRead.current++; };
+  }, [conn, lessonId, sequence, connection, evidenceRefresh]);
+  const acceptCorrection = (observation: Observation) => {
+    // The receipt is authoritative even if the evidence read is interrupted.
+    observationRead.current++;
+    setObservations((data) => data?.lessonId === lessonId ? {
+      ...data,
+      observations: data.observations.map((view) => view.current.id === observation.supersedes
+        ? { ...view, current: observation, history: [...view.history, view.current],
+          local: true, lessonTitle: state?.title ?? view.lessonTitle, settingsEdited: false }
+        : view),
+    } : data);
+    refreshEvidence((version) => version + 1);
+  };
   const lessonObservations = observations?.lessonId === lessonId ? observations : null;
   const evidenceByTurn = useMemo(() => whyByTurn(lessonObservations), [lessonObservations]);
   const [explorations, setExplorations] = useState<LessonExplorations | null>(null);
@@ -676,7 +691,7 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
               <Action styles={styles} label="Why does the tutor think this?" expanded={evidenceOpen}
                 onPress={() => setEvidenceReply(evidenceOpen ? null : message.id)} />
               {evidenceOpen && <LessonEvidence views={focusedObservations(lessonObservations, evidenceIds)} conn={conn}
-                colors={colors} scale={scale} onMessage={openFromHere} />}
+                lessonId={lessonId} colors={colors} scale={scale} onMessage={openFromHere} onCorrected={acceptCorrection} />}
             </>}
             keep={state && message?.author === 'tutor' ? <KeepReply conn={conn} lessonId={lessonId} messageId={message.id}
               objects={notebookObjects} sequence={state.sequence} savedId={keptReplies.get(message.id)}
