@@ -53,7 +53,7 @@ interface Live {
   chunks: Map<number, string>;
   baseline?: Map<string, number>;
   visualRegionId?: string;
-  teaching: Pick<TutorPrompt, "instructions" | "learner" | "freeformQuestion">;
+  teaching: Pick<TutorPrompt, "instructions" | "learner" | "freeformQuestion" | "studyChange">;
   openingQuestion?: string;
 
 }
@@ -203,10 +203,12 @@ export class TurnService {
     try {
       const message = this.store.learnerMessage(turnId);
       const openingQuestion = this.store.openingQuestion(live.lessonId, message);
-      if (openingQuestion && !this.study?.turnContext(live.lessonId, message.id)) live.openingQuestion = openingQuestion;
+      const study = this.study?.turnContext(live.lessonId, message.id);
+      if (openingQuestion && !study) live.openingQuestion = openingQuestion;
       const learner = this.learnerContext(live.lessonId, turnId, live.openingQuestion);
       const effective = this.librarySettings?.effective(live.lessonId, undefined, learner, message.id);
       live.teaching = { learner, instructions: effective?.parts.filter((part) => part.source !== "tutor note"), freeformQuestion: message.freeformQuestion };
+      if (!study) live.teaching.studyChange = this.study?.changeContext(live.lessonId);
       const config = this.router.config();
       const result = config ? await this.route(live, turnId, text, config) : await this.defaultTurn(live, turnId, text);
       if (live.abort.signal.aborted) return;
