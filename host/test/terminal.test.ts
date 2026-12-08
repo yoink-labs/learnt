@@ -197,6 +197,44 @@ it("checks a typed answer against the browser-created question and keeps LaTeX i
   }
 });
 
+it("shows the first answer and revision with their own help after the lesson advances and reopens", async () => {
+  const { browser, close, terminal } = await classroom();
+  try {
+    const lesson = await browser.createLesson("Fraction revisions");
+    await browser.send(lesson, "Teach me how to add fractions");
+    await browser.waitSettled(lesson);
+    const [firstStep, nextStep] = FRACTIONS_FIXTURE.steps;
+
+    const shown = await terminal(":check 6\n:hint\n:check 12\n:show\n:quit\n");
+    const { questions } = (await browser.get(`/api/v1/lessons/${lesson}/questions`)).json() as LessonQuestions;
+    const [first, revision] = questions[0]!.attempts;
+    const [hint] = questions[0]!.evidence;
+    expect(first).toMatchObject({ answer: "6", revisionOf: null, result: { correct: false }, assistance: [] });
+    expect(revision).toMatchObject({
+      answer: "12", revisionOf: first!.id, result: { correct: true },
+      assistance: [
+        { kind: "feedback", attemptId: first!.id, status: "incorrect" },
+        { kind: "hint", evidenceId: hint!.id, level: 1 },
+      ],
+    });
+    const history = [
+      "Answer history\n",
+      "First answer (attempt 1, version 1)\n  6",
+      `Check\n  ${first!.result.feedback}`,
+      "Help before submission\n  None recorded.\n",
+      "Revised answer (attempt 2, version 1)\n  12",
+      `Check\n  ${revision!.result.feedback}`,
+      `Help before submission\n  Feedback on attempt 1 (Not yet)\n  Hint 1\n    ${firstStep.hints[0]}`,
+    ].join("\n");
+    expect(shown).toContain(history);
+    const reopened = await terminal(":quit\n");
+    expect(reopened).toContain(proseBlock("Question (typed answer, version 1)", nextStep.prompt));
+    expect(reopened).toContain(history);
+  } finally {
+    await close();
+  }
+});
+
 it("records a terminal hint before the first attempt and preserves the attempt after a reveal and reopen", async () => {
   const { browser, close, terminal } = await classroom();
   try {
@@ -238,7 +276,7 @@ it("records a terminal hint before the first attempt and preserves the attempt a
     const reopened = await terminal(":quit\n");
     expect(reopened).toContain(`Latest hint\n  ${step.hints[0]}`);
     expect(reopened).toContain(`Revealed answer\n  ${step.solution}`);
-    expect(reopened).toContain(`Last check\n  ${attempt!.result.feedback}`);
+    expect(reopened).toContain(`Check\n  ${attempt!.result.feedback}\nHelp before submission\n  Hint 1\n    ${step.hints[0]}`);
     expect(await questionState()).toEqual(afterReveal);
   } finally {
     await close();

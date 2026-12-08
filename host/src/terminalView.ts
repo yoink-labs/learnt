@@ -3,7 +3,7 @@ import { terminalProse } from "./terminalProse.ts";
 import { stripVTControlCharacters } from "node:util";
 import type { Chess } from "chess.js";
 import { checkedBoard } from "./chessRules.ts";
-import { layoutObjects, markPoint, QUESTION_KIND_LABEL, questionOptions, ringCircle, type CanvasObject, type Message, type PlacedObject, type QuestionState } from "@learnt/protocol";
+import { isNumericResult, layoutObjects, markPoint, QUESTION_KIND_LABEL, questionOptions, ringCircle, STATUS_TEXT, type Attempt, type CanvasObject, type Message, type PlacedObject, type QuestionState } from "@learnt/protocol";
 
 // Learner and tutor text can contain terminal escape codes. Preserve line breaks and LaTeX source.
 export function terminalText(text: string): string {
@@ -23,13 +23,55 @@ export function transcriptLine(message: Message): string {
   return message.author === "tutor" ? proseBlock("Tutor", message.text) : textBlock("You", message.text);
 }
 
+function submittedAnswer({ answer, result, selected }: Attempt): string {
+  if (answer !== null) return answer.replaceAll("\t", "    ");
+  if ("labels" in result) return result.labels.join(", ");
+  if ("attachments" in result) return result.attachments.map(({ name }) => name).join(", ");
+  if (isNumericResult(result)) return result.given;
+  return selected.map(point).join(", ") || "No marks submitted.";
+}
+
+export function answerHistory({ attempts, evidence }: QuestionState): string {
+  if (!attempts.length) return "";
+  const attemptNumbers = new Map(attempts.map(({ id, number }) => [id, number]));
+  const evidenceById = new Map(evidence.map((entry) => [entry.id, entry]));
+  const sections = attempts.map((attempt) => {
+    const title = attempt.offline ? "Downloaded answer" : attempt.revisionOf ? "Revised answer" : "First answer";
+    const help = attempt.assistance.map((entry) => {
+      switch (entry.kind) {
+        case "feedback": {
+          const number = attemptNumbers.get(entry.attemptId);
+          return `  ${number === undefined ? "Earlier feedback" : `Feedback on attempt ${number}`} (${STATUS_TEXT[entry.status]})`;
+        }
+        case "coaching":
+          return "  Watch along coaching";
+        case "hint":
+        case "reveal":
+        case "clarification": {
+          const label = entry.kind === "hint" ? `Hint ${entry.level}` : entry.kind === "reveal" ? "Revealed answer" : "Clarification";
+          const recorded = evidenceById.get(entry.evidenceId);
+          if (recorded?.kind !== entry.kind) return `  ${label}`;
+          const block = entry.kind === "clarification" ? textBlock(label, recorded.text) : proseBlock(label, recorded.text);
+          return block.replace(/^/gm, "  ");
+        }
+      }
+    });
+    return [
+      textBlock(`${title} (attempt ${attempt.number}, version ${attempt.questionVersion})`, submittedAnswer(attempt)),
+      proseBlock("Check", attempt.result.feedback),
+      "Help before submission",
+      ...(help.length ? help : ["  None recorded."]),
+    ].join("\n");
+  });
+  return ["Answer history", ...sections].join("\n\n");
+}
+
 export function questionDescription(state: QuestionState | null): string {
   if (!state) return "Question\n  No question has been asked.";
-  const { question, attempts, evidence, draft } = state;
+  const { question, evidence, draft } = state;
   const kind = question.criteria.kind === "numeric"
     ? `typed answer${question.criteria.unit ? ` in ${terminalText(question.criteria.unit)}` : ""}`
     : question.kind === "diagram_selection" ? "diagram answer" : QUESTION_KIND_LABEL[question.kind];
-  const last = attempts.filter((attempt) => attempt.questionVersion === question.version).at(-1);
   const help = evidence.filter((entry) => entry.questionVersion === question.version);
   const hint = help.filter((entry) => entry.kind === "hint").at(-1);
   const reveal = help.filter((entry) => entry.kind === "reveal").at(-1);
@@ -37,9 +79,10 @@ export function questionDescription(state: QuestionState | null): string {
   questionOptions(question.criteria)?.forEach((option, index) => sections.push(textBlock(`  ${index + 1}.`, option)));
   if (hint) sections.push(proseBlock("Latest hint", hint.text));
   if (reveal) sections.push(proseBlock("Revealed answer", reveal.text));
-  if (last) sections.push(proseBlock("Last check", last.result.feedback));
   if (help.some((entry) => entry.kind === "skip")) sections.push("Question skipped.");
   if (draft?.text) sections.push(textBlock("Question discussion draft", draft.text));
+  const history = answerHistory(state);
+  if (history) sections.push("", history);
   return sections.join("\n");
 }
 
