@@ -5,7 +5,7 @@ import {
   Intents, NOTEBOOK_BLOCK_LIMIT, NOTEBOOK_DIAGRAM_OBJECT_LIMIT, NOTEBOOK_PAGE_LIMIT, NOTEBOOK_PASSAGE_LIMIT,
   NOTEBOOK_TITLE_LIMIT, delimit, errorText, groupNotebookBlocks, insertAt, newCommandId, notebookBlockInput, notebookEditChanges, notebookSourceLink,
   type CanvasObject, type LabelObjectCommand, type NotebookBlock, type NotebookCommand, type NotebookPage, type NotebookPosition,
-  type NotebookSource, type SearchLocation,
+  type NotebookPassageHistory, type NotebookSource, type SearchLocation,
 } from '@learnt/protocol';
 import type { HostConnection } from './host';
 import { Prose, type ProseEquation } from './markdown/Prose';
@@ -255,7 +255,7 @@ export function NotebookView({ conn, lessonId, pages: loadedPages, objects, targ
     if (!picking || !page) return null;
     const passageMissing = !!picking.after && !page.blocks.some((entry) => entry.id === picking.after);
     return (
-      <View style={styles.picker}>
+      <View style={styles.panel}>
         <Text style={styles.body} accessibilityRole="header">Choose canvas objects</Text>
         {!objects.length && <Text style={styles.secondary}>Add an object on the canvas first.</Text>}
         {objects.map((object) => {
@@ -302,6 +302,7 @@ export function NotebookView({ conn, lessonId, pages: loadedPages, objects, targ
             <Button disabled={busy || !!placement || atBlockLimit} onPress={() => startPlacement(entry.id)}>Place diagram beside passage</Button>
           </View>
           {source && sourceLink(source)}
+          {page.revision > 1 && <PassageHistory conn={conn} lessonId={lessonId} pageId={page.id} blockId={entry.id} revision={page.revision} />}
           {picking?.after === entry.id && renderPicker()}
         </View>
       );
@@ -445,6 +446,66 @@ function Button({ children, disabled, onPress }: { children: string; disabled?: 
   </Pressable>;
 }
 
+type PassageHistoryProps = { conn: HostConnection; lessonId: string; pageId: string; blockId: string; revision: number };
+
+function PassageHistory(props: PassageHistoryProps) {
+  const [open, setOpen] = useState(false);
+  const { lessonId, pageId, blockId, revision } = props;
+  return (
+    <View style={styles.passage}>
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={() => setOpen(!open)}>
+        <Text style={styles.link}>Passage history</Text>
+      </Pressable>
+      {open && <EarlierWording key={JSON.stringify([lessonId, pageId, blockId, revision])} {...props} />}
+    </View>
+  );
+}
+
+function EarlierWording({ conn, lessonId, pageId, blockId, revision }: PassageHistoryProps) {
+  const [request, setRequest] = useState({ beforeRevision: revision });
+  const [history, setHistory] = useState<NotebookPassageHistory>({ versions: [], beforeRevision: null });
+  const [status, setStatus] = useState<{ request: typeof request; error?: string }>();
+  const loading = status?.request !== request;
+  const error = loading ? undefined : status.error;
+  const { versions, beforeRevision } = history;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void conn.api.notebookPassageHistory(lessonId, pageId, blockId, revision, request.beforeRevision, controller.signal).then(
+      (result) => {
+        if (controller.signal.aborted) return;
+        setHistory((previous) => ({ ...result, versions: [...previous.versions, ...result.versions] }));
+        setStatus({ request });
+      },
+      (err: unknown) => {
+        if (!controller.signal.aborted) setStatus({ request, error: errorText(err) });
+      },
+    );
+    return () => controller.abort();
+  }, [conn, lessonId, pageId, blockId, revision, request]);
+
+  return (
+    <View style={styles.panel} accessibilityLabel="Earlier passage wording">
+      {versions.map((version) => (
+        <View key={version.revision} style={styles.passage}>
+          <Text style={version.author === 'tutor' ? styles.tutor : styles.secondary}>
+            {version.author === 'tutor' ? 'Tutor' : 'You'} · Revision {version.revision}
+          </Text>
+          <Prose style={styles.body} text={version.text || 'Empty passage'} copy />
+        </View>
+      ))}
+      {loading && <Text style={styles.secondary}>Loading earlier wording…</Text>}
+      {error && <>
+        <Text style={styles.error} accessibilityRole="alert">{error}</Text>
+        <Button onPress={() => setRequest({ ...request })}>Retry history</Button>
+      </>}
+      {!loading && !error && versions.length === 0 && <Text style={styles.secondary}>No earlier wording for this passage.</Text>}
+      {!loading && !error && beforeRevision !== null &&
+        <Button onPress={() => setRequest({ beforeRevision })}>Show older versions</Button>}
+    </View>
+  );
+}
+
 function TutorEdit({ conn, lessonId, page, busy, undo }: {
   conn: HostConnection; lessonId: string; page: NotebookPage; busy: boolean; undo(): void;
 }) {
@@ -498,7 +559,7 @@ const styles = StyleSheet.create({
   heading: { flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', gap: 12 },
   editor: { gap: 6 },
   split: { flexDirection: 'row', gap: 16 },
-  picker: { gap: 8, padding: 10, borderRadius: 8, backgroundColor: colors.subtle },
+  panel: { gap: 8, padding: 10, borderRadius: 8, backgroundColor: colors.subtle },
   title: { flexShrink: 1, fontSize: 22, fontWeight: '600', color: colors.text },
   body: { fontSize: 14, color: colors.text, lineHeight: 20 },
   secondary: { fontSize: 13, color: colors.secondary },
