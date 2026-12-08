@@ -9,7 +9,7 @@ import { AssessmentView } from './AssessmentView';
 import { syncPracticeInBackground } from './practiceStorage';
 import { PracticeView } from './PracticeView';
 import { QuestionBankView } from './QuestionBankView';
-import { SearchView } from './SearchView';
+import { SearchView, type SearchReturn } from './SearchView';
 import { palette } from './theme';
 import { Settings } from './Settings';
 import { OfflineLessons } from './OfflineLessons';
@@ -52,6 +52,12 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
   const [selected, setSelected] = useState<string | null>(lessonId ?? null);
   /** The active sidebar destination. */
   const [panel, setPanel] = useState<'home' | 'lesson' | 'bank' | 'search' | 'plan' | 'assessment' | 'practice'>(lessonId ? 'lesson' : 'home');
+  const [searchReturn, setSearchReturn] = useState<SearchReturn>();
+  const openSearch = () => {
+    if (panel !== 'search') setSearchReturn(undefined);
+    setSettings(null);
+    setPanel('search');
+  };
   const practiceBack = useRef<'home' | 'lesson'>('lesson');
   const openPractice = () => {
     practiceBack.current = panel === 'home' || !selected ? 'home' : 'lesson';
@@ -68,7 +74,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
   const onShortcut = (action: MacShortcut) => {
     if (action === 'settings') openSettings();
     else if (action === 'search') {
-      if (canSearch) setPanel('search');
+      if (canSearch) openSearch();
     } else if (canUseClassroomShortcuts) {
       setClassroomShortcut((previous) => ({ action, id: (previous?.id ?? 0) + 1 }));
     }
@@ -102,6 +108,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
   if (conn && windowPositions) transcriptPositions.current.set(conn, windowPositions);
 
   const openLesson = (id: string, messageId?: string) => {
+    setSearchReturn(undefined);
     setSelected(id);
     setPanel('lesson');
     setSearchResult(messageId ? { location: { kind: 'message', lessonId: id, messageId } } : undefined);
@@ -115,7 +122,8 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
   /** Bumped per jump, so opening the same lesson again re-lands on the new target. */
   const [jump, setJump] = useState(0);
 
-  const openResult = (result: SearchResult) => {
+  const openResult = (result: SearchResult, search: SearchReturn) => {
+    setSearchReturn(result.location.kind === 'notebook' ? search : undefined);
     setSearchResult(result);
     setJump((n) => n + 1);
     if (result.location.kind === 'card') {
@@ -202,6 +210,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
     setPacksError(null);
     setConceptError(null);
     setAssessmentTarget(null);
+    setSearchReturn(undefined);
     setSearchResult(undefined);
     setPanel('home');
     setRestoredTitle(title);
@@ -354,7 +363,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
           testID="open-search"
           accessibilityRole="button"
           accessibilityLabel="Search library"
-          onPress={() => { setSettings(null); setPanel('search'); }}
+          onPress={openSearch}
           style={[styles.lessonRow, panel === 'search' && styles.lessonRowActive]}>
           <Text style={styles.lessonTitle}>Search library</Text>
         </Pressable>
@@ -435,6 +444,16 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
             } else openLesson(id, message);
           }} />}
         {conn && reachability !== 'denied' && <View key={conn.hostUrl} style={[styles.main, settingsOpen && styles.hidden]}>
+          {panel === 'lesson' && searchReturn && target?.kind === 'notebook' && target.lessonId === selected && (
+            <View style={styles.libraryBanner}>
+              <Pressable accessibilityRole="button" testID="back-to-search" onPress={() => {
+                setSearchResult(undefined);
+                setPanel('search');
+              }}>
+                <Text style={styles.link}>Back to search results</Text>
+              </Pressable>
+            </View>
+          )}
           {panel === 'home' ? (
             <HomeView conn={conn} windowId={windowId} colors={colors} scale={scale} plan={visiblePlan?.plan} planError={visiblePlan?.error} revision={planRefresh} visible={!settingsOpen}
               onOpen={(id) => { openLesson(id); refresh(); }}
@@ -458,6 +477,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
         ) : panel === 'search' ? (
           <SearchView
             conn={conn}
+            initialResults={searchReturn}
             onOpen={openResult}
             onAsked={(id) => {
               openLesson(id);
