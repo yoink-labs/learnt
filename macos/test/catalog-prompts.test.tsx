@@ -67,7 +67,9 @@ async function mount(t: TestContext, issues: string[] = []) {
   } });
   let tree!: ReactTestRenderer;
   await act(async () => {
-    tree = create(<CatalogView api={api} colors={colors} scale={1} savePrompts={async (filename, json) => {
+    tree = create(<CatalogView api={api} colors={colors} scale={1} windowId="fixture-window"
+      onLibraryChange={() => assert.fail('Unexpected lesson pack change')} onOpenLesson={() => assert.fail('Unexpected lesson navigation')}
+      savePrompts={async (filename, json) => {
       saveAttempt++;
       if (saveAttempt === 1) return false;
       if (saveAttempt === 2) throw new Error('Destination could not be written.');

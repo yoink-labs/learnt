@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { errorText, type HostApi, type PackagePermission, type PackagePreview, type PackageSummary } from '@learnt/protocol';
+import { NativeModules, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { HttpError, MAX_PACK_FILE_BYTES, newCommandId, type HostApi, type LessonPackManifest,
+  type PackagePermission, type PackagePreview, type PackageSource, type PackageSummary, type PromptCollectionManifest } from '@learnt/protocol';
 import type { colors as themeColors } from './theme';
 
 const permissionNames: Record<PackagePermission, string> = {
@@ -10,22 +11,45 @@ const permissionNames: Record<PackagePermission, string> = {
 const dependencyStatus = { installed: 'Installed', available: 'Ready to install', unavailable: 'Unavailable' };
 const releaseKey = ({ id, version }: PackageSummary) => `${id}/${version}`;
 
-type CatalogApi = Pick<HostApi, 'catalog' | 'previewPackage'>;
+type CatalogApi = Pick<HostApi, 'catalog' | 'previewPackage' | 'installPackage' | 'openPackActivity'>;
 type Styles = ReturnType<typeof makeStyles>;
 type Result<T> = { value: T } | { error: string };
 type SavePrompts = (filename: string, json: string) => Promise<boolean>;
+type FileSource = Extract<PackageSource, { type: 'file' }>;
+type FilePreview = PackagePreview & { manifest: LessonPackManifest };
+const fileError = 'This file could not be read as a JSON lesson pack.';
+const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 
-export function CatalogView({ api, colors, scale, savePrompts }: {
-  api: CatalogApi; colors: typeof themeColors; scale: number; savePrompts: SavePrompts;
+async function previewFile(api: CatalogApi, source: FileSource): Promise<FilePreview> {
+  const preview = await api.previewPackage(source);
+  if (preview.manifest.kind !== 'lesson-pack') throw new Error(fileError);
+  return { ...preview, manifest: preview.manifest };
+}
+
+export function CatalogView({ api, colors, scale, windowId, onLibraryChange, onOpenLesson, savePrompts }: {
+  api: CatalogApi; colors: typeof themeColors; scale: number; windowId: string;
+  onLibraryChange(): void; onOpenLesson(id: string): void; savePrompts: SavePrompts;
 }) {
   const [catalog, setCatalog] = useState<Result<PackageSummary[]>>();
   const [selected, setSelected] = useState<PackageSummary>();
   const [kind, setKind] = useState<'lesson-pack' | 'prompt-collection'>('lesson-pack');
   const [retry, setRetry] = useState(0);
+  const [file, setFile] = useState<{ source: FileSource; preview: FilePreview; commandId: string; imported?: boolean }>();
+  const [fileErrorMessage, setFileErrorMessage] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const pending = useRef(false);
+  const mounted = useRef(false);
   const styles = makeStyles(colors, scale);
   const collections = kind === 'prompt-collection';
   const section = collections ? 'prompt collections' : 'lesson packs';
   const entries = catalog && 'value' in catalog ? catalog.value.filter((entry) => entry.kind === kind) : [];
+  const needsCapability = file?.preview.dependencies.some(({ status }) => status !== 'installed');
+  const canImport = file && !file.imported && !file.preview.issues.length && !needsCapability;
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -36,17 +60,83 @@ export function CatalogView({ api, colors, scale, savePrompts }: {
     return () => { active = false; };
   }, [api, retry]);
 
+  async function runFileAction(action: () => Promise<void>) {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setFileErrorMessage(undefined);
+    try {
+      await action();
+    } catch (error) {
+      setFileErrorMessage(errorMessage(error));
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }
+
+  function chooseFile() {
+    return runFileAction(async () => {
+      const json: string | null = await NativeModules.LearntLaunch.chooseLessonPack(windowId, MAX_PACK_FILE_BYTES);
+      if (json === null || !mounted.current) return;
+      let manifest: LessonPackManifest;
+      try {
+        manifest = JSON.parse(json);
+      } catch {
+        throw new Error(fileError);
+      }
+      const source: FileSource = { type: 'file', manifest };
+      const preview = await previewFile(api, source);
+      setFile({ source, preview, commandId: newCommandId() });
+    });
+  }
+
+  function importPack() {
+    if (!canImport) return;
+    return runFileAction(async () => {
+      const { source, preview, commandId } = file;
+      try {
+        await api.installPackage({ kind: 'package.install', commandId, source, previewToken: preview.token });
+      } catch (error) {
+        if (error instanceof HttpError && error.code === 'package_preview_changed') {
+          setFile(undefined);
+          const updated = await previewFile(api, source);
+          setFile({ source, preview: updated, commandId: newCommandId() });
+        }
+        throw error;
+      }
+      setFile({ ...file, imported: true });
+      onLibraryChange();
+    });
+  }
+
+  function openActivity(activityId: string) {
+    if (!file?.imported) return;
+    return runFileAction(async () => {
+      const { id, version } = file.preview.manifest;
+      const { lessonId } = await api.openPackActivity({ id, version, activityId });
+      onLibraryChange();
+      if (mounted.current) onOpenLesson(lessonId);
+    });
+  }
+
+  function backToPacks() {
+    setSelected(undefined);
+    setFile(undefined);
+    setFileErrorMessage(undefined);
+  }
+
   return (
     <View style={styles.root} testID="catalog-view">
       <View style={styles.header}>
         <Text accessibilityRole="header" style={styles.heading}>Catalog</Text>
-        {selected && <Pressable accessibilityRole="button" style={styles.button} onPress={() => setSelected(undefined)}>
+        {(selected || file) && <Pressable accessibilityRole="button" style={styles.button} disabled={busy} onPress={backToPacks}>
           <Text style={styles.action}>Back to {section}</Text>
         </Pressable>}
-        {!selected && <View style={styles.sections}>
+        {!selected && !file && <View style={styles.sections}>
           {(['lesson-pack', 'prompt-collection'] as const).map((entryKind) => (
             <Pressable key={entryKind} accessibilityRole="button" accessibilityState={{ selected: entryKind === kind }}
-              style={styles.button} onPress={() => setKind(entryKind)}>
+              style={styles.button} disabled={busy} onPress={() => setKind(entryKind)}>
               <Text style={[styles.action, entryKind === kind && styles.activeSection]}>
                 {entryKind === 'lesson-pack' ? 'Lesson packs' : 'Prompt collections'}
               </Text>
@@ -56,8 +146,37 @@ export function CatalogView({ api, colors, scale, savePrompts }: {
       </View>
       {selected ? (selected.kind === 'prompt-collection'
         ? <CollectionPreview key={releaseKey(selected)} api={api} collection={selected} styles={styles} savePrompts={savePrompts} />
-        : <PackPreview key={releaseKey(selected)} api={api} pack={selected} styles={styles} />) : (
+        : <PackPreview key={releaseKey(selected)} api={api} pack={selected} styles={styles} />) : file ? (
+        <ScrollView contentContainerStyle={styles.content} testID="catalog-pack-preview">
+          <PackHeader pack={file.preview.manifest} styles={styles} />
+          {file.imported && <Text accessibilityRole="header" style={styles.sectionTitle}>Lesson pack imported</Text>}
+          <View style={styles.group}>
+            <Text accessibilityRole="header" style={styles.sectionTitle}>Activities</Text>
+            {file.preview.manifest.activities.map(({ id, title }) => file.imported ? (
+              <Pressable key={id} testID={`open-pack-activity-${id}`} accessibilityRole="button" disabled={busy}
+                style={styles.button} onPress={() => openActivity(id)}>
+                <Text style={styles.action}>Open {title}</Text>
+              </Pressable>
+            ) : <Text key={id} style={styles.body}>{title}</Text>)}
+          </View>
+          <PreviewDetails preview={file.preview} styles={styles} />
+          {needsCapability && <Text accessibilityRole="alert" style={styles.warning}>
+            Import requires all listed capabilities to be installed.
+          </Text>}
+          {fileErrorMessage && <Text accessibilityRole="alert" style={styles.error}>{fileErrorMessage}</Text>}
+          {canImport && <Pressable accessibilityRole="button" testID="confirm-pack-import" style={styles.button}
+            disabled={busy} onPress={importPack}>
+            <Text style={styles.action}>{busy ? 'Importing lesson pack…' : 'Confirm import'}</Text>
+          </Pressable>}
+        </ScrollView>
+      ) : (
         <ScrollView contentContainerStyle={styles.content}>
+          {!collections && <View style={styles.group}>
+            <Pressable accessibilityRole="button" testID="choose-lesson-pack" style={styles.button} disabled={busy} onPress={chooseFile}>
+              <Text style={styles.action}>{busy ? 'Opening lesson pack…' : 'Import lesson pack from file'}</Text>
+            </Pressable>
+            {fileErrorMessage && <Text accessibilityRole="alert" style={styles.error}>{fileErrorMessage}</Text>}
+          </View>}
           <Text accessibilityRole="header" style={styles.sectionTitle}>Curated {section}</Text>
           {!catalog ? <Text style={styles.meta}>Loading {section}…</Text> : 'error' in catalog ? (
             <LoadError message={catalog.error} action="Retry loading catalog" styles={styles} onRetry={() => {
@@ -67,7 +186,7 @@ export function CatalogView({ api, colors, scale, savePrompts }: {
           ) : entries.length ? entries.map((pack) => (
             <Pressable key={releaseKey(pack)} accessibilityRole="button"
               accessibilityLabel={`Preview ${pack.title}, version ${pack.version}, by ${pack.author}`}
-              style={styles.pack} onPress={() => setSelected(pack)}>
+              style={styles.pack} disabled={busy} onPress={() => { setFileErrorMessage(undefined); setSelected(pack); }}>
               <Text style={styles.label}>{pack.title}</Text>
               <Text style={styles.meta}>{pack.author} · v{pack.version}</Text>
               <Text style={styles.body}>{pack.description}</Text>
@@ -79,7 +198,7 @@ export function CatalogView({ api, colors, scale, savePrompts }: {
   );
 }
 
-function PackPreview({ api, pack, styles }: { api: CatalogApi; pack: PackageSummary; styles: Styles }) {
+function PackPreview({ api, pack, styles }: { api: Pick<CatalogApi, 'previewPackage'>; pack: PackageSummary; styles: Styles }) {
   const [result, setResult] = useState<Result<PackagePreview>>();
   const [retry, setRetry] = useState(0);
 
@@ -95,54 +214,62 @@ function PackPreview({ api, pack, styles }: { api: CatalogApi; pack: PackageSumm
   const manifest = result && 'value' in result ? result.value.manifest : pack;
   return (
     <ScrollView contentContainerStyle={styles.content} testID="catalog-pack-preview">
-      <View style={styles.group}>
-        <Text style={styles.meta}>Lesson pack · v{manifest.version}</Text>
-        <Text accessibilityRole="header" style={styles.heading}>{manifest.title}</Text>
-        <Text style={styles.meta}>By {manifest.author}</Text>
-        <Text style={styles.body}>{manifest.description}</Text>
-      </View>
+      <PackHeader pack={manifest} styles={styles} />
       {!result ? <Text style={styles.meta}>Loading preview…</Text> : 'error' in result ? (
         <LoadError message={result.error} action="Retry loading preview" styles={styles} onRetry={() => {
           setResult(undefined);
           setRetry((attempt) => attempt + 1);
         }} />
-      ) : <>
-        <View style={styles.group}>
-          <Text accessibilityRole="header" style={styles.sectionTitle}>Pack permissions</Text>
-          <Text style={styles.body}>Content only. This pack requests no permissions.</Text>
-        </View>
-        <View style={styles.group}>
-          <Text accessibilityRole="header" style={styles.sectionTitle}>Required capabilities</Text>
-          {result.value.dependencies.length === 0 && <Text style={styles.body}>No capabilities required.</Text>}
-          {result.value.dependencies.map(({ requirement, status, capability, activities }) => (
-            <View key={requirement.id} style={styles.pack}>
-              <Text accessibilityRole="header" style={styles.label}>{capability?.title ?? requirement.id}</Text>
-              <Text style={status === 'unavailable' ? styles.warning : styles.meta}>{dependencyStatus[status]}</Text>
-              <Text style={styles.meta}>Requires v{requirement.minimumVersion} or later in the same major version</Text>
-              {activities.length > 0 && <Text style={styles.body}>Used by {activities.join(', ')}</Text>}
-              {capability && <>
-                <Text style={styles.meta}>Executable capability · v{capability.version} · {capability.author}</Text>
-                <Text style={styles.label}>Capability permissions</Text>
-                {capability.permissions.length > 0 ? capability.permissions.map((permission) => (
-                  <Text key={permission} style={styles.body}>{permissionNames[permission]}</Text>
-                )) : <Text style={styles.body}>No permissions requested.</Text>}
-              </>}
-            </View>
-          ))}
-        </View>
-        {result.value.issues.length > 0 && <View style={styles.notice}>
-          <Text accessibilityRole="header" style={styles.warning}>Installation blocked</Text>
-          {result.value.issues.map((issue, index) => <Text key={index} style={styles.warning}>{issue}</Text>)}
-        </View>}
-      </>}
+      ) : <PreviewDetails preview={result.value} styles={styles} />}
     </ScrollView>
   );
 }
 
+function PackHeader({ pack, styles }: { pack: PackageSummary; styles: Styles }) {
+  return <View style={styles.group}>
+    <Text style={styles.meta}>Lesson pack · v{pack.version}</Text>
+    <Text accessibilityRole="header" style={styles.heading}>{pack.title}</Text>
+    <Text style={styles.meta}>By {pack.author}</Text>
+    <Text style={styles.body}>{pack.description}</Text>
+  </View>;
+}
+
+function PreviewDetails({ preview, styles }: { preview: PackagePreview; styles: Styles }) {
+  return <>
+    <View style={styles.group}>
+      <Text accessibilityRole="header" style={styles.sectionTitle}>Pack permissions</Text>
+      <Text style={styles.body}>Content only. This pack requests no permissions.</Text>
+    </View>
+    <View style={styles.group}>
+      <Text accessibilityRole="header" style={styles.sectionTitle}>Required capabilities</Text>
+      {preview.dependencies.length === 0 && <Text style={styles.body}>No capabilities required.</Text>}
+      {preview.dependencies.map(({ requirement, status, capability, activities }) => (
+        <View key={requirement.id} style={styles.pack}>
+          <Text accessibilityRole="header" style={styles.label}>{capability?.title ?? requirement.id}</Text>
+          <Text style={status === 'unavailable' ? styles.warning : styles.meta}>{dependencyStatus[status]}</Text>
+          <Text style={styles.meta}>Requires v{requirement.minimumVersion} or later in the same major version</Text>
+          {activities.length > 0 && <Text style={styles.body}>Used by {activities.join(', ')}</Text>}
+          {capability && <>
+            <Text style={styles.meta}>Executable capability · v{capability.version} · {capability.author}</Text>
+            <Text style={styles.label}>Capability permissions</Text>
+            {capability.permissions.length > 0 ? capability.permissions.map((permission) => (
+              <Text key={permission} style={styles.body}>{permissionNames[permission]}</Text>
+            )) : <Text style={styles.body}>No permissions requested.</Text>}
+          </>}
+        </View>
+      ))}
+    </View>
+    {preview.issues.length > 0 && <View style={styles.notice}>
+      <Text accessibilityRole="header" style={styles.warning}>Installation blocked</Text>
+      {preview.issues.map((issue, index) => <Text key={index} style={styles.warning}>{issue}</Text>)}
+    </View>}
+  </>;
+}
+
 function CollectionPreview({ api, collection, styles, savePrompts }: {
-  api: CatalogApi; collection: PackageSummary; styles: Styles; savePrompts: SavePrompts;
+  api: Pick<CatalogApi, 'previewPackage'>; collection: PackageSummary; styles: Styles; savePrompts: SavePrompts;
 }) {
-  const [result, setResult] = useState<Result<PackagePreview>>();
+  const [result, setResult] = useState<Result<{ manifest: PromptCollectionManifest; issues: string[] }>>();
   const [retry, setRetry] = useState(0);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<Result<string>>();
@@ -157,18 +284,18 @@ function CollectionPreview({ api, collection, styles, savePrompts }: {
         if (manifest.kind !== 'prompt-collection' || manifest.id !== collection.id || manifest.version !== collection.version) {
           throw new Error('The host returned a different catalog release.');
         }
-        setResult({ value: preview });
+        setResult({ value: { manifest, issues: preview.issues } });
       })
-      .catch((failure: unknown) => { if (active) setResult({ error: errorText(failure) }); });
+      .catch((failure: unknown) => { if (active) setResult({ error: errorMessage(failure) }); });
     return () => { active = false; };
   }, [api, collection, retry]);
 
   const preview = result && 'value' in result ? result.value : undefined;
-  const manifest = preview?.manifest;
-  const header = manifest ?? collection;
+  const header = preview?.manifest ?? collection;
 
   async function download() {
-    if (manifest?.kind !== 'prompt-collection' || preview?.issues.length || pending.current) return;
+    if (!preview || preview.issues.length || pending.current) return;
+    const { manifest } = preview;
     pending.current = true;
     setSaving(true);
     setNotice(undefined);
@@ -178,7 +305,7 @@ function CollectionPreview({ api, collection, styles, savePrompts }: {
         setNotice({ value: 'Prompts downloaded.' });
       }
     } catch (failure) {
-      setNotice({ error: errorText(failure) });
+      setNotice({ error: errorMessage(failure) });
     } finally {
       pending.current = false;
       setSaving(false);
@@ -197,23 +324,23 @@ function CollectionPreview({ api, collection, styles, savePrompts }: {
         setResult(undefined);
         setRetry((attempt) => attempt + 1);
       }} />
-    ) : manifest?.kind === 'prompt-collection' && <>
+    ) : <>
       <View style={styles.group}>
         <Text accessibilityRole="header" style={styles.sectionTitle}>Teaching prompts</Text>
-        {manifest.prompts.map(({ title, text }, index) => (
+        {result.value.manifest.prompts.map(({ title, text }, index) => (
           <View key={index} style={styles.pack}>
             <Text style={styles.label}>{title}</Text>
             <Text selectable style={styles.body}>{text}</Text>
           </View>
         ))}
       </View>
-      {!!manifest.suggestedActivities?.length && <View style={styles.group}>
+      {!!result.value.manifest.suggestedActivities?.length && <View style={styles.group}>
         <Text accessibilityRole="header" style={styles.sectionTitle}>Suggested activities</Text>
-        {manifest.suggestedActivities.map((activity, index) => <Text key={index} style={styles.body}>{activity}</Text>)}
+        {result.value.manifest.suggestedActivities.map((activity, index) => <Text key={index} style={styles.body}>{activity}</Text>)}
       </View>}
-      {!!manifest.requiresPacks?.length && <View style={styles.group}>
+      {!!result.value.manifest.requiresPacks?.length && <View style={styles.group}>
         <Text accessibilityRole="header" style={styles.sectionTitle}>Lesson packs used by the suggested activities</Text>
-        {manifest.requiresPacks.map(({ id, title, minimumVersion }) => (
+        {result.value.manifest.requiresPacks.map(({ id, title, minimumVersion }) => (
           <Text key={id} style={styles.body}>{title} · v{minimumVersion} or later</Text>
         ))}
       </View>}

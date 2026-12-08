@@ -515,7 +515,8 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
         ) : panel === 'assessment' ? (
           <AssessmentView key={assessmentTarget?.attemptId ?? assessmentTarget?.runId ?? 'library'} conn={conn} target={assessmentTarget} onOpenLesson={openLesson} />
         ) : panel === 'catalog' ? (
-          <CatalogView api={conn.api} colors={colors} scale={scale}
+          <CatalogView api={conn.api} colors={colors} scale={scale} windowId={windowId}
+            onLibraryChange={refreshLibrary} onOpenLesson={(id) => { if (activeConnection.current === conn) openLesson(id); }}
             savePrompts={(filename, json) => NativeModules.LearntLaunch.savePromptCollection(windowId, filename, json)} />
         ) : panel === 'search' ? (
           <SearchView

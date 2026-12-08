@@ -14,6 +14,7 @@ export const requireNativeComponent = (name: string) => name;
 type TestRuntime = typeof globalThis & { learntTestLaunch?: {
   token: string | null;
   session?: string;
+  chooseLessonPack?(windowId: string, maxBytes: number): Promise<string | null>;
   readHomeQuestions(): Promise<string | null>;
   writeHomeQuestions(json: string, expected: string | null): Promise<boolean>;
 } };
@@ -32,6 +33,8 @@ export const NativeModules = {
       if (launch) launch.session = token;
     },
     setShortcuts() {},
+    chooseLessonPack: async (windowId: string, maxBytes: number) =>
+      (globalThis as TestRuntime).learntTestLaunch?.chooseLessonPack?.(windowId, maxBytes) ?? null,
     readAppearance: async () => null,
     readPractice: async () => null,
     readHomeQuestions: async () => (globalThis as TestRuntime).learntTestLaunch?.readHomeQuestions() ?? null,
