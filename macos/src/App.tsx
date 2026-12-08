@@ -203,7 +203,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
 
   /** Where a search result landed: a message or diagram in the selected lesson, or a saved card. */
   type SourceResult = Pick<SearchResult, 'location' | 'preview'> & {
-    connectionOrigin?: { lessonId: string; notebook: boolean; anchor: TranscriptAnchor };
+    connectionOrigin?: { lessonId: string; notebook: boolean; anchor: TranscriptAnchor; messageId?: string };
   };
   const [searchResult, setSearchResult] = useState<SourceResult>();
   const target = searchResult?.location;
@@ -654,14 +654,15 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
             settingsOpen={settingsOpen}
             onOpen={openLesson}
             onStudy={(goalId) => { if (goalId) setSelectedGoal(goalId); setPanel('plan'); refresh(); }}
-            onConnectionSource={(location, notebook) => {
+            onConnectionSource={(location, notebook, messageId) => {
               const anchor = windowPositions?.get(selected) ?? { messageId: null, offset: 0, atEnd: true };
-              const source: SourceResult = { location, connectionOrigin: { lessonId: selected, notebook, anchor } };
+              const source: SourceResult = { location, connectionOrigin: { lessonId: selected, notebook, anchor, messageId } };
               openResult(source);
             }}
             connectionReturn={connectionOrigin && target?.lessonId === selected ? {
               anchor: connectionOrigin.lessonId === selected ? connectionOrigin.anchor : undefined,
-              onBack: () => openLesson(connectionOrigin.lessonId, undefined, connectionOrigin.notebook),
+              reply: !!connectionOrigin.messageId,
+              onBack: () => openLesson(connectionOrigin.lessonId, connectionOrigin.messageId, connectionOrigin.notebook),
             } : undefined}
             initialNotebook={resumeNotebook}
             target={target && target.kind !== 'card' && target.lessonId === selected ? target : undefined}

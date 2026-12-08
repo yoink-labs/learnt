@@ -95,18 +95,28 @@ function Graph({ graph, width, selected, onSelect, colors, styles }: {
   </ScrollView>;
 }
 
-function CanvasAppearance({ conn, source, width, styles }: {
-  conn: HostConnection; source: Extract<ConceptSource, { kind: 'object' }>; width: number; styles: Styles;
+export function conceptSourceLocation(source: ConceptSource): SearchLocation {
+  if (source.kind === 'notebook') return {
+    kind: 'notebook', lessonId: source.lessonId, pageId: source.pageId,
+    blockId: source.blockId, passageRevision: source.revision,
+  };
+  if (source.kind === 'photo') return { kind: 'object', lessonId: source.lessonId, objectId: source.objectId };
+  return source;
+}
+
+export function CanvasAppearance({ conn, lessonId, objectId, revision, width, textStyle, errorStyle }: {
+  conn: HostConnection; lessonId: string; objectId: string; revision: number; width: number;
+  textStyle: React.ComponentProps<typeof Text>['style']; errorStyle: React.ComponentProps<typeof Text>['style'];
 }) {
   const [result, setResult] = useState<CanvasObject[] | string>();
   useEffect(() => {
     let active = true;
     const load = async () => {
-      const { revisions } = await conn.api.objectRevisions(source.lessonId, source.objectId);
-      const revision = revisions.find((entry) => entry.revision === source.revision);
-      if (!revision) throw new Error('The cited canvas revision is unavailable.');
-      const { objects } = await conn.api.canvasAt(source.lessonId, revision.sequence);
-      const object = objects.find((entry) => entry.id === source.objectId && !entry.deleted);
+      const { revisions } = await conn.api.objectRevisions(lessonId, objectId);
+      const cited = revisions.find((entry) => entry.revision === revision);
+      if (!cited) throw new Error('The cited canvas revision is unavailable.');
+      const { objects } = await conn.api.canvasAt(lessonId, cited.sequence);
+      const object = objects.find((entry) => entry.id === objectId && !entry.deleted);
       if (!object) throw new Error('The cited canvas object is unavailable.');
       const anchor = object.anchorId ?? object.id;
       return objects.filter((entry) => entry.id === anchor || entry.anchorId === anchor);
@@ -116,11 +126,11 @@ function CanvasAppearance({ conn, source, width, styles }: {
       (error: Error) => { if (active) setResult(error.message); },
     );
     return () => { active = false; };
-  }, [conn, source]);
+  }, [conn, lessonId, objectId, revision]);
   return Array.isArray(result)
-    ? <Diagram objects={result} attempt={null} focusId={source.objectId} width={width} maxHeight={180}
-      imageSource={conn.imageSource} accessibilityLabel={`Canvas object at revision ${source.revision}`} />
-    : <Text style={typeof result === 'string' ? styles.error : styles.meta}>{result ?? 'Loading canvas object…'}</Text>;
+    ? <Diagram objects={result} attempt={null} focusId={objectId} width={width} maxHeight={180}
+      imageSource={conn.imageSource} accessibilityLabel={`Canvas object at revision ${revision}`} />
+    : <Text style={typeof result === 'string' ? errorStyle : textStyle}>{result ?? 'Loading canvas object…'}</Text>;
 }
 
 function Appearance({ conn, evidence, onOpen, width, styles, testID }: {
@@ -138,17 +148,12 @@ function Appearance({ conn, evidence, onOpen, width, styles, testID }: {
     {available ? <Pressable accessibilityRole="button" accessibilityLabel={`${action}, ${lessonTitle}`}
       testID={`${testID}-open`} style={styles.action} onPress={() => {
         if (source.kind === 'object') setPreview(!preview);
-        else if (source.kind === 'notebook') onOpen({
-          kind: 'notebook', lessonId: source.lessonId, pageId: source.pageId,
-          blockId: source.blockId, passageRevision: source.revision,
-        });
-        else if (source.kind === 'photo') onOpen({ kind: 'object', lessonId: source.lessonId, objectId: source.objectId });
-        else onOpen(source);
+        else onOpen(conceptSourceLocation(source));
       }}>
       <Text style={styles.actionText}>{action}</Text>
     </Pressable> : <Text style={styles.meta}>{label} unavailable</Text>}
     {available && preview && source.kind === 'object' &&
-      <CanvasAppearance conn={conn} source={source} styles={styles} width={width} />}
+      <CanvasAppearance conn={conn} {...source} width={width} textStyle={styles.meta} errorStyle={styles.error} />}
   </View>;
 }
 

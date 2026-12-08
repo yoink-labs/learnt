@@ -8,6 +8,7 @@ import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
+import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { chromium, expect } from '@playwright/test';
@@ -968,6 +969,145 @@ test('Mac lesson Connections filters links and returns to the same draft and tra
       const { anchor } = await api.reading(origin.lesson.id, clientId);
       return anchor?.messageId === messageId && anchor.offset === 24;
     }, 'original reading position saved again');
+  });
+
+test('Mac follows a saved concept from a committed tutor reply and returns to the reply and draft',
+  { timeout: 20_000 }, async (t) => {
+    const fixture = await mkdtemp(resolve('build', 'tutor-concept-citation-'));
+    let host: Awaited<ReturnType<typeof startHost>> | undefined;
+    let tree: ReactTestRenderer | undefined;
+    t.after(async () => {
+      try {
+        await act(async () => tree?.unmount());
+      } finally {
+        try { await host?.stop(); }
+        finally { await rm(fixture, { recursive: true, force: true }); }
+      }
+    });
+    const library = resolve(fixture, 'library');
+    host = await startHost(library);
+    const signIn = await fetch(`${host.hostUrl}${API_PREFIX}/auth/native`, {
+      method: 'POST', headers: { authorization: `Bearer ${host.token}` },
+    });
+    assert.ok(signIn.ok);
+    const { token } = await signIn.json();
+    const api = createHostApi({ baseUrl: host.hostUrl, headers: () => ({ authorization: `Bearer ${token}` }) });
+    const { result: { lesson: clocks } } = await api.createLesson('Distributed systems');
+    const { result: { lesson } } = await api.createLesson('Satellite ranging');
+    const quote = 'Clock drift makes physical timestamps disagree across machines.';
+    const source = { kind: 'notebook', lessonId: clocks.id, pageId: 'notes', blockId: 'drift', revision: 1 } as const;
+    await api.command(clocks.id, {
+      kind: 'notebook.compose', commandId: newCommandId(), pageId: 'overview', title: 'Overview',
+      blocks: [{ kind: 'passage', id: 'intro', text: 'Each machine has a physical clock.' }],
+    });
+    await api.command(clocks.id, {
+      kind: 'notebook.compose', commandId: newCommandId(), pageId: source.pageId, title: 'Clock lab notes',
+      blocks: [
+        { kind: 'passage', id: 'measure', text: 'Measure how two machines report the same event.' },
+        { kind: 'passage', id: source.blockId, text: quote },
+        { kind: 'passage', id: 'logical', text: 'Logical clocks order events without synchronized time.' },
+      ],
+    });
+    const { result: { connectionId } } = await api.connectConcepts({
+      commandId: newCommandId(), source, target: { ...source, blockId: 'logical' },
+    });
+    assert.ok(connectionId);
+
+    const tutorReplies = async () => (await api.snapshot(lesson.id)).messages.filter(({ author }) => author === 'tutor');
+    await api.command(lesson.id, { kind: 'message.send', commandId: newCommandId(),
+      text: 'How does signal travel time tell us distance?' });
+    await until(async () => (await tutorReplies()).length === 1, 'uncited reply committed');
+    await api.command(lesson.id, { kind: 'message.send', commandId: newCommandId(),
+      text: 'How does clock drift affect the calculated distance?' });
+    await until(async () => (await tutorReplies()).length === 2, 'cited reply committed');
+    const [, cited] = await tutorReplies();
+    // Seed the committed event metadata while the fixture host is stopped.
+    await host.stop();
+    host = undefined;
+    const citationMetadata = { name: 'Clock drift', lessonTitle: clocks.title, quote, source };
+    const db = new DatabaseSync(resolve(library, 'library.sqlite3'));
+    try {
+      const { changes } = db.prepare(`UPDATE events SET result_json = json_set(result_json, '$.message.conceptCitation', json(?))
+        WHERE lesson_id = ? AND type = 'turn.completed' AND json_extract(result_json, '$.message.id') = ?`)
+        .run(JSON.stringify(citationMetadata), lesson.id, cited.id);
+      assert.equal(changes, 1);
+    } finally {
+      db.close();
+    }
+
+    host = await startHost(library);
+    const launch = { token: host.token, session: '', ...questionFile(resolve(fixture, 'home-questions.json')) };
+    Object.assign(globalThis, { learntTestLaunch: launch });
+    const { default: App } = await import(new URL('./mac-home-app.mjs?tutor-concept-citation', import.meta.url).href);
+    const notebookScrolls: { y: number; animated: boolean }[] = [];
+    const transcriptScrolls: { y: number; animated: boolean }[] = [];
+    await act(async () => {
+      tree = create(<App hostUrl={host!.hostUrl} windowId={windowId} />, {
+        createNodeMock: ({ type, props }) => props.testID === 'lesson-transcript'
+          ? { scrollTo: (offset: typeof transcriptScrolls[number]) => transcriptScrolls.push(offset), scrollToEnd() {} }
+          : type === 'NativeScrollView' && props.scrollEventThrottle === 16
+            ? { scrollTo: (offset: typeof notebookScrolls[number]) => notebookScrolls.push(offset) }
+            : null,
+      });
+    });
+    await until(() => launch.session, 'native bearer sign-in');
+    const restoredApi = createHostApi({ baseUrl: host.hostUrl, headers: () => ({ authorization: `Bearer ${launch.session}` }) });
+    const restored = await restoredApi.snapshot(lesson.id);
+    assert.deepEqual(restored.messages.filter(({ author }) => author === 'tutor')
+      .map(({ conceptCitation }) => conceptCitation), [undefined, citationMetadata]);
+
+    const root = () => tree!.root;
+    const find = (id: string) => root().findAllByProps({ testID: id })[0];
+    const hasText = (view: ReactTestInstance, value: string) =>
+      view.findAllByType('NativeText').some((text) => text.children.join('') === value);
+    const lessonRow = await until(() => root().findAllByType('NativePressable').find((button) =>
+      hasText(button, lesson.title)), 'ranging lesson in sidebar');
+    await act(async () => lessonRow.props.onPress());
+    const replies = () => root().findAllByProps({ testID: 'tutor-message' });
+    await until(() => replies().length === 2, 'both committed replies in the Mac transcript');
+    const links = (view: ReactTestInstance) => view.findAllByType('NativePressable')
+      .filter((button) => button.props.accessibilityRole === 'link');
+    assert.equal(links(replies()[0]).length, 0);
+    const citation = links(replies()[1]).find((button) => hasText(button, 'Clock drift · Distributed systems'));
+    assert.ok(citation);
+    const draft = 'Would a clock correction improve the range estimate?';
+    const selection = { start: 8, end: 26 };
+    await act(async () => {
+      find('composer').props.onChangeText(draft);
+      find('composer').props.onSelectionChange({ nativeEvent: { selection } });
+    });
+    await act(async () => citation.props.onPress());
+
+    const notebook = await until(() => root().findAllByType('NativeView').find((view) =>
+      view.props.accessibilityLabel === 'Lesson notebook' && hasText(view, quote)), 'source notebook');
+    assert.equal(find('lesson-title').props.children, clocks.title);
+    assert.ok(notebook.findAllByType('NativePressable').some((button) =>
+      button.props.accessibilityState?.selected && hasText(button, 'Clock lab notes')));
+    const scroll = notebook.findAllByType('NativeScrollView').find((view) => view.props.scrollEventThrottle === 16)!;
+    const document = scroll.children[0] as ReactTestInstance;
+    const landings = document.children.filter((child): child is ReactTestInstance =>
+      typeof child !== 'string' && typeof child.props.onLayout === 'function');
+    assert.equal(landings.length, 1);
+    const [landing] = landings;
+    assert.ok(hasText(landing, quote), 'only the cited block receives the notebook landing callback');
+    await act(async () => {
+      scroll.props.onLayout({ nativeEvent: { layout: { height: 160 } } });
+      document.props.onLayout({ nativeEvent: { layout: { height: 540 } } });
+      landing.props.onLayout({ nativeEvent: { layout: { y: 208 } } });
+    });
+    assert.deepEqual(notebookScrolls, [{ y: 196, animated: false }]);
+
+    const back = find('back-to-connection-lesson');
+    assert.ok(hasText(back, 'Back to tutor reply'));
+    await act(async () => back.props.onPress());
+    const returned = await until(() => find('search-target-message'), 'originating reply after return');
+    assert.equal(find('lesson-title').props.children, lesson.title);
+    assert.ok(returned.findAll((view) => view.props.text === cited.text).length);
+    await act(async () => returned.props.onLayout({ nativeEvent: { layout: { y: 360 } } }));
+    assert.deepEqual(transcriptScrolls, [{ y: 320, animated: false }]);
+    assert.equal(find('composer').props.value, draft);
+    assert.deepEqual(find('composer').props.selection, selection);
+    assert.equal(find('back-to-connection-lesson'), undefined);
   });
 
 test('Mac creates a connection from a notebook passage and preserves the draft and canvas',
