@@ -152,13 +152,13 @@ function Appearance({ conn, evidence, onOpen, width, styles, testID }: {
   </View>;
 }
 
-export function ConceptMapView({ conn, colors, scale, onOpen }: {
-  conn: MacHostConnection; colors: Palette; scale: number; onOpen: OpenSource;
+export function ConceptMapView({ conn, colors, scale, initialConceptId, onOpen }: {
+  conn: MacHostConnection; colors: Palette; scale: number; initialConceptId?: string; onOpen: OpenSource;
 }) {
   const styles = makeStyles(colors, scale);
   const [load, setLoad] = useState<ConceptGraph | string>();
   const [attempt, setAttempt] = useState(0);
-  const [selected, select] = useState<string>();
+  const [selected, select] = useState(initialConceptId);
   const [workspaceWidth, setWorkspaceWidth] = useState(0);
   useEffect(() => {
     let active = true;
@@ -178,6 +178,7 @@ export function ConceptMapView({ conn, colors, scale, onOpen }: {
 
   return <View style={styles.root} testID="concept-map">
     <View style={styles.header}><Text accessibilityRole="header" style={styles.title}>Concept map</Text></View>
+    {graph && selected && !node && <Text accessibilityRole="alert" style={[styles.meta, styles.status]}>This concept is no longer available.</Text>}
     {typeof load === 'string' ? <View style={styles.status}>
       <Text accessibilityRole="alert" style={styles.error}>{load}</Text>
       <Pressable accessibilityRole="button" style={styles.action} onPress={() => { setLoad(undefined); setAttempt(attempt + 1); }}>
