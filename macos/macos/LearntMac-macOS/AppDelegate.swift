@@ -343,6 +343,49 @@ final class LearntLaunch: RCTEventEmitter {
     }
   }
 
+  @objc(chooseLessonPack:maxBytes:resolver:rejecter:)
+  func chooseLessonPack(_ windowId: String, maxBytes: NSNumber, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      guard let window = NSApp.keyWindow, Self.windowRoots.id(for: window) == windowId else {
+        reject("E_PACK_FILE", "Use Import lesson pack in the active learnt window.", nil)
+        return
+      }
+      let panel = NSOpenPanel()
+      panel.title = "Choose a private lesson pack"
+      panel.allowedContentTypes = [.json]
+      panel.canChooseDirectories = false
+      panel.allowsMultipleSelection = false
+      panel.beginSheetModal(for: window) { result in
+        guard result == .OK, let file = panel.url else { resolve(nil); return }
+        DispatchQueue.global(qos: .userInitiated).async {
+          let scoped = file.startAccessingSecurityScopedResource()
+          defer { if scoped { file.stopAccessingSecurityScopedResource() } }
+          do {
+            guard try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+              reject("E_PACK_FILE", "Choose a JSON lesson pack file.", nil)
+              return
+            }
+            let handle = try FileHandle(forReadingFrom: file)
+            defer { try? handle.close() }
+            let limit = maxBytes.intValue
+            let data = try handle.read(upToCount: limit + 1) ?? Data()
+            guard data.count <= limit else {
+              reject("E_PACK_FILE", "Lesson pack files must be 512 KB or smaller.", nil)
+              return
+            }
+            guard let json = String(data: data, encoding: .utf8) else {
+              reject("E_PACK_FILE", "This file could not be read as a JSON lesson pack.", nil)
+              return
+            }
+            resolve(json)
+          } catch {
+            reject("E_PACK_FILE", "Could not read the selected lesson pack file.", error)
+          }
+        }
+      }
+    }
+  }
+
   @objc(startRestoredLibrary:windowId:resolver:rejecter:)
   func startRestoredLibrary(_ dataDir: String, windowId: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
     DispatchQueue.main.async {

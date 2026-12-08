@@ -10,6 +10,7 @@ import { syncPracticeInBackground } from './practiceStorage';
 import { PracticeView } from './PracticeView';
 import { QuestionBankView } from './QuestionBankView';
 import { SearchView, type SearchReturn } from './SearchView';
+import { CatalogView } from './CatalogView';
 import { ConceptMapView } from './ConceptMapView';
 import { palette } from './theme';
 import { Settings } from './Settings';
@@ -33,6 +34,9 @@ interface Props {
   defaultPackagedLibrary?: boolean;
 }
 
+type Panel = 'home' | 'lesson' | 'bank' | 'search' | 'concepts' | 'plan' | 'assessment' | 'practice' | 'catalog';
+type GoalConcept = { goalId: string; conceptId: string };
+
 export default function App({ hostUrl, windowId, lessonId, launchError, personalBackupAvailable = false, defaultPackagedLibrary = false }: Props) {
   const [settings, setSettings] = useState<'default' | 'models' | null>(null);
   const settingsOpen = settings !== null;
@@ -51,7 +55,10 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
   const [packsError, setPacksError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(lessonId ?? null);
   /** The active sidebar destination. */
-  const [panel, setPanel] = useState<'home' | 'lesson' | 'bank' | 'search' | 'concepts' | 'plan' | 'assessment' | 'practice'>(lessonId ? 'lesson' : 'home');
+  const [{ panel, goalConcept }, setNavigation] = useState<{ panel: Panel; goalConcept?: GoalConcept }>({
+    panel: lessonId ? 'lesson' : 'home',
+  });
+  const setPanel = (panel: Panel, goalConcept?: GoalConcept) => setNavigation({ panel, goalConcept });
   const [searchReturn, setSearchReturn] = useState<SearchReturn>();
   const openSearch = () => {
     if (panel !== 'search') setSearchReturn(undefined);
@@ -130,7 +137,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
   /** Bumped per jump, so opening the same lesson again re-lands on the new target. */
   const [jump, setJump] = useState(0);
 
-  const openResult = (result: Pick<SearchResult, 'location' | 'preview'>, search?: SearchReturn) => {
+  const openResult = (result: Pick<SearchResult, 'location' | 'preview'>, search?: SearchReturn, origin?: GoalConcept) => {
     setSearchReturn(result.location.kind === 'notebook' ? search : undefined);
     setSearchResult(result);
     setResumeNotebook(false);
@@ -139,7 +146,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
       setPanel('bank');
     } else {
       setSelected(result.location.lessonId);
-      setPanel('lesson');
+      setPanel('lesson', origin);
     }
   };
 
@@ -376,6 +383,12 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
           style={[styles.lessonRow, panel === 'search' && styles.lessonRowActive]}>
           <Text style={styles.lessonTitle}>Search library</Text>
         </Pressable>
+        {conn && <Pressable accessibilityRole="button" testID="open-catalog"
+          onPress={() => { setSettings(null); setPanel('catalog'); }}
+          accessibilityState={{ selected: panel === 'catalog' && !settingsOpen }}
+          style={[styles.lessonRow, panel === 'catalog' && !settingsOpen && styles.lessonRowActive]}>
+          <Text style={styles.lessonTitle}>Catalog</Text>
+        </Pressable>}
         {conn && <Pressable accessibilityRole="button" testID="open-concept-map"
           accessibilityState={{ selected: panel === 'concepts' && !settingsOpen }}
           style={[styles.lessonRow, panel === 'concepts' && !settingsOpen && styles.lessonRowActive]}
@@ -452,6 +465,17 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
             } else openLesson(id, message);
           }} />}
         {conn && reachability !== 'denied' && <View key={conn.hostUrl} style={[styles.main, settingsOpen && styles.hidden]}>
+          {goalConcept && (
+            <View style={styles.libraryBanner}>
+              <Pressable accessibilityRole="button" testID="back-to-study-goal" onPress={() => {
+                setSearchResult(undefined);
+                setSelectedGoal(goalConcept.goalId);
+                setPanel('plan');
+              }}>
+                <Text style={styles.link}>Back to study goal</Text>
+              </Pressable>
+            </View>
+          )}
           {panel === 'lesson' && searchReturn && target?.kind === 'notebook' && target.lessonId === selected && (
             <View style={styles.libraryBanner}>
               <Pressable accessibilityRole="button" testID="back-to-search" onPress={() => {
@@ -478,6 +502,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
                 rescheduleRefresh={rescheduleRefresh}
                 onRescheduleRefresh={(state) => { if (activeConnection.current === conn) setRescheduleRefresh(state); }}
                 visible={!settingsOpen} onSettings={() => setSettings('models')} onOpen={(id) => { openLesson(id); refresh(); }}
+                onOpenConcept={(goalId, conceptId) => setPanel('concepts', { goalId, conceptId })}
                 onImport={(id) => {
                   if (activeConnection.current !== conn) return;
                   setSelectedGoal((current) => current === planGoal ? id : current);
@@ -488,6 +513,9 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
           </>
         ) : panel === 'assessment' ? (
           <AssessmentView key={assessmentTarget?.attemptId ?? assessmentTarget?.runId ?? 'library'} conn={conn} target={assessmentTarget} onOpenLesson={openLesson} />
+        ) : panel === 'catalog' ? (
+          <CatalogView api={conn.api} colors={colors} scale={scale} windowId={windowId}
+            onLibraryChange={refreshLibrary} onOpenLesson={(id) => { if (activeConnection.current === conn) openLesson(id); }} />
         ) : panel === 'search' ? (
           <SearchView
             conn={conn}
@@ -499,8 +527,8 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
             }}
           />
         ) : panel === 'concepts' ? (
-          <ConceptMapView conn={conn} colors={colors} scale={scale}
-            onOpen={(location) => openResult({ location })} />
+          <ConceptMapView key={goalConcept?.conceptId} conn={conn} colors={colors} scale={scale}
+            initialConceptId={goalConcept?.conceptId} onOpen={(location) => openResult({ location }, undefined, goalConcept)} />
         ) : panel === 'bank' ? (
           <QuestionBankView
             key={target?.kind === 'card' ? `card-${jump}` : 'bank'}

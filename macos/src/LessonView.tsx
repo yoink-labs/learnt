@@ -21,6 +21,8 @@ import {
   whyByTurn,
   type CanvasObject,
   type CommandReceipt,
+  type Question,
+  type SaveCardResult,
   type DeviceAppearance,
   type LessonExplorations,
   type LessonObservations,
@@ -30,6 +32,7 @@ import {
   type HttpError,
   type Observation,
   type ObjectCommandResult,
+  type PackLessonMaterial,
   type QuestionVersionRef,
   type StudyChangeDecision,
   type StudyChangeProposal,
@@ -45,6 +48,7 @@ import { useLessonFeed } from './useLessonFeed';
 import { useTranscriptPosition } from './useTranscriptPosition';
 import { StudyTimer, useStudyTimer } from './StudyTimer';
 import { LessonConnections } from './ConceptMapView';
+import { ConnectPassages, type ConnectionPassage } from './ConnectPassages';
 import { NotebookView } from './NotebookView';
 import { EquationTools, type EquationEditorHandle } from './math/EquationTools';
 import { MathText } from './math/MathText';
@@ -65,6 +69,32 @@ function Action({ label, onPress, disabled, styles, link, expanded }: { label: s
     style={({ pressed }) => [styles.action, pressed && styles.actionPressed, disabled && styles.buttonDisabled]}>
     <Text style={styles.retry}>{label}</Text>
   </Pressable>;
+}
+
+function PackActivity({ material, imageSource, styles }: {
+  material: PackLessonMaterial; imageSource: HostConnection['imageSource']; styles: LessonStyles;
+}) {
+  const [explanationOpen, setExplanationOpen] = useState(false);
+  const { activity, packTitle, packAuthor, assets, sources } = material;
+  return <View style={styles.packActivity} testID="pack-activity">
+    <Text accessibilityRole="header" style={styles.body}>Pack activity</Text>
+    <Text style={styles.meta}>{packTitle} · {packAuthor}</Text>
+    <Text style={styles.body}>{activity.prompt}</Text>
+    {activity.diagram && <Text accessibilityRole="image" accessibilityLabel={activity.diagram.description}
+      style={[styles.body, styles.packDiagram]}>{activity.diagram.rows.join('\n')}</Text>}
+    {activity.position && <Text style={styles.meta}>Position · {activity.position.value}</Text>}
+    {assets?.map((asset) => <View key={asset.id} style={styles.attachment}>
+      <Text style={styles.body}>{asset.title}</Text>
+      <Image source={imageSource(asset.hash)} style={styles.photo} resizeMode="contain" accessibilityLabel={asset.title} />
+      {asset.caption && <Text style={styles.meta}>{asset.caption}</Text>}
+    </View>)}
+    <Action styles={styles} label={explanationOpen ? 'Hide explanation' : 'Show explanation'} expanded={explanationOpen}
+      onPress={() => setExplanationOpen(!explanationOpen)} />
+    {explanationOpen && <Text style={styles.body}>{activity.explanation}</Text>}
+    {sources.map((source) => <Text key={source.id} style={styles.meta}>
+      {[source.title, source.author, source.license].filter(Boolean).join(' · ')}
+    </Text>)}
+  </View>;
 }
 
 function StudyChange({ conn, lessonId, proposal, onStudy, styles }: {
@@ -176,9 +206,42 @@ function KeepReply({ conn, lessonId, messageId, objects, savedId, sequence, open
   </>;
 }
 
-function Item({ item, conn, turn, explore, keep, evidence, suggestion, openLesson, styles }: {
+function SaveQuestion({ conn, question, saved, styles }: {
+  conn: HostConnection; question: Question; saved: boolean; styles: LessonStyles;
+}) {
+  const intent = useRef(new Intents());
+  const [status, setStatus] = useState<RetryState & { awaitingReceipt?: boolean }>({ busy: false, error: null });
+  const [confirmed, setConfirmed] = useState(false);
+  const isSaved = saved || confirmed;
+  // A committed save can appear in the bank before its receipt reaches this window.
+  const retryError = !isSaved || status.awaitingReceipt ? status.error : null;
+  const save = async () => {
+    if (intent.current.busy(question.id)) return;
+    setStatus({ busy: true, error: null });
+    try {
+      await intent.current.once(question.id, async (commandId) => {
+        await conn.api.command<SaveCardResult>(question.lessonId, { kind: 'card.save', commandId, questionId: question.id });
+      });
+      setConfirmed(true);
+      setStatus({ busy: false, error: null });
+    } catch (error) {
+      setStatus({ busy: false, error: errorText(error), awaitingReceipt: (error as HttpError).status === 0 });
+    }
+  };
+  return <View style={styles.question} testID={`transcript-question-${question.id}`}>
+    <Prose style={styles.statusDetail} text={question.prompt} />
+    {status.busy ? <Text style={styles.meta} accessibilityLiveRegion="polite">Saving to question bank…</Text>
+      : retryError ? <Action label="Retry saving to question bank" onPress={save} styles={styles} />
+      : isSaved ? <Text style={styles.meta} accessibilityLiveRegion="polite">Saved to question bank</Text>
+      : <Action label="Save to question bank" onPress={save} styles={styles} />}
+    {retryError && <Text accessibilityRole="alert" style={styles.sendErrorText}>{retryError}</Text>}
+  </View>;
+}
+
+function Item({ item, conn, turn, explore, keep, evidence, questions, suggestion, openLesson, styles }: {
   item: TimelineItem; conn: HostConnection; turn?: Turn; explore?: (id: string) => void;
-  keep?: React.ReactNode; evidence?: React.ReactNode; suggestion?: string; openLesson: (lessonId: string, messageId?: string) => void; styles: LessonStyles;
+  keep?: React.ReactNode; evidence?: React.ReactNode; questions?: React.ReactNode; suggestion?: string;
+  openLesson: (lessonId: string, messageId?: string) => void; styles: LessonStyles;
 }) {
   if (item.kind === 'message') {
     const m = item.message;
@@ -220,6 +283,7 @@ function Item({ item, conn, turn, explore, keep, evidence, suggestion, openLesso
         {evidence}
         {action}
         {keep}
+        {questions}
       </View>
     );
   }
@@ -329,6 +393,31 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
   const observationRead = useRef(0);
   const [evidenceReply, setEvidenceReply] = useState<string | null>(null);
   const sequence = state?.sequence;
+  const [questions, setQuestions] = useState<Question[]>([]);
+  const [savedQuestions, setSavedQuestions] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => {
+    if (sequence === undefined) return;
+    let active = true;
+    Promise.all([conn.api.questions(lessonId), conn.api.lessonCards(lessonId)]).then(
+      ([data, bank]) => {
+        if (!active) return;
+        setQuestions(data.questions.map(({ question }) => question));
+        setSavedQuestions(new Set(bank.cards.map(({ card }) => card.questionId)));
+      },
+      () => { /* A later lesson event or reconnect retries the read. */ },
+    );
+    return () => { active = false; };
+  }, [conn, lessonId, sequence, connection]);
+  const questionsByTurn = useMemo(() => {
+    const groups = new Map<string, Question[]>();
+    for (const question of questions) {
+      if (question.lessonId !== lessonId || !question.turnId) continue;
+      const group = groups.get(question.turnId);
+      if (group) group.push(question);
+      else groups.set(question.turnId, [question]);
+    }
+    return groups;
+  }, [lessonId, questions]);
   useEffect(() => {
     if (sequence === undefined) return;
     const read = ++observationRead.current;
@@ -378,6 +467,8 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
   }, [notebookObjects]);
   const [notebook, setNotebook] = useState(initialNotebook || target?.kind === 'notebook');
   const [connectionsOpen, setConnectionsOpen] = useState(false);
+  const [connectionSeed, setConnectionSeed] = useState<ConnectionPassage>();
+  const connectionPanelOpen = connectionsOpen || !!connectionSeed;
   const question = target?.kind === 'question' ? { questionId: target.questionId, questionVersion: target.version } : undefined;
   const diagnostic = state?.diagnostic;
   const openDiagnostic = !!diagnostic && !target;
@@ -403,7 +494,7 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
   useEffect(() => {
     if (!shortcut || shortcut.id === lastShortcut.current) return;
     lastShortcut.current = shortcut.id;
-    if (settingsOpen || connectionsOpen || !state) return;
+    if (settingsOpen || connectionPanelOpen || !state) return;
     const { action, id } = shortcut;
     if (action === 'workspace') {
       if (embedded) {
@@ -617,7 +708,7 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
 
   return (
     <View style={styles.root}>
-    <View style={styles.root} accessibilityElementsHidden={connectionsOpen} pointerEvents={connectionsOpen ? 'none' : 'auto'}
+    <View style={styles.root} accessibilityElementsHidden={connectionPanelOpen} pointerEvents={connectionPanelOpen ? 'none' : 'auto'}
       onTouchStart={studyTimer.activity} {...{ onKeyDown: studyTimer.activity }}>
       {connectionReturn && <View style={styles.connectionReturn}>
         <Pressable accessibilityRole="button" testID="back-to-connection-lesson" onPress={() => {
@@ -670,8 +761,9 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
       <View style={notebook && !embedded ? styles.workspace : styles.hidden} accessibilityElementsHidden={!notebook || embedded}>
         <NotebookView conn={conn} lessonId={lessonId} lessonTitle={state?.title ?? ''} windowId={windowId}
           pages={state?.notebook} objects={notebookObjects} palette={colors} scale={scale}
-          active={notebook && !embedded && !connectionsOpen} target={target?.kind === 'notebook' ? target : undefined}
+          active={notebook && !embedded && !connectionPanelOpen} target={target?.kind === 'notebook' ? target : undefined}
           mathKeyboard={mathKeyboard} equationEditor={notebookEditor}
+          onConnect={onConnectionSource && setConnectionSeed}
           openCanvas={(id) => openClassroom('canvas', id)} />
       </View>
       <View style={[styles.nativeChat, embedded && styles.concealed, notebook && styles.hidden]} accessibilityElementsHidden={embedded} pointerEvents={embedded ? 'none' : 'auto'}>
@@ -721,7 +813,7 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
         contentContainerStyle={styles.scrollContent}
         scrollEventThrottle={16}
         onScroll={({ nativeEvent: { contentOffset, layoutMeasurement, contentSize } }) => {
-          if (!positioned.current || embedded || notebook || settingsOpen || connectionsOpen || !layoutMeasurement.height) return;
+          if (!positioned.current || embedded || notebook || settingsOpen || connectionPanelOpen || !layoutMeasurement.height) return;
           const atEnd = contentSize.height - layoutMeasurement.height - contentOffset.y < 8;
           let messageId: string | null = null;
           let top = -Infinity;
@@ -757,7 +849,8 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
           </View>
         )}
         {error && <Text style={[styles.statusTitle, styles.statusTitleFailed]}>{error}</Text>}
-        {state && items.length === 0 && <Text style={styles.empty}>Ask anything to begin.</Text>}
+        {state?.packMaterial && <PackActivity material={state.packMaterial} imageSource={conn.imageSource} styles={styles} />}
+        {state && !state.packMaterial && items.length === 0 && <Text style={styles.empty}>Ask anything to begin.</Text>}
         {items.map((item) => {
           if (item.kind === 'status') {
             return (
@@ -787,6 +880,8 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
             keep={state && message?.author === 'tutor' ? <KeepReply conn={conn} lessonId={lessonId} messageId={message.id}
               objects={notebookObjects} sequence={state.sequence} savedId={keptReplies.get(message.id)}
               openCanvas={(id) => openClassroom('canvas', id)} styles={styles} /> : undefined}
+            questions={message?.author === 'tutor' && questionsByTurn.get(message.turnId)?.map((question) =>
+              <SaveQuestion key={question.id} conn={conn} question={question} saved={savedQuestions.has(question.id)} styles={styles} />)}
             suggestion={message?.author === 'tutor'
               ? explorations?.suggestions[state?.turns[message.turnId]?.learnerMessageId ?? ''] : undefined} />;
           if (!message) return row;
@@ -910,6 +1005,13 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
       </View>}
       </View>
     </View>
+    {connectionSeed && <View style={styles.connections}>
+      <ConnectPassages conn={conn} seed={connectionSeed} colors={colors} scale={scale}
+        onClose={() => setConnectionSeed(undefined)} onSaved={() => {
+          setConnectionSeed(undefined);
+          setConnectionsOpen(true);
+        }} />
+    </View>}
     {connectionsOpen && onConnectionSource && <View style={styles.connections}>
       <LessonConnections conn={conn} lessonId={lessonId} colors={colors} scale={scale}
         onClose={() => setConnectionsOpen(false)} onOpen={(location) => {
@@ -1004,6 +1106,8 @@ function makeStyles(colors: typeof import('./theme').colors, scale: number) { re
   headerActions: { flexDirection: 'row', gap: 14, marginRight: 18 },
   attachment: { marginTop: 6, gap: 3 },
   photo: { width: 210, height: 158 },
+  packActivity: { alignSelf: 'stretch', borderRadius: 8, padding: 14, gap: 6, backgroundColor: colors.subtle },
+  packDiagram: { fontFamily: 'Menlo' },
   watch: { margin: 12, padding: 12, borderWidth: 1, borderColor: colors.tutorBadgeBg, borderRadius: 8, gap: 6 },
   watchPaused: { backgroundColor: colors.warnBg, borderColor: colors.warnText },
   watchQuote: { color: colors.secondary, backgroundColor: colors.subtle, padding: 6 },
@@ -1058,6 +1162,7 @@ function makeStyles(colors: typeof import('./theme').colors, scale: number) { re
   statusTitle: { fontSize: 12 * scale, fontWeight: '600', color: colors.warnText },
   statusTitleFailed: { color: colors.errorText },
   statusDetail: { fontSize: 12 * scale, color: colors.secondary },
+  question: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.hairline, marginTop: 8, paddingTop: 8 },
   statusActions: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 4 },
   buttonSmall: { height: 28, paddingHorizontal: 12 },
   composer: { borderTopWidth: 1, borderTopColor: colors.hairline, padding: 12, gap: 8 },

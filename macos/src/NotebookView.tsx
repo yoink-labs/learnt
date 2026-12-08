@@ -8,6 +8,7 @@ import {
   type NotebookPassageHistory, type NotebookSource, type SearchLocation,
 } from '@learnt/protocol';
 import type { HostConnection } from './host';
+import type { ConnectionPassage } from './ConnectPassages';
 import { Prose, type ProseEquation } from './markdown/Prose';
 import { EquationEditor, EquationTools, type EquationEditorHandle, type Selection } from './math/EquationTools';
 import { NotebookDiagram } from './NotebookDiagram';
@@ -39,7 +40,7 @@ const outlineKeys = [
 const EMPTY_PAGES: NotebookPage[] = [];
 
 export function NotebookView({ conn, lessonId, lessonTitle, windowId, pages: loadedPages, objects, target, active,
-  openCanvas, mathKeyboard, equationEditor, palette = colors, scale = 1 }: {
+  openCanvas, onConnect, mathKeyboard, equationEditor, palette = colors, scale = 1 }: {
   conn: HostConnection;
   lessonId: string;
   lessonTitle: string;
@@ -49,6 +50,7 @@ export function NotebookView({ conn, lessonId, lessonTitle, windowId, pages: loa
   target?: Target;
   active: boolean;
   openCanvas: (id: string) => void;
+  onConnect?: (passage: ConnectionPassage) => void;
   mathKeyboard?: boolean;
   equationEditor?: React.Ref<EquationEditorHandle>;
   palette?: typeof colors;
@@ -312,6 +314,10 @@ export function NotebookView({ conn, lessonId, lessonTitle, windowId, pages: loa
             <Button disabled={busy || editingText} onPress={() =>
               startDraft({ kind: 'passage', pageId: page.id, id: entry.id, base: entry.text, text: entry.text })}>Edit passage</Button>
             <Button disabled={busy || !!placement || atBlockLimit} onPress={() => startPlacement(entry.id)}>Place diagram beside passage</Button>
+            {onConnect && entry.text.trim() && <Button disabled={busy || !!equation} onPress={() => onConnect({
+              source: { kind: 'notebook', lessonId, pageId: page.id, blockId: entry.id, revision: page.revision },
+              title: page.title, text: entry.text,
+            })}>Connect passage</Button>}
           </View>
           {source && sourceLink(source)}
           {page.revision > 1 && <PassageHistory conn={conn} lessonId={lessonId} pageId={page.id} blockId={entry.id} revision={page.revision} />}

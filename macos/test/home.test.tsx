@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { copyFile, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -12,15 +13,24 @@ import { test } from 'node:test';
 import { chromium, expect } from '@playwright/test';
 import React from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
-import { createHostApi, dueStudyItems, newCommandId, notebookBlockInput, studyDate, type CanvasObject, type KeepReplyCommand,
-  type ObjectCommandResult, type SharedFocusBundle, type StudyCommand, type StudyCommandResult, type SubmitAnswerResult } from '@learnt/protocol';
+import { MAX_PACK_FILE_BYTES, createHostApi, dueStudyItems, newCommandId, notebookBlockInput, studyDate,
+  type AssessmentDraft, type CanvasObject, type KeepReplyCommand, type LessonPackManifest,
+  type ObjectCommandResult, type SaveCardCommand, type SaveCardResult, type SharedFocusBundle, type StudyCommand,
+  type StudyCommandResult, type SubmitAnswerResult } from '@learnt/protocol';
 import type { HomeAttempt } from '../src/homeQuestionStorage';
+import gridPack from '../../host/src/catalog/grid-pack.json';
+import gridTool from '../../host/src/catalog/grid-tool.json';
+import { API_PREFIX } from '@learnt/protocol';
 
 const hostBundle = resolve('../host/dist/learnt.mjs');
 const WebSocket = createRequire(hostBundle)('ws');
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, WebSocket });
 
-async function startHost(library: string, times?: { before: Date; after: Date }, bundle = hostBundle) {
+async function startHost(
+  library: string,
+  times?: { before: Date; after: Date },
+  { bundle = hostBundle, catalogUrl }: { bundle?: string; catalogUrl?: string } = {},
+) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('LEARNT_')));
   const clock = times ? ['--import', `data:text/javascript,${encodeURIComponent(`
     import { mock } from 'node:test';
@@ -28,7 +38,7 @@ async function startHost(library: string, times?: { before: Date; after: Date },
     process.once('SIGUSR2', () => mock.timers.setTime(${times.after.getTime()}));
   `)}`] : [];
   const child = spawn(process.execPath, [...clock, bundle, '--packaged-host', '1'.repeat(64)], {
-    env: { ...env, LEARNT_DATA_DIR: library, LEARNT_DEMO_DELAY_MS: '0' },
+    env: { ...env, LEARNT_DATA_DIR: library, LEARNT_DEMO_DELAY_MS: '0', LEARNT_CATALOG_URL: catalogUrl },
     stdio: ['pipe', 'pipe', 'inherit'],
   });
   const closed = once(child, 'close');
@@ -90,6 +100,225 @@ function questionFile(path: string) {
     saved: async () => JSON.parse((await read()) ?? '{}') as Record<string, { text: string; attempt?: HomeAttempt }>,
   };
 }
+
+test('Mac Catalog previews an unavailable capability from a curated release feed without installing',
+  { timeout: 20_000 }, async (t) => {
+    const capability = {
+      ...gridTool, id: 'survey-grid', title: 'Survey Grid', tool: 'survey-grid', version: '2.1.0',
+      permissions: ['read_activity', 'run_engine'],
+      engine: { kind: 'npm', package: '@fixture/survey-engine', version: '1.0.0', entry: 'index.js' },
+    };
+    const pack = {
+      ...gridPack, version: '1.2.0', title: 'Surveying a Field', author: 'Field Studies Studio',
+      requires: [{ id: capability.id, minimumVersion: '2.0.0' }],
+      activities: gridPack.activities.map((activity) => ({ ...activity, title: 'Measure the field diagonal', capabilities: [capability.id] })),
+    };
+    const feed = createServer((_request, response) => {
+      response.setHeader('content-type', 'application/json');
+      response.end(JSON.stringify({ schemaVersion: 1, packages: [pack, capability] }));
+    }).listen(0, '127.0.0.1');
+    t.after(() => new Promise<void>((resolve, reject) => feed.close((err) => err ? reject(err) : resolve())));
+    await once(feed, 'listening');
+    const address = feed.address();
+    assert.ok(address && typeof address !== 'string');
+
+    const fixture = await mkdtemp(resolve('build', 'mac-catalog-'));
+    const realFetch = globalThis.fetch;
+    let host: Awaited<ReturnType<typeof startHost>> | undefined;
+    let tree: ReactTestRenderer | undefined;
+    try {
+      host = await startHost(resolve(fixture, 'library'), undefined, { catalogUrl: `http://127.0.0.1:${address.port}/index.json` });
+      const launch = { token: host.token, session: '', ...questionFile(resolve(fixture, 'home-questions.json')) };
+      Object.assign(globalThis, { learntTestLaunch: launch });
+      const catalogRequests: { path: string; method: string; body?: BodyInit | null }[] = [];
+      globalThis.fetch = (input, init) => {
+        const url = new URL(String(input));
+        if (url.origin === host?.hostUrl && url.pathname.startsWith(`${API_PREFIX}/catalog`)) {
+          catalogRequests.push({ path: url.pathname, method: init?.method ?? 'GET', body: init?.body });
+        }
+        return realFetch(input, init);
+      };
+      const { default: App } = await import(new URL('./mac-home-app.mjs?catalog', import.meta.url).href);
+      const hostUrl = host.hostUrl;
+      await act(async () => { tree = create(<App hostUrl={hostUrl} windowId={windowId} />); });
+      await until(() => launch.session, 'native bearer sign-in');
+      assert.deepEqual(catalogRequests, []);
+      const openCatalog = await until(() => tree?.root.findAllByProps({ testID: 'open-catalog' })[0], 'Catalog sidebar button');
+      await act(async () => openCatalog.props.onPress());
+      const row = await until(() => tree?.root.findAllByProps({
+        accessibilityLabel: `Preview ${pack.title}, version ${pack.version}, by ${pack.author}`,
+      })[0], 'the lesson pack from the release feed');
+      const listRequest = { path: `${API_PREFIX}/catalog`, method: 'GET', body: undefined };
+      assert.deepEqual(catalogRequests, [listRequest]);
+
+      await act(async () => row.props.onPress());
+      const previewText = () => tree?.root.findAllByProps({ testID: 'catalog-pack-preview' })[0]
+        ?.findAllByType('NativeText').map((node) => node.children.join('')) ?? [];
+      await until(() => previewText().includes('Installation blocked'), 'the unavailable capability preview');
+      const visible = previewText();
+      for (const expected of [pack.title, `By ${pack.author}`, `Lesson pack · v${pack.version}`, 'Required capabilities',
+        capability.title, 'Unavailable', 'Requires v2.0.0 or later in the same major version',
+        'Content only. This pack requests no permissions.', 'Capability permissions',
+        'Read the activity’s position and content', 'Run its declared engine on the host', 'Used by Measure the field diagonal']) {
+        assert.ok(visible.includes(expected), `Preview should show ${expected}`);
+      }
+      const back = tree!.root.findAllByType('NativePressable').find((button) =>
+        button.findAllByType('NativeText').some((label) => label.children.join('') === 'Back to lesson packs'));
+      assert.ok(back);
+      await act(async () => back.props.onPress());
+      assert.deepEqual(previewText(), []);
+      assert.deepEqual(catalogRequests, [listRequest, {
+        path: `${API_PREFIX}/catalog/preview`, method: 'POST',
+        body: JSON.stringify({ type: 'catalog', kind: 'lesson-pack', id: pack.id, version: pack.version }),
+      }], 'Browsing, previewing and returning to the catalog issue zero install requests');
+
+      const api = createHostApi({ baseUrl: hostUrl, headers: () => ({ authorization: `Bearer ${launch.session}` }) });
+      assert.deepEqual(await api.installedPackages(), { latestSequence: 0, packages: [] });
+      t.diagnostic(`${pack.title} · ${pack.author} · v${pack.version}. ${capability.title} unavailable. Both capability permissions and the affected activity are visible. Catalog requests: GET list, POST preview, 0 installs.`);
+    } finally {
+      globalThis.fetch = realFetch;
+      try { await act(async () => tree?.unmount()); }
+      finally {
+        try { await host?.stop(); }
+        finally { await rm(fixture, { recursive: true, force: true }); }
+      }
+    }
+  });
+
+test('Mac previews a private lesson pack before import and opens an activity with fresh history',
+  { timeout: 20_000 }, async (t) => {
+    const fixture = await mkdtemp(resolve('build', 'mac-pack-import-'));
+    const realFetch = globalThis.fetch;
+    let host: Awaited<ReturnType<typeof startHost>> | undefined;
+    let tree: ReactTestRenderer | undefined;
+    t.after(async () => {
+      globalThis.fetch = realFetch;
+      try { await act(async () => tree?.unmount()); }
+      finally {
+        try { await host?.stop(); }
+        finally { await rm(fixture, { recursive: true, force: true }); }
+      }
+    });
+
+    const pack: LessonPackManifest = {
+      ...gridPack,
+      id: 'garden-geometry',
+      title: 'Garden Geometry',
+      author: 'Field Studies Studio',
+      description: 'Use measurements from a garden plan to find the length of a path.',
+      requires: [],
+      activities: [{
+        id: 'measure-the-garden-path',
+        title: 'Measure the garden path',
+        prompt: 'A rectangular garden measures 3 metres by 4 metres. How long is its diagonal path?',
+        explanation: 'The sides form a right triangle with a 5 metre hypotenuse.',
+        capabilities: [],
+        sourceIds: ['garden-exercise'],
+      }],
+      sources: [{ id: 'garden-exercise', title: 'Garden path exercise', author: 'Field Studies Studio' }],
+    };
+    const activity = pack.activities[0]!;
+    const packPath = resolve(fixture, 'garden-geometry.json');
+    const invalidPath = resolve(fixture, 'invalid.json');
+    const capabilityPath = resolve(fixture, 'requires-tool.json');
+    await writeFile(packPath, JSON.stringify(pack));
+    await writeFile(invalidPath, JSON.stringify({ ...pack, activities: [{ ...activity, attempts: [{ answer: 'private' }] }] }));
+    await writeFile(capabilityPath, JSON.stringify(gridPack));
+    let pickedPath: string | null = null;
+
+    host = await startHost(resolve(fixture, 'library'));
+    const hostUrl = host.hostUrl;
+    const launch = {
+      token: host.token, session: '', ...questionFile(resolve(fixture, 'home-questions.json')),
+      async chooseLessonPack(owner: string, maxBytes: number) {
+        assert.equal(owner, windowId);
+        assert.equal(maxBytes, MAX_PACK_FILE_BYTES);
+        return pickedPath === null ? null : readFile(pickedPath, 'utf8');
+      },
+    };
+    Object.assign(globalThis, { learntTestLaunch: launch });
+    const writes: string[] = [];
+    globalThis.fetch = (input, init) => {
+      const url = new URL(String(input));
+      if (url.origin === hostUrl && url.pathname.startsWith(API_PREFIX) && init?.method === 'POST') {
+        if (url.pathname.endsWith('/catalog/install') || url.pathname.endsWith('/library/packages/open-activity')) {
+          writes.push(url.pathname.slice(API_PREFIX.length));
+        }
+      }
+      return realFetch(input, init);
+    };
+    const { default: App } = await import(new URL('./mac-home-app.mjs?private-pack', import.meta.url).href);
+    await act(async () => { tree = create(<App hostUrl={hostUrl} windowId={windowId} />); });
+    await until(() => launch.session, 'native bearer sign-in');
+    const api = createHostApi({ baseUrl: hostUrl, headers: () => ({ authorization: `Bearer ${launch.session}` }) });
+    const [initialPackages, initialLessons] = await act(async () => Promise.all([api.installedPackages(), api.lessons()]));
+    const button = (id: string) => tree!.root.findAllByType('NativePressable').find((node) => node.props.testID === id);
+    const press = async (id: string) => {
+      const control = await until(() => button(id), id);
+      assert.ok(control && !control.props.disabled, `${id} must be enabled`);
+      await act(async () => control.props.onPress());
+    };
+    const visible = () => tree!.root.findAllByType('NativeText').map((node) => node.children.join(''));
+    const hasText = (text: string) => visible().some((line) => line.includes(text));
+    const assertUntouched = async () => {
+      assert.deepEqual(writes, []);
+      await act(async () => {
+        assert.deepEqual(await api.installedPackages(), initialPackages);
+        assert.deepEqual(await api.lessons(), initialLessons);
+      });
+    };
+
+    await press('open-catalog');
+    await press('choose-lesson-pack');
+    assert.ok(!button('confirm-pack-import'));
+    await assertUntouched();
+
+    pickedPath = invalidPath;
+    await press('choose-lesson-pack');
+    await until(() => hasText('attempts: unexpected field'), 'invalid file rejected by host validation');
+    assert.ok(!button('confirm-pack-import'));
+    await assertUntouched();
+
+    pickedPath = capabilityPath;
+    await press('choose-lesson-pack');
+    await until(() => hasText('Import requires all listed capabilities to be installed.'), 'new capability blocked');
+    assert.ok(!button('confirm-pack-import'));
+    await assertUntouched();
+    const back = tree!.root.findAllByType('NativePressable').find((node) =>
+      node.findAllByType('NativeText').some((label) => label.children.join('') === 'Back to lesson packs'));
+    assert.ok(back);
+    await act(async () => back.props.onPress());
+
+    pickedPath = packPath;
+    await press('choose-lesson-pack');
+    await until(() => button('confirm-pack-import'), 'validated private lesson pack preview');
+    for (const text of [pack.title, `By ${pack.author}`, `Lesson pack · v${pack.version}`, activity.title, 'No capabilities required.']) {
+      assert.ok(hasText(text), `Preview should show ${text}`);
+    }
+    await assertUntouched();
+    await press('confirm-pack-import');
+    const openButton = `open-pack-activity-${activity.id}`;
+    await until(() => button(openButton), 'the imported activity');
+    assert.deepEqual(writes, ['/catalog/install']);
+    assert.deepEqual(await api.lessons(), initialLessons);
+    const installed = await api.installedPackages();
+    assert.equal(installed.packages.length, initialPackages.packages.length + 1);
+    assert.deepEqual(installed.packages.find(({ manifest }) => manifest.id === pack.id)?.manifest, pack);
+    await until(() => tree!.root.findAllByProps({
+      accessibilityLabel: `${pack.title}, version ${pack.version}, by ${pack.author}`,
+    }).length, 'the pack in the Mac library');
+
+    await press(openButton);
+    const lesson = await until(async () => (await api.lessons()).lessons.find(({ title }) => title === activity.title), 'the imported lesson');
+    assert.ok(lesson);
+    await until(() => hasText(activity.prompt), 'activity prompt in the native classroom');
+    assert.deepEqual(writes, ['/catalog/install', '/library/packages/open-activity']);
+    const snapshot = await api.snapshot(lesson.id);
+    assert.deepEqual(snapshot.packMaterial?.activity, activity);
+    assert.deepEqual(snapshot.messages, []);
+    assert.deepEqual((await api.questions(lesson.id)).questions, []);
+    t.diagnostic('File cancellation, host validation and preview left packages and lessons untouched. Confirm installed the content only. Opening the activity created a classroom with no messages or question history.');
+  });
 
 test('Mac Back from a notebook passage restores the filtered search, selected row and exact scroll offset',
   { timeout: 20_000 }, async (t) => {
@@ -226,7 +455,7 @@ test('Mac Concept map shows two appearances and opens a notebook backlink at the
     };
     await compose(clockLesson.id, 'overview', 'Experiment overview', 'Calibrate the equipment before taking a reading.');
     const source = await compose(clockLesson.id, 'clock', 'Clock lab notes', 'Each machine has a physical clock.', drift);
-    const first = await compose(signalLesson.id, 'receiver', 'Receiver timing', timing);
+    const first = await compose(signalLesson.id, 'receiver', 'Receiver timing', 'Start by calibrating the receiver.', timing);
     const second = await compose(signalLesson.id, 'repeat', 'Repeat measurement', timingAgain);
     const rings = { kind: 'object' as const, lessonId: signalLesson.id, objectId: 'rings', revision: 1 };
     await api.command(signalLesson.id, {
@@ -286,6 +515,81 @@ test('Mac Concept map shows two appearances and opens a notebook backlink at the
     assert.deepEqual(scrolls, [{ y: 368, animated: false }]);
     console.log('Notebook backlink → Distributed systems → Clock lab notes → exact second passage at 368 pt in the same window.');
 
+    await t.test('matched study skill opens its exact concept and source and returns to the same goal', async (story) => {
+      const today = studyDate('UTC');
+      const createGoal = async (title: string) => (await api.studyCommand({
+        kind: 'study.import', commandId: newCommandId(),
+        share: {
+          format: 'learnt.study-plan', version: 1,
+          target: { title, description: 'Explain how a GPS receiver calculates distance.', deadline: today, timezone: 'UTC' },
+          timeline: { kind: 'fixed', dates: { timing: today } },
+          proposal: {
+            summary: 'Connect signal travel time to the receiver’s distance measurement.',
+            sources: [{ kind: 'reference', title: 'Receiver timing primer', url: 'https://example.com/receiver-timing' }],
+            activities: [{ id: 'timing', skillId: 'gps.timing', title: 'Explain signal travel time',
+              description: 'Explain how the receiver uses timing to calculate distance.', minutes: 20, sourceIndexes: [0] }],
+          },
+        },
+      })).result.goalId;
+      const goalTitle = 'GPS navigation interview';
+      const goalId = await createGoal(goalTitle);
+      const conceptId = graph.concepts[1]!.id;
+      const original = await api.studyPlan(goalId);
+      // Fixture for #130's match. The packaged Demo researcher does not assign concept IDs.
+      const matched = { ...original, items: original.items.map((item) => ({ ...item, conceptId })) };
+      const fetchHost = globalThis.fetch;
+      story.mock.method(globalThis, 'fetch', async (input, init) => {
+        const path = new URL(String(input)).pathname;
+        if (path === `/api/v1/study/${goalId}`) return Response.json(matched);
+        const response = await fetchHost(input, init);
+        if (path !== '/api/v1/study') return response;
+        const library = await response.json();
+        return Response.json(library.active?.id === goalId ? { ...library, active: matched } : library);
+      });
+      const pressEvidence = async () => {
+        const button = await until(() => tree?.root.findAllByType('NativePressable')
+          .find((item) => hasText(item, 'View concept evidence')), 'View concept evidence');
+        assert.equal(button.props.accessibilityRole, 'button');
+        await act(async () => button.props.onPress());
+        const details = await until(() => find('concept-details'), 'automatically selected Signal timing');
+        assert.ok(hasText(details, 'Signal timing') && hasText(details, timing));
+        assert.equal(find(`concept-node-${conceptId}`)?.props.accessibilityState.selected, true);
+        assert.equal(find(`concept-node-${graph.concepts[0]!.id}`)?.props.accessibilityState.selected, false);
+      };
+      const goalIsOpen = () => tree && hasText(tree.root, goalTitle);
+      await press('open-study-plan');
+      await until(goalIsOpen, goalTitle);
+      await pressEvidence();
+      await press('back-to-study-goal');
+      await until(goalIsOpen, 'return from the concept map');
+      await pressEvidence();
+      await press('concept-appearance-open');
+      const receiver = await until(() => tree?.root.findAllByType('NativeView').find((item) =>
+        item.props.accessibilityLabel === 'Lesson notebook' && hasText(item, timing)), 'Receiver timing notebook');
+      assert.equal(find('lesson-title')?.props.children, signalLesson.title);
+      assert.equal(receiver.findAllByType('NativePressable').find((item) =>
+        hasText(item, 'Receiver timing'))?.props.accessibilityState.selected, true);
+      const receiverScroll = receiver.findAllByType('NativeScrollView').find((item) => item.props.scrollEventThrottle === 16)!;
+      const [receiverDocument, citedPassage] = receiverScroll.findAllByType('NativeView').filter((item) => item.props.onLayout);
+      assert.ok(citedPassage && hasText(citedPassage, timing) && !hasText(citedPassage, 'Start by calibrating the receiver.'));
+      await act(async () => {
+        receiverScroll.props.onLayout(layout(400));
+        receiverDocument!.props.onLayout(layout(1200));
+        citedPassage.props.onLayout(layout(60, 300));
+      });
+      assert.deepEqual(scrolls.at(-1), { y: 288, animated: false });
+
+      const newerGoal = await createGoal('New active goal');
+      assert.equal((await api.studyLibrary()).active?.id, newerGoal);
+      await press('back-to-study-goal');
+      await until(goalIsOpen, 'return from the cited passage to the original goal');
+      assert.equal(find('back-to-study-goal'), undefined);
+      await press('open-concept-map');
+      await until(() => find('concept-graph'), 'sidebar map');
+      assert.equal(find('concept-details'), undefined);
+      assert.equal(find('back-to-study-goal'), undefined);
+    });
+
     // A newer host can return live photo placements before this client updates its protocol package.
     const photo = { kind: 'photo', lessonId: signalLesson.id, objectId: 'receiver-photo' };
     const evidence = { source: photo, available: true, quote: timing, lessonTitle: signalLesson.title };
@@ -295,6 +599,7 @@ test('Mac Concept map shows two appearances and opens a notebook backlink at the
         concepts: [{ id: 'receiver', name: 'Receiver', referenceCount: 1, appearances: [evidence] }], connections: [],
       }))
       : fetchHost(input, init));
+    await press('open-home');
     await press('open-concept-map');
     await press('concept-node-receiver');
     assert.equal(find('concept-appearance-open')?.props.accessibilityLabel, 'Open photo, GPS measurements');
@@ -461,6 +766,99 @@ test('Mac lesson Connections filters links and returns to the same draft and tra
       const { anchor } = await api.reading(origin.lesson.id, clientId);
       return anchor?.messageId === messageId && anchor.offset === 24;
     }, 'original reading position saved again');
+  });
+
+test('Mac creates a connection from a notebook passage and preserves the draft and canvas',
+  { timeout: 20_000 }, async (t) => {
+    const fixture = await mkdtemp(resolve('build', 'connect-passages-'));
+    let host: Awaited<ReturnType<typeof startHost>> | undefined;
+    let tree: ReactTestRenderer | undefined;
+    t.after(async () => {
+      try {
+        await act(async () => tree?.unmount());
+      } finally {
+        try { await host?.stop(); }
+        finally { await rm(fixture, { recursive: true, force: true }); }
+      }
+    });
+    const demo = host = await startHost(resolve(fixture, 'library'));
+    const launch = { token: demo.token, session: '', ...questionFile(resolve(fixture, 'home-questions.json')) };
+    Object.assign(globalThis, { learntTestLaunch: launch });
+    const { default: App } = await import(new URL('./mac-home-app.mjs?connect-passages', import.meta.url).href);
+    await act(async () => { tree = create(<App hostUrl={demo.hostUrl} windowId={windowId} />); });
+    await until(() => launch.session, 'native bearer sign-in');
+    const api = createHostApi({ baseUrl: demo.hostUrl, headers: () => ({ authorization: `Bearer ${launch.session}` }) });
+    const { result: { lesson: origin } } = await api.createLesson('Distributed systems');
+    const { result: { lesson: other } } = await api.createLesson('GPS measurements');
+    const clock = 'Clock drift makes physical timestamps disagree across machines.';
+    const timing = 'The signal travel time determines the measured distance.';
+    const pageId = 'lab-notes', blockId = 'reading';
+    for (const [lesson, title, quote] of [[origin, 'Clock lab notes', clock], [other, 'Receiver timing', timing]] as const) {
+      await api.command(lesson.id, { kind: 'notebook.compose', commandId: newCommandId(), pageId, title,
+        blocks: [{ kind: 'passage', id: blockId, text: 'First draft of the lab notes.' }] });
+      await api.command(lesson.id, { kind: 'notebook.compose', commandId: newCommandId(), pageId, expectedRevision: 1,
+        blocks: [{ kind: 'passage', id: blockId, text: quote }, ...(lesson === origin
+          ? [{ kind: 'passage' as const, id: 'control', text: 'Record the signal travel time in the lab log.' }] : [])] });
+      await api.command(lesson.id, { kind: 'object.create', commandId: newCommandId(), objectId: newCommandId(),
+        object: { kind: 'text', x: 220, y: -85, width: 210, height: 65, text: 'Lab setup' } });
+    }
+    const canvasBefore = await Promise.all([origin, other].map(async (lesson) => (await api.snapshot(lesson.id)).objects));
+    const find = (id: string) => tree?.root.findAllByProps({ testID: id })[0];
+    const hasText = (view: ReactTestInstance, value: string) =>
+      view.findAllByType('NativeText').some((text) => text.children.join('') === value);
+    const press = async (read: () => ReactTestInstance | undefined, label: string) => {
+      const button = await until(read, label);
+      await act(async () => button.props.onPress());
+    };
+    const pressId = (id: string) => press(() => find(id), id);
+    const pressText = (label: string, scope = () => tree?.root) => press(() =>
+      scope()?.findAllByType('NativePressable').find((button) => hasText(button, label)), label);
+    await pressText(origin.title);
+    const composer = await until(() => find('composer'), 'chat composer');
+    const draft = 'Would a drifting clock change this estimate?';
+    const selection = { start: 8, end: 16 };
+    await act(async () => composer.props.onChangeText(draft));
+    await act(async () => composer.props.onSelectionChange({ nativeEvent: { selection } }));
+    await pressText('Notebook');
+    const notebook = () => tree?.root.findAllByType('NativeView').find((view) => view.props.accessibilityLabel === 'Lesson notebook');
+    await until(() => notebook() && hasText(notebook()!, clock), 'clock notebook passage');
+    const clockPassage = () => notebook()?.findAllByType('NativeView').find((view) =>
+      view.findAllByType('NativePressable').filter((button) => hasText(button, 'Connect passage')).length === 1 && hasText(view, clock));
+    await pressText('Connect passage', clockPassage);
+    assert.ok(hasText(find('connect-passages')!, clock));
+    await pressText('Cancel comparison');
+    assert.equal(find('connect-passages'), undefined);
+    assert.equal((await api.concepts(origin.id)).connections.length, 0);
+
+    await pressText('Connect passage', clockPassage);
+    const search = await until(() => find('connection-search'), 'passage search');
+    await act(async () => search.props.onChangeText('signal travel time'));
+    const hit = await until(() => find('connection-passage-hit'), 'GPS notebook result');
+    assert.equal(tree!.root.findAllByProps({ testID: 'connection-passage-hit' }).length, 1, 'same-lesson matches are excluded');
+    assert.ok(hasText(hit, `${other.title} · Receiver timing`));
+    await pressId('connection-passage-hit');
+    await pressId('save-concept-connection');
+    const outgoing = await until(() => find('lesson-connections-outgoing'), 'saved connection in this lesson');
+    assert.ok(hasText(outgoing, clock) && hasText(outgoing, timing), 'native Connections shows both citations');
+    const { connections } = await api.concepts(origin.id);
+    assert.equal(connections.length, 1);
+    assert.deepEqual(connections.map(({ source, target }) => [source, target].map((evidence) => [evidence.source, evidence.quote])), [[
+      [{ kind: 'notebook', lessonId: origin.id, pageId, blockId, revision: 2 }, clock],
+      [{ kind: 'notebook', lessonId: other.id, pageId, blockId, revision: 2 }, timing],
+    ]]);
+    assert.equal((await api.concepts(other.id)).connections[0]?.id, connections[0]?.id, 'the other lesson has the backlink');
+    await pressId('close-lesson-connections');
+    assert.equal(find('lesson-connections'), undefined);
+    assert.ok(hasText(notebook()!, clock));
+    await pressText('Chat');
+    assert.equal(find('composer'), composer, 'the composer stays mounted');
+    assert.equal(composer.props.value, draft);
+    const reading = await until(async () => {
+      const value = await api.reading(origin.id, 'macos');
+      return value.draft === draft && value;
+    }, 'saved composer draft');
+    assert.deepEqual(reading.draftSelection, selection);
+    assert.deepEqual(await Promise.all([origin, other].map(async (lesson) => (await api.snapshot(lesson.id)).objects)), canvasBefore);
   });
 
 test('Mac Home persists isolated question retries, respects Settings, continues drafts and opens due practice',
@@ -1104,6 +1502,157 @@ test('a committed Home start reuses its IDs after a sibling starts another quest
     }
   });
 
+test('Mac saves the second question in a tutor reply and revisits one frozen card after retry and restart',
+  { timeout: 30_000 }, async () => {
+    const fixture = await mkdtemp(resolve('build', 'save-question-'));
+    const library = resolve(fixture, 'library');
+    const realFetch = globalThis.fetch;
+    let host: Awaited<ReturnType<typeof startHost>> | undefined;
+    let tree: ReactTestRenderer | undefined;
+    const mount = async (lessonId?: string) => {
+      const running = host = await startHost(library);
+      const launch = { token: running.token, session: '', ...questionFile(resolve(fixture, 'home-questions.json')) };
+      Object.assign(globalThis, { learntTestLaunch: launch });
+      const { default: App } = await import(new URL(`./mac-home-app.mjs?save-question=${lessonId ? 'reopen' : 'start'}`, import.meta.url).href);
+      await act(async () => { tree = create(<App hostUrl={running.hostUrl} windowId={windowId} lessonId={lessonId} />); });
+      await until(() => launch.session, 'native bearer sign-in');
+      return createHostApi({
+        baseUrl: running.hostUrl, headers: () => ({ authorization: `Bearer ${launch.session}` }), fetch: realFetch,
+      });
+    };
+    const find = (id: string) => tree?.root.findAllByProps({ testID: id })[0];
+    const hasText = (node: NonNullable<ReturnType<typeof find>>, text: string) =>
+      node.findAllByType('NativeText').some((child) => child.props.children === text);
+    const action = (questionId: string, label: string) => find(`transcript-question-${questionId}`)
+      ?.findAllByType('NativePressable').find((button) => hasText(button, label));
+    try {
+      const api = await mount();
+      const prompt = await until(() => find('home-question'), 'Home question');
+      await act(async () => prompt.props.onChangeText('Why do fractions need a common denominator?'));
+      const start = await until(() => !find('home-start')?.props.disabled && find('home-start'), 'enabled Home start');
+      await act(async () => start.props.onPress());
+      const tutor = await until(() => find('tutor-message'), 'committed tutor reply');
+      const [lesson] = (await api.lessons()).lessons;
+      assert.ok(lesson);
+      const { questions } = await api.questions(lesson.id);
+      assert.equal(questions.length, 2);
+      const [first, second] = questions.map(({ question }) => question);
+      assert.ok(first && second && first.turnId && first.turnId === second.turnId);
+      assert.match(second.prompt, /^Step 2 —/);
+      const original = await api.snapshot(lesson.id);
+      const exchange = original.messages.filter((message) => message.turnId === second.turnId);
+      const source = exchange.find((message) => message.author === 'tutor');
+      assert.ok(source);
+      const frozen = original.objects?.find((object) => object.text === '$\\frac{1}{4} + \\frac{2}{3}$');
+      assert.ok(frozen);
+      for (const answer of ['11/12', '22/24']) {
+        await act(async () => {
+          await api.command<SubmitAnswerResult>(lesson.id, {
+            kind: 'question.submit', commandId: newCommandId(), questionId: second.id, questionVersion: second.version, answer,
+          });
+        });
+      }
+      const beforeSave = await api.questions(lesson.id);
+      const attempts = beforeSave.questions.find(({ question }) => question.id === second.id)?.attempts;
+      assert.equal(attempts?.length, 2);
+      await act(async () => {
+        await api.command(lesson.id, {
+          kind: 'object.update', commandId: newCommandId(), objectId: frozen.id,
+          expectedRevision: frozen.revision, patch: { text: 'Updated canvas after the questions' },
+        });
+      });
+      assert.deepEqual((await api.bank()).cards, []);
+      const save = await until(() => action(second.id, 'Save to question bank'), 'save on the second question');
+      const nativeQuestions = tutor.findAllByType('NativeView')
+        .filter((node) => node.props.testID?.startsWith('transcript-question-'));
+      assert.deepEqual(nativeQuestions.map((node) => node.props.testID),
+        [`transcript-question-${first.id}`, `transcript-question-${second.id}`]);
+      assert.ok(find(`transcript-question-${second.id}`)?.findAllByProps({ text: second.prompt }).length);
+
+      const commands: SaveCardCommand[] = [];
+      globalThis.fetch = async (...args: Parameters<typeof fetch>) => {
+        const response = await realFetch(...args);
+        const cmd = JSON.parse(String(args[1]?.body ?? '{}'));
+        if (cmd.kind === 'card.save') {
+          commands.push(cmd);
+          if (commands.length === 1) {
+            assert.ok(response.ok, 'the host saved the card before the response was lost');
+            throw new TypeError('Network request failed after save');
+          }
+        }
+        return response;
+      };
+      await act(async () => {
+        void save.props.onPress();
+        void save.props.onPress();
+      });
+      const retry = await until(() => action(second.id, 'Retry saving to question bank'), 'retry after a lost response');
+      assert.equal(commands.length, 1, 'rapid presses issue one save');
+      const [committed] = (await api.bank()).cards;
+      assert.ok(committed);
+      assert.equal(committed.card.questionId, second.id);
+      await act(async () => { await retry.props.onPress(); });
+      assert.deepEqual(commands, [commands[0], commands[0]], 'retry replays the same second-question command');
+      await until(() => {
+        const row = find(`transcript-question-${second.id}`);
+        return row && hasText(row, 'Saved to question bank');
+      }, 'save confirmation');
+      assert.ok(action(first.id, 'Save to question bank'));
+
+      // A separate save intent, for example from the embedded classroom, uses the same persisted card.
+      const duplicate = await api.command<SaveCardResult>(lesson.id, {
+        kind: 'card.save', commandId: newCommandId(), questionId: second.id,
+      });
+      assert.equal(duplicate.result.created, false);
+      assert.equal(duplicate.result.card.id, committed.card.id);
+
+      globalThis.fetch = realFetch;
+      await act(async () => tree?.unmount());
+      tree = undefined;
+      await host?.stop();
+      host = undefined;
+      const reopened = await mount(lesson.id);
+      await until(() => {
+        const row = find(`transcript-question-${second.id}`);
+        return row && hasText(row, 'Saved to question bank');
+      }, 'persisted saved state in the reopened transcript');
+      assert.ok(action(first.id, 'Save to question bank'));
+      const bank = await until(() => find('open-bank'), 'native Question Bank');
+      await act(async () => bank.props.onPress());
+      const revisit = await until(() => find('revisit'), 'Revisit on the persisted card');
+      assert.equal(tree?.root.findAllByType('NativeView').filter((node) => node.props.testID === 'bank-card').length, 1);
+      const beforeRevisit = await reopened.snapshot(lesson.id);
+      await act(async () => revisit.props.onPress());
+      const detail = await until(() => find('card-detail'), 'native Revisit detail');
+      assert.ok(detail.findAllByProps({ text: second.prompt }).length);
+      const diagram = detail.findByProps({ accessibilityLabel: 'The diagram as it was when the question was asked' });
+      assert.ok(hasText(diagram, frozen.text.replace(/\$/g, '')));
+      assert.ok(hasText(detail, '“11/12”'));
+      assert.equal((await reopened.bank()).cards.length, 1);
+      const saved = await reopened.revisitCard(lesson.id, committed.card.id);
+      assert.deepEqual(saved.question, second);
+      assert.equal(saved.card.savedBy, 'learner');
+      assert.equal(saved.card.questionVersion, second.version);
+      assert.deepEqual(saved.exchange, { turnId: second.turnId, messageId: source.id });
+      assert.deepEqual(saved.messages, exchange);
+      assert.deepEqual(saved.objects, original.objects);
+      assert.deepEqual(saved.firstAttempt, attempts?.[0]);
+      assert.equal(saved.attempts, attempts?.length);
+      assert.deepEqual(await reopened.questions(lesson.id), beforeSave);
+      assert.deepEqual(await reopened.snapshot(lesson.id), beforeRevisit);
+      console.log('Saved question 2 of 2 from one native tutor reply. The lost receipt retry and a fresh duplicate command left one learner-saved card after the app and host restarted.');
+      console.log('Native Revisit showed the exact second prompt, the as-asked diagram and first answer. The original source exchange and both attempts were preserved.');
+    } finally {
+      globalThis.fetch = realFetch;
+      if (tree) await act(async () => tree?.unmount());
+      try { await host?.stop(); }
+      finally {
+        Reflect.deleteProperty(globalThis, 'learntTestLaunch');
+        await rm(fixture, { recursive: true, force: true });
+      }
+    }
+  });
+
 test('Mac transcript recovers pins across lost requests, lost receipts and another client saving',
   { timeout: 30_000 }, async () => {
     const fixture = await mkdtemp(resolve('build', 'keep-reply-'));
@@ -1641,7 +2190,7 @@ test('Mac Study Plan resumes an unanswered diagnostic question and keeps its evi
       const bundle = resolve(fixture, 'learnt.mjs');
       await copyFile(hostBundle, bundle);
       await symlink(resolve('../web/dist'), resolve(fixture, 'web'), 'dir');
-      const { hostUrl, token, stop } = await startHost(resolve(fixture, 'library'), undefined, bundle);
+      const { hostUrl, token, stop } = await startHost(resolve(fixture, 'library'), undefined, { bundle });
       cleanup.unshift(stop);
       const launch = { token, session: '' };
       Object.assign(globalThis, { learntTestLaunch: launch });
@@ -1739,6 +2288,238 @@ test('Mac Study Plan resumes an unanswered diagnostic question and keeps its evi
         await rm(fixture, { recursive: true, force: true });
       }
     }
+  });
+
+test('Mac authors a multiple-choice question and the saved version grades the exact selection',
+  { timeout: 20_000 }, async (t) => {
+    const fixture = await mkdtemp(resolve('build', 'questionnaire-choices-'));
+    let host: Awaited<ReturnType<typeof startHost>> | undefined;
+    let tree: ReactTestRenderer;
+    t.after(async () => {
+      try { await act(async () => tree?.unmount()); }
+      finally {
+        Reflect.deleteProperty(globalThis, 'learntTestLaunch');
+        try { await host?.stop(); }
+        finally { await rm(fixture, { recursive: true, force: true }); }
+      }
+    });
+    host = await startHost(resolve(fixture, 'library'));
+    const { token, hostUrl } = host;
+    const launch = { token, session: '', ...questionFile(resolve(fixture, 'home-questions.json')) };
+    Object.assign(globalThis, { learntTestLaunch: launch });
+    const { default: App } = await import(new URL('./mac-home-app.mjs?questionnaire-choices', import.meta.url).href);
+    await act(async () => { tree = create(<App hostUrl={hostUrl} windowId={windowId} />); });
+    await until(() => launch.session, 'native bearer sign-in');
+    const api = createHostApi({ baseUrl: hostUrl, headers: () => ({ authorization: `Bearer ${launch.session}` }) });
+    const prompt = 'Which of these numbers are prime?';
+    const skill = 'Prime numbers';
+    const options = ['2', '4', '7'];
+    const text = (node = tree.root) => node.findAllByType('NativeText').map((entry) => entry.children.join(''));
+    const see = (value: string) => until(() => text().includes(value), value);
+    const control = (label: string) => tree.root.findAllByType('NativePressable').find((node) =>
+      (node.props.accessibilityLabel ?? node.props.testID ?? text(node).join('')) === label);
+    const press = async (label: string) => {
+      const button = await until(() => control(label), label);
+      assert.ok(!button.props.disabled, label);
+      await act(async () => { await button.props.onPress(); });
+    };
+    const fill = async (label: string, value: string) => {
+      const input = await until(() => tree.root.findAllByType('NativeTextInput').find((node) =>
+        node.props.accessibilityLabel === label), label);
+      await act(async () => { input.props.onChangeText(value); });
+    };
+
+    await press('open-assessments');
+    await press('New questionnaire');
+    await fill('Title', 'Prime number practice');
+    await fill('Objective', 'Recognize prime numbers.');
+    await press('Write a multiple-choice question');
+    await fill('Prompt', prompt);
+    await fill('Skill', skill);
+    await fill('Choice 1', options[0]!);
+    await fill('Choice 2', options[1]!);
+    assert.ok(control('Add question')?.props.disabled, 'a key is required');
+    await press('Choice 1 is correct');
+    await press('Add choice');
+    await press('Add choice');
+    await fill('Choice 3', ` ${options[1]} `);
+    await fill('Choice 4', options[2]!);
+    await press('Choice 4 is correct');
+    assert.ok(control('Add question')?.props.disabled, 'trimmed duplicate choices are invalid');
+    await press('Remove choice 3');
+    assert.equal(control('Choice 3 is correct')?.props.accessibilityState.checked, true, 'the key follows the remaining choice');
+    await press('Add question');
+    await see('2 (correct)');
+    await see('7 (correct)');
+    t.diagnostic(`Mac authoring  |  ${prompt}  |  2 (correct), 4, 7 (correct)`);
+
+    await press('Save questionnaire');
+    await see('Version 1 · 1 questions');
+    await press('New version of Prime number practice');
+    await see(prompt);
+    await press('Save new version');
+    await see('Version 2 · 1 questions');
+    const saved = (await api.assessments()).questionnaires[0]!;
+    assert.equal(saved.version, 2);
+    assert.deepEqual(saved.items, [{
+      kind: 'multiple', prompt, skill: { id: skill, label: skill }, options, hintCount: 0, canReveal: true,
+    }]);
+    await press('Preview');
+    const preview = text(tree.root.findByProps({ testID: 'assessment-preview-question-1' }));
+    for (const option of options) assert.ok(preview.includes(option));
+    assert.doesNotMatch(preview.join(' '), /correct|answer key/i);
+    t.diagnostic(`Public preview | Version ${saved.version} | Choices: ${options.join(', ')} | Key absent`);
+
+    for (const [answer, correct] of [[['7', '2'], true], [['2'], false]] as const) {
+      await press('Start round');
+      await see(`Question 1 · ${skill}`);
+      const active = (await api.assessments()).runs.find(({ state }) => state === 'active')!;
+      const snapshot = await api.assessmentRun(active.id);
+      assert.equal(snapshot.version, saved.version);
+      assert.deepEqual(snapshot.questionnaire, saved);
+      assert.doesNotMatch(JSON.stringify(snapshot), /"key"|"grade"|"criteria"/);
+      for (const choice of tree.root.findAllByType('NativePressable').filter((node) => node.props.accessibilityRole === 'checkbox')) {
+        assert.equal(choice.props.accessibilityState.checked, false, 'the learner starts with no marked choices');
+      }
+      if (correct) t.diagnostic(`Active snapshot | Version ${snapshot.version} | All choices unmarked | Key absent`);
+      for (const choice of answer) await press(choice);
+      await press('Submit answer');
+      await see('Answer recorded. Feedback is held for the debrief.');
+      const submitted = await api.assessmentRun(active.id);
+      assert.equal(submitted.responses[0]?.attempts[0]?.grade, undefined);
+      await press('Finish and debrief');
+      const feedback = correct ? 'Correct.' : 'The selection differs from the answer key.';
+      await see(feedback);
+      const result = await api.assessmentRun(active.id);
+      assert.deepEqual(result.responses[0]?.attempts[0]?.grade, { correct, feedback });
+      t.diagnostic(`Host debrief    | Submitted: ${answer.join(', ')} | ${feedback}`);
+      if (correct) await press('Back to assessments');
+    }
+  });
+
+test('Mac saves a questionnaire revision, preserves started rounds, and rejects a stale editor',
+  { timeout: 20_000 }, async (t) => {
+    const fixture = await mkdtemp(resolve('build', 'questionnaire-version-'));
+    let host: Awaited<ReturnType<typeof startHost>> | undefined;
+    let tree: ReactTestRenderer;
+    t.after(async () => {
+      try { await act(async () => tree?.unmount()); }
+      finally {
+        Reflect.deleteProperty(globalThis, 'learntTestLaunch');
+        try { await host?.stop(); }
+        finally { await rm(fixture, { recursive: true, force: true }); }
+      }
+    });
+    host = await startHost(resolve(fixture, 'library'));
+    const { token, hostUrl } = host;
+    const launch = { token, session: '', ...questionFile(resolve(fixture, 'home-questions.json')) };
+    Object.assign(globalThis, { learntTestLaunch: launch });
+    const { default: App } = await import(new URL('./mac-home-app.mjs?questionnaire-version', import.meta.url).href);
+    await act(async () => { tree = create(<App hostUrl={hostUrl} windowId={windowId} />); });
+    await until(() => launch.session, 'native bearer sign-in');
+    const api = createHostApi({ baseUrl: hostUrl, headers: () => ({ authorization: `Bearer ${launch.session}` }) });
+    const skill = { id: 'retries', label: 'Safe retries' };
+    const first = 'When should a request time out?';
+    const second = 'When is a request safe to retry?';
+    const publicCriteria = 'Explain how duplicate work is prevented.';
+    const rubric = 'Look for reuse of the original idempotency key.';
+    const { result: { goalId } } = await api.studyCommand({
+      kind: 'study.create', commandId: newCommandId(),
+      target: { title: 'API interview', description: 'Practice API reliability.',
+        deadline: studyDate('UTC', new Date(Date.now() + 7 * 86_400_000)),
+        timezone: 'UTC', availability: [30, 30, 30, 30, 30, 30, 30] },
+    });
+    assert.ok(goalId);
+    const original: AssessmentDraft = {
+      title: 'Reliable requests', objective: 'Practice retries.', format: 'pair', goalId,
+      items: [
+        { kind: 'text', prompt: first, skill, rubric: 'Look for a bounded wait.' },
+        { kind: 'text', prompt: second, skill, publicCriteria, rubric },
+      ],
+    };
+    const seeded = await api.assessmentCommand({ kind: 'save', commandId: newCommandId(), questionnaire: original });
+    assert.equal(seeded.kind, 'save');
+    assert.equal(seeded.version, 1);
+
+    const content = () => tree.root.findAllByType('NativeText').map((node) => node.children.join(''));
+    const see = (text: string) => until(() => content().includes(text), text);
+    const press = async (label: string) => {
+      const button = await until(() => tree.root.findAllByType('NativePressable').find((node) =>
+        (node.props.accessibilityLabel ?? node.props.testID ??
+          node.findAllByType('NativeText').map((text) => text.children.join('')).join('')) === label), label);
+      assert.ok(!button.props.disabled, label);
+      await act(async () => { await button.props.onPress(); });
+    };
+    const input = (label: string) => tree.root.findAllByType('NativeTextInput').find((node) => node.props.accessibilityLabel === label)!;
+
+    await press('open-assessments');
+    await press('Preview');
+    await press('Start round');
+    await see('Pair programming · Version 1');
+    await see(first);
+    const firstRun = (await api.assessments()).runs.find(({ version }) => version === 1)!;
+    await press('Back to assessments');
+    await press('New version of Reliable requests');
+    await see('Pair programming · Based on version 1');
+    assert.equal(input('Title').props.value, original.title);
+    assert.equal(input('Objective').props.value, original.objective);
+    await see(publicCriteria);
+    assert.ok(!content().includes(rubric));
+    await press('Move question 2 up');
+    assert.ok(content().indexOf(second) < content().indexOf(first));
+    await press('Save new version');
+    await see('Version 2 · 2 questions');
+    const saved = (await api.assessments()).questionnaires[0]!;
+    assert.equal(saved.id, seeded.id);
+    assert.equal(saved.version, 2);
+    assert.equal(saved.format, original.format);
+    assert.equal(saved.goalId, goalId);
+    assert.deepEqual(saved.items.map(({ prompt }) => prompt), [second, first]);
+    assert.equal(saved.items[0]?.publicCriteria, publicCriteria);
+    assert.ok(!JSON.stringify(saved).includes(rubric));
+
+    await press('Preview');
+    await press('Start round');
+    await see('Pair programming · Version 2');
+    await see(second);
+    assert.ok(!content().includes(rubric));
+    const secondRun = (await api.assessments()).runs.find(({ version }) => version === 2)!;
+    assert.equal(secondRun.assessmentId, firstRun.assessmentId);
+    await press('Finish early');
+    await press('Finish round and open debrief');
+    await until(async () => (await api.assessmentRun(secondRun.id)).state === 'finished', 'version 2 debrief');
+    assert.equal((await api.assessmentRun(secondRun.id)).responses[0]?.rubric, rubric);
+    await press('Back to assessments');
+    await press('Open round');
+    await see('Pair programming · Version 1');
+    await see(first);
+    const frozen = await api.assessmentRun(firstRun.id);
+    assert.equal(frozen.version, 1);
+    assert.deepEqual(frozen.questionnaire.items.map(({ prompt }) => prompt), [first, second]);
+    t.diagnostic('Mac started version 1, then saved the reordered version 2 under the same questionnaire ID.');
+    t.diagnostic('The new round opened on the reordered authored question and kept its rubric for debrief. The first round reopened on version 1 in its original order.');
+
+    await press('Back to assessments');
+    await press('New version of Reliable requests');
+    await see('Pair programming · Based on version 2');
+    await act(async () => input('Title').props.onChangeText('My unsaved title'));
+    const otherSave = await api.assessmentCommand({
+      kind: 'save', id: saved.id, expectedVersion: saved.version, commandId: newCommandId(),
+      questionnaire: { ...original, title: 'Updated on another client', items: [{ kind: 'keep', index: 0 }] },
+    });
+    assert.equal(otherSave.kind, 'save');
+    assert.equal(otherSave.version, 3);
+    await press('Save new version');
+    await see('The questionnaire changed. Reload before saving a new version.');
+    assert.equal(input('Title').props.value, 'My unsaved title');
+    const latest = (await api.assessments()).questionnaires[0]!;
+    assert.equal(latest.version, 3);
+    assert.equal(latest.title, 'Updated on another client');
+    await press('Cancel');
+    await press('New version of Updated on another client');
+    await see('Pair programming · Based on version 3');
+    assert.equal(input('Title').props.value, latest.title);
+    t.diagnostic('A competing save advanced the questionnaire to version 3. The stale Mac save showed the host conflict, kept the draft, and reopened the latest version after cancel.');
   });
 
 test('Home questions survive two windows, slow writes and a damaged file', async () => {
