@@ -2,6 +2,91 @@ import { expect } from "@playwright/test";
 import type { LessonQuestions, PracticeUpload } from "@learnt/protocol";
 import { test } from "./fixtures.ts";
 
+const offlineFractionTest = test.extend({ trace: process.env.CI ? "retain-on-failure" : "off" });
+
+offlineFractionTest("saves an equation from a downloaded numeric card offline and syncs its exact source", async ({ page, context, host }, testInfo) => {
+  const proof = process.env.LEARNT_E2E_PROOF === "1";
+  const prompt = "Write 1/4 and 2/3 as twelfths, then add them.";
+  const latex = String.raw`\frac{11}{12}`;
+  await page.goto(host.signIn);
+  await page.getByRole("textbox", { name: "Your question", exact: true }).fill("Can we practice adding fractions?");
+  await page.getByRole("button", { name: "Start lesson" }).click();
+  await expect(page.getByTestId("question-card")).toContainText("v2");
+  const lesson = host.origin + "/api/v1" + new URL(page.url()).hash.slice(1).split("?")[0];
+  const savedCard = await page.request.post(lesson + "/commands", {
+    headers: { Origin: host.origin },
+    data: { commandId: "save-fractions", kind: "card.save", questionId: "fraction-addition" },
+  });
+  expect(savedCard.ok(), await savedCard.text()).toBe(true);
+
+  await page.goto(host.origin + "/#/practice");
+  await page.getByRole("textbox", { name: "Practice goal" }).fill("Adding fractions");
+  await page.getByRole("button", { name: "Prepare questions" }).click();
+  await page.getByRole("checkbox", { name: /Write 1\/4 and 2\/3 as twelfths/ }).check();
+  await page.getByRole("button", { name: "Download selected questions" }).click();
+  await expect(page.getByRole("article")).toContainText(prompt);
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+
+  await context.setOffline(true);
+  const offline = page.getByText("Mac unreachable. Answers stay on this device.");
+  await expect(offline).toBeVisible();
+  const answer = page.getByRole("textbox", { name: "Your answer", exact: true });
+  const edit = page.getByRole("button", { name: "Equation editor", exact: true });
+  const editor = page.getByRole("dialog", { name: "Equation editor", exact: true });
+  const source = editor.getByRole("textbox", { name: "LaTeX", exact: true });
+  const keys = editor.getByRole("group", { name: "On-screen math keyboard" });
+  const key = (name: string) => keys.getByRole("button", { name, exact: true }).click();
+  await edit.click();
+  await key("Fraction");
+  await expect.poll(() => source.evaluate((field: HTMLTextAreaElement) =>
+    field.value.slice(field.selectionStart, field.selectionEnd))).toBe("a");
+  await key("1");
+  await key("1");
+  for (let i = 0; i < 3; i++) await key("Move cursor right");
+  await key("Backspace");
+  await key("1");
+  await key("2");
+  await expect(source).toHaveValue(latex);
+  await expect(editor.locator("mfrac")).toBeVisible();
+  if (proof) {
+    await page.screenshot({ path: testInfo.outputPath("fraction-editor-offline.png") });
+    await page.waitForTimeout(1000);
+  }
+  await editor.getByRole("button", { name: "Use equation" }).click();
+  await expect(answer).toHaveValue(latex);
+  await page.getByRole("button", { name: "Save answer" }).click();
+  await expect(page.getByText(/Answer saved on this device/)).toBeVisible();
+
+  await page.reload();
+  await expect(offline).toBeVisible();
+  await page.getByRole("button", { name: "Open practice" }).click();
+  await expect(answer).toHaveValue(latex);
+  await expect(answer).toBeDisabled();
+  await expect(edit).toBeDisabled();
+  if (proof) await page.waitForTimeout(1000);
+  await page.getByRole("button", { name: "Finish practice" }).click();
+  await expect(page.getByText(/Answers are waiting to sync/)).toBeVisible();
+
+  const synced = page.waitForResponse("**/api/v1/practice/attempts");
+  await context.setOffline(false);
+  const receipt = await synced;
+  expect(receipt.ok(), await receipt.text()).toBe(true);
+  const upload: PracticeUpload = receipt.request().postDataJSON();
+  expect(upload).toMatchObject({ answer: { text: latex }, questionVersion: 2 });
+  await expect(page.getByText(/All answers synced/)).toBeVisible();
+
+  const response = await page.request.get(lesson + "/questions");
+  expect(response.ok(), await response.text()).toBe(true);
+  const { questions }: LessonQuestions = await response.json();
+  expect(questions.flatMap(({ attempts }) => attempts)).toEqual([
+    expect.objectContaining({
+      id: upload.attemptId, answer: latex, questionVersion: 2,
+      result: expect.objectContaining({ kind: "numeric", status: "correct", given: latex, value: 11 / 12 }),
+    }),
+  ]);
+  if (proof) await page.waitForTimeout(1200);
+});
+
 test("downloads an open response, retries its sync and gets feedback on the frozen attempt", async ({ page, context, host }, testInfo) => {
   await page.goto(host.signIn);
   await page.getByRole("textbox", { name: "Your question", exact: true }).fill("Prepare payment practice");

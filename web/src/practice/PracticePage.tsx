@@ -6,6 +6,7 @@ import {
   REVEAL_ORDER_LABEL, type Point, type PracticeChoice, type PracticeQuestion, type SavedPractice, type StudyGoalSummary,
 } from "@learnt/protocol";
 import { api, HttpError } from "../api.ts";
+import { NumericEquation } from "../math/NumericEquation.tsx";
 import { practiceShelf as shelf } from "./storage.ts";
 import "./practice.css";
 
@@ -215,10 +216,15 @@ function PracticeCard({ pack, question, busy, perform, onFinished }: {
       <summary>Reference images ({question.assets.length})</summary>
       {question.assets.map((asset) => <figure key={asset.hash}><img src={pack.download.assets[asset.hash]} alt={asset.name} /><figcaption>{asset.name}</figcaption></figure>)}
     </details>}
-    {question.kind === "numeric" ? <label>Your answer{question.unit && ` (${question.unit})`}
-      <input value={answerText} maxLength={MAX_PRACTICE_ANSWER} disabled={locked || busy}
-        onChange={(event) => setText(event.target.value)} />
-    </label> : question.kind === "open_text" ? <label>Your answer
+    {question.kind === "numeric" ? <>
+      <label>Your answer{question.unit && ` (${question.unit})`}
+        <input value={answerText} maxLength={MAX_PRACTICE_ANSWER} disabled={locked || busy}
+          onChange={(event) => setText(event.target.value)} />
+      </label>
+      <div className="practice-actions">
+        <NumericEquation answer={answerText} disabled={locked || busy} maxLength={MAX_PRACTICE_ANSWER} onChange={setText} />
+      </div>
+    </> : question.kind === "open_text" ? <label>Your answer
       <textarea value={answerText} maxLength={MAX_PRACTICE_ANSWER} rows={4} disabled={locked || busy}
         onChange={(event) => setText(event.target.value)} />
     </label> : question.kind === "single_choice" ? <fieldset className="practice-options" disabled={locked || busy}>
