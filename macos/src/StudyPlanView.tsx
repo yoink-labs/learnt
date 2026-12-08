@@ -139,6 +139,13 @@ export function StudyPlanView({ conn, plan, onOpen, onImport, onAssessment, onSe
                 onPress={() => onAssessment({ ...item.evidence.assessment!, attemptId: item.evidence.attemptId! })}>
                 <Text style={styles.link}>View assessment submission</Text>
               </Pressable>}
+              {!plan.archivedAt && item.suggestedDate !== undefined && <MissedSession
+                key={JSON.stringify([plan.id, item.date, item.suggestedDate])}
+                date={item.suggestedDate} fixed={plan.sharedSchedule === 'fixed'} busy={busy} styles={styles}
+                onAccept={(date) => run({
+                  kind: 'study.reschedule', goalId: plan.id, expectedRevision: plan.revision, activityId: item.id, date,
+                })}
+              />}
               <Pressable accessibilityRole="button" disabled={busy} onPress={() => start(item.lessonId, item.id)}>
                 <Text style={styles.link}>{item.lessonId ? 'Open lesson' : 'Practice'}</Text>
               </Pressable>
@@ -261,6 +268,35 @@ function ActivityDurationEditor({ plan, item, busy, styles, error, clearError, s
   </View>;
 }
 
+function MissedSession({ date, fixed, busy, styles, onAccept }: {
+  date: string | null;
+  fixed: boolean;
+  busy: boolean;
+  styles: ReturnType<typeof makeStyles>;
+  onAccept(date: string): void;
+}) {
+  const [dismissed, setDismissed] = useState(false);
+
+  return <View style={styles.recovery}>
+    <Text style={styles.meta}>This missed session is still pending and counts toward the work left before your target.</Text>
+    {fixed ? <Text style={styles.meta}>The shared calendar fixes this session’s date.</Text>
+      : !date ? <Text style={styles.meta}>No slot fits this session before the target date.</Text>
+        : dismissed ? <Pressable accessibilityRole="button" onPress={() => setDismissed(false)}>
+          <Text style={styles.link}>Review new date</Text>
+        </Pressable> : <>
+          <Text style={styles.body}>Proposed date {date}</Text>
+          <View style={styles.recoveryActions}>
+            <Pressable accessibilityRole="button" disabled={busy} onPress={() => onAccept(date)}>
+              <Text style={[styles.link, busy && styles.busy]}>Accept new date</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" disabled={busy} onPress={() => setDismissed(true)}>
+              <Text style={[styles.link, busy && styles.busy]}>Dismiss</Text>
+            </Pressable>
+          </View>
+        </>}
+  </View>;
+}
+
 function makeStyles(colors: typeof import('./theme').colors, scale: number) { return StyleSheet.create({
   page: { padding: 24, gap: 10 },
   title: { color: colors.text, fontSize: 24 * scale, fontWeight: '600' },
@@ -272,6 +308,8 @@ function makeStyles(colors: typeof import('./theme').colors, scale: number) { re
   input: { color: colors.text, borderColor: colors.border, borderWidth: 1, borderRadius: 4, padding: 6 },
   durationEditor: { gap: 4 },
   item: { borderTopWidth: 1, borderTopColor: colors.hairline, paddingTop: 7, gap: 2 },
+  recovery: { paddingVertical: 4, gap: 4 },
+  recoveryActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
   button: { alignSelf: 'flex-start', backgroundColor: colors.primary, borderRadius: 6, paddingHorizontal: 12, paddingVertical: 8 },
   buttonText: { color: colors.onPrimary, fontWeight: '600' },
   busy: { opacity: 0.55 },
