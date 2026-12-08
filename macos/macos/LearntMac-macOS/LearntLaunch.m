@@ -3,6 +3,7 @@
 #import <React/RCTEventEmitter.h>
 
 @interface RCT_EXTERN_MODULE(LearntLaunch, RCTEventEmitter)
+RCT_EXTERN_METHOD(saveLessonPack:(NSString *)windowId filename:(NSString *)filename json:(NSString *)json resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(takeToken:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(readAppearance:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(readPractice:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
@@ -19,6 +20,8 @@ RCT_EXTERN_METHOD(choosePersonalBackup:(BOOL)save resolver:(RCTPromiseResolveBlo
 RCT_EXTERN_METHOD(chooseLessonPack:(NSString *)windowId maxBytes:(NSNumber *)maxBytes resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(startRestoredLibrary:(NSString *)dataDir windowId:(NSString *)windowId resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(closeRestoredLibrary:(NSString *)windowId resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(savePromptCollection:(NSString *)windowId filename:(NSString *)filename json:(NSString *)json resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(choosePromptCollection:(NSString *)windowId maxBytes:(NSInteger)maxBytes resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 @end
 
 @interface RCT_EXTERN_MODULE(LearntClassroomManager, RCTViewManager)
