@@ -7,7 +7,7 @@ import type { AssetStore } from "./assets.ts";
  * (turn.completed) replaces the streaming preview on clients.
  */
 import { consultantChoices, type HandoffReason, type TutorRoute, type BridgeErrorBody, type CanvasObject, type LessonEvent, type TutorLearnerContext, type ObjectCommand, type ObjectCommandResult, type OpenQuestionCommand, type OpenQuestionResult, type ServerFrame } from "@learnt/protocol";
-import { CONCEPT_RELATIONS, type ConceptComparison } from "@learnt/protocol";
+import { CONCEPT_RELATIONS, type ConceptCitation, type ConceptComparison } from "@learnt/protocol";
 import { GLOSSARY_TERMS_PER_REPLY, type GlossaryTerm } from "@learnt/protocol";
 import {
   AdapterError,
@@ -31,6 +31,7 @@ import type { ExplorationStore } from "./explorations.ts";
 import type { NotebookStore } from "./notebook.ts";
 import type { QuestionStore } from "./questions.ts";
 import type { CoachingService } from "./coaching.ts";
+import { mentionsConcept, type ConceptStore } from "./concepts.ts";
 import type { ObservationStore } from "./observations.ts";
 import type { BankStore } from "./bank.ts";
 import { InvalidPayload, parseGlossaryTerm } from "./protocol.ts";
@@ -59,7 +60,7 @@ interface Live {
 }
 
 type AttemptOutcome =
-  | { status: "completed"; text: string; model: string; glossary: GlossaryTerm[]; pdfSources: number[] }
+  | { status: "completed"; text: string; model: string; glossary: GlossaryTerm[]; pdfSources: number[]; conceptCitation?: ConceptCitation }
   | { status: "cancelled" }
   | { status: "failed"; error: BridgeErrorBody };
 
@@ -147,6 +148,7 @@ export class TurnService {
   /** Set by the host so a Practice turn knows its saved card and the tutor can save cards (S13). */
   bank: BankStore | null = null;
   notebook: NotebookStore | null = null;
+  concepts?: ConceptStore;
   coaching: CoachingService | null = null;
   librarySettings: LibrarySettings | null = null;
 
@@ -217,6 +219,7 @@ export class TurnService {
           const events = this.store.completeTurn(turnId, result.text, result.model, {
             glossary: result.glossary,
             relatedLesson: learner?.relatedLesson,
+            conceptCitation: result.conceptCitation,
             pdfSources: result.pdfSources,
           });
           if (events.length && live.attempt && live.baseline) {
@@ -441,6 +444,7 @@ export class TurnService {
       const fail = (error: BridgeErrorBody) => finish({ status: "failed", error });
       const sink = this.sinkFor(turnId, valid, prompt.turnId);
       const pdfSources = new Set<number>();
+      let conceptCitation: ConceptCitation | undefined;
       // Stage glossary entries per attempt. A failed or superseded reply has no source to link.
       const glossary = new Map<string, GlossaryTerm>();
       live.abort.signal.addEventListener("abort", cancelled, { once: true });
@@ -451,19 +455,37 @@ export class TurnService {
       try {
         const message = consultant ? undefined : this.store.learnerMessage(turnId);
         const learnerMessageId = message?.id;
+        const study = learnerMessageId === undefined ? undefined : this.study?.turnContext(live.lessonId, learnerMessageId);
+        const coachingReply = learnerMessageId === undefined ? undefined : this.coaching?.replyContext(live.lessonId, learnerMessageId);
+        const concepts = this.concepts && message?.text.trim() && !message.purpose && !study && !coachingReply
+          && this.store.hasEarlierTutorReply(message) ? this.concepts.tutorCandidates(live.lessonId, message.text) : [];
         if (message?.attachments?.some(({ page }) => page !== undefined)) {
           sink.tool = capturePdfCitations(sink.tool!, message.attachments, pdfSources, valid);
         }
         void Promise.resolve(this.adapter.send(learnerMessageId === undefined ? prompt : {
           ...prompt,
           learnerMessageId,
-          study: this.study?.turnContext(live.lessonId, learnerMessageId),
-          coachingReply: this.coaching?.replyContext(live.lessonId, learnerMessageId),
+          study,
+          coachingReply,
+          ...(concepts.length && { conceptCandidates: concepts.map(({ name, lessonTitle, quote }) => ({ name, lessonTitle, quote })) }),
         }, {
           ...(consultant ? { delta: () => {} } : sink),
           ...(!consultant && {
             tool: (call: TutorToolCall) => {
-              if (!valid() || call.name !== "save_glossary_term") return sink.tool!(call);
+              if (!valid()) return sink.tool!(call);
+              if (call.name === "cite_past_concept") {
+                const { appearance } = call.args;
+                const selected = typeof appearance === "number" && Number.isInteger(appearance) ? concepts[appearance - 1] : undefined;
+                if (Object.keys(call.args).length !== 1 || !selected) {
+                  return { ok: false, code: "bad_request", message: "Choose a saved appearance offered for this reply." };
+                }
+                if (conceptCitation && conceptCitation !== selected) {
+                  return { ok: false, code: "citation_full", message: "This reply already has a saved concept reference." };
+                }
+                conceptCitation = selected;
+                return { ok: true, value: { appearance } };
+              }
+              if (call.name !== "save_glossary_term") return sink.tool!(call);
               try {
                 const entry = parseGlossaryTerm(call.args);
                 const term = excerpt(entry.term);
@@ -481,7 +503,9 @@ export class TurnService {
           }),
           completed: (text, model) => {
             const source = excerpt(text);
-            finish({ status: "completed", text, model, pdfSources: [...pdfSources], glossary: [...glossary.values()].filter(({ term, definition, example }) =>
+            finish({ status: "completed", text, model, pdfSources: [...pdfSources],
+              conceptCitation: conceptCitation && mentionsConcept(text, conceptCitation.name) ? conceptCitation : undefined,
+              glossary: [...glossary.values()].filter(({ term, definition, example }) =>
               source.toLowerCase().includes(term.toLowerCase()) && source.includes(excerpt(definition)) && source.includes(excerpt(example))) });
           },
           error: fail,

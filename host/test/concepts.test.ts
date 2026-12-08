@@ -1,8 +1,10 @@
 import { conceptSourceLink, type ConceptGraph, type ConceptInference, type ConceptSource } from "@learnt/protocol";
 import { describe, expect, it } from "vitest";
 import { Database, MIGRATIONS } from "../src/db.ts";
-import { cid, startHost, tempDir, type Running } from "./harness.ts";
+import { cid, expectValid, startHost, tempDir, type Running } from "./harness.ts";
 import { FakeAdapter } from "./fakes.ts";
+import { RoutingFake } from "./routing-fake.ts";
+import { lessonEvent, lessonSnapshot } from "../src/protocol.ts";
 
 const clock = "Clock drift makes physical timestamps drift apart.";
 const timing = "The signal's travel time determines the measured distance.";
@@ -34,6 +36,132 @@ async function note(host: Running, lessonId: string, objectId: string, text: str
   expect(response.status).toBe(200);
   return { kind: "object", lessonId, objectId, revision: 1 };
 }
+
+const command = (host: Running, lessonId: string, body: object) =>
+  host.post(`/api/v1/lessons/${lessonId}/commands`, { commandId: cid(), ...body });
+
+async function seedAppearances(host: Running) {
+  const past = await host.createLesson("Clock lab");
+  const current = await host.createLesson("Satellite ranging");
+  const source = { kind: "notebook", lessonId: past, pageId: "notes", blockId: "drift", revision: 1 } as const;
+  expect((await command(host, past, { kind: "notebook.compose", pageId: source.pageId, title: "Clocks",
+    blocks: [{ kind: "passage", id: source.blockId, text: clock }],
+  })).status).toBe(200);
+  const target = await note(host, current, "timing", timing);
+  const currentSource = await note(host, current, "drift", clock);
+  for (const location of [source, currentSource]) {
+    const response = await host.post("/api/v1/concepts/connect", { commandId: cid(), source: location, target });
+    expect(response.status, response.text).toBe(200);
+    expect(response.json().result.connectionId).toBeTruthy();
+  }
+  return { current, source, currentSource };
+}
+
+const cite = (args: Record<string, unknown> = { appearance: 1 }) => ({ name: "cite_past_concept", actionId: cid(), args });
+const followUp = "How does clock drift change signal timing?";
+const explanation = "Clock drift adds a timing error.";
+
+describe("ordinary tutor concept citations", () => {
+  it("commits one earlier appearance, restores it on restart, and checks that its source still opens", async () => {
+    const dir = tempDir();
+    const tutor = new FakeAdapter({ reply: JSON.stringify(proposal) });
+    let host = await startHost(dir, { tutor });
+    const { current, source } = await seedAppearances(host);
+    tutor.auto = false;
+    const ask = async () => {
+      const sent = await host.send(current, followUp);
+      expect(sent.status, sent.text).toBe(200);
+      const { turnId } = sent.json().result;
+      await expect.poll(() => tutor.held.has(turnId)).toBe(true);
+      return { prompt: tutor.held.get(turnId)!, sink: tutor.sinks.get(turnId)! };
+    };
+    const opening = await ask();
+    expect(opening.prompt.conceptCandidates).toBeUndefined();
+    expect(opening.sink.tool!(cite())).toMatchObject({ ok: false, code: "bad_request" });
+    opening.sink.completed(explanation, "fake");
+    const beforeCitation = (await host.waitSettled(current)).latestSequence;
+    const omitted = await ask();
+    expect(omitted.sink.tool!(cite())).toMatchObject({ ok: true });
+    omitted.sink.completed("An offset changes the elapsed time.", "fake");
+    expect((await host.waitSettled(current)).messages.at(-1)?.conceptCitation).toBeUndefined();
+
+    const { prompt, sink } = await ask();
+    expect(prompt.conceptCandidates).toEqual([
+      { name: "Signal timing", lessonTitle: "Satellite ranging", quote: timing },
+      { name: "Clock drift", lessonTitle: "Clock lab", quote: clock },
+    ]);
+    expect(sink.tool!(cite({ appearance: 2, source }))).toMatchObject({ ok: false, code: "bad_request" });
+    expect(sink.tool!(cite({ appearance: 2 }))).toMatchObject({ ok: true });
+    expect(sink.tool!(cite())).toMatchObject({ ok: false, code: "citation_full" });
+    sink.completed(explanation, "fake");
+    const saved = { name: "Clock drift", lessonTitle: "Clock lab", quote: clock, source };
+    const reply = (await host.waitSettled(current)).messages.at(-1)!;
+    expect(reply.conceptCitation).toEqual(saved);
+
+    const { cookie, port } = host;
+    await host.stop();
+    host = await startHost(dir, { cookie, port, tutor });
+    const reopen = await host.snapshot(current);
+    const replay = () => host.host.store.eventsAfter(current, beforeCitation).filter((event) => event.type === "turn.completed");
+    expectValid(lessonSnapshot, reopen);
+    expect(reopen.messages.find(({ id }) => id === reply.id)?.conceptCitation).toEqual(saved);
+    for (const event of replay()) expectValid(lessonEvent, event);
+    expect(replay()).toContainEqual(expect.objectContaining({ result: expect.objectContaining({ message: reply }) }));
+
+    const inFlight = await ask();
+    expect(inFlight.sink.tool!(cite({ appearance: 2 }))).toMatchObject({ ok: true });
+    const remove = await command(host, source.lessonId, {
+      kind: "notebook.compose", pageId: source.pageId, expectedRevision: 1, blocks: [],
+    });
+    expect(remove.status, remove.text).toBe(200);
+    inFlight.sink.completed(explanation, "fake");
+    const restored = await host.waitSettled(current);
+    expect(restored.messages.every(({ conceptCitation }) => !conceptCitation)).toBe(true);
+    expect(replay().every(({ result }) => !result.message.conceptCitation)).toBe(true);
+    expect(host.host.db.get(
+      "SELECT json_type(result_json, '$.message.conceptCitation') AS citation FROM events WHERE lesson_id = ? AND type = 'turn.completed' ORDER BY sequence DESC LIMIT 1",
+      current,
+    )).toEqual({ citation: null });
+  });
+
+  it.each(["failure", "cancellation", "handoff"] as const)("drops a staged citation across %s", async (outcome) => {
+    const tutor = new RoutingFake((model, prompt, sink) => {
+      if (prompt.conceptComparison) sink.completed(JSON.stringify(proposal), model);
+    });
+    const host = await startHost(tempDir(), { adapter: "daex", tutor });
+    const { current } = await seedAppearances(host);
+    const routing = { tutors: [{ modelId: "haiku", effort: null }, { modelId: "sonnet", effort: null }], consultant: null,
+      auto: true, fallbackOnProviderFailure: false };
+    expect((await host.request("PUT", "/api/v1/tutor/routing", { headers: { origin: host.origin }, body: routing })).status).toBe(200);
+    const turns = () => tutor.sends.filter(({ prompt }) => !prompt.conceptComparison);
+    await host.send(current, "How does GPS work?");
+    await expect.poll(() => turns().length).toBe(1);
+    turns()[0]!.sink.completed("Start with the time of flight.", "haiku");
+    await host.waitSettled(current);
+    const sent = await host.send(current, followUp);
+    const { turnId } = sent.json().result;
+    await expect.poll(() => turns().length).toBe(2);
+    const first = turns()[1]!.sink;
+    expect(first.tool!(cite({ appearance: 2 }))).toMatchObject({ ok: true });
+    if (outcome === "cancellation") {
+      expect((await command(host, current, { kind: "turn.cancel", turnId })).status).toBe(200);
+    } else {
+      first.error({ code: outcome === "handoff" ? "rate_limited" : "provider_busy", message: "Try again", recoverable: true });
+    }
+    expect(first.tool!(cite({ appearance: 2 }))).toMatchObject({ ok: false, code: "turn_ended" });
+    if (outcome !== "handoff") {
+      await host.waitSettled(current);
+      expect((await command(host, current, { kind: "turn.retry", turnId })).status).toBe(200);
+    }
+    await expect.poll(() => turns().length).toBe(3);
+    const next = turns()[2]!;
+    expect(next.model).toBe(outcome === "handoff" ? "sonnet" : "haiku");
+    next.sink.completed(explanation, next.model);
+    const snapshot = await host.waitSettled(current);
+    expect(snapshot.messages.at(-1)).toMatchObject({ text: explanation });
+    expect(snapshot.messages.at(-1)?.conceptCitation).toBeUndefined();
+  });
+});
 
 describe("concept connections", () => {
   it("adds concept tables to an existing library with search enabled", () => {

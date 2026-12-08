@@ -60,6 +60,22 @@ class JourneyTutor extends DemoAdapter {
   private failFreeform = true;
 
   override async send(params: TutorPrompt, sink: TurnSink): Promise<void> {
+    if (params.text === "How does clock drift affect the calculated distance?"
+      || params.text === "What changes if the satellite moves?") {
+      const related = params.text.includes("clock drift");
+      const candidates = params.conceptCandidates ?? [];
+      const cite = (appearance: number) => sink.tool!({ name: "cite_past_concept", actionId: "past-concept", args: { appearance } });
+      if (cite(2).ok || candidates.length !== Number(related)
+        || (related && (candidates[0]?.name !== "Clock drift"
+          || candidates[0].quote !== "Clock drift makes physical timestamps disagree across machines."))
+        || cite(1).ok !== related) {
+        throw new Error("Unexpected saved concept citation candidates.");
+      }
+      sink.completed(related
+        ? "Clock drift shifts the measured travel time. Multiplying that timing error by the signal speed gives the distance error."
+        : "Use the satellite position at the time it sent the signal.", DEMO_MODEL);
+      return;
+    }
     const comparison = params.conceptComparison;
     if (comparison?.source === PHOTO_CONCEPT_PASSAGE) {
       const targetQuote = "Divide by two.";

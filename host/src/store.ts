@@ -11,6 +11,8 @@ import { normalizeEquation, tokenizeMath } from "@learnt/protocol";
 import type {
   Attempt,
   BridgeErrorBody,
+  ConceptCitation,
+  ConceptSource,
   EquationMatch,
   GlossaryTerm,
   LibraryEquationMatch,
@@ -35,7 +37,7 @@ import type {
 import { type Database, type Row, utcnow } from "./db.ts";
 import { registerAsset } from "./lessonAssets.ts";
 import { resolveSelection, toCanvasObject } from "./canvas.ts";
-import { notebookPages } from "./notebook.ts";
+import { notebookPageAt, notebookPages } from "./notebook.ts";
 import { RECOVERY_ACTIONS, SCHEMA_VERSION } from "./protocol.ts";
 import { indexEvent } from "./search.ts";
 
@@ -195,10 +197,12 @@ export class Store {
       const replyMetadata = new Map(this.db.all(
         `SELECT json_extract(result_json, '$.message.id') AS message_id,
                 json_extract(result_json, '$.message.relatedLesson') AS related_lesson,
+                json_extract(result_json, '$.message.conceptCitation') AS concept_citation,
                 json_extract(result_json, '$.message.pdfCitations') AS pdf_citations
            FROM events
           WHERE lesson_id = ? AND type = 'turn.completed'
             AND (json_type(result_json, '$.message.relatedLesson') = 'object'
+              OR json_type(result_json, '$.message.conceptCitation') = 'object'
               OR json_type(result_json, '$.message.pdfCitations') = 'array')`,
         lessonId,
       ).map((row) => [s(row.message_id), row]));
@@ -213,10 +217,12 @@ export class Store {
           const metadata = replyMetadata.get(message.id);
           if (!metadata) return message;
           const relatedLesson = metadata.related_lesson ? JSON.parse(s(metadata.related_lesson)) as RelatedLesson : undefined;
+          const conceptCitation = metadata.concept_citation ? JSON.parse(s(metadata.concept_citation)) as ConceptCitation : undefined;
           const pdfCitations = metadata.pdf_citations ? JSON.parse(s(metadata.pdf_citations)) as PdfCitation[] : undefined;
           return {
             ...message,
             ...(this.hasRelatedSource(lessonId, relatedLesson) && { relatedLesson }),
+            ...(conceptCitation && this.conceptSourceAvailable(conceptCitation.source) && { conceptCitation }),
             ...(pdfCitations && { pdfCitations }),
           };
         }),
@@ -300,6 +306,7 @@ export class Store {
       if (event.type === "turn.completed") {
         const message = event.result.message;
         if (message.relatedLesson && !this.hasRelatedSource(lessonId, message.relatedLesson)) delete message.relatedLesson;
+        if (message.conceptCitation && !this.conceptSourceAvailable(message.conceptCitation.source)) delete message.conceptCitation;
       }
       return event;
     }));
@@ -357,11 +364,44 @@ export class Store {
     );
   }
 
+  conceptSourceAvailable(source: ConceptSource): boolean {
+    const { lessonId } = source;
+    if (source.kind === "notebook") {
+      return !!notebookPageAt(this.db, lessonId, source.pageId)?.blocks.some((block) => block.id === source.blockId && block.kind === "passage");
+    }
+    if (source.kind === "message") {
+      return !!this.db.get("SELECT 1 FROM messages WHERE id = ? AND lesson_id = ?", source.messageId, lessonId);
+    }
+    if (source.kind === "photo") {
+      return !!this.db.get(
+        `SELECT 1 FROM canvas_objects
+          WHERE lesson_id = ? AND id = ? AND kind = 'image' AND deleted = 0
+            AND json_type(state_json, '$.assetHash') = 'text'`,
+        lessonId, source.objectId,
+      );
+    }
+    return !!this.db.get(
+      `SELECT 1 FROM canvas_objects o
+        LEFT JOIN canvas_objects a ON a.id = json_extract(o.state_json, '$.anchorId')
+        WHERE o.id = ? AND o.lesson_id = ? AND o.deleted = 0
+          AND (json_extract(o.state_json, '$.anchorId') IS NULL OR a.deleted = 0)`,
+      source.objectId, lessonId,
+    );
+  }
+
   /** A retry shares the original learner message and is still the opening question. */
   openingQuestion(lessonId: string, message: Message): string | undefined {
     if (!message.text.trim() || message.purpose) return;
     const first = this.db.get("SELECT id FROM messages WHERE lesson_id = ? ORDER BY position LIMIT 1", lessonId);
     if (first?.id === message.id && !this.explorationOrigin(lessonId)) return message.text;
+  }
+
+  hasEarlierTutorReply(message: Message): boolean {
+    return !!this.db.get(
+      `SELECT 1 FROM messages WHERE lesson_id = ? AND author = 'tutor'
+        AND position < (SELECT position FROM messages WHERE id = ?) LIMIT 1`,
+      message.lessonId, message.id,
+    );
   }
 
   turn(turnId: string): Turn | null {
@@ -695,8 +735,8 @@ export class Store {
 
   /** Commit the tutor reply. No-op (returns []) when the turn already settled. */
   completeTurn(turnId: string, text: string, model: string | null, {
-    glossary = [], relatedLesson, pdfSources = [],
-  }: { glossary?: GlossaryTerm[]; relatedLesson?: RelatedLesson; pdfSources?: number[] } = {}): LessonEvent[] {
+    glossary = [], relatedLesson, conceptCitation, pdfSources = [],
+  }: { glossary?: GlossaryTerm[]; relatedLesson?: RelatedLesson; conceptCitation?: ConceptCitation; pdfSources?: number[] } = {}): LessonEvent[] {
     return this.db.write(() => {
       const row = this.streamingTurn(turnId);
       if (!row) return [];
@@ -720,6 +760,7 @@ export class Store {
       const message = {
         ...this.messageRow(messageId),
         ...(this.hasRelatedSource(lessonId, relatedLesson) && { relatedLesson }),
+        ...(conceptCitation && this.conceptSourceAvailable(conceptCitation.source) && { conceptCitation }),
         ...(pdfCitations.length > 0 && { pdfCitations }),
       };
       return [this.appendEvent(lessonId, "turn.completed", this.originCommand(lessonId, turnId), { turn, message })];

@@ -15,6 +15,11 @@ export interface ConceptEvidence {
   available: boolean;
 }
 
+/** One saved appearance used in a tutor reply. */
+export interface ConceptCitation extends Omit<ConceptEvidence, "available"> {
+  name: string;
+}
+
 export const CONCEPT_RELATIONS = ["builds on", "explains", "applies", "contrasts with", "illustrates", "relates to"] as const;
 export type ConceptRelation = (typeof CONCEPT_RELATIONS)[number];
 

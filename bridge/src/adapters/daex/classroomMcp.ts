@@ -83,6 +83,11 @@ const tools = [
     description: "Add a source to your reply for an attached PDF page that you read with read_photo and actually used. Supply the same 1-based attachment number, which may differ from the PDF page number. Call once per page you used. Never guess a citation.",
     inputSchema: shape({ attachment }, ["attachment"]),
   },
+  {
+    name: "cite_past_concept",
+    description: "Reference one of the saved appearances furnished for this turn, by its 1-based number. Call only when the cited passage helps explain the answer and you discuss the named concept in your reply.",
+    inputSchema: shape({ appearance: { type: "integer", minimum: 1 } }, ["appearance"]),
+  },
   { name: "place_photo", description: "Place an image from the current chat message on the canvas. Attachment numbers start at 1.", inputSchema: shape({ attachment }) },
   {
     name: "write_transcription",
