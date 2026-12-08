@@ -5,7 +5,7 @@ import {
   ASSESSMENT_FORMATS, ASSESSMENT_OUTCOMES, Intents, SKILL_STATUS_TEXT, assessmentReview, errorText,
   type AssessmentAction, type AssessmentAnswer, type AssessmentAttempt, type AssessmentCommand, type AssessmentFormat,
   type AssessmentItem, type AssessmentLibrary, type AssessmentNote, type AssessmentOutcome,
-  type AssessmentResponse, type AssessmentResult, type AssessmentRun, type AssessmentVersion, type Point,
+  type AssessmentResponse, type AssessmentResult, type AssessmentRun, type AssessmentVersion, type Point, type StudyGoalSummary,
 } from '@learnt/protocol';
 import { Diagram } from './QuestionBankView';
 import type { HostConnection } from './host';
@@ -277,6 +277,10 @@ function QuestionnaireComposer({ conn, original, busy, saveError, onSave, onCanc
   const [title, setTitle] = useState(original?.title ?? '');
   const [objective, setObjective] = useState(original?.objective ?? '');
   const [format, setFormat] = useState<AssessmentFormat>(original?.format ?? 'independent');
+  const [goalId, setGoalId] = useState(original?.goalId ?? null);
+  const [goals, setGoals] = useState<StudyGoalSummary[] | null>(null);
+  const [goalError, setGoalError] = useState<string | null>(null);
+  const [goalRefresh, setGoalRefresh] = useState(0);
   const [bank, setBank] = useState<QuestionBank | null>(null);
   const [bankError, setBankError] = useState<string | null>(null);
   const [bankRefresh, setBankRefresh] = useState(0);
@@ -287,6 +291,17 @@ function QuestionnaireComposer({ conn, original, busy, saveError, onSave, onCanc
   })) ?? []);
   const [authoring, setAuthoring] = useState<ComposerQuestion['kind'] | null>(null);
   const nextEntryId = useRef(original?.items.length ?? 0);
+
+  useEffect(() => {
+    if (original) return;
+    let closed = false;
+    void conn.api.studyLibrary().then(({ goals }) => {
+      if (!closed) setGoals(goals.filter((goal) => !goal.archivedAt));
+    }, (err) => {
+      if (!closed) setGoalError(errorText(err));
+    });
+    return () => { closed = true; };
+  }, [conn, original, goalRefresh]);
 
   useEffect(() => {
     let closed = false;
@@ -339,6 +354,23 @@ function QuestionnaireComposer({ conn, original, busy, saveError, onSave, onCanc
         })}
       </View>
       <Text style={styles.meta}>{ASSESSMENT_FORMATS[format].rules}</Text>
+      {!original && <>
+        <Text style={styles.heading}>Study goal</Text>
+        <View accessibilityRole="radiogroup" accessibilityLabel="Study goal" style={styles.actions}>
+          {[{ id: null, title: 'No study goal' }, ...(goals ?? [])].map(({ id, title: label }) => {
+            const checked = goalId === id;
+            return <Pressable key={id ?? ''} accessibilityRole="radio" accessibilityLabel={label}
+              accessibilityState={{ checked, disabled: busy }} disabled={busy} onPress={() => setGoalId(id)}
+              style={[styles.button, checked && styles.checked, busy && styles.disabled]}>
+              <Text style={styles.body}>{checked ? `✓ ${label}` : label}</Text>
+            </Pressable>;
+          })}
+        </View>
+        {goalError ? <>
+          <Text accessibilityRole="alert" style={styles.error}>{goalError}</Text>
+          <Button label="Retry loading goals" disabled={busy} onPress={() => { setGoalError(null); setGoalRefresh((value) => value + 1); }} />
+        </> : goals === null && <Text style={styles.meta}>Loading study goals…</Text>}
+      </>}
       {original && <Text style={styles.meta}>Based on version {original.version}</Text>}
     </View>
     <View style={styles.card}>
@@ -370,7 +402,7 @@ function QuestionnaireComposer({ conn, original, busy, saveError, onSave, onCanc
       <View style={styles.actions}>
         <Button label={busy ? 'Saving…' : original ? 'Save new version' : 'Save questionnaire'} primary
           disabled={busy || !!authoring || !title.trim() || !objective.trim() || !selected.length} onPress={() => onSave({
-          title: title.trim(), objective: objective.trim(), format, goalId: original?.goalId ?? null,
+          title: title.trim(), objective: objective.trim(), format, goalId,
           items: selected.map(({ item }) => item),
         })} />
         <Button label="Cancel" disabled={busy} onPress={onCancel} />

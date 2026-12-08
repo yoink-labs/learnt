@@ -2654,6 +2654,133 @@ test('Mac Study Plan switches active goals without writing or letting a late pla
     assert.equal((await api.studyLibrary()).active?.id, performance);
   });
 
+test('Mac links an authored questionnaire to the selected goal and opens its exact submission from Study Plan',
+  { timeout: 20_000 }, async (t) => {
+    const fixture = await mkdtemp(resolve('build', 'assessment-goal-'));
+    let tree: ReactTestRenderer | undefined;
+    let host: Awaited<ReturnType<typeof startHost>> | undefined;
+    t.after(async () => {
+      try { await act(async () => tree?.unmount()); }
+      finally {
+        try { await host?.stop(); }
+        finally {
+          Reflect.deleteProperty(globalThis, 'learntTestLaunch');
+          await rm(fixture, { recursive: true, force: true });
+        }
+      }
+    });
+    const { hostUrl, token } = host = await startHost(resolve(fixture, 'library'), {
+      before: new Date('2026-01-05T12:00:00Z'), after: new Date('2026-01-06T12:00:00Z'),
+    });
+    const launch = { token, session: '', ...questionFile(resolve(fixture, 'home-questions.json')) };
+    Object.assign(globalThis, { learntTestLaunch: launch });
+    const { default: App } = await import(new URL('./mac-home-app.mjs?assessment-goal', import.meta.url).href);
+    await act(async () => { tree = create(<App hostUrl={hostUrl} windowId={windowId} />); });
+    await until(() => launch.session, 'native bearer sign-in');
+    const api = createHostApi({ baseUrl: hostUrl, headers: () => ({ authorization: `Bearer ${launch.session}` }) });
+
+    const timing = { deadline: '2026-01-16', timezone: 'UTC', availability: Array<number>(7).fill(60) };
+    const seedGoal = async (title: string, followUp: string) => (await api.studyCommand({
+      kind: 'study.import', commandId: newCommandId(), timing,
+      share: {
+        format: 'learnt.study-plan', version: 1, timeline: { kind: 'flexible' },
+        target: { title, description: `Practice ${title}.`, deadline: timing.deadline, timezone: timing.timezone },
+        proposal: {
+          summary: `A study plan for ${title}.`,
+          sources: [{ kind: 'official', title: 'API design reference', url: 'https://example.com/reference' }],
+          activities: [
+            { id: 'retries', title: 'Safe retries', description: 'Retry without duplicating an operation.',
+              skillId: 'Retries', minutes: 20, sourceIndexes: [0] },
+            { id: 'follow-up', title: followUp, description: `Practice ${followUp}.`,
+              skillId: followUp.toLowerCase().replaceAll(' ', '-'), minutes: 20, sourceIndexes: [0] },
+          ],
+        },
+      },
+    })).result.goalId;
+    const chosenTitle = 'API reliability';
+    const otherTitle = 'API performance';
+    const missing = 'Cursor pagination';
+    let chosenId!: string;
+    let otherId!: string;
+    await act(async () => {
+      chosenId = await seedGoal(chosenTitle, missing);
+      otherId = await seedGoal(otherTitle, 'Rate-limit budgeting');
+    });
+    const evidenceFor = async (id: string) => (await api.studyPlan(id)).items.map(({ evidence }) => evidence);
+    const baseline = await evidenceFor(otherId);
+    assert.ok(baseline.every(({ status, attemptId }) => status === 'unknown' && attemptId === null));
+    assert.equal((await api.studyLibrary()).active?.id, otherId);
+
+    const text = (node = tree!.root) => node.findAllByType('NativeText').map((entry) => entry.children.join('')).join('\n');
+    const button = (label: string) => tree?.root.findAllByType('NativePressable').find((node) =>
+      node.props.testID === label || (node.props.accessibilityLabel ?? text(node)) === label);
+    const press = async (label: string) => {
+      const control = await until(() => button(label), label);
+      assert.ok(!control.props.disabled, `Disabled control: ${label}`);
+      await act(async () => control.props.onPress());
+    };
+    const fill = async (label: string, value: string) => {
+      const field = await until(() => tree?.root.findAllByType('NativeTextInput').find((node) => node.props.accessibilityLabel === label), label);
+      await act(async () => field.props.onChangeText(value));
+    };
+    const title = 'Safe retry assessment';
+    const answer = 'Reuse the original request key';
+
+    await press('open-assessments');
+    await press('New questionnaire');
+    assert.equal((await until(() => button('No study goal'), 'unlinked default')).props.accessibilityState.checked, true);
+    assert.equal((await until(() => button(otherTitle), 'second active goal')).props.accessibilityState.checked, false);
+    await press(chosenTitle);
+    assert.equal(button(chosenTitle)?.props.accessibilityState.checked, true);
+    await fill('Title', title);
+    await fill('Objective', 'Explain how to retry without duplicating a request.');
+    await press('Write a single-choice question');
+    await fill('Prompt', 'How do you retry after a timeout?');
+    await fill('Skill', 'Retries');
+    await fill('Choice 1', answer);
+    await fill('Choice 2', 'Generate a new request key');
+    await press('Choice 1 is correct');
+    await press('Add question');
+    await press('Save questionnaire');
+    const saved = await until(async () => (await api.assessments()).questionnaires.find((entry) => entry.title === title), title);
+    assert.equal(saved.goalId, chosenId);
+    t.diagnostic(`Composer saved ${saved.title} to ${chosenTitle}. ${otherTitle} was also available.`);
+
+    await press('Preview');
+    await press('Start round');
+    await press(answer);
+    await press('Submit answer');
+    await press('Finish and debrief');
+    await until(() => text().includes('Debrief'), 'finished Mac debrief');
+    assert.match(text(), /On track/);
+    assert.match(text(), /Still untested: Cursor pagination/);
+    const { runs } = await api.assessments();
+    assert.equal(runs.length, 1);
+    const round = await api.assessmentRun(runs[0]!.id);
+    const attemptId = round.responses[0]?.attempts[0]?.id;
+    assert.ok(attemptId);
+    assert.equal(round.state, 'finished');
+    assert.deepEqual(round.readiness?.missing, [missing]);
+    t.diagnostic(`Debrief showed ${round.readiness?.judgment}. Still untested: ${missing}.`);
+
+    await press('open-study-plan');
+    await press(`study-goal-${chosenId}`);
+    const evidence = (await api.studyPlan(chosenId)).items.find((item) => item.skillId === 'Retries')?.evidence;
+    assert.equal(evidence?.attemptId, attemptId);
+    assert.deepEqual(evidence?.assessment, { runId: round.id, index: 0 });
+    await press('View assessment submission');
+    const cited = await until(() => tree?.root.findAllByType('NativeView').find((node) =>
+      node.props.collapsable === false && typeof node.props.onLayout === 'function' && text(node).includes('Submission 1')), 'cited submission');
+    assert.match(text(cited), new RegExp(answer));
+    t.diagnostic(`Study Plan opened Submission 1: ${answer}. Attempt ${attemptId}.`);
+
+    await press('open-study-plan');
+    await until(() => text().includes('Rate-limit budgeting'), 'other goal plan');
+    assert.equal(button('View assessment submission'), undefined);
+    assert.deepEqual(await evidenceFor(otherId), baseline);
+    t.diagnostic(`${otherTitle} had no submission link and its skill evidence was unchanged.`);
+  });
+
 test('Mac Study Plan resumes an unanswered diagnostic question and keeps its evidence after finishing early',
   { timeout: 45_000 }, async () => {
     const fixture = await mkdtemp(resolve('build', 'diagnostic-journey-'));
