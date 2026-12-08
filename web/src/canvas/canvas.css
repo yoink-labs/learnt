@@ -221,6 +221,7 @@
 .cobj__transcription { display: flex; height: 100%; align-items: center; gap: 12px; padding: 4px 12px; box-sizing: border-box; color: var(--text-primary); }
 .cobj__line-number { color: var(--text-secondary); font: 12px ui-monospace, monospace; }
 .cobj__line-content { min-width: 0; flex: 1; }
+.cobj__line-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .cobj__line-content .equation--block { margin: 0; }
 .cobj__line-content .katex-display { margin: 0.1em 0; text-align: left; }
 .cobj__line-content .katex-display > .katex { text-align: left; }

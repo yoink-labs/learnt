@@ -55,7 +55,7 @@ function Label({ object, name, busy, save, open }: {
   };
   return (
     <View style={styles.content}>
-      <Prose style={styles.body} text={name} />
+      {object.transcription?.format === 'text' ? <Text style={styles.body}>{object.text}</Text> : <Prose style={styles.body} text={name} />}
       {(object.author === 'tutor' || object.createdBy === 'tutor') &&
         <Text style={styles.tutor}>{object.author === 'learner' ? 'Tutor · Edited by you' : 'Tutor'}</Text>}
       {edit ? (
