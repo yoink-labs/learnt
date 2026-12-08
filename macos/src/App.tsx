@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Linking, NativeModules, useColorScheme, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, NativeModules, useColorScheme, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { ANNOTATION_INKS, pruneMissingRecentLessons, TEXT_SIZES, type Lesson, type LessonPackManifest, type SearchResult, type StudyPlan } from '@learnt/protocol';
 import { connect, connectRestoredLibrary, type MacHostConnection, type RestoredLibraryLaunch } from './host';
 import { LessonView } from './LessonView';
@@ -10,6 +10,7 @@ import { syncPracticeInBackground } from './practiceStorage';
 import { PracticeView } from './PracticeView';
 import { QuestionBankView } from './QuestionBankView';
 import { SearchView, type SearchReturn } from './SearchView';
+import { ConceptMapView } from './ConceptMapView';
 import { palette } from './theme';
 import { Settings } from './Settings';
 import { OfflineLessons } from './OfflineLessons';
@@ -45,13 +46,12 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
   const checkedConnection = useRef<MacHostConnection | null>(null);
   const [fatal, setFatal] = useState<string | null>(null);
   const [lessons, setLessons] = useState<Lesson[]>([]);
-  const [conceptError, setConceptError] = useState<string | null>(null);
   const [listError, setListError] = useState<string | null>(null);
   const [packs, setPacks] = useState<LessonPackManifest[] | null>(null);
   const [packsError, setPacksError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(lessonId ?? null);
   /** The active sidebar destination. */
-  const [panel, setPanel] = useState<'home' | 'lesson' | 'bank' | 'search' | 'plan' | 'assessment' | 'practice'>(lessonId ? 'lesson' : 'home');
+  const [panel, setPanel] = useState<'home' | 'lesson' | 'bank' | 'search' | 'concepts' | 'plan' | 'assessment' | 'practice'>(lessonId ? 'lesson' : 'home');
   const [searchReturn, setSearchReturn] = useState<SearchReturn>();
   const openSearch = () => {
     if (panel !== 'search') setSearchReturn(undefined);
@@ -122,14 +122,14 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
   /** Bumped per jump, so opening the same lesson again re-lands on the new target. */
   const [jump, setJump] = useState(0);
 
-  const openResult = (result: SearchResult, search: SearchReturn) => {
+  const openResult = (result: Pick<SearchResult, 'location' | 'preview'>, search?: SearchReturn) => {
     setSearchReturn(result.location.kind === 'notebook' ? search : undefined);
     setSearchResult(result);
     setJump((n) => n + 1);
     if (result.location.kind === 'card') {
       setPanel('bank');
     } else {
-      setSelected(result.lessonId);
+      setSelected(result.location.lessonId);
       setPanel('lesson');
     }
   };
@@ -208,7 +208,6 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
     setPacks(null);
     setListError(null);
     setPacksError(null);
-    setConceptError(null);
     setAssessmentTarget(null);
     setSearchReturn(undefined);
     setSearchResult(undefined);
@@ -367,13 +366,12 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
           style={[styles.lessonRow, panel === 'search' && styles.lessonRowActive]}>
           <Text style={styles.lessonTitle}>Search library</Text>
         </Pressable>
-        {conn && <Pressable accessibilityRole="link" style={styles.lessonRow} onPress={() => {
-          setConceptError(null);
-          Linking.openURL(`${conn.hostUrl}/#/concepts`).catch(() => setConceptError('Could not open the concept map in the browser.'));
-        }}>
-          <Text style={styles.lessonTitle}>Concept map in browser</Text>
+        {conn && <Pressable accessibilityRole="button" testID="open-concept-map"
+          accessibilityState={{ selected: panel === 'concepts' && !settingsOpen }}
+          style={[styles.lessonRow, panel === 'concepts' && !settingsOpen && styles.lessonRowActive]}
+          onPress={() => { setSettings(null); setPanel('concepts'); }}>
+          <Text style={styles.lessonTitle}>Concept map</Text>
         </Pressable>}
-        {conceptError && <Text accessibilityRole="alert" style={styles.errorPad}>{conceptError}</Text>}
         <Pressable
           testID="open-bank"
           accessibilityRole="button"
@@ -484,6 +482,9 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
               refresh();
             }}
           />
+        ) : panel === 'concepts' ? (
+          <ConceptMapView conn={conn} colors={colors} scale={scale}
+            onOpen={(location) => openResult({ location })} />
         ) : panel === 'bank' ? (
           <QuestionBankView
             key={target?.kind === 'card' ? `card-${jump}` : 'bank'}
