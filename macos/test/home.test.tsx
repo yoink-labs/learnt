@@ -227,7 +227,7 @@ test('Mac Concept map shows two appearances and opens a notebook backlink at the
     };
     await compose(clockLesson.id, 'overview', 'Experiment overview', 'Calibrate the equipment before taking a reading.');
     const source = await compose(clockLesson.id, 'clock', 'Clock lab notes', 'Each machine has a physical clock.', drift);
-    const first = await compose(signalLesson.id, 'receiver', 'Receiver timing', timing);
+    const first = await compose(signalLesson.id, 'receiver', 'Receiver timing', 'Start by calibrating the receiver.', timing);
     const second = await compose(signalLesson.id, 'repeat', 'Repeat measurement', timingAgain);
     const rings = { kind: 'object' as const, lessonId: signalLesson.id, objectId: 'rings', revision: 1 };
     await api.command(signalLesson.id, {
@@ -287,6 +287,81 @@ test('Mac Concept map shows two appearances and opens a notebook backlink at the
     assert.deepEqual(scrolls, [{ y: 368, animated: false }]);
     console.log('Notebook backlink → Distributed systems → Clock lab notes → exact second passage at 368 pt in the same window.');
 
+    await t.test('matched study skill opens its exact concept and source and returns to the same goal', async (story) => {
+      const today = studyDate('UTC');
+      const createGoal = async (title: string) => (await api.studyCommand({
+        kind: 'study.import', commandId: newCommandId(),
+        share: {
+          format: 'learnt.study-plan', version: 1,
+          target: { title, description: 'Explain how a GPS receiver calculates distance.', deadline: today, timezone: 'UTC' },
+          timeline: { kind: 'fixed', dates: { timing: today } },
+          proposal: {
+            summary: 'Connect signal travel time to the receiver’s distance measurement.',
+            sources: [{ kind: 'reference', title: 'Receiver timing primer', url: 'https://example.com/receiver-timing' }],
+            activities: [{ id: 'timing', skillId: 'gps.timing', title: 'Explain signal travel time',
+              description: 'Explain how the receiver uses timing to calculate distance.', minutes: 20, sourceIndexes: [0] }],
+          },
+        },
+      })).result.goalId;
+      const goalTitle = 'GPS navigation interview';
+      const goalId = await createGoal(goalTitle);
+      const conceptId = graph.concepts[1]!.id;
+      const original = await api.studyPlan(goalId);
+      // Fixture for #130's match. The packaged Demo researcher does not assign concept IDs.
+      const matched = { ...original, items: original.items.map((item) => ({ ...item, conceptId })) };
+      const fetchHost = globalThis.fetch;
+      story.mock.method(globalThis, 'fetch', async (input, init) => {
+        const path = new URL(String(input)).pathname;
+        if (path === `/api/v1/study/${goalId}`) return Response.json(matched);
+        const response = await fetchHost(input, init);
+        if (path !== '/api/v1/study') return response;
+        const library = await response.json();
+        return Response.json(library.active?.id === goalId ? { ...library, active: matched } : library);
+      });
+      const pressEvidence = async () => {
+        const button = await until(() => tree?.root.findAllByType('NativePressable')
+          .find((item) => hasText(item, 'View concept evidence')), 'View concept evidence');
+        assert.equal(button.props.accessibilityRole, 'button');
+        await act(async () => button.props.onPress());
+        const details = await until(() => find('concept-details'), 'automatically selected Signal timing');
+        assert.ok(hasText(details, 'Signal timing') && hasText(details, timing));
+        assert.equal(find(`concept-node-${conceptId}`)?.props.accessibilityState.selected, true);
+        assert.equal(find(`concept-node-${graph.concepts[0]!.id}`)?.props.accessibilityState.selected, false);
+      };
+      const goalIsOpen = () => tree && hasText(tree.root, goalTitle);
+      await press('open-study-plan');
+      await until(goalIsOpen, goalTitle);
+      await pressEvidence();
+      await press('back-to-study-goal');
+      await until(goalIsOpen, 'return from the concept map');
+      await pressEvidence();
+      await press('concept-appearance-open');
+      const receiver = await until(() => tree?.root.findAllByType('NativeView').find((item) =>
+        item.props.accessibilityLabel === 'Lesson notebook' && hasText(item, timing)), 'Receiver timing notebook');
+      assert.equal(find('lesson-title')?.props.children, signalLesson.title);
+      assert.equal(receiver.findAllByType('NativePressable').find((item) =>
+        hasText(item, 'Receiver timing'))?.props.accessibilityState.selected, true);
+      const receiverScroll = receiver.findAllByType('NativeScrollView').find((item) => item.props.scrollEventThrottle === 16)!;
+      const [receiverDocument, citedPassage] = receiverScroll.findAllByType('NativeView').filter((item) => item.props.onLayout);
+      assert.ok(citedPassage && hasText(citedPassage, timing) && !hasText(citedPassage, 'Start by calibrating the receiver.'));
+      await act(async () => {
+        receiverScroll.props.onLayout(layout(400));
+        receiverDocument!.props.onLayout(layout(1200));
+        citedPassage.props.onLayout(layout(60, 300));
+      });
+      assert.deepEqual(scrolls.at(-1), { y: 288, animated: false });
+
+      const newerGoal = await createGoal('New active goal');
+      assert.equal((await api.studyLibrary()).active?.id, newerGoal);
+      await press('back-to-study-goal');
+      await until(goalIsOpen, 'return from the cited passage to the original goal');
+      assert.equal(find('back-to-study-goal'), undefined);
+      await press('open-concept-map');
+      await until(() => find('concept-graph'), 'sidebar map');
+      assert.equal(find('concept-details'), undefined);
+      assert.equal(find('back-to-study-goal'), undefined);
+    });
+
     // A newer host can return live photo placements before this client updates its protocol package.
     const photo = { kind: 'photo', lessonId: signalLesson.id, objectId: 'receiver-photo' };
     const evidence = { source: photo, available: true, quote: timing, lessonTitle: signalLesson.title };
@@ -296,6 +371,7 @@ test('Mac Concept map shows two appearances and opens a notebook backlink at the
         concepts: [{ id: 'receiver', name: 'Receiver', referenceCount: 1, appearances: [evidence] }], connections: [],
       }))
       : fetchHost(input, init));
+    await press('open-home');
     await press('open-concept-map');
     await press('concept-node-receiver');
     assert.equal(find('concept-appearance-open')?.props.accessibilityLabel, 'Open photo, GPS measurements');

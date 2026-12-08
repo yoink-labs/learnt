@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { createHostApi, type StudyCommand, type StudyPlan, type StudyTiming } from '@learnt/protocol';
 import { fitSharedStudy, studyCapacity } from '../../host/src/scheduleStudy';
-import { StudyPlanView } from '../src/StudyPlanView';
+import { StudyPlanView, type RescheduleRefresh } from '../src/StudyPlanView';
 import type { HostConnection } from '../src/host';
 import { colors } from '../src/theme';
 
@@ -61,8 +61,12 @@ async function mount(t: TestContext, sharedSchedule: 'flexible' | 'fixed' = 'fle
   const opened = await api.studyPlan('goal');
   function Fixture() {
     const [plan, setPlan] = useState(opened);
+    const [rescheduleRefresh, setRescheduleRefresh] = useState<RescheduleRefresh>();
     return <StudyPlanView conn={conn} plan={plan} colors={colors} scale={1} visible
-      onOpen={() => assert.fail('Timing edits should stay on the plan')} onImport={() => {}} onAssessment={() => {}} onSettings={() => {}}
+      onOpen={() => assert.fail('Timing edits should stay on the plan')}
+      onOpenConcept={() => assert.fail('Timing edits should stay on the plan')}
+      onImport={() => {}} onAssessment={() => {}} onSettings={() => {}}
+      rescheduleRefresh={rescheduleRefresh} onRescheduleRefresh={setRescheduleRefresh}
       refresh={() => { void api.studyPlan(plan.id).then(setPlan); }} />;
   }
   let tree!: ReactTestRenderer;
