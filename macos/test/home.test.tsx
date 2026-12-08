@@ -90,6 +90,101 @@ function questionFile(path: string) {
   };
 }
 
+test('Mac Back from a notebook passage restores the filtered search, selected row and exact scroll offset',
+  { timeout: 20_000 }, async (t) => {
+    const fixture = await mkdtemp(resolve('build', 'notebook-search-'));
+    let runningHost: Awaited<ReturnType<typeof startHost>> | undefined;
+    let tree: ReactTestRenderer | undefined;
+    t.after(async () => {
+      try {
+        await act(async () => tree?.unmount());
+      } finally {
+        try { await runningHost?.stop(); }
+        finally { await rm(fixture, { recursive: true, force: true }); }
+      }
+    });
+    const host = runningHost = await startHost(resolve(fixture, 'library'));
+    const launch = { token: host.token, session: '', ...questionFile(resolve(fixture, 'home-questions.json')) };
+    Object.assign(globalThis, { learntTestLaunch: launch });
+    const { default: App } = await import(new URL('./mac-home-app.mjs?notebook-search', import.meta.url).href);
+    const offsets: { y: number; animated: boolean }[] = [];
+    await act(async () => {
+      tree = create(<App hostUrl={host.hostUrl} windowId={windowId} />, {
+        createNodeMock: (element) => element.props.testID === 'search-results'
+          ? { scrollTo: (offset: typeof offsets[number]) => offsets.push(offset) }
+          : null,
+      });
+    });
+    await until(() => launch.session, 'native bearer sign-in');
+    const api = createHostApi({ baseUrl: host.hostUrl, headers: () => ({ authorization: `Bearer ${launch.session}` }) });
+    const { result: { lesson } } = await api.createLesson('Field notes');
+    const pages = Array.from({ length: 14 }, (_, index) => ({
+      title: `Observation ${index + 1}`,
+      passage: `Parallax measurement for observation ${index + 1}.`,
+    }));
+    for (const page of pages) {
+      await api.command(lesson.id, {
+        kind: 'notebook.compose', pageId: newCommandId(), commandId: newCommandId(), title: page.title,
+        blocks: [{ kind: 'passage', id: newCommandId(), text: page.passage }],
+      });
+    }
+
+    const find = (id: string) => tree?.root.findAllByProps({ testID: id })[0];
+    const node = (id: string) => until(() => find(id), id);
+    const press = async (id: string) => {
+      const button = await node(id);
+      await act(async () => button.props.onPress());
+    };
+    const hits = () => tree!.root.findAllByType('NativePressable').filter((row) => row.props.testID === 'search-hit');
+    const labels = () => hits().map((row) => row.props.accessibilityLabel);
+    const query = ' parallax ';
+    await press('open-search');
+    await press('search-filter-lessons');
+    const input = await node('search-input');
+    await act(async () => input.props.onChangeText(query));
+    await until(() => hits().length === pages.length, '14 matching notebook passages');
+    const originalOrder = labels();
+
+    for (const [index, y] of [[11, 417.5], [12, 489]] as const) {
+      const scroller = await node('search-results');
+      await act(async () => scroller.props.onScroll({ nativeEvent: { contentOffset: { y } } }));
+      const hit = hits()[index]!;
+      const page = pages.find(({ title }) => hit.props.accessibilityLabel === `Notebook: ${title}, in ${lesson.title}`);
+      assert.ok(page);
+      await act(async () => hit.props.onPress());
+      assert.equal(find('search-input'), undefined);
+      await until(() => tree?.root.findAllByType('NativeText').find((text) => text.children.join('') === page.passage), page.passage);
+      await press('back-to-search');
+      assert.equal(find('back-to-search'), undefined);
+      assert.equal(find('search-input')?.props.value, query);
+      assert.equal(find('search-filter-lessons')?.props.accessibilityState.selected, true);
+      assert.deepEqual(labels(), originalOrder);
+      assert.deepEqual(hits().filter((row) => row.props.accessibilityState.selected).map((row) => row.props.accessibilityLabel),
+        [originalOrder[index]]);
+      const restored = await node('search-results');
+      const previousScrolls = offsets.length;
+      await act(async () => {
+        restored.props.onScroll({ nativeEvent: { contentOffset: { y: 0 } } });
+        restored.props.onContentSizeChange(680, 0);
+      });
+      assert.equal(offsets.length, previousScrolls);
+      await act(async () => {
+        restored.props.onContentSizeChange(680, 1100);
+        restored.props.onContentSizeChange(680, 1104);
+      });
+      assert.deepEqual(offsets.slice(previousScrolls), [{ y, animated: false }]);
+      console.log(`Opened ${page.title}; Back restored “${query}”, Lessons, the same selected row and ${y} pt.`);
+    }
+
+    await press('search-filter-diagrams');
+    await node('search-no-match');
+    assert.equal(find('search-filter-diagrams')?.props.accessibilityState.selected, true);
+    await press('open-home');
+    await press('open-search');
+    assert.equal(find('search-input')?.props.value, '');
+    assert.equal(find('search-filter-all')?.props.accessibilityState.selected, true);
+  });
+
 test('Mac Home persists isolated question retries, respects Settings, continues drafts and opens due practice',
   { timeout: 45_000 }, async () => {
     const fixture = await mkdtemp(resolve('build', 'home-journey-'));
