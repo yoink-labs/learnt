@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
-  dueStudyItems, errorText, Intents, type CanvasObject, type ContinuePreview, type StudyItem, type StudyPlan,
+  dueStudyItems, errorText, Intents, studyReviewLabel, type CanvasObject, type ContinuePreview, type StudyPlan,
 } from '@learnt/protocol';
 import { plainProse } from '@learnt/protocol/markdown';
 import { homeQuestionStorage } from './homeQuestionStorage';
@@ -9,6 +9,9 @@ import type { HostConnection } from './host';
 import { Diagram } from './QuestionBankView';
 import { startLesson } from './startLesson';
 import { MAC_CLIENT, saveLocalLessonDrafts } from './useLessonDraft';
+
+type DueAction = { kind: 'study.start'; goalId: string; activityId: string }
+  | { kind: 'study.review'; goalId: string; activityId: string; step: number; fresh: boolean };
 
 export function HomeView({ conn, windowId, plan, planError, revision, visible, colors, scale, onOpen, onSaved, onPlan }: {
   conn: HostConnection;
@@ -29,9 +32,9 @@ export function HomeView({ conn, windowId, plan, planError, revision, visible, c
   const [preview, setPreview] = useState<ContinuePreview>();
   const [previewError, setPreviewError] = useState<string>();
   const [objects, setObjects] = useState<CanvasObject[]>([]);
-  const [pending, setPending] = useState<'question' | 'practice' | null>(null);
+  const [pending, setPending] = useState<'question' | 'due' | null>(null);
   const [questionError, setQuestionError] = useState<string>();
-  const [practiceError, setPracticeError] = useState<string>();
+  const [dueError, setDueError] = useState<string>();
   const mounted = useRef(false);
   const navigation = useRef(0);
   const busy = useRef(false);
@@ -122,23 +125,26 @@ export function HomeView({ conn, windowId, plan, planError, revision, visible, c
     }
   };
 
-  const openDue = async (goalId: string, item: StudyItem) => {
+  const openDue = async (lessonId: string | null, command: DueAction) => {
     if (busy.current || !visible) return;
-    if (item.lessonId) {
-      onOpen(item.lessonId);
+    setDueError(undefined);
+    if (lessonId) {
+      onOpen(lessonId);
       return;
     }
     const startedAt = navigation.current;
     busy.current = true;
-    setPending('practice');
-    setPracticeError(undefined);
+    setPending('due');
     try {
-      await intents.current.once(`${goalId}/${item.id}`, async (commandId) => {
-        const { result } = await conn.api.studyCommand({ kind: 'study.start', commandId, goalId, activityId: item.id });
-        if (mounted.current && navigation.current === startedAt && result.sessionLessonId) onOpen(result.sessionLessonId);
+      await intents.current.once(JSON.stringify(command), async (commandId) => {
+        const { result } = await conn.api.studyCommand({ ...command, commandId });
+        if (mounted.current && result.sessionLessonId) {
+          if (navigation.current === startedAt) onOpen(result.sessionLessonId);
+          else onSaved();
+        }
       });
     } catch (err) {
-      if (mounted.current) setPracticeError(errorText(err));
+      if (mounted.current) setDueError(errorText(err));
     } finally {
       busy.current = false;
       if (mounted.current) setPending(null);
@@ -146,6 +152,8 @@ export function HomeView({ conn, windowId, plan, planError, revision, visible, c
   };
 
   const due = plan ? dueStudyItems(plan) : [];
+  const reviews = plan && !plan.archivedAt
+    ? plan.reviews.filter(({ status }) => status === 'due' || status === 'overdue') : [];
   const canStart = !!question?.trim() && pending === null;
   return (
     <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} testID="mac-home">
@@ -196,7 +204,7 @@ export function HomeView({ conn, windowId, plan, planError, revision, visible, c
             </View>
             <View style={styles.card}>
               <Text style={styles.title}>{plan.title}</Text>
-              {due.length === 0 && <Text style={styles.meta}>{plan.research === 'ready' ? 'Nothing due today.' : 'Open the study plan to see its progress.'}</Text>}
+              {due.length === 0 && reviews.length === 0 && <Text style={styles.meta}>{plan.research === 'ready' ? 'Nothing due today.' : 'Open the study plan to see its progress.'}</Text>}
               {due.map((item) => (
                 <View key={item.id} style={[styles.row, styles.dueItem]}>
                   <View style={styles.dueText}>
@@ -205,12 +213,33 @@ export function HomeView({ conn, windowId, plan, planError, revision, visible, c
                   </View>
                   <Pressable style={[styles.secondary, pending !== null && styles.disabled]} accessibilityRole="button"
                     accessibilityLabel={`${item.lessonId ? 'Resume' : 'Practice'} ${plainProse(item.title)}`}
-                    disabled={pending !== null} testID={`home-due-${item.id}`} onPress={() => void openDue(plan.id, item)}>
+                    disabled={pending !== null} testID={`home-due-${item.id}`}
+                    onPress={() => void openDue(item.lessonId, { kind: 'study.start', goalId: plan.id, activityId: item.id })}>
                     <Text style={styles.body}>{item.lessonId ? 'Resume' : 'Practice'}</Text>
                   </Pressable>
                 </View>
               ))}
-              {practiceError && <Text style={styles.error} accessibilityRole="alert">{practiceError}</Text>}
+              {reviews.map((review) => {
+                const title = plainProse(review.title);
+                const label = review.needsFresh ? 'Try a fresh problem' : review.lessonId ? 'Resume review' : 'Start review';
+                return (
+                  <View key={`${review.activityId}:${review.step}`} style={[styles.row, styles.dueItem]}>
+                    <View style={styles.dueText}>
+                      <Text style={styles.body}>{title}</Text>
+                      <Text style={styles.meta}>Spaced review · {studyReviewLabel(review)}{review.status === 'overdue' ? ` · ${review.due}` : ''}</Text>
+                    </View>
+                    <Pressable style={[styles.secondary, pending !== null && styles.disabled]} accessibilityRole="button"
+                      accessibilityLabel={`${label}: ${title}`} disabled={pending !== null}
+                      testID={`home-review-${review.activityId}-${review.step}`}
+                      onPress={() => void openDue(review.needsFresh ? null : review.lessonId, {
+                        kind: 'study.review', goalId: plan.id, activityId: review.activityId, step: review.step, fresh: review.needsFresh,
+                      })}>
+                      <Text style={styles.body}>{label}</Text>
+                    </Pressable>
+                  </View>
+                );
+              })}
+              {dueError && <Text style={styles.error} accessibilityRole="alert">{dueError}</Text>}
             </View>
           </View>
         )}
