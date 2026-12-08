@@ -6,7 +6,9 @@ const viewport = { width: 393, height: 852 };
 const proof = process.env.LEARNT_E2E_PROOF === "1";
 test.use({ viewport, isMobile: true, hasTouch: true, video: proof ? { mode: "on", size: viewport } : "off" });
 
-test("a phone-width question grades and preserves one fraction entered with math keys", async ({ page, host }, testInfo) => {
+const phoneFractionTest = test.extend({ trace: process.env.CI ? "retain-on-failure" : "off" });
+
+phoneFractionTest("a phone-width question grades and preserves one fraction entered with math keys", async ({ page, host }, testInfo) => {
   await page.goto(host.signIn);
   await page.getByRole("textbox", { name: "Your question", exact: true }).fill("How do I add fractions?");
   await page.getByRole("button", { name: "Start lesson", exact: true }).tap();
