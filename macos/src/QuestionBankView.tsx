@@ -90,7 +90,7 @@ export function Diagram({ objects, attempt, width, maxHeight = 320, focusId, tes
         if (o.kind === 'text') {
           return (
             <Text key={o.id} style={[styles.diagramText, { ...p, width: o.width * fit }, focus]} numberOfLines={2}>
-              {plain(o.text)}
+              {o.transcription?.format === 'text' ? o.text : plain(o.text)}
             </Text>
           );
         }

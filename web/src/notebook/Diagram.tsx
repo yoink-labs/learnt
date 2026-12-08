@@ -34,7 +34,8 @@ function DiagramShape({ object: o, marker, imageSource }: { object: PlacedObject
   const c = ringCenter(o);
   const label = (
     <foreignObject x={o.x} y={o.y} width={o.width} height={o.height}>
-      <div className={`cobj__label cobj__label--${o.kind}`}>{o.author === "tutor" || o.createdBy === "tutor" || o.sourceMessageId ? <Prose text={o.text} /> : <MathText text={o.text} />}</div>
+      <div className={`cobj__label cobj__label--${o.kind}`}>{o.transcription?.format === "text" ? o.text
+        : o.author === "tutor" || o.createdBy === "tutor" || o.sourceMessageId ? <Prose text={o.text} /> : <MathText text={o.text} />}</div>
     </foreignObject>
   );
   switch (o.kind) {
@@ -84,7 +85,8 @@ export function DiagramCaption({ object, busy, save, open }: {
   return (
     <div className="notebook-diagram__caption">
       <div className="notebook-diagram__caption-head">
-        <span>{object.text ? <Prose compact text={object.text} /> : "Untitled diagram object"}</span>
+        <span>{object.transcription?.format === "text" ? object.text
+          : object.text ? <Prose compact text={object.text} /> : "Untitled diagram object"}</span>
         {tutorObject(object) && <span className="badge badge--tutor">Tutor</span>}
       </div>
       {edit ? (
