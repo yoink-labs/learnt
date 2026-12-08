@@ -4,7 +4,7 @@ import type { Readable, Writable } from "node:stream";
 import WebSocket from "ws";
 import {
   activeQuestion, HttpError, isQuestionOpen, markBox, MARK_SIZE, newCommandId, openLessonFeed, questionOptions, WORLD_LIMIT,
-  type CancelTurnResult, type Lesson, type LessonCommand, type LessonFeedState, type LessonQuestions, type LessonSnapshot,
+  type AnswerInput, type CancelTurnResult, type Lesson, type LessonCommand, type LessonFeedState, type LessonQuestions, type LessonSnapshot,
   type Message, type PracticeCardResult, type QuestionState, type ReadingState, type RecordEvidenceResult, type RelatedLesson, type SaveCardResult, type SubmitAnswerResult, type Turn,
 } from "@learnt/protocol";
 import { MAX_MESSAGE } from "./protocol.ts";
@@ -28,13 +28,13 @@ const HELP = `Terminal classroom
   :choose <numbers> Save choices without submitting (e.g. :choose 1 3)
   :choose           Clear the saved choices
   :check <answer>   Submit a typed answer or choice numbers (e.g. :check 1 3)
-  :check            Submit your saved choices
+  :check            Submit your saved choices or code
   :ask <text>       Ask for clarification on the open question
   :think <text>     Share your thinking on the open question
   :hint             Request the next hint for the open question
   :reveal           Reveal the solution to the open question
   :skip             Skip the open question
-  :code             Enter multiline code, then :check to submit or :cancel
+  :code             Enter multiline code, then :save, :check, or :cancel
   :mark <x> <y>     Add a candidate mark for a diagram question
   :unmark <id>      Remove a candidate mark shown in the diagram
   :check            Submit the candidate marks you last reviewed
@@ -328,11 +328,32 @@ export async function runTerminal(
     }
   }
 
+  async function saveAnswerDraft(state: QuestionState, draft: AnswerInput): Promise<void> {
+    const { lessonId, id, version } = state.question;
+    const lastAttempt = state.attempts.filter((attempt) => attempt.questionVersion === version).at(-1)?.number ?? 0;
+    await api.saveAnswerDraft(lessonId, id, version, lastAttempt, draft);
+    state.answerDraft = draft;
+  }
+
   async function command(line: string): Promise<boolean> {
     const [verb, ...rest] = line.trim().split(/\s+/);
     const arg = rest.join(" ");
     if (codeLines && line === ":cancel") {
       codeLines = undefined;
+      return true;
+    }
+    if (codeLines && line === ":save") {
+      if (pending) throw new Error("Use :retry to resolve the pending command first.");
+      const state = current?.question;
+      if (!state || !isQuestionOpen(state)) throw new Error("No question is open. Use :cancel, then :show to refresh.");
+      const answer = codeLines.join("\n");
+      try {
+        await saveAnswerDraft(state, { answer });
+      } catch (err) {
+        throw new Error(`${(err as Error).message} Code entry is still open. Use :save to retry or :cancel to leave code entry.`);
+      }
+      codeLines = undefined;
+      write(answer ? "Code draft saved. Use :check to submit it." : "Saved code cleared.");
       return true;
     }
     if (codeLines && line !== ":check" && line !== ":stop" && !(pending && line === ":retry")) {
@@ -455,7 +476,7 @@ export async function runTerminal(
       case ":code":
         if (question?.kind !== "code") throw new Error("Open a code question with :show first.");
         codeLines = [];
-        write("Enter your code. Use :check on its own line to submit or :cancel to discard.");
+        write("Enter your code. On its own line, use :save to keep a draft, :check to submit, or :cancel to discard these edits.");
         break;
       case ":send":
         if (!view.draft.draft.trim()) throw new Error("Type a message before sending.");
@@ -464,13 +485,10 @@ export async function runTerminal(
       case ":choose": {
         const state = view.question;
         if (!state || !isQuestionOpen(state)) throw new Error("No question is open. Use :show to refresh.");
-        const { id, version, criteria } = state.question;
-        const options = questionOptions(criteria);
+        const options = questionOptions(state.question.criteria);
         if (!options) throw new Error("This question does not have numbered choices.");
         const choices = choiceIndices(rest, options.length, verb);
-        const lastAttempt = state.attempts.filter((attempt) => attempt.questionVersion === version).at(-1)?.number ?? 0;
-        await api.saveAnswerDraft(lessonId, id, version, lastAttempt, { choices });
-        state.answerDraft = { choices };
+        await saveAnswerDraft(state, { choices });
         write(choices.length ? `Choices saved: ${choices.map((index) => index + 1).join(", ")}. Use :check to submit them.` : "Saved choices cleared.");
         break;
       }
@@ -487,7 +505,11 @@ export async function runTerminal(
         if (choices && !choices.length) {
           throw new Error("Use :choose to save choices or :check followed by the choice numbers.");
         }
-        const answer = codeLines ? codeLines.join("\n") : line.replace(/^\s*:check\s?/, "");
+        const savedCode = question.kind === "code" && !arg && draft && "answer" in draft ? draft.answer : undefined;
+        if (!codeLines && savedCode && !isQuestionOpen(state)) {
+          throw new Error("No question is open. Use :show to refresh.");
+        }
+        const answer = codeLines ? codeLines.join("\n") : savedCode ?? line.replace(/^\s*:check\s?/, "");
         if (!options && question.kind !== "diagram_selection" && !answer.trim()) {
           throw new Error(question.kind === "code" ? "Use :code to enter your code first." : "Use :check followed by your answer.");
         }
