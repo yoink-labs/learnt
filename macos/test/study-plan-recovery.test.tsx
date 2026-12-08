@@ -3,7 +3,7 @@ import { test, type TestContext } from 'node:test';
 import React, { useState } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { createHostApi, type StudyCommand, type StudyItem, type StudyPlan } from '@learnt/protocol';
-import { StudyPlanView } from '../src/StudyPlanView';
+import { StudyPlanView, type RescheduleRefresh } from '../src/StudyPlanView';
 import type { HostConnection } from '../src/host';
 import { colors } from '../src/theme';
 
@@ -33,6 +33,7 @@ async function mount(t: TestContext, suggestedDate: string | null, sharedSchedul
   };
   const commands: StudyCommand[] = [];
   let refreshes = 0;
+  let nextRefresh: Promise<void> | undefined;
   const api = createHostApi({ baseUrl: hostUrl, fetch: async (url, init) => {
     if (url === `${hostUrl}/api/v1/study/goal`) return Response.json(saved);
     assert.equal(url, `${hostUrl}/api/v1/study/commands`);
@@ -55,14 +56,19 @@ async function mount(t: TestContext, suggestedDate: string | null, sharedSchedul
     hostUrl, api, imageSource() { throw new Error('Unexpected image'); }, openSocket() { throw new Error('Unexpected socket'); },
   };
   const initial = await api.studyPlan('goal');
-  function Fixture() {
+  let retryRefresh!: () => void;
+  function Fixture({ show = true }: { show?: boolean }) {
     const [plan, setPlan] = useState(initial);
-    return <StudyPlanView conn={conn} plan={plan} colors={colors} scale={1} visible
+    const [rescheduleRefresh, setRescheduleRefresh] = useState<RescheduleRefresh>();
+    retryRefresh = () => {
+      refreshes++;
+      const delay = nextRefresh;
+      nextRefresh = undefined;
+      void (delay ?? Promise.resolve()).then(() => api.studyPlan(plan.id)).then(setPlan, () => {});
+    };
+    return show ? <StudyPlanView conn={conn} plan={plan} colors={colors} scale={1} visible
       onOpen={() => assert.fail('Recovery should stay on the plan')} onImport={() => {}} onAssessment={() => {}} onSettings={() => {}}
-      refresh={() => {
-        refreshes++;
-        void api.studyPlan(plan.id).then(setPlan);
-      }} />;
+      refresh={retryRefresh} rescheduleRefresh={rescheduleRefresh} onRescheduleRefresh={setRescheduleRefresh} /> : null;
   }
   let tree!: ReactTestRenderer;
   await act(async () => { tree = create(<Fixture />); });
@@ -78,7 +84,26 @@ async function mount(t: TestContext, suggestedDate: string | null, sharedSchedul
     });
   };
   const text = () => tree.root.findAllByType('NativeText').map((node) => node.children.join('')).join('\n');
-  return { initial, commands, button, press, text, read: () => api.studyPlan('goal'), refreshes: () => refreshes };
+  return {
+    initial, commands, button, press, text, read: () => api.studyPlan('goal'), refreshes: () => refreshes,
+    delayRefresh: () => {
+      let resolve!: () => void;
+      let reject!: (error: Error) => void;
+      nextRefresh = new Promise<void>((onResolve, onReject) => {
+        resolve = onResolve;
+        reject = onReject;
+      });
+      return { resolve, reject };
+    },
+    retry: () => act(async () => retryRefresh()),
+    reopen: async () => {
+      await act(async () => tree.update(<Fixture show={false} />));
+      await act(async () => tree.update(<Fixture />));
+    },
+    changeProposal: (date: string) => {
+      saved = { ...saved, items: [{ ...saved.items[0]!, suggestedDate: date }, other] };
+    },
+  };
 }
 
 test('Mac dismisses a suggested study date without a write, then accepts exactly one revision-guarded move', async (t) => {
@@ -117,6 +142,54 @@ test('Mac dismisses a suggested study date without a write, then accepts exactly
   assert.ok(view.text().includes(`${other.date} · 25 min`));
   assert.ok(!view.text().includes(originalDate));
   assert.equal(view.button('Accept new date'), undefined);
+});
+
+test('Mac blocks repeat acceptance after success while a delayed refresh fails and is retried', async (t) => {
+  const view = await mount(t, replacementDate);
+  const refresh = view.delayRefresh();
+  await view.press('Accept new date');
+  assert.equal(view.commands.length, 1);
+  assert.equal(view.refreshes(), 1);
+  await view.reopen();
+  assert.match(view.text(), /Date saved/);
+  assert.match(view.text(), /Proposed date 2026-03-10/);
+  const blocked = view.button('Accept new date');
+  assert.equal(blocked?.props.disabled, true);
+  await act(async () => blocked?.props.onPress());
+  assert.equal(view.commands.length, 1);
+
+  await act(async () => refresh.reject(new Error('Plan unavailable')));
+  assert.equal(view.button('Accept new date')?.props.disabled, true);
+  await view.retry();
+  assert.equal(view.refreshes(), 2);
+  assert.ok(view.text().includes(`${replacementDate} · 25 min`));
+  assert.doesNotMatch(view.text(), /Date saved/);
+  assert.equal(view.button('Accept new date'), undefined);
+  assert.equal(view.commands.length, 1);
+});
+
+test('Mac refreshes a stale 409 proposal and accepts the new slot only after another press', async (t) => {
+  const view = await mount(t, replacementDate);
+  const newDate = '2026-03-12';
+  view.changeProposal(newDate);
+  const refresh = view.delayRefresh();
+  await view.press('Accept new date');
+  assert.match(view.text(), /Review the current plan/);
+  assert.equal(view.button('Accept new date')?.props.disabled, true);
+  assert.equal(view.commands.length, 1);
+
+  await act(async () => refresh.resolve());
+  assert.match(view.text(), /Proposed date 2026-03-12/);
+  assert.equal(view.commands.length, 1);
+  assert.equal((await view.read()).items[0]?.date, originalDate);
+  await view.press('Accept new date');
+  assert.equal(view.commands.length, 2);
+  assert.notEqual(view.commands[0]?.commandId, view.commands[1]?.commandId);
+  const command = view.commands[1];
+  assert.equal(command?.kind, 'study.reschedule');
+  assert.equal(command.date, newDate);
+  assert.equal(command.expectedRevision, view.initial.revision);
+  assert.equal((await view.read()).items[0]?.date, newDate);
 });
 
 for (const [name, schedule, explanation] of [

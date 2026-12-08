@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
-  assessmentReadiness, errorText, formatReviewIntervals, Intents, parseReviewIntervals, REVIEW_INTERVAL_HELP,
+  assessmentReadiness, errorText, formatReviewIntervals, HttpError, Intents, parseReviewIntervals, REVIEW_INTERVAL_HELP,
   SKILL_STATUS_TEXT, STUDY_SOURCE_LABEL, studyDuration, studyReviewLabel, studySourceDates, type StudyCommand, type StudyPlan, type StudySource,
 } from '@learnt/protocol';
 import { StudySharing } from './StudySharing';
@@ -11,13 +11,16 @@ import type { AssessmentTarget } from './AssessmentView';
 
 type WithoutId<T> = T extends unknown ? Omit<T, 'commandId'> : never;
 type PlanAction = WithoutId<StudyCommand> | { kind: 'turn.cancel'; goalId: string; turnId: string };
+export type RescheduleRefresh = { plan: StudyPlan; savedRevision?: number };
 
-export function StudyPlanView({ conn, plan, onOpen, onImport, onAssessment, onSettings, refresh, colors, scale, visible }: {
+export function StudyPlanView({ conn, plan, onOpen, onImport, onAssessment, onSettings, refresh, rescheduleRefresh, onRescheduleRefresh, colors, scale, visible }: {
   conn: HostConnection;
   plan: StudyPlan | null;
   onOpen: (lessonId: string) => void;
   onImport: (goalId: string) => void;
   refresh(): void;
+  rescheduleRefresh?: RescheduleRefresh;
+  onRescheduleRefresh(state: RescheduleRefresh): void;
   colors: typeof import('./theme').colors;
   scale: number;
   visible: boolean;
@@ -51,13 +54,16 @@ export function StudyPlanView({ conn, plan, onOpen, onImport, onAssessment, onSe
   const readiness = assessmentReadiness(plan);
   const intervals = edit ? parseReviewIntervals(edit.value) : null;
   const busy = pending !== null;
+  // A competing booking can invalidate a slot without changing this goal's revision.
+  const awaitingReschedule = rescheduleRefresh?.plan.id === plan.id && (rescheduleRefresh.savedRevision === undefined
+    ? rescheduleRefresh.plan === plan : plan.revision < rescheduleRefresh.savedRevision);
   const recovery = plan.researchRecovery;
   const failedCommand = failure?.command;
   const showError = failure && (failedCommand?.kind !== 'study.research'
     || (plan.research === 'retry' && plan.revision === failedCommand.expectedRevision))
     && (failedCommand?.kind !== 'turn.cancel' || plan.researchTurnId === failedCommand.turnId);
   const run = (command: PlanAction) => {
-    if (running.current) return;
+    if (running.current || (command.kind === 'study.reschedule' && awaitingReschedule)) return;
     const intent = JSON.stringify(command);
     running.current = true;
     setPending(command.kind);
@@ -70,9 +76,13 @@ export function StudyPlanView({ conn, plan, onOpen, onImport, onAssessment, onSe
       }
       const receipt = await conn.api.studyCommand({ ...command, commandId });
       if (command.kind === 'study.research') setRequestedRevision(receipt.result.revision);
+      if (command.kind === 'study.reschedule') onRescheduleRefresh({ plan, savedRevision: receipt.result.revision });
       if (receipt.result.sessionLessonId) onOpen(receipt.result.sessionLessonId);
       if (command.kind === 'study.review_intervals') setEdit(null);
-    }).catch((err: unknown) => setFailure({ message: errorText(err), command })).finally(() => {
+    }).catch((err: unknown) => {
+      if (command.kind === 'study.reschedule' && err instanceof HttpError && err.status === 409) onRescheduleRefresh({ plan });
+      setFailure({ message: errorText(err), command });
+    }).finally(() => {
       running.current = false;
       setPending(null);
       refresh();
@@ -93,6 +103,8 @@ export function StudyPlanView({ conn, plan, onOpen, onImport, onAssessment, onSe
       <Text style={styles.meta}>Target {plan.deadline} · {plan.timezone}{plan.sharedSchedule === 'fixed' && ' · Fixed calendar'}</Text>
       {sharing}
       {status && <Text style={styles.body}>{status}</Text>}
+      {awaitingReschedule && rescheduleRefresh?.savedRevision !== undefined &&
+        <Text accessibilityLiveRegion="polite" style={styles.meta}>Date saved. Waiting for the updated plan.</Text>}
       {plan.proposal ? <>
         <View style={styles.card}>
           <Text accessibilityRole="header" style={styles.heading}>Research and sources</Text>
@@ -132,7 +144,7 @@ export function StudyPlanView({ conn, plan, onOpen, onImport, onAssessment, onSe
               </Pressable>}
               {!plan.archivedAt && item.suggestedDate !== undefined && <MissedSession
                 key={JSON.stringify([plan.id, item.date, item.suggestedDate])}
-                date={item.suggestedDate} fixed={plan.sharedSchedule === 'fixed'} busy={busy} styles={styles}
+                date={item.suggestedDate} fixed={plan.sharedSchedule === 'fixed'} busy={busy || awaitingReschedule} styles={styles}
                 onAccept={(date) => run({
                   kind: 'study.reschedule', goalId: plan.id, expectedRevision: plan.revision, activityId: item.id, date,
                 })}
