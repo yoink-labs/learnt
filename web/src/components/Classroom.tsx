@@ -53,7 +53,7 @@ type PausedQuestion = QuestionState & {
   pausedAt?: number;
 };
 export type PracticeComposerDrafts = { files: PickedFile[]; text: string; selection: DraftSelection | null; attachment: SelectionAttachment | null };
-type MacRequest = { mode: "attach" | "canvas" | "assets"; draft: string; id: number; objectId?: string };
+type MacRequest = { mode: "chat" | "attach" | "canvas" | "assets"; draft: string; id: number; objectId?: string };
 const macWindow = window as Window & { learntMacRequest?: MacRequest; learntMacViewId?: string };
 
 function time(iso: string) {
@@ -1484,7 +1484,7 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
             <button type="button" className="btn btn--secondary btn--small" disabled={finishing} onClick={() => { setConfirmFinish(false); setFinishError(""); }}>Cancel</button>
           </> : <button type="button" className="btn btn--secondary btn--small" disabled={finishDisabled} onClick={() => setConfirmFinish(true)}>Finish early</button>}
           {finishError && !diagnosticFinished && <span role="alert">{finishError}</span>}
-          <a className="link-btn" href={`#/study/${encodeURIComponent(diagnostic.goalId)}`}>Back to study plan</a>
+          {!embeddedMac && <a className="link-btn" href={`#/study/${encodeURIComponent(diagnostic.goalId)}`}>Back to study plan</a>}
         </section>}
         {state && <StudyTimer lessonId={lessonId} />}
         {saveError && <p className="form-error" role="alert">Couldn’t confirm the save. {saveError}</p>}
