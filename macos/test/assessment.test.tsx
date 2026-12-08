@@ -2,12 +2,104 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { createHostApi, type AssessmentCommand, type AssessmentRun, type AssessmentVersion, type CanvasObject } from '@learnt/protocol';
+import { createHostApi, gradeNumericAnswer, parseNumberAnswer,
+  type AssessmentCommand, type AssessmentRun, type AssessmentVersion, type CanvasObject } from '@learnt/protocol';
 import { AssessmentView } from '../src/AssessmentView';
 import type { HostConnection } from '../src/host';
 import type { BankEntry } from '@learnt/protocol';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+
+test('saves, reopens and submits exact LaTeX entered with the Mac fraction control', async (t) => {
+  const hostUrl = 'http://127.0.0.1:8000';
+  const apiUrl = `${hostUrl}/api/v1/assessments`;
+  const questionnaire: AssessmentVersion = {
+    id: 'fractions', version: 1, title: 'Fraction practice', objective: 'Enter a fraction.',
+    format: 'pair', goalId: null, items: [{
+      kind: 'numeric', prompt: 'What is three quarters?', skill: { id: 'fractions', label: 'Fractions' },
+      hintCount: 0, canReveal: false,
+    }],
+  };
+  const response: AssessmentRun['responses'][number] = { draft: null, state: 'pending', attempts: [], support: [], notes: [] };
+  const run: AssessmentRun = {
+    id: 'fraction-round', assessmentId: questionnaire.id, version: questionnaire.version, title: questionnaire.title,
+    state: 'active', index: 0, revision: 1, completed: 0, skipped: 0, remaining: 1,
+    readiness: null, skills: [], questionnaire, responses: [response],
+  };
+  const latex = String.raw`\frac{ 3 }{4}`;
+  const api = createHostApi({ baseUrl: hostUrl, fetch: async (url, init) => {
+    if (url === apiUrl) return Response.json({ questionnaires: [questionnaire], runs: [run] });
+    if (url === `${apiUrl}/runs/${run.id}`) return Response.json(run);
+    assert.equal(url, `${apiUrl}/commands`);
+    const command = JSON.parse(String(init?.body)) as AssessmentCommand;
+    assert.ok(command.commandId);
+    assert.equal(command.kind, 'act');
+    assert.equal(command.id, run.id);
+    assert.equal(command.expectedRevision, run.revision);
+    const { action } = command;
+    if (action.kind === 'draft') {
+      assert.equal(action.answer, latex);
+      response.draft = action.answer;
+    } else {
+      assert.equal(action.kind, 'submit');
+      assert.equal(action.answer, response.draft);
+      assert.equal(action.answer, latex);
+      const number = parseNumberAnswer(action.answer);
+      assert.equal(number, 0.75);
+      const grade = gradeNumericAnswer({ kind: 'numeric', value: 0.75, tolerance: 0 }, action.answer, number);
+      assert.equal(grade.correct, true);
+      response.attempts.push({ id: 'submitted', submittedAt: '2026-01-01T00:00:00Z', answer: action.answer,
+        revisionOf: null, support: [], grade });
+      response.state = 'submitted';
+      response.draft = null;
+    }
+    return Response.json({ kind: 'run', id: run.id, revision: ++run.revision });
+  } });
+  const conn: HostConnection = {
+    api, hostUrl, imageSource() { throw new Error('Unexpected image'); }, openSocket() { throw new Error('Unexpected socket'); },
+  };
+  let tree!: ReactTestRenderer;
+  await act(async () => { tree = create(<AssessmentView conn={conn} target={null} onOpenLesson={() => {}} />); });
+  t.after(() => act(async () => tree.unmount()));
+  const button = (label: string) => {
+    const control = tree.root.findAllByType('NativePressable').find((node) =>
+      (node.props.accessibilityLabel ?? node.findByType('NativeText').children.join('')) === label);
+    assert.ok(control, `Missing button: ${label}`);
+    return control;
+  };
+  const press = (label: string) => act(async () => {
+    const control = button(label);
+    assert.ok(!control.props.disabled, `Expected enabled button: ${label}`);
+    return control.props.onPress();
+  });
+  const field = (label: string) => tree.root.findAllByType('NativeTextInput').find((node) => node.props.accessibilityLabel === label)!;
+
+  await press('Open round');
+  await press('Equation editor');
+  await press('Fraction');
+  assert.equal(field('LaTeX').props.value, String.raw`\frac{a}{b}`);
+  assert.deepEqual(field('LaTeX').props.selection, { start: 6, end: 7 });
+  await act(async () => field('LaTeX').props.onChangeText(latex));
+  await press('Use equation');
+  assert.equal(field('Your answer').props.value, latex);
+  await press('Save draft');
+  assert.equal(response.draft, latex);
+  await press('Back to assessments');
+  await press('Open round');
+  assert.equal(field('Your answer').props.value, latex);
+  await press('Equation editor');
+  assert.equal(field('LaTeX').props.value, latex);
+  await act(async () => field('LaTeX').props.onChangeText(`$$${latex}$$`));
+  assert.ok(tree.root.findAllByType('NativeView').some((node) => node.props.accessibilityLabel === latex));
+  for (const label of ['Submit answer', 'Save draft', 'Skip question', 'Pause round', 'Finish early']) {
+    assert.equal(button(label).props.disabled, true, label);
+  }
+  await press('Cancel equation');
+  await press('Submit answer');
+  assert.equal(response.attempts[0]?.answer, latex);
+  assert.equal(response.attempts[0]?.grade?.correct, true);
+  assert.ok(tree.root.findAllByType('NativeText').some((node) => node.children.join('') === latex));
+});
 
 for (const [format, timing] of [
   ['pair', 'during the question or in the debrief'],

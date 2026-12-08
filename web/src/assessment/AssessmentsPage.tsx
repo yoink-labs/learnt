@@ -359,7 +359,7 @@ function Pending({ item, response, index, total, pair, revision, perform, writeD
   };
   return <section className="study-panel assessment-panel assessment-round">
     <div className="assessment-context"><strong>Question {index + 1} of {total}</strong><span>{item.skill.label}</span></div>
-    <Prose text={item.prompt} />
+    <Prose text={item.prompt} copy />
     <EvaluationCriteria item={item} />
     {submitted && latest ? <AttemptView item={item} attempt={latest} pair={pair} /> : <AnswerField item={item} answer={answer} change={change} busy={busy} />}
     {draftError && <p role="alert" className="assessment-error">{draftError}</p>}
@@ -540,7 +540,7 @@ function Debrief({ run, attemptId, act, busy }: { run: AssessmentRun; attemptId?
         <div className="assessment-context"><strong>Question {index + 1}</strong>
           <span>{reviewed ? "Reviewed" : response.attempts.length ? "Submitted" : response.state === "skipped" ? "Skipped" : "Unsubmitted"}</span>
         </div>
-        <Prose text={item.prompt} />
+        <Prose text={item.prompt} copy />
         {!!response.attempts.length && response.attempts.map((attempt, i) => <div key={attempt.id}>
           <h4 id={`${attempt.id}-heading`}>Submission {i + 1}{attempt.revisionOf ? " · Revision" : ""}</h4>
           <AttemptView item={item} attempt={attempt} cited={attempt.id === attemptId} review={assessmentReview(response.notes, attempt.id)} />
