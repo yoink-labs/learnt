@@ -7,7 +7,7 @@ import { makeSettings } from "../../host/src/config.ts";
 import type { StudyProposal } from "@learnt/protocol";
 
 export type HostEvent =
-  | { kind: "listening"; origin: string; signIn: string }
+  | { kind: "listening"; origin: string; signIn: string; nativeLaunch: string }
   | { kind: "research-ready"; attempt: number; turnId: string }
   | { kind: "clock-set"; time: number };
 
@@ -321,7 +321,7 @@ const tutor = new JourneyTutor(5);
 const host = createHost(makeSettings({ dataDir, webDist, port: Number(port), lan: false }), { adapter: tutor });
 const boundPort = await host.listen();
 const origin = `http://127.0.0.1:${boundPort}`;
-send({ kind: "listening", origin, signIn: `${origin}/auth/bootstrap?token=${host.auth.issueBootstrap()}` });
+send({ kind: "listening", origin, signIn: `${origin}/auth/bootstrap?token=${host.auth.issueBootstrap()}`, nativeLaunch: host.auth.issueBootstrap("native") });
 let clockSet = false;
 process.on("message", (message: ResearchResolution | SetClock) => {
   if ("kind" in message) {
