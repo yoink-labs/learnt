@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import type { CanvasObject, CommandReceipt, CreateLessonResult } from "@learnt/protocol";
+import type { CanvasObject, CommandReceipt, CreateLessonResult, LessonQuestions } from "@learnt/protocol";
 import { test } from "./fixtures.ts";
 
 function postCommands(page: Page, origin: string) {
@@ -11,6 +11,82 @@ function postCommands(page: Page, origin: string) {
     return (await response.json() as CommandReceipt<Result>).result;
   };
 }
+
+test("copies inline and block LaTeX from a graded question without submitting the draft", async ({ page, host, context }, testInfo) => {
+  const proof = process.env.LEARNT_E2E_PROOF === "1";
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: host.origin });
+  await page.goto(host.signIn);
+  await page.getByRole("textbox", { name: "Your question", exact: true }).fill("Give me a fraction addition question with LaTeX equations.");
+  await page.getByRole("button", { name: "Start lesson", exact: true }).click();
+
+  const card = page.getByTestId("question-card");
+  const answer = card.getByRole("textbox", { name: "Your answer", exact: true });
+  const check = card.getByRole("button", { name: "Check my answer", exact: true });
+  await answer.fill("11/12");
+  await check.click();
+  await expect(card.getByTestId("answer-result")).toContainText("Correct");
+
+  const lesson = new URL(page.url()).hash.slice(1).split("?")[0];
+  const readQuestion = async () => {
+    const response = await page.request.get(`${host.origin}/api/v1${lesson}/questions`);
+    expect(response.ok()).toBe(true);
+    const { questions } = await response.json() as LessonQuestions;
+    expect(questions).toHaveLength(1);
+    return questions[0]!;
+  };
+  const { question, attempts } = await readQuestion();
+  expect(attempts).toHaveLength(1);
+  const inlineSource = String.raw`\frac{1}{4}`;
+  const blockSource = String.raw`\frac{1}{4}  +  \frac{2}{3}`;
+  expect(question.prompt).toContain(`$${inlineSource}$`);
+  expect(question.prompt).toContain(`$$${blockSource}$$`);
+
+  const draft = "3/12 + 8/12";
+  await answer.fill(draft);
+  const submissions: unknown[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().endsWith("/commands")) {
+      const body = request.postDataJSON();
+      if (body?.kind === "question.submit") submissions.push(body);
+    }
+  });
+
+  const prompt = card.locator(".question-card__prompt");
+  const inline = prompt.locator(".equation:not(.equation--block)");
+  const block = prompt.locator(".equation--block");
+  await expect(inline.locator("math")).toBeVisible();
+  await expect(block.locator("math")).toBeVisible();
+  await page.keyboard.press("Shift+Tab");
+  await expect(block.getByRole("button", { name: "Copy LaTeX", exact: true })).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(block.getByRole("region")).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(inline.getByRole("button", { name: "Copy LaTeX", exact: true })).toBeFocused();
+  if (proof) await page.waitForTimeout(700);
+
+  await page.keyboard.press("Enter");
+  await expect(inline.getByRole("button", { name: "Copied", exact: true })).toBeFocused();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(inlineSource);
+  await expect(answer).toHaveValue(draft);
+  if (proof) await page.waitForTimeout(900);
+
+  await page.keyboard.press("Tab");
+  await expect(block.getByRole("region")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(block.getByRole("button", { name: "Copy LaTeX", exact: true })).toBeFocused();
+  if (proof) {
+    await card.screenshot({ path: testInfo.outputPath("question-copy-latex.png") });
+    await page.waitForTimeout(500);
+  }
+  await page.keyboard.press("Space");
+  await expect(block.getByRole("button", { name: "Copied", exact: true })).toBeFocused();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(blockSource);
+  await expect(answer).toHaveValue(draft);
+  await expect(check).toBeEnabled();
+  expect((await readQuestion()).attempts).toEqual(attempts);
+  expect(submissions).toEqual([]);
+  if (proof) await page.waitForTimeout(1200);
+});
 
 test("inserts a step after the selected line of a saved notebook derivation", async ({ page, host }) => {
   await page.goto(host.signIn);

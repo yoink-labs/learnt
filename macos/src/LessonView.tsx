@@ -30,6 +30,7 @@ import {
   type HttpError,
   type Observation,
   type ObjectCommandResult,
+  type QuestionVersionRef,
   type TimelineItem,
   type TranscriptAnchor,
   type CoachingNote,
@@ -215,6 +216,7 @@ const submitOnEnter = { submitKeyEvents: [{ key: 'Enter' }] } as object;
 interface ClassroomRequest {
   mode: 'canvas' | 'attach' | 'assets';
   objectId?: string;
+  question?: QuestionVersionRef;
   id: number;
   draft: string;
 }
@@ -236,8 +238,8 @@ function targetMessage(target: SearchLocation | undefined): string | null {
 }
 
 /**
- * `target` (S14): a search result in this lesson. Its message is highlighted and scrolled to; a
- * diagram is shown at the revision found and links to its canvas location.
+ * `target` (S14): a search result in this lesson. A question opens in the embedded classroom.
+ * The native chat highlights the source message and previews diagrams at the revision found.
  */
 export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStudy, onConnectionSource, initialNotebook, target, diagramPreview, colors, scale, appearance, shortcut, settingsOpen }: {
   conn: HostConnection;
@@ -316,11 +318,14 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
     return kept;
   }, [notebookObjects]);
   const [notebook, setNotebook] = useState(initialNotebook || target?.kind === 'notebook');
-  const [embedded, setEmbedded] = useState(false);
+  const [embedded, setEmbedded] = useState(target?.kind === 'question');
   const [connectionsOpen, setConnectionsOpen] = useState(false);
   const showStudyTimer = !!state && !embedded && !settingsOpen;
   const studyTimer = useStudyTimer(conn.api, lessonId, showStudyTimer);
-  const [request, setRequest] = useState<ClassroomRequest>({ mode: 'canvas', id: 0, draft: '' });
+  const [request, setRequest] = useState<ClassroomRequest>(() => ({
+    mode: 'canvas', id: 0, draft: '',
+    ...(target?.kind === 'question' && { question: { questionId: target.questionId, questionVersion: target.version } }),
+  }));
   const forwarded = useRef<{ draft: string; since: number; revision: number } | null>(null);
   const openClassroom = (mode: ClassroomRequest['mode'], objectId?: string) => {
     if (mode === 'attach' && draft) forwarded.current = { draft, since: Date.now(), revision: draftState.revision() };

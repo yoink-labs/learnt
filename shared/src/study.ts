@@ -1,5 +1,6 @@
+import type { AssessmentSupport } from "./assessment.ts";
 import type { ConceptNode } from "./concepts.ts";
-import type { SkillStatus } from "./questions.ts";
+import type { AssistanceSeen, SkillStatus } from "./questions.ts";
 import type { SettingsSnapshot } from "./settings.ts";
 import type { RecoveryAction } from "./tutor.ts";
 
@@ -96,6 +97,19 @@ export interface StudyGoalSummary {
   archivedAt: string | null;
 }
 
+export interface StudyAttemptReference {
+  lessonId: string | null;
+  attemptId: string | null;
+  assessment?: { runId: string; index: number };
+}
+
+export type StudyHelpKind = AssistanceSeen["kind"] | AssessmentSupport["kind"];
+
+export interface StudySubmissionHelp extends StudyAttemptReference {
+  attemptId: string;
+  assistance: StudyHelpKind[];
+}
+
 export interface StudyItem extends StudyActivity {
   date: string | null;
   /** For an overdue session, the next valid date or null when no slot fits. */
@@ -104,7 +118,9 @@ export interface StudyItem extends StudyActivity {
   sharedWith?: { goalId: string; goalTitle: string; activityId: string; date: string | null };
   lessonId: string | null;
   completed: boolean;
-  evidence: { status: SkillStatus; lessonId: string | null; attemptId: string | null; assessment?: { runId: string; index: number } };
+  evidence: StudyAttemptReference & { status: SkillStatus };
+  /** Help recorded at submissions after the cited independent attempt. */
+  subsequentHelp?: StudySubmissionHelp[];
 }
 
 export type ReviewInterval = { amount: number; unit: "days" | "weeks" | "months" };

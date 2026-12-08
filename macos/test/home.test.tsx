@@ -10,8 +10,8 @@ import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import React from 'react';
-import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { createHostApi, dueStudyItems, newCommandId, studyDate, type CanvasObject, type KeepReplyCommand,
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
+import { createHostApi, dueStudyItems, newCommandId, notebookBlockInput, studyDate, type CanvasObject, type KeepReplyCommand,
   type ObjectCommandResult, type SharedFocusBundle, type StudyCommand, type StudyCommandResult, type SubmitAnswerResult } from '@learnt/protocol';
 import type { HomeAttempt } from '../src/homeQuestionStorage';
 
@@ -803,6 +803,129 @@ test('Mac Home starts the only due review, resumes it, and hides finished and up
     }
   });
 
+test('Mac passage history keeps tutor and learner wording attached to the same passage after rename, reorder and restart',
+  { timeout: 45_000 }, async () => {
+    const fixture = await mkdtemp(resolve('build', 'notebook-history-'));
+    const library = resolve(fixture, 'library');
+    const storage = questionFile(resolve(fixture, 'home-questions.json'));
+    let host: Awaited<ReturnType<typeof startHost>> | undefined;
+    let tree: ReactTestRenderer | undefined;
+    const mount = async (run: number, lessonId?: string) => {
+      host = await startHost(library);
+      const { token, hostUrl } = host;
+      const launch = { token, session: '', ...storage };
+      Object.assign(globalThis, { learntTestLaunch: launch });
+      const { default: App } = await import(new URL(`./mac-home-app.mjs?history=${run}`, import.meta.url).href);
+      await act(async () => { tree = create(<App hostUrl={hostUrl} windowId={windowId} lessonId={lessonId} />); });
+      await until(() => launch.session, 'native bearer sign-in');
+      return createHostApi({ baseUrl: hostUrl, headers: () => ({ authorization: `Bearer ${launch.session}` }) });
+    };
+    const unmount = async () => {
+      await act(async () => tree?.unmount());
+      tree = undefined;
+      await host?.stop();
+      host = undefined;
+    };
+    const text = (root: ReactTestInstance | undefined, label: string) =>
+      root?.findAllByType('NativeText').find((node) => node.children.join('') === label);
+    const buttons = (label: string) => tree?.root.findAllByType('NativePressable').filter((button) => text(button, label)) ?? [];
+    const press = async (label: string, index = 0) => {
+      const button = await until(() => buttons(label)[index], label);
+      assert.ok(!button.props.disabled, `${label} is enabled`);
+      await act(async () => button.props.onPress());
+    };
+    const input = async (name: string, value: string) => {
+      const field = await until(() => tree?.root.findAllByType('NativeTextInput').find((node) =>
+        node.props.accessibilityLabel === name || node.props.testID === name), name);
+      await act(async () => field.props.onChangeText(value));
+    };
+    const original = 'Where two rings cross, both distance measurements agree. A third ring can resolve the ambiguity.';
+    const firstCorrection = 'Two distance rings can cross twice.';
+    const corrected = 'A third range can distinguish the two candidate positions.';
+    const title = 'Checking the two crossings';
+    const panel = () => tree?.root.findAllByType('NativeView').find((node) => node.props.accessibilityLabel === 'Earlier passage wording');
+    try {
+      let api = await mount(1);
+      await until(() => tree?.root.findAllByProps({ testID: 'home-question' })[0]?.props.editable, 'editable Home question');
+      await input('home-question', 'How do distance rings help locate a receiver?');
+      const start = await until(() => tree?.root.findAllByProps({ testID: 'home-start' })[0], 'Start lesson');
+      await act(async () => start.props.onPress());
+      const lesson = await until(async () => (await api.lessons()).lessons[0], 'saved lesson');
+      const notebook = async () => (await api.snapshot(lesson.id)).notebook ?? [];
+      await until(async () => (await api.snapshot(lesson.id)).turns[0]?.status === 'completed', 'initial Demo reply');
+      await api.command(lesson.id, { kind: 'message.send', commandId: newCommandId(), text: 'Create a notebook page for this example.' });
+      const tutorPage = await until(async () => (await notebook())[0], 'Demo tutor notebook page');
+      const passage = tutorPage.blocks.find((block) => block.kind === 'passage');
+      assert.ok(passage?.author === 'tutor' && passage.text.includes(original));
+      await press('Notebook');
+      await until(() => text(tree?.root, original), 'original tutor wording');
+      const savePassage = async (wording: string) => {
+        await press('Edit passage');
+        await input('Notebook passage', `${wording}\n\n$r=ct$`);
+        await press('Save passage');
+        await until(() => text(tree?.root, wording), 'saved learner correction');
+      };
+      await savePassage(firstCorrection);
+      const [firstSaved] = await notebook();
+      assert.ok(firstSaved);
+      for (let edit = 1; edit <= 9; edit++) {
+        await api.command(lesson.id, { kind: 'notebook.compose', commandId: newCommandId(), pageId: firstSaved.id,
+          expectedRevision: firstSaved.revision + edit - 1, blocks: firstSaved.blocks.map((block) => block.id === passage.id
+            ? { kind: 'passage', id: block.id, text: `Learner working note ${edit}.` } : notebookBlockInput(block)) });
+      }
+      await until(() => text(tree?.root, 'Learner working note 9.'), 'synced learner revisions');
+      await savePassage(corrected);
+      await press('Rename');
+      await input('Page title', title);
+      await press('Save title');
+      await until(async () => (await notebook())[0]?.title === title, 'saved new title');
+      const [saved] = await notebook();
+      assert.ok(saved);
+      await api.command(lesson.id, { kind: 'notebook.compose', commandId: newCommandId(), pageId: saved.id, expectedRevision: saved.revision,
+        blocks: [{ kind: 'passage', id: 'sibling-passage', text: 'An independent note.' }, ...saved.blocks.map(notebookBlockInput)] });
+      await api.command(lesson.id, { kind: 'notebook.compose', commandId: newCommandId(), pageId: 'sibling-page', title: 'More notes' });
+      await until(() => buttons('More notes')[0], 'second notebook page');
+      await press('Move page down');
+      await until(async () => (await notebook())[1]?.id === tutorPage.id, 'reordered notebook page');
+      await unmount();
+
+      api = await mount(2, lesson.id);
+      await press('Notebook');
+      await press(title);
+      await until(() => text(tree?.root, corrected), 'current wording after restart');
+      assert.equal(text(tree?.root, original), undefined);
+      await press('Passage history');
+      await until(() => text(panel(), 'No earlier wording for this passage.'), 'empty history on the neighboring passage');
+      await press('Passage history');
+      await press('Passage history', 1);
+      await until(() => text(panel(), 'You · Revision 2'), 'first page of history');
+      assert.equal(text(panel(), original), undefined);
+      await press('Show older versions');
+      await until(() => text(panel(), original), 'original tutor wording after restart');
+      assert.ok(text(text(panel(), 'Tutor · Revision 1')?.parent, original));
+      assert.ok(text(text(panel(), 'You · Revision 2')?.parent, firstCorrection));
+      assert.equal(buttons('Show older versions').length, 0);
+      assert.equal(text(panel(), corrected), undefined);
+      assert.ok(text(tree?.root, corrected));
+      assert.ok(text(panel(), 'Copy LaTeX'));
+      assert.equal(panel()?.findAllByType('NativePressable').some((node) => node.props.accessibilityLabel?.startsWith('Edit equation: ')), false);
+      const equation = tree?.root.findAllByType('NativePressable').find((node) => node.props.accessibilityLabel === 'Edit equation: r=ct');
+      assert.ok(equation && !equation.props.disabled);
+      await act(async () => equation.props.onPress());
+      await until(() => tree?.root.findAllByType('NativeTextInput').find((node) => node.props.accessibilityLabel === 'LaTeX'), 'live equation editor');
+      await press('Cancel equation');
+      await press('Passage history', 1);
+      assert.equal(panel(), undefined);
+      assert.equal((await notebook())[1]?.blocks.find((block) => block.id === passage.id && block.kind === 'passage')?.author, 'learner');
+    } finally {
+      try { await unmount(); }
+      finally {
+        Reflect.deleteProperty(globalThis, 'learntTestLaunch');
+        await rm(fixture, { recursive: true, force: true });
+      }
+    }
+  });
+
 test('a committed Home start reuses its IDs after a sibling starts another question and the app restarts',
   { timeout: 45_000 }, async () => {
     const fixture = await mkdtemp(resolve('build', 'home-two-windows-'));
@@ -1392,3 +1515,87 @@ test('Home questions survive two windows, slow writes and a damaged file', async
     Reflect.deleteProperty(globalThis, 'learntTestLaunch');
   }
 });
+
+test('Mac Revisit opens the older source message in its lesson without creating an attempt',
+  { timeout: 20_000 }, async (t) => {
+    const fixture = await mkdtemp(resolve('build', 'revisit-exchange-'));
+    let host: Awaited<ReturnType<typeof startHost>> | undefined;
+    let tree: ReactTestRenderer | undefined;
+    t.after(async () => {
+      try { await act(async () => tree?.unmount()); }
+      finally {
+        try { await host?.stop(); }
+        finally {
+          Reflect.deleteProperty(globalThis, 'learntTestLaunch');
+          await rm(fixture, { recursive: true, force: true });
+        }
+      }
+    });
+    host = await startHost(resolve(fixture, 'library'));
+    const { hostUrl, token } = host;
+    const launch = { token, session: '', ...questionFile(resolve(fixture, 'home-questions.json')) };
+    Object.assign(globalThis, { learntTestLaunch: launch });
+    const { default: App } = await import(new URL('./mac-home-app.mjs?revisit-exchange', import.meta.url).href);
+    const scrolls: { y: number; animated: boolean }[] = [];
+    await act(async () => {
+      tree = create(<App hostUrl={hostUrl} windowId={windowId} />, {
+        createNodeMock: (element) => element.props.testID === 'lesson-transcript'
+          ? { scrollTo: (offset: typeof scrolls[number]) => scrolls.push(offset) }
+          : null,
+      });
+    });
+    await until(() => launch.session, 'native bearer sign-in');
+    const api = createHostApi({ baseUrl: hostUrl, headers: () => ({ authorization: `Bearer ${launch.session}` }) });
+    const { result: { lesson } } = await api.createLesson('Adding fractions');
+    const send = (text: string) => api.command(lesson.id, { kind: 'message.send', commandId: newCommandId(), text });
+    await send('How do I add fractions?');
+    const source = await until(async () => (await api.snapshot(lesson.id)).messages.find((message) => message.author === 'tutor'),
+      'original Demo tutor reply');
+    const question = (await api.questions(lesson.id)).questions.find(({ question }) => question.skill?.id === 'fractions.convert-and-add')?.question;
+    assert.ok(question);
+    const { result: { attempt } } = await api.command<SubmitAnswerResult>(lesson.id, {
+      kind: 'question.submit', commandId: newCommandId(), questionId: question.id, questionVersion: question.version, answer: '3/7',
+    });
+    await api.command(lesson.id, {
+      kind: 'card.save', commandId: newCommandId(), questionId: question.id,
+    });
+    await send('What should I remember about this?');
+    const before = await until(async () => {
+      const snapshot = await api.snapshot(lesson.id);
+      return snapshot.messages.filter((message) => message.author === 'tutor').length === 2 ? snapshot : undefined;
+    }, 'a newer Demo tutor reply');
+    assert.notEqual(before.messages.at(-1)?.text, source.text);
+    const card = (await api.bank()).cards.find(({ card }) => card.questionId === question.id)?.card;
+    assert.ok(card);
+    const saved = await api.revisitCard(lesson.id, card.id);
+    assert.equal(saved.exchange.messageId, source.id);
+    assert.equal(saved.firstAttempt?.id, attempt.id);
+    assert.equal(saved.attempts, 1);
+    assert.deepEqual(saved.practice, []);
+
+    const node = (id: string) => until(() => tree?.root.findAllByProps({ testID: id })[0], id);
+    for (const id of ['open-bank', 'revisit']) {
+      const button = await node(id);
+      await act(async () => button.props.onPress());
+    }
+    await node('frozen-diagram');
+    const answer = await node('first-answer');
+    assert.ok(answer.findAll((child) => child.type === 'NativeText' && child.children.includes('“3/7”')).length);
+    const link = tree!.root.findAllByType('NativePressable').find((button) => button.props.accessibilityRole === 'link' &&
+      button.findAll((child) => child.type === 'NativeText' && child.children.includes('Open original exchange')).length);
+    assert.ok(link);
+    await act(async () => link.props.onPress());
+
+    const focused = await node('search-target-message');
+    assert.equal((await node('lesson-title')).props.children, lesson.title);
+    assert.equal(tree!.root.findAllByProps({ testID: 'card-detail' }).length, 0);
+    assert.equal(tree!.root.findAllByProps({ testID: 'search-target-message' }).length, 1);
+    assert.ok(focused.findAll((child) => child.props.testID === 'tutor-message').length);
+    assert.ok(focused.findAll((child) => child.props.text === source.text).length);
+    assert.ok(focused.props.style?.borderLeftWidth > 0);
+    await act(async () => focused.props.onLayout({ nativeEvent: { layout: { y: 260 } } }));
+    assert.deepEqual(scrolls, [{ y: 220, animated: false }]);
+    assert.deepEqual(await api.revisitCard(lesson.id, card.id), saved);
+    assert.equal((await api.snapshot(lesson.id)).latestSequence, before.latestSequence);
+    console.log('Revisit showed the frozen diagram and first answer. Open original exchange highlighted the older tutor reply in Adding fractions and scrolled to it. The card still had one attempt, zero practice questions, and the lesson sequence was unchanged.');
+  });
