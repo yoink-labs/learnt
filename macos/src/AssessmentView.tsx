@@ -15,7 +15,8 @@ import { EquationEditor } from './math/EquationTools';
 import { filterBank, type AssessmentDraft, type AuthoredQuestion, type QuestionBank } from '@learnt/protocol';
 
 type WithoutId<T> = T extends unknown ? Omit<T, 'commandId'> : never;
-type Act = (action: AssessmentAction, draft?: AssessmentAnswer) => Promise<boolean>;
+type Act = (action: AssessmentAction) => Promise<boolean>;
+type DraftReceipt = { revision: number; answer?: AssessmentAnswer };
 type OpenLesson = (id: string, messageId?: string) => void;
 export type AssessmentTarget = { runId: string; index: number; attemptId?: string };
 
@@ -68,19 +69,21 @@ export function AssessmentView({ conn, target, onOpenLesson }: {
     return () => { closed = true; clearTimeout(timer); };
   }, [conn, runId, libraryRefresh]);
 
+  async function send(command: WithoutId<AssessmentCommand>) {
+    let result: AssessmentResult | undefined;
+    await intents.current.once(JSON.stringify(command), async (commandId) => {
+      result = await conn.api.assessmentCommand({ ...command, commandId });
+    });
+    return result!;
+  }
+
   async function execute(work: (send: (command: WithoutId<AssessmentCommand>) => Promise<AssessmentResult>) => Promise<void>) {
     if (lock.current) return false;
     lock.current = true;
     setBusy(true);
     setError(null);
     try {
-      await work(async (command) => {
-        let result: AssessmentResult | undefined;
-        await intents.current.once(JSON.stringify(command), async (commandId) => {
-          result = await conn.api.assessmentCommand({ ...command, commandId });
-        });
-        return result!;
-      });
+      await work(send);
       return true;
     } catch (err) {
       setError(errorText(err));
@@ -115,19 +118,42 @@ export function AssessmentView({ conn, target, onOpenLesson }: {
       })} />
   </ScrollView>;
 
-  const act: Act = async (action, draft) => {
+  async function refresh(id: string) {
+    const next = await conn.api.assessmentRun(id).catch(() => null);
+    if (next) setRun((previous) => previous?.id === id && next.revision >= previous.revision ? next : previous);
+  }
+
+  async function writeDraft(answer: AssessmentAnswer, expectedRevision: number) {
+    if (!run) throw new Error('Open a round before saving a draft.');
+    try {
+      const result = await send({ kind: 'act', id: run.id, expectedRevision, action: { kind: 'draft', answer } });
+      if (result?.kind !== 'run') throw new Error('The draft save was not acknowledged.');
+      setRun((previous) => previous?.id === run.id && previous.revision === expectedRevision ? {
+        ...previous, revision: result.revision,
+        responses: previous.responses.map((response, index) => index === run.index ? { ...response, draft: answer } : response),
+      } : previous);
+      return result.revision;
+    } catch (err) {
+      void refresh(run.id);
+      throw err;
+    }
+  }
+
+  async function act(action: AssessmentAction, draft?: AssessmentAnswer, pending?: DraftReceipt | Promise<DraftReceipt>) {
     if (!run) return false;
     return execute(async (send) => {
-      let expectedRevision = run.revision;
+      const receipt = await pending;
+      let expectedRevision = Math.max(run.revision, receipt?.revision ?? 0);
+      const saved = receipt?.revision === expectedRevision ? receipt.answer : undefined;
       try {
-        if (draft !== undefined) {
-          const result = await send({ kind: 'act', id: run.id, expectedRevision, action: { kind: 'draft', answer: draft } });
-          if (result.kind === 'run') expectedRevision = result.revision;
+        if (action.kind === 'draft') {
+          if (action.answer !== saved) await writeDraft(action.answer, expectedRevision);
+        } else {
+          if (draft !== undefined && draft !== saved) expectedRevision = await writeDraft(draft, expectedRevision);
+          await send({ kind: 'act', id: run.id, expectedRevision, action });
         }
-        await send({ kind: 'act', id: run.id, expectedRevision, action });
       } finally {
-        const refreshed = await conn.api.assessmentRun(run.id).catch(() => null);
-        if (refreshed) accept(refreshed);
+        await refresh(run.id);
       }
     });
   };
@@ -154,8 +180,9 @@ export function AssessmentView({ conn, target, onOpenLesson }: {
           if (attemptId && attemptId === citedAttempt) scrollToSubmission();
         }} citedAttempt={citedAttempt} citedView={citedView} scrollToSubmission={scrollToSubmission}
           act={act} busy={busy} onOpenLesson={onOpenLesson} /> : current && response && <Pending
-          key={`${run.id}/${run.index}/${response.state}`} item={current} response={response} index={run.index}
-          last={run.index === run.responses.length - 1} pair={run.questionnaire.format === 'pair'} busy={busy} act={act}
+          key={`${run.id}/${run.index}/${response.state}/${response.attempts.length}`} item={current} response={response} index={run.index}
+          last={run.index === run.responses.length - 1} pair={run.questionnaire.format === 'pair'} busy={busy}
+          revision={run.revision} perform={act} writeDraft={writeDraft}
           onOpenLesson={onOpenLesson} />}
       </> : <Text style={styles.meta}>Opening round…</Text>}
     </> : <>
@@ -483,7 +510,7 @@ function NumericAnswer({ label, answer, busy, onChange, source, setSource }: {
 }) {
   return <>
     <TextInput style={styles.input} maxLength={ANSWER_LIMIT} accessibilityLabel={label}
-      value={answer} editable={source === null} onChangeText={onChange} />
+      value={answer} editable={!busy && source === null} onChangeText={onChange} />
     {source === null
       ? <Button label="Equation editor" disabled={busy} onPress={() => setSource(answer)} />
       : <EquationEditor latex={source} display={false} numericAnswer limit={ANSWER_LIMIT}
@@ -494,19 +521,67 @@ function NumericAnswer({ label, answer, busy, onChange, source, setSource }: {
   </>;
 }
 
-function Pending({ item, response, index, last, pair, busy, act, onOpenLesson }: {
-  item: AssessmentItem; response: AssessmentResponse; index: number; last: boolean; pair: boolean; busy: boolean; act: Act; onOpenLesson: OpenLesson;
+function Pending({ item, response, index, last, pair, busy, revision, perform, writeDraft, onOpenLesson }: {
+  item: AssessmentItem; response: AssessmentResponse; index: number; last: boolean; pair: boolean; busy: boolean;
+  revision: number; perform: (action: AssessmentAction, draft?: AssessmentAnswer, pending?: DraftReceipt | Promise<DraftReceipt>) => Promise<boolean>;
+  writeDraft: (answer: AssessmentAnswer, expectedRevision: number) => Promise<number>; onOpenLesson: OpenLesson;
 }) {
-  const [local, setLocal] = useState<AssessmentAnswer | undefined>();
+  const [local, setLocal] = useState<{ answer: AssessmentAnswer }>();
+  const [draftError, setDraftError] = useState<string | null>(null);
+  const queued = useRef<typeof local>(undefined);
+  const writing = useRef<Promise<DraftReceipt> | undefined>(undefined);
+  const acknowledged = useRef<DraftReceipt | undefined>(undefined);
   const [support, setSupport] = useState('');
   const [asking, setAsking] = useState(false);
   const [open, setOpen] = useState(false);
   const [finish, setFinish] = useState(false);
   const [equationSource, setEquationSource] = useState<string | null>(null);
-  const answer = local ?? response.draft ?? (item.options || item.diagram ? [] : '');
+  const answer = local?.answer ?? response.draft ?? (item.options || item.diagram ? [] : '');
   const answerLabel = item.unit ? `Answer in ${item.unit}` : 'Your answer';
   const submission = response.state === 'submitted' ? response.attempts.at(-1) : undefined;
   const roundActionsDisabled = busy || equationSource !== null;
+
+  function change(answer: AssessmentAnswer) {
+    if (busy) return;
+    const edit = { answer };
+    setLocal(edit);
+    setDraftError(null);
+    queued.current = edit;
+    writing.current ??= saveQueuedDrafts(Math.max(revision, acknowledged.current?.revision ?? 0));
+  }
+
+  async function saveQueuedDrafts(expectedRevision: number): Promise<DraftReceipt> {
+    let saved: AssessmentAnswer | undefined;
+    try {
+      // Continue only from this edit chain's own acknowledgements. A newer
+      // revision from polling may belong to another question or client.
+      while (queued.current) {
+        const edit = queued.current;
+        queued.current = undefined;
+        expectedRevision = await writeDraft(edit.answer, expectedRevision);
+        saved = edit.answer;
+        setLocal((current) => current === edit ? undefined : current);
+      }
+    } catch (err) {
+      queued.current = undefined;
+      saved = undefined;
+      setDraftError(`Draft could not be saved. ${errorText(err)}`);
+    } finally {
+      acknowledged.current = { revision: expectedRevision, answer: saved };
+      writing.current = undefined;
+    }
+    return acknowledged.current;
+  }
+
+  async function act(action: AssessmentAction, draft?: AssessmentAnswer) {
+    const saved = await perform(action, draft, writing.current ?? acknowledged.current);
+    if (saved && action.kind === 'draft') {
+      setLocal((current) => current === local ? undefined : current);
+      setDraftError(null);
+    }
+    return saved;
+  }
+
   function ask(kind: 'clarification' | 'collaboration') {
     setAsking(true);
     void act({ kind, index, text: support }).then((saved) => {
@@ -518,30 +593,32 @@ function Pending({ item, response, index, last, pair, busy, act, onOpenLesson }:
     <Prose style={styles.heading} text={item.prompt} />
     <EvaluationCriteria item={item} />
     {submission ? <Attempt item={item} attempt={submission} deferred={!pair} /> : item.diagram
-      ? <DiagramAnswer item={item} answer={answer} change={setLocal} /> : item.options
+      ? <DiagramAnswer item={item} answer={answer} change={busy ? undefined : change} /> : item.options
         ? <View style={styles.item}>{item.options.map((option, i) => {
           const choices = answer as number[];
           const checked = choices.includes(i);
           return <Pressable key={i} accessibilityRole={item.kind === 'single' ? 'radio' : 'checkbox'}
             accessibilityLabel={option} accessibilityState={{ checked }}
-            onPress={() => setLocal(item.kind === 'single' ? [i] : checked ? choices.filter((n) => n !== i) : [...choices, i])}
+            disabled={busy} onPress={() => change(item.kind === 'single' ? [i] : checked ? choices.filter((n) => n !== i) : [...choices, i])}
             style={[styles.button, checked && styles.checked]}><Prose style={styles.body} text={(checked ? '✓ ' : '') + option} /></Pressable>;
         })}</View>
-        : item.kind === 'numeric' ? <NumericAnswer label={answerLabel} answer={answer as string} busy={busy} onChange={setLocal}
+        : item.kind === 'numeric' ? <NumericAnswer label={answerLabel} answer={answer as string} busy={busy} onChange={change}
           source={equationSource} setSource={setEquationSource} />
           : <TextInput multiline style={[styles.input, item.kind === 'code' && styles.code]}
-            maxLength={ANSWER_LIMIT} accessibilityLabel={answerLabel} value={answer as string} onChangeText={setLocal} />}
+            maxLength={ANSWER_LIMIT} accessibilityLabel={answerLabel} value={answer as string} editable={!busy} onChangeText={change} />}
+    {draftError ? <Text accessibilityRole="alert" style={styles.error}>{draftError}</Text> : !submission && (local || response.draft !== null) &&
+      <Text accessibilityLiveRegion="polite" style={styles.meta}>{local ? 'Saving draft…' : 'Draft saved'}</Text>}
     <View style={styles.actions}>
       {submission ? <>
         <Button label={last ? 'Finish and debrief' : 'Next question'} primary disabled={busy} onPress={() => act({ kind: 'advance' })} />
         <Button label="Revise answer" disabled={busy} onPress={() => act({ kind: 'revise' })} />
       </> : <>
         <Button label="Submit answer" primary disabled={roundActionsDisabled || (!item.diagram && !answer.length)} onPress={() => act({ kind: 'submit', answer })} />
-        <Button label="Save draft" disabled={roundActionsDisabled || local === undefined || JSON.stringify(local) === JSON.stringify(response.draft)}
+        <Button label="Save draft" disabled={roundActionsDisabled || local === undefined}
           onPress={() => act({ kind: 'draft', answer })} />
         {!response.attempts.length && <Button label="Skip question" disabled={roundActionsDisabled} onPress={() => act({ kind: 'skip' })} />}
       </>}
-      <Button label="Pause round" disabled={roundActionsDisabled} onPress={() => act({ kind: 'pause' }, submission ? undefined : local)} />
+      <Button label="Pause round" disabled={roundActionsDisabled} onPress={() => act({ kind: 'pause' }, local?.answer)} />
       <Button label={finish ? 'Cancel finish' : 'Finish early'} disabled={roundActionsDisabled} onPress={() => setFinish(!finish)} />
     </View>
     {finish && <Button label="Finish round and open debrief" disabled={roundActionsDisabled} onPress={() => act({ kind: 'finish' })} />}

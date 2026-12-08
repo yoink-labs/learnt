@@ -82,8 +82,8 @@ test('saves, reopens and submits exact LaTeX entered with the Mac fraction contr
   await act(async () => field('LaTeX').props.onChangeText(latex));
   await press('Use equation');
   assert.equal(field('Your answer').props.value, latex);
-  await press('Save draft');
   assert.equal(response.draft, latex);
+  assert.equal(response.attempts.length, 0);
   await press('Back to assessments');
   await press('Open round');
   assert.equal(field('Your answer').props.value, latex);

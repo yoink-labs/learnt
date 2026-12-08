@@ -14,9 +14,11 @@ import { chromium, expect } from '@playwright/test';
 import React from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { MAX_PACK_FILE_BYTES, createHostApi, dueStudyItems, newCommandId, notebookBlockInput, studyDate,
-  type AssessmentDraft, type CanvasObject, type KeepReplyCommand, type LessonPackManifest,
+  type AssessmentCommand, type AssessmentDraft, type CanvasObject, type KeepReplyCommand, type LessonPackManifest,
   type ObjectCommandResult, type SaveCardCommand, type SaveCardResult, type SharedFocusBundle, type StudyCommand,
   type StudyCommandResult, type SubmitAnswerResult } from '@learnt/protocol';
+import { AssessmentView } from '../src/AssessmentView';
+import type { HostConnection } from '../src/host';
 import type { HomeAttempt } from '../src/homeQuestionStorage';
 import gridPack from '../../host/src/catalog/grid-pack.json';
 import gridTool from '../../host/src/catalog/grid-tool.json';
@@ -3242,3 +3244,131 @@ test('Mac Revisit opens the older source message in its lesson without creating 
     assert.equal((await api.snapshot(lesson.id)).latestSequence, before.latestSequence);
     console.log('Revisit showed the frozen diagram and first answer. Open original exchange highlighted the older tutor reply in Adding fractions and scrolled to it. The card still had one attempt, zero practice questions, and the lesson sequence was unchanged.');
   });
+
+for (const kind of ['text', 'single'] as const) {
+  test(`autosaves a Mac ${kind} draft through Back to assessments and rejects a delayed write`, { timeout: 20_000 }, async (t) => {
+    const directory = await mkdtemp(resolve('build', 'mac-assessment-draft-'));
+    let host: Awaited<ReturnType<typeof startHost>> | undefined;
+    t.after(async () => {
+      try { await host?.stop(); }
+      finally { await rm(directory, { recursive: true, force: true }); }
+    });
+    host = await startHost(directory);
+    const { hostUrl, token } = host;
+    const exchange = await fetch(`${hostUrl}${API_PREFIX}/auth/native`, {
+      method: 'POST', headers: { authorization: `Bearer ${token}` },
+    });
+    assert.equal(exchange.status, 200);
+    const session = await exchange.json() as { token: string };
+    const headers = () => ({ authorization: `Bearer ${session.token}` });
+    const apiUrl = `${hostUrl}${API_PREFIX}/assessments`;
+    const options = ['Reuse the original key', 'Create a fresh key'];
+    const answer = kind === 'text' ? 'Reuse the original key and return the stored result.' : [0];
+    const lateAnswer = kind === 'text' ? 'Create a fresh key.' : [1];
+    const questionnaire: AssessmentDraft = {
+      title: 'Reliable API retries', objective: 'Decide how a client should retry a request.',
+      format: 'independent', goalId: null, items: [{
+        prompt: 'How should a client retry after a timeout?', skill: { id: 'retries', label: 'Idempotency' },
+        ...(kind === 'single' ? { kind, options, key: [0] } : { kind, rubric: 'Reuse the original key.' }),
+      }],
+    };
+    const seed = createHostApi({ baseUrl: hostUrl, headers });
+    const saved = await seed.assessmentCommand({ kind: 'save', commandId: newCommandId(), questionnaire });
+    assert.equal(saved.kind, 'save');
+    const run = await seed.assessmentCommand({ kind: 'start', commandId: newCommandId(), id: saved.id, version: saved.version });
+    assert.equal(run.kind, 'run');
+    const commands: Extract<AssessmentCommand, { kind: 'act' }>[] = [];
+    const statuses: number[] = [];
+    let holdDraft: Promise<void> | undefined;
+    function connection(): HostConnection {
+      const api = createHostApi({ baseUrl: hostUrl, headers, fetch: async (url, init) => {
+        if (url !== `${apiUrl}/commands`) return fetch(url, init);
+        const command = JSON.parse(String(init?.body)) as AssessmentCommand;
+        assert.equal(command.kind, 'act');
+        assert.equal(command.id, run.id);
+        commands.push(command);
+        if (command.action.kind === 'draft' && holdDraft) {
+          const gate = holdDraft;
+          holdDraft = undefined;
+          await gate;
+        }
+        const result = await fetch(url, init);
+        statuses.push(result.status);
+        return result;
+      } });
+      return { api, hostUrl, imageSource() { throw new Error('Unexpected image'); }, openSocket() { throw new Error('Unexpected socket'); } };
+    }
+    async function client() {
+      const conn = connection();
+      let tree!: ReactTestRenderer;
+      await act(async () => { tree = create(<AssessmentView conn={conn} target={null} onOpenLesson={() => {}} />); });
+      t.after(() => act(async () => tree.unmount()));
+      const text = () => tree.root.findAllByType('NativeText').map((node) => node.children.join(''));
+      const press = async (label: string) => {
+        const control = await until(() => tree.root.findAllByType('NativePressable').find((node) =>
+          (node.props.accessibilityLabel ?? node.findAllByType('NativeText').map((text) => text.children.join('')).join('')) === label && !node.props.disabled),
+        label);
+        await act(async () => { void control.props.onPress(); });
+      };
+      const field = () => tree.root.findByProps({ accessibilityLabel: 'Your answer' });
+      const edit = (value: string | number[]) => typeof value === 'string'
+        ? act(async () => field().props.onChangeText(value)) : press(options[value[0]!]!);
+      const read = () => kind === 'text' ? field().props.value : options.flatMap((option, i) =>
+        tree.root.findByProps({ accessibilityLabel: option }).props.accessibilityState.checked ? [i] : []);
+      return { conn, edit, press, read, text };
+    }
+
+    const writer = await client();
+    await writer.press('Open round');
+    await until(() => writer.text().includes('Question 1 · Idempotency'), 'the Mac answer control');
+    if (kind === 'text') {
+      const first = Promise.withResolvers<void>();
+      holdDraft = first.promise;
+      try {
+        await writer.edit('Reuse the original key.');
+        await writer.edit(answer);
+        assert.equal(commands.length, 1);
+        assert.ok(writer.text().includes('Saving draft…'));
+      } finally {
+        await act(async () => first.resolve());
+      }
+    } else {
+      await writer.edit(answer);
+    }
+    await until(() => writer.text().includes('Draft saved'), 'the host draft acknowledgement');
+    assert.deepEqual(commands.map(({ expectedRevision }) => expectedRevision), kind === 'text' ? [1, 2] : [1]);
+    assert.deepEqual((await writer.conn.api.assessmentRun(run.id)).responses[0],
+      { draft: answer, state: 'pending', attempts: [], support: [], notes: [] });
+    await writer.press('Back to assessments');
+
+    const reader = await client();
+    await reader.press('Open round');
+    await until(() => reader.text().includes('Draft saved'), 'the reopened draft');
+    assert.deepEqual(reader.read(), answer);
+    const reopened = await reader.conn.api.assessmentRun(run.id);
+    assert.deepEqual(reopened.responses[0], { draft: answer, state: 'pending', attempts: [], support: [], notes: [] });
+
+    await writer.press('Open round');
+    await until(() => writer.text().includes('Question 1 · Idempotency'), 'the Mac answer control');
+    const releaseLateDraft = Promise.withResolvers<void>();
+    holdDraft = releaseLateDraft.promise;
+    let submitted;
+    try {
+      await writer.edit(lateAnswer);
+      const delayed = commands.at(-1);
+      assert.deepEqual(delayed?.action, { kind: 'draft', answer: lateAnswer });
+      assert.equal(delayed?.expectedRevision, reopened.revision);
+      await reader.press('Submit answer');
+      await until(() => reader.text().includes('Answer recorded. Feedback is held for the debrief.'), 'submission acknowledgement');
+      submitted = await reader.conn.api.assessmentRun(run.id);
+      assert.equal(submitted.responses[0]?.state, 'submitted');
+      assert.equal(submitted.responses[0]?.draft, null);
+      assert.deepEqual(submitted.responses[0]?.attempts.map((attempt) => attempt.answer), [answer]);
+    } finally {
+      await act(async () => releaseLateDraft.resolve());
+    }
+    await until(() => statuses.at(-1) === 409, 'the host rejected the delayed draft');
+    assert.deepEqual(await reader.conn.api.assessmentRun(run.id), submitted);
+    await until(() => writer.text().includes('Answer recorded. Feedback is held for the debrief.'), 'the writer shows the submission');
+  });
+}
