@@ -352,7 +352,9 @@ test('Mac lesson Connections filters links and returns to the same draft and tra
     }
     assert.equal((await api.concepts()).connections.length, 3);
     const question = 'How does the receiver use signal timing?';
-    await api.command(origin.lesson.id, { kind: 'message.send', commandId: newCommandId(), text: question });
+    const { result: { messageId } } = await api.command(origin.lesson.id, {
+      kind: 'message.send', commandId: newCommandId(), text: question,
+    });
     await until(async () => (await api.snapshot(origin.lesson.id)).turns.some((turn) => turn.status === 'completed'), 'Demo reply');
 
     const root = () => tree!.root;
@@ -421,6 +423,43 @@ test('Mac lesson Connections filters links and returns to the same draft and tra
     await act(async () => { layoutTranscript(); });
     assert.deepEqual(scrolls, [{ y: 116, animated: false }]);
     assert.equal(find('back-to-connection-lesson'), undefined);
+
+    // A citation in this same lesson writes a new reading position under the same key.
+    await api.command(origin.lesson.id, {
+      kind: 'notebook.compose', commandId: newCommandId(), pageId: 'clock', title: 'Receiver clock',
+      blocks: [{ kind: 'passage', id: 'drift', text: incoming.quote }],
+    });
+    const { result: { connectionId } } = await api.connectConcepts({
+      commandId: newCommandId(), source: { kind: 'message', lessonId: origin.lesson.id, messageId },
+      target: { kind: 'notebook', lessonId: origin.lesson.id, pageId: 'clock', blockId: 'drift', revision: 1 },
+    });
+    assert.ok(connectionId, 'the fixture saves a same-lesson chat citation');
+    await press('open-lesson-connections');
+    const openChat = await until(() => root().findAllByProps({ testID: 'lesson-connection-outgoing-source-open' })
+      .find((button) => button.props.accessibilityLabel === 'Open in chat, GPS measurements'), 'same-lesson chat citation');
+    await act(async () => openChat.props.onPress());
+    const cited = await until(() => find('search-target-message'), 'cited message highlighted');
+    await act(async () => {
+      cited.props.onLayout({ nativeEvent: { layout: { y: 50 } } });
+      const transcript = find('lesson-transcript')!;
+      transcript.props.onContentSizeChange(700, 1000);
+      transcript.props.onScroll({ nativeEvent: { contentOffset: { y: 10 }, layoutMeasurement: { height: 420 }, contentSize: { height: 1000 } } });
+    });
+    assert.deepEqual(scrolls.at(-1), { y: 10, animated: false });
+    const clientId = `macos_${windowId}`;
+    await until(async () => (await api.reading(origin.lesson.id, clientId)).anchor?.offset === 10, 'citation position saved');
+
+    await press('back-to-connection-lesson');
+    await until(() => find('tutor-message'), 'original transcript after same-lesson citation');
+    await act(async () => { layoutTranscript(); });
+    assert.deepEqual(scrolls.map(({ y }) => y), [116, 10, 116]);
+    assert.equal(find('composer')?.props.value, draft);
+    assert.deepEqual(find('composer')?.props.selection, selection);
+    assert.equal(find('search-target-message'), undefined);
+    await until(async () => {
+      const { anchor } = await api.reading(origin.lesson.id, clientId);
+      return anchor?.messageId === messageId && anchor.offset === 24;
+    }, 'original reading position saved again');
   });
 
 test('Mac Home persists isolated question retries, respects Settings, continues drafts and opens due practice',

@@ -241,7 +241,7 @@ function targetMessage(target: SearchLocation | undefined): string | null {
  * `target` (S14): a search result in this lesson. A question opens in the embedded classroom.
  * The native chat highlights the source message and previews diagrams at the revision found.
  */
-export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStudy, onConnectionSource, initialNotebook, target, diagramPreview, colors, scale, appearance, shortcut, settingsOpen }: {
+export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStudy, onConnectionSource, connectionReturn, initialNotebook, target, diagramPreview, colors, scale, appearance, shortcut, settingsOpen }: {
   conn: HostConnection;
   lessonId: string;
   windowId: string;
@@ -249,6 +249,7 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
   onOpen: (id: string, messageId?: string) => void;
   onStudy: () => void;
   onConnectionSource?: (location: SearchLocation, notebook: boolean) => void;
+  connectionReturn?: { anchor?: TranscriptAnchor; onBack: () => void };
   initialNotebook?: boolean;
   target?: SearchLocation;
   diagramPreview?: DiagramPreview;
@@ -556,6 +557,18 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
     <View style={styles.root}>
     <View style={styles.root} accessibilityElementsHidden={connectionsOpen} pointerEvents={connectionsOpen ? 'none' : 'auto'}
       onTouchStart={studyTimer.activity} {...{ onKeyDown: studyTimer.activity }}>
+      {connectionReturn && <View style={styles.connectionReturn}>
+        <Pressable accessibilityRole="button" testID="back-to-connection-lesson" onPress={() => {
+          // A citation in this lesson shares the same transcript position and save queue.
+          if (connectionReturn.anchor) {
+            transcript.note(connectionReturn.anchor);
+            transcript.flush();
+          }
+          connectionReturn.onBack();
+        }}>
+          <Text style={styles.connectionReturnText}>Back to original lesson</Text>
+        </Pressable>
+      </View>}
       <View style={styles.header}>
         <Text style={styles.title} numberOfLines={1} testID="lesson-title">{state?.title ?? 'Loading…'}</Text>
         <View style={styles.headerActions}>
@@ -910,6 +923,9 @@ function WatchNote({ conn, lessonId, note, connected, replying, styles }: {
 function makeStyles(colors: typeof import('./theme').colors, scale: number) { return StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.canvas },
   connections: { ...StyleSheet.absoluteFill, backgroundColor: colors.canvas },
+  connectionReturn: { paddingHorizontal: 14, paddingVertical: 10, backgroundColor: colors.sidebar,
+    borderBottomWidth: 1, borderBottomColor: colors.hairline },
+  connectionReturnText: { fontSize: 12 * scale, color: colors.secondary },
   content: { flex: 1 },
   nativeChat: { flex: 1 },
   embedded: { ...StyleSheet.absoluteFillObject },

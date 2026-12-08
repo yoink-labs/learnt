@@ -122,7 +122,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
 
   /** Where a search result landed: a message or diagram in the selected lesson, or a saved card. */
   type SourceResult = Pick<SearchResult, 'location' | 'preview'> & {
-    connectionOrigin?: { lessonId: string; notebook: boolean };
+    connectionOrigin?: { lessonId: string; notebook: boolean; anchor: TranscriptAnchor };
   };
   const [searchResult, setSearchResult] = useState<SourceResult>();
   const target = searchResult?.location;
@@ -462,14 +462,6 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
               </Pressable>
             </View>
           )}
-          {panel === 'lesson' && target && target.kind !== 'card' && target.lessonId === selected && connectionOrigin && (
-            <View style={styles.libraryBanner}>
-              <Pressable accessibilityRole="button" testID="back-to-connection-lesson"
-                onPress={() => openLesson(connectionOrigin.lessonId, undefined, connectionOrigin.notebook)}>
-                <Text style={styles.link}>Back to original lesson</Text>
-              </Pressable>
-            </View>
-          )}
           {panel === 'home' ? (
             <HomeView conn={conn} windowId={windowId} colors={colors} scale={scale} plan={visiblePlan?.plan} planError={visiblePlan?.error} revision={planRefresh} visible={!settingsOpen}
               onOpen={(id) => { openLesson(id); refresh(); }}
@@ -531,9 +523,14 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
             onOpen={openLesson}
             onStudy={() => { setPanel('plan'); refresh(); }}
             onConnectionSource={(location, notebook) => {
-              const source: SourceResult = { location, connectionOrigin: { lessonId: selected, notebook } };
+              const anchor = windowPositions?.get(selected) ?? { messageId: null, offset: 0, atEnd: true };
+              const source: SourceResult = { location, connectionOrigin: { lessonId: selected, notebook, anchor } };
               openResult(source);
             }}
+            connectionReturn={connectionOrigin && target?.lessonId === selected ? {
+              anchor: connectionOrigin.lessonId === selected ? connectionOrigin.anchor : undefined,
+              onBack: () => openLesson(connectionOrigin.lessonId, undefined, connectionOrigin.notebook),
+            } : undefined}
             initialNotebook={resumeNotebook}
             target={target && target.kind !== 'card' && target.lessonId === selected ? target : undefined}
             diagramPreview={target?.kind === 'object' && target.lessonId === selected ? searchResult?.preview : undefined}
