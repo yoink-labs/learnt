@@ -15,14 +15,96 @@ import { cid, startHost, tempDir } from "./harness.ts";
 async function classroom(tutor: TutorAdapter = new DemoAdapter(0), dir = tempDir()) {
   const browser = await startHost(dir, { adapter: "demo", tutor });
   const close = await listenForTerminal(dir, browser.port, browser.host.auth);
-  async function terminal(script: string, connection?: Awaited<ReturnType<typeof connectTerminal>>) {
+  async function terminal(script: string | AsyncIterable<string>, connection?: Awaited<ReturnType<typeof connectTerminal>>) {
     let transcript = "";
     const output = new Writable({ write(chunk, _encoding, done) { transcript += chunk.toString(); done(); } });
-    await runTerminal(connection ?? await connectTerminal(dir, browser.port), Readable.from([script]), output);
+    await runTerminal(connection ?? await connectTerminal(dir, browser.port), Readable.from(typeof script === "string" ? [script] : script), output);
     return transcript;
   }
   return { browser, close, terminal };
 }
+
+it.each([false, true])("returns to a paused choice question (revised: %s)", async (revised) => {
+  const tutor = new FakeAdapter({ auto: false, reply: "A quarter is one of four equal parts." });
+  const { browser, close, terminal } = await classroom(tutor);
+  try {
+    const lesson = await browser.createLesson("Fraction practice");
+    const { turnId } = (await browser.send(lesson, "Give me fraction practice.")).json().result;
+    await expect.poll(() => tutor.sinks.has(turnId)).toBe(true);
+    const open = (questionId: string, prompt: string) => browser.host.questions.apply(lesson, {
+      kind: "question.open", commandId: cid(), questionId, prompt,
+      criteria: { kind: "single_choice", options: ["A quarter", "A half"], key: [0] },
+    }, { author: "tutor", turnId });
+    const original = "What is one part out of four equal parts?";
+    const newer = "Which fraction is equal to 2/8?";
+    open("fractions", original);
+    open("other", "What fraction describes one of two equal parts?");
+    tutor.release(turnId);
+    await browser.waitSettled(lesson);
+    const connection = await connectTerminal(browser.host.settings.dataDir, browser.port);
+    const { api } = connection;
+    const send = api.command;
+    const followup = "How should I picture a quarter?";
+    const reference = { questionId: "fractions", questionVersion: 1 };
+    const checkDraft = async () => {
+      const { questions } = await api.questions(lesson);
+      expect(questions.find(({ question }) => question.id === "fractions")).toMatchObject({
+        question: { version: 1 }, answerDraft: { choices: [0] }, attempts: [], evidence: [],
+      });
+    };
+    const sends: LessonCommand[] = [];
+    api.command = async <R>(lessonId: string, command: LessonCommand) => {
+      const receipt = await send<R>(lessonId, command);
+      if (command.kind === "message.send") {
+        sends.push(command);
+        if (sends.length === 1) throw new HttpError(0, "network", "Lost message receipt.");
+      }
+      return receipt;
+    };
+
+    const transcript = await terminal((async function* () {
+      yield `:choose 1\n:freeform\n:show\n:check\n${followup}\n:send\n:retry\n`;
+      await expect.poll(() => tutor.held.size).toBe(1);
+      const [tutorPrompt] = tutor.held.values();
+      expect(tutorPrompt).toMatchObject({ text: followup, freeformQuestion: reference });
+      expect(tutorPrompt?.context?.exercise).toBeUndefined();
+      await checkDraft();
+      tutor.release(tutorPrompt!.turnId);
+      await browser.waitSettled(lesson);
+      if (revised) open("fractions", newer);
+      yield ":return\n:show\n:quit\n";
+    })(), connection);
+
+    const [beforeReturn, afterReturn] = transcript.split(revised
+      ? "The question changed while paused. Showing version 2." : "Returned to the paused question.");
+    expect(beforeReturn).toContain("Choices saved: 1.");
+    expect(beforeReturn).toContain("Freeform practice · Question version 1 paused.");
+    expect(beforeReturn).toContain("No question is open.");
+    expect(beforeReturn).not.toContain("Saved choices: 1.");
+    expect(afterReturn).toContain(revised ? newer : original);
+    expect(afterReturn).toContain(tutor.opts.reply);
+    expect(afterReturn).not.toContain("What fraction describes one of two equal parts?");
+    if (revised) {
+      expect(afterReturn).not.toContain("Saved choices:");
+      const { questions } = await api.questions(lesson);
+      const state = questions.find(({ question }) => question.id === "fractions");
+      expect(state?.question.version).toBe(2);
+      expect(state?.answerDraft).toBeUndefined();
+      expect(state?.attempts).toEqual([]);
+    } else {
+      expect(afterReturn).toContain("Saved choices: 1.");
+      await checkDraft();
+    }
+    expect(sends).toEqual([
+      expect.objectContaining({ kind: "message.send", text: followup, freeformQuestion: reference }),
+      sends[0],
+    ]);
+    const { messages } = await api.snapshot(lesson);
+    expect(messages.filter(({ text }) => text === followup)).toEqual([expect.objectContaining({ freeformQuestion: reference })]);
+  } finally {
+    await close();
+  }
+});
 
 it("opens and refreshes the saved graphical question, then falls back when it closes", async () => {
   const tutor = new FakeAdapter({ auto: false });
