@@ -25,6 +25,8 @@ const HELP = `Terminal classroom
   <text>            Save text as your message draft
   :draft <text>     Set the draft explicitly; :draft clears it
   :send             Send your message draft to the tutor
+  :freeform         Pause the open question to practice in conversation
+  :return           Reopen the paused question and its saved draft
   :choose <numbers> Save choices without submitting (e.g. :choose 1 3)
   :choose           Clear the saved choices
   :check <answer>   Submit a typed answer or choice numbers (e.g. :check 1 3)
@@ -57,6 +59,7 @@ function turnLine(turn: Turn, latest: boolean): string {
 }
 
 type QuestionScope = "due-review" | PracticeCardResult;
+type QuestionFocus = { questionId: string; pausedVersion?: number };
 
 function choiceIndices(values: string[], optionCount: number, verb: string): number[] {
   const choices = values.map((value) => /^\d+$/.test(value) ? Number(value) - 1 : -1);
@@ -72,6 +75,7 @@ interface OpenLesson {
   questions: LessonQuestions["questions"];
   draft: Pick<ReadingState, "draft" | "draftAt"> & { unsaved?: true };
   scope?: QuestionScope;
+  focus?: QuestionFocus;
 }
 
 export async function runTerminal(
@@ -165,14 +169,20 @@ export async function runTerminal(
   }
 
   async function review(
-    lessonId: string, draft: OpenLesson["draft"], scope?: QuestionScope, lessonApi = api,
+    lessonId: string, draft: OpenLesson["draft"], scope?: QuestionScope, lessonApi = api, focus?: QuestionFocus,
   ): Promise<OpenLesson> {
     const [snapshot, { questions }, saved] = await Promise.all([
       lessonApi.snapshot(lessonId),
       lessonApi.questions(lessonId),
       // The host restores the last view for this lesson. Explicit practice and due reviews keep their own target.
-      scope === undefined ? lessonApi.canvasView(lessonId, CLIENT_ID, CLIENT_ID) : undefined,
+      scope === undefined && !focus ? lessonApi.canvasView(lessonId, CLIENT_ID, CLIENT_ID) : undefined,
     ]);
+    if (focus) {
+      const question = focus.pausedVersion === undefined
+        ? questions.find((row) => row.question.id === focus.questionId) ?? null
+        : null;
+      return { snapshot, question, questions, draft, scope, focus };
+    }
     if (typeof scope !== "object") {
       const selected = questions.find((row) => row.question.id === saved?.view?.selectedQuestionId && isQuestionOpen(row));
       return { snapshot, question: selected ?? activeQuestion(questions), questions, draft, scope };
@@ -187,8 +197,12 @@ export async function runTerminal(
     return { snapshot, question, questions, draft, scope };
   }
 
+  function freeformStatus(version: number): string {
+    return `Freeform practice · Question version ${version} paused. Use :send to chat or :return to reopen it.`;
+  }
+
   function display(view: OpenLesson): void {
-    const { snapshot, question, draft, scope } = view;
+    const { snapshot, question, draft, scope, focus } = view;
     reviewedSequence = snapshot.latestSequence;
     seenMessages = new Set(snapshot.messages.map((message) => message.id));
     seenTurns = new Map(snapshot.turns.map((turn) => [turn.id, turn.status]));
@@ -197,7 +211,9 @@ export async function runTerminal(
     for (const message of snapshot.messages) write(renderMessage(message));
     const last = snapshot.turns.at(-1);
     if (last && last.status !== "completed") write(turnLine(last, true));
-    if (typeof scope === "object" && !question) {
+    if (focus?.pausedVersion !== undefined) {
+      write("\n" + freeformStatus(focus.pausedVersion));
+    } else if (typeof scope === "object" && !question) {
       const preparing = snapshot.turns.some((turn) => turn.learnerMessageId === scope.messageId && turn.status === "streaming");
       write(preparing
         ? "\nThe tutor is preparing your practice question. Use :show to refresh."
@@ -286,12 +302,16 @@ export async function runTerminal(
     }
     const view = current!;
     if (command.kind === "message.send") {
-      if (typeof view.scope === "object") view.scope = undefined;
+      if (!command.freeformQuestion) {
+        if (typeof view.scope === "object") view.scope = undefined;
+        view.focus = undefined;
+      }
       if (view.draft.draftAt === command.draftAt) view.draft.draft = "";
       write("Message sent.");
     } else if (command.kind === "question.submit") {
       codeLines = undefined;
       const { attempt } = result as SubmitAnswerResult;
+      view.focus = undefined;
       const row = view.questions.find(({ question }) => question.id === attempt.questionId);
       if (row && !row.attempts.some(({ id }) => id === attempt.id)) {
         row.attempts.push(attempt);
@@ -310,7 +330,7 @@ export async function runTerminal(
         const row = view.questions.find(({ question }) => question.id === evidence.questionId);
         if (row && !row.evidence.some(({ id }) => id === evidence.id)) row.evidence.push(evidence);
         const question = activeQuestion(view.questions);
-        current = { ...view, question, scope: view.scope === "due-review" ? view.scope : undefined };
+        current = { ...view, question, focus: undefined, scope: view.scope === "due-review" ? view.scope : undefined };
         if (question !== view.question) {
           write(questionDescription(question));
           write(diagramDescription(view.snapshot.objects, question));
@@ -322,7 +342,7 @@ export async function runTerminal(
       write("Retrying the tutor reply.");
     } else {
       write(command.kind === "object.create" ? "Candidate mark added." : "Candidate mark removed.");
-      current = await review(lessonId, view.draft, view.scope);
+      current = await review(lessonId, view.draft, view.scope, api, view.focus);
       write(questionDescription(current.question));
       write(diagramDescription(current.snapshot.objects, current.question));
     }
@@ -414,7 +434,7 @@ export async function runTerminal(
     const view = current;
     const lessonId = view.snapshot.lesson.id;
     if (verb === ":show") {
-      current = await review(lessonId, view.draft, view.scope);
+      current = await review(lessonId, view.draft, view.scope, api, view.focus);
       display(current);
       return true;
     }
@@ -427,6 +447,29 @@ export async function runTerminal(
     if (pending) throw new Error("Use :retry to resolve the pending command first.");
     const question = view.question?.question;
     switch (verb) {
+      case ":freeform":
+        if (arg) throw new Error("Use :freeform on its own.");
+        if (view.focus?.pausedVersion !== undefined) throw new Error("Freeform practice is already active. Use :return to reopen the question.");
+        if (!view.question || !isQuestionOpen(view.question)) throw new Error("No question is open. Use :show to refresh.");
+        current = { ...view, question: null, focus: { questionId: view.question.question.id, pausedVersion: view.question.question.version } };
+        write(freeformStatus(view.question.question.version));
+        break;
+      case ":return": {
+        if (arg) throw new Error("Use :return on its own.");
+        const paused = view.focus;
+        if (paused?.pausedVersion === undefined) throw new Error("No question is paused. Use :freeform to pause an open question.");
+        const resumed = await review(lessonId, view.draft, view.scope, api, { questionId: paused.questionId });
+        current = resumed;
+        if (!resumed.question) {
+          write("The paused question is no longer available.");
+        } else if (resumed.question.question.version !== paused.pausedVersion) {
+          write(`The question changed while paused. Showing version ${resumed.question.question.version}.`);
+        } else {
+          write("Returned to the paused question.");
+        }
+        display(resumed);
+        break;
+      }
       case ":save": {
         if (arg) throw new Error("Use :save on its own.");
         if (!question) throw new Error("No question is displayed. Use :show to refresh.");
@@ -478,10 +521,15 @@ export async function runTerminal(
         codeLines = [];
         write("Enter your code. On its own line, use :save to keep a draft, :check to submit, or :cancel to discard these edits.");
         break;
-      case ":send":
+      case ":send": {
         if (!view.draft.draft.trim()) throw new Error("Type a message before sending.");
-        await dispatch(lessonId, { commandId: newCommandId(), kind: "message.send", text: view.draft.draft.trim(), clientId: CLIENT_ID, draftAt: view.draft.draftAt });
+        const focus = view.focus;
+        await dispatch(lessonId, {
+          commandId: newCommandId(), kind: "message.send", text: view.draft.draft.trim(), clientId: CLIENT_ID, draftAt: view.draft.draftAt,
+          ...(focus?.pausedVersion !== undefined && { freeformQuestion: { questionId: focus.questionId, questionVersion: focus.pausedVersion } }),
+        });
         break;
+      }
       case ":choose": {
         const state = view.question;
         if (!state || !isQuestionOpen(state)) throw new Error("No question is open. Use :show to refresh.");
@@ -534,6 +582,7 @@ export async function runTerminal(
         break;
       }
       case ":unmark": {
+        if (view.focus?.pausedVersion !== undefined) throw new Error("Use :return to reopen the question before removing a mark.");
         const mark = view.snapshot.objects.find((object) => object.kind === "mark" && object.id === arg);
         if (!mark) throw new Error("Use :unmark followed by a candidate mark ID from the diagram.");
         await dispatch(lessonId, { commandId: newCommandId(), kind: "object.delete", objectId: mark.id, expectedRevision: mark.revision });

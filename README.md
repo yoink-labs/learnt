@@ -72,6 +72,10 @@ Math appears as LaTeX source. For a typed question, use `:check <answer>`.
 For a choice question, use `:choose 1 3` to save a selection and resume it later,
 `:choose` to clear it, and `:check` to submit it. You can also submit choice
 numbers directly with `:check 1 3`.
+Use `:freeform` to pause the open question and practice in conversation. Type
+your message and use `:send`, then use `:return` to reopen the question with
+its saved answer draft. If the question changed while paused, the terminal
+opens its latest version with any draft saved for that version.
 For a code question, enter `:code`, type your code across as many lines as needed,
 then enter `:save` on its own line to keep a draft. A new terminal session shows
 the saved code. Use `:check` to submit it, or use `:code` to enter a replacement.
