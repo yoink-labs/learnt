@@ -5,7 +5,7 @@ import WebSocket from "ws";
 import {
   activeQuestion, HttpError, markBox, MARK_SIZE, newCommandId, openLessonFeed, questionOptions, WORLD_LIMIT,
   type Lesson, type LessonCommand, type LessonFeedState, type LessonQuestions, type LessonSnapshot, type QuestionState, type ReadingState,
-  type SubmitAnswerResult, type Turn,
+  type RecordEvidenceResult, type SubmitAnswerResult, type Turn,
 } from "@learnt/protocol";
 import { MAX_MESSAGE } from "./protocol.ts";
 import type { connectTerminal } from "./terminalLaunch.ts";
@@ -23,6 +23,8 @@ const HELP = `Terminal classroom
   :draft <text>     Set the draft explicitly; :draft clears it
   :send             Send your message draft to the tutor
   :check <answer>   Submit a typed answer or choice numbers (e.g. :check 1 3)
+  :hint             Request the next hint for the open question
+  :reveal           Reveal the solution to the open question
   :code             Enter multiline code, then :check to submit or :cancel
   :mark <x> <y>     Add a candidate mark for a diagram question
   :unmark <id>      Remove a candidate mark shown in the diagram
@@ -185,6 +187,10 @@ export async function runTerminal(
       codeLines = undefined;
       const { result: grade } = (result as SubmitAnswerResult).attempt;
       write(proseBlock(grade.status === "ungraded" ? "Answer submitted" : "Answer checked", grade.feedback));
+    } else if (command.kind === "question.record") {
+      const { evidence } = result as RecordEvidenceResult;
+      if (evidence.kind === "hint") write(proseBlock(`Hint ${evidence.level}`, evidence.text));
+      if (evidence.kind === "reveal") write(proseBlock("Revealed answer", evidence.text));
     } else if (command.kind === "turn.retry") {
       write("Retrying the tutor reply.");
     } else {
@@ -249,6 +255,16 @@ export async function runTerminal(
     if (pending) throw new Error("Use :retry to resolve the pending command first.");
     const question = view.question?.question;
     switch (verb) {
+      case ":hint":
+      case ":reveal": {
+        if (arg) throw new Error(`Use ${verb} on its own.`);
+        if (!question) throw new Error("No question is open. Use :show to refresh.");
+        await dispatch(view, {
+          commandId: newCommandId(), kind: "question.record", questionId: question.id, questionVersion: question.version,
+          evidence: { kind: verb === ":hint" ? "hint" : "reveal" },
+        });
+        break;
+      }
       case ":code":
         if (question?.kind !== "code") throw new Error("Open a code question with :show first.");
         codeLines = [];
