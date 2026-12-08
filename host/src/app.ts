@@ -327,13 +327,13 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     const messageId = url.searchParams.get("message");
     const at = url.searchParams.get("at");
     const canvasSequence = Number(at);
-    const path = questionId && Number.isSafeInteger(version) && version >= 1
+    const question = questionId && Number.isSafeInteger(version) && version >= 1;
+    const source = !question && messageId && at && /^\d+$/.test(at) && Number.isSafeInteger(canvasSequence);
+    const path = question
       ? searchLink({ kind: "question", lessonId, questionId, version, messageId: null })
-      : messageId && at && Number.isSafeInteger(canvasSequence) && canvasSequence >= 0
-      ? notebookSourceLink(lessonId, { messageId, canvasSequence })
-      : searchLink({ kind: "lesson", lessonId });
+      : source ? notebookSourceLink(lessonId, { messageId, canvasSequence }) : searchLink({ kind: "lesson", lessonId });
     res.writeHead(303, {
-      location: "/?mac=1#" + path,
+      location: `/?mac=1${source ? "&notebookSource=1" : ""}#${path}`,
       "set-cookie": `${SESSION_COOKIE}=${session}; HttpOnly; Path=/; SameSite=strict`,
       "cache-control": "no-store",
       "referrer-policy": "no-referrer",

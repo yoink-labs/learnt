@@ -237,6 +237,8 @@ function Item({ item, model, onAsk, onKeep, onConnect, citation, onPlace, kept, 
 
 // A duplicate tab may inherit sessionStorage, but it never inherits this writer ID.
 const viewClient = (embeddedMac ? macWindow.learntMacViewId : undefined) ?? `${CLIENT_ID.slice(0, 80)}_${newCommandId()}`;
+// The separate Mac source view can read the window's saved position without replacing it.
+const persistPosition = !embeddedMac || new URLSearchParams(window.location.search).get("notebookSource") !== "1";
 
 export function Classroom({ lessonId, library, demo, target, connections, files, setFiles, appearance, practiceDrafts }: {
   lessonId: string;
@@ -256,7 +258,7 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
   const [confirmFinish, setConfirmFinish] = useState(false);
   const [finishing, setFinishing] = useState(false);
   const [finishError, setFinishError] = useState("");
-  const view = useViewState(lessonId, viewClient, library);
+  const view = useViewState(lessonId, viewClient, library, persistPosition);
   const work = useCanvas(lessonId, library, {
     questionId: view.view.selectedQuestionId, save: view.setSelectedQuestion,
   }, !!diagnostic);
@@ -384,7 +386,7 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
   }, [placement]);
   const pinned = useRef(true);
   const [hasUnseenActivity, setHasUnseenActivity] = useState(false);
-  const { restored, keeper, noteAnchor, flushAnchor } = useResume(lessonId, viewClient, library);
+  const { restored, keeper, noteAnchor, flushAnchor } = useResume(lessonId, viewClient, library, persistPosition);
   useLayoutEffect(() => {
     if (!focusPracticeComposer.current || focusPracticeComposer.current !== activeClassroom.current
       || !pausedQuestion || practiceTransition || !restored) return;
