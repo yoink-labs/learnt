@@ -32,6 +32,10 @@ export function libraryPath(query: string, filter: SearchFilter = "all"): string
   return qs ? `/library?${qs}` : "/library";
 }
 
+export function assessmentRunPath(runId: string, attemptId?: string): string {
+  return `/assessments/runs/${encodeURIComponent(runId)}${attemptId ? `?attempt=${encodeURIComponent(attemptId)}` : ""}`;
+}
+
 function decodeId(segment: string): string | undefined {
   try {
     return decodeURIComponent(segment);

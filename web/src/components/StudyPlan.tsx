@@ -6,7 +6,7 @@ import {
 } from "@learnt/protocol";
 import { api } from "../api.ts";
 import { Prose } from "../markdown/Prose.tsx";
-import { navigate } from "../router.ts";
+import { assessmentRunPath, navigate } from "../router.ts";
 import { BankIcon, HomeIcon, SettingsIcon, StudyIcon } from "./icons.tsx";
 import { StudyCitations } from "./StudyCitations.tsx";
 import { ExportStudy, ImportStudy } from "./StudySharing.tsx";
@@ -28,8 +28,9 @@ const HELP_LABELS: Record<StudyHelpKind, string> = {
 function StudyAttemptLink({ submission, label }: { submission: StudyAttemptReference; label?: string }) {
   const { attemptId, assessment, lessonId } = submission;
   if (!attemptId) return null;
-  const href = assessment ? `#/assessments/runs/${encodeURIComponent(assessment.runId)}` : lessonId ? lessonHref(lessonId) : null;
-  return href && <a className="study-link" href={`${href}?attempt=${encodeURIComponent(attemptId)}`}>
+  const href = assessment ? `#${assessmentRunPath(assessment.runId, attemptId)}`
+    : lessonId ? `${lessonHref(lessonId)}?attempt=${encodeURIComponent(attemptId)}` : null;
+  return href && <a className="study-link" href={href}>
     {label ?? (assessment ? "View assessment submission" : "View attempt")}
   </a>;
 }
