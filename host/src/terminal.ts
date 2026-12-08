@@ -25,7 +25,10 @@ const HELP = `Terminal classroom
   <text>            Save text as your message draft
   :draft <text>     Set the draft explicitly; :draft clears it
   :send             Send your message draft to the tutor
+  :choose <numbers> Save choices without submitting (e.g. :choose 1 3)
+  :choose           Clear the saved choices
   :check <answer>   Submit a typed answer or choice numbers (e.g. :check 1 3)
+  :check            Submit your saved choices
   :ask <text>       Ask for clarification on the open question
   :think <text>     Share your thinking on the open question
   :hint             Request the next hint for the open question
@@ -54,6 +57,14 @@ function turnLine(turn: Turn, latest: boolean): string {
 }
 
 type QuestionScope = "due-review" | PracticeCardResult;
+
+function choiceIndices(values: string[], optionCount: number, verb: string): number[] {
+  const choices = values.map((value) => /^\d+$/.test(value) ? Number(value) - 1 : -1);
+  if (choices.some((index) => index < 0 || index >= optionCount)) {
+    throw new Error(`Use ${verb} followed by the choice numbers.`);
+  }
+  return choices;
+}
 
 interface OpenLesson {
   snapshot: LessonSnapshot;
@@ -282,7 +293,10 @@ export async function runTerminal(
       codeLines = undefined;
       const { attempt } = result as SubmitAnswerResult;
       const row = view.questions.find(({ question }) => question.id === attempt.questionId);
-      if (row && !row.attempts.some(({ id }) => id === attempt.id)) row.attempts.push(attempt);
+      if (row && !row.attempts.some(({ id }) => id === attempt.id)) {
+        row.attempts.push(attempt);
+        if (row.question.version === attempt.questionVersion) delete row.answerDraft;
+      }
       const grade = attempt.result;
       write(proseBlock(grade.status === "ungraded" ? "Answer submitted" : "Answer checked", grade.feedback));
     } else if (command.kind === "question.record") {
@@ -447,12 +461,27 @@ export async function runTerminal(
         if (!view.draft.draft.trim()) throw new Error("Type a message before sending.");
         await dispatch(lessonId, { commandId: newCommandId(), kind: "message.send", text: view.draft.draft.trim(), clientId: CLIENT_ID, draftAt: view.draft.draftAt });
         break;
+      case ":choose": {
+        const state = view.question;
+        if (!state || !isQuestionOpen(state)) throw new Error("No question is open. Use :show to refresh.");
+        const { id, version, criteria } = state.question;
+        const options = questionOptions(criteria);
+        if (!options) throw new Error("This question does not have numbered choices.");
+        const choices = choiceIndices(rest, options.length, verb);
+        const lastAttempt = state.attempts.filter((attempt) => attempt.questionVersion === version).at(-1)?.number ?? 0;
+        await api.saveAnswerDraft(lessonId, id, version, lastAttempt, { choices });
+        state.answerDraft = { choices };
+        write(choices.length ? `Choices saved: ${choices.map((index) => index + 1).join(", ")}. Use :check to submit them.` : "Saved choices cleared.");
+        break;
+      }
       case ":check": {
         if (!question) throw new Error("No question is open. Use :show to refresh.");
         const options = questionOptions(question.criteria);
-        const choices = options && rest.map((value) => /^\d+$/.test(value) ? Number(value) - 1 : -1);
-        if (choices && (!choices.length || choices.some((index) => index < 0 || index >= options!.length))) {
-          throw new Error("Use :check followed by the choice numbers.");
+        const draft = view.question?.answerDraft;
+        const savedChoices = draft && "choices" in draft ? draft.choices : [];
+        const choices = options && (arg ? choiceIndices(rest, options.length, verb) : savedChoices);
+        if (choices && !choices.length) {
+          throw new Error("Use :choose to save choices or :check followed by the choice numbers.");
         }
         const answer = codeLines ? codeLines.join("\n") : line.replace(/^\s*:check\s?/, "");
         if (!options && question.kind !== "diagram_selection" && !answer.trim()) {
