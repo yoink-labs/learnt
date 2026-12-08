@@ -4,6 +4,7 @@ import type { SettingsSnapshot } from "./settings.ts";
 import type { RecoveryAction } from "./tutor.ts";
 
 export const STUDY_DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+export const STUDY_ACTIVITY_MAX_MINUTES = 1440;
 
 export interface StudyTiming {
   /** Calendar dates and weekdays are interpreted in this IANA timezone. */
@@ -217,6 +218,7 @@ export type StudyCommand =
   | { kind: "study.create"; commandId: string; target: StudyTarget }
   | { kind: "study.research"; commandId: string; goalId: string; expectedRevision?: number }
   | { kind: "study.edit"; commandId: string; goalId: string; expectedRevision: number; timing: StudyTiming }
+  | { kind: "study.edit"; commandId: string; goalId: string; expectedRevision: number; activity: { id: string; minutes: number } }
   | { kind: "study.archive"; commandId: string; goalId: string; expectedRevision: number }
   | { kind: "study.reschedule"; commandId: string; goalId: string; expectedRevision: number; activityId: string; date: string }
   | { kind: "study.start"; commandId: string; goalId: string; activityId?: string }
