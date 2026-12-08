@@ -37,6 +37,46 @@ interface Props {
 type Panel = 'home' | 'lesson' | 'bank' | 'search' | 'concepts' | 'plan' | 'assessment' | 'practice' | 'catalog';
 type GoalConcept = { goalId: string; conceptId: string };
 
+function InstalledPackRow({ pack, styles, onOpen }: {
+  pack: LessonPackManifest; styles: ReturnType<typeof makeStyles>; onOpen(activityId: string): Promise<void>;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [opening, setOpening] = useState(false);
+  const [error, setError] = useState<string>();
+  const pending = useRef(false);
+
+  async function openActivity(activityId: string) {
+    if (pending.current) return;
+    pending.current = true;
+    setOpening(true);
+    setError(undefined);
+    try {
+      await onOpen(activityId);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : String(error));
+    } finally {
+      pending.current = false;
+      setOpening(false);
+    }
+  }
+
+  return <View>
+    <Pressable testID={`installed-pack-${pack.id}`} accessibilityRole="button" accessibilityState={{ expanded }}
+      accessibilityLabel={`${pack.title}, version ${pack.version}, by ${pack.author}`}
+      style={styles.lessonRow} onPress={() => setExpanded((value) => !value)}>
+      <Text style={styles.lessonTitle}>{pack.title}</Text>
+      <Text style={styles.packVersion}>v{pack.version} · {pack.author}</Text>
+    </Pressable>
+    {expanded && <>
+      {pack.activities.map(({ id, title }) => <Pressable key={id} testID={`installed-pack-activity-${pack.id}-${id}`}
+        accessibilityRole="button" disabled={opening} style={[styles.lessonRow, styles.packActivityRow]} onPress={() => openActivity(id)}>
+        <Text style={styles.link}>{title}</Text>
+      </Pressable>)}
+      {error && <Text accessibilityRole="alert" style={styles.errorPad}>{error}</Text>}
+    </>}
+  </View>;
+}
+
 export default function App({ hostUrl, windowId, lessonId, launchError, personalBackupAvailable = false, defaultPackagedLibrary = false }: Props) {
   const [settings, setSettings] = useState<'default' | 'models' | null>(null);
   const settingsOpen = settings !== null;
@@ -431,11 +471,14 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
           {listError && <Text style={styles.errorPad}>{listError}</Text>}
           <View accessibilityRole="list" accessibilityLabel="Installed lesson packs" style={styles.packList}>
             <Text accessibilityRole="header" style={styles.libraryHeading}>Installed lesson packs</Text>
-            {packs?.map((pack) => (
-              <View key={pack.id} style={styles.lessonRow} accessible accessibilityLabel={`${pack.title}, version ${pack.version}, by ${pack.author}`}>
-                <Text style={styles.lessonTitle}>{pack.title}</Text>
-                <Text style={styles.packVersion}>v{pack.version} · {pack.author}</Text>
-              </View>
+            {conn && packs?.map((pack) => (
+              <InstalledPackRow key={`${conn.hostUrl}/${pack.id}/${pack.version}`} pack={pack} styles={styles}
+                onOpen={async (activityId) => {
+                  const { lessonId } = await conn.api.openPackActivity({ id: pack.id, version: pack.version, activityId });
+                  if (activeConnection.current !== conn) return;
+                  openLesson(lessonId);
+                  refreshLibrary();
+                }} />
             ))}
             {packs?.length === 0 && !packsError && <Text style={styles.mutedPad}>No lesson packs installed.</Text>}
             {packsError && <Text style={styles.errorPad}>{packsError}</Text>}
@@ -598,6 +641,7 @@ function makeStyles(colors: typeof import('./theme').colors, scale: number) { re
     paddingHorizontal: 14, paddingVertical: 10, backgroundColor: colors.sidebar, borderBottomWidth: 1, borderBottomColor: colors.hairline },
   libraryLabel: { color: colors.text, fontWeight: '600', fontSize: 13 * scale, flexShrink: 1 },
   packVersion: { marginTop: 3, color: colors.secondary, fontSize: 11 },
+  packActivityRow: { paddingLeft: 24 },
   main: { flex: 1 },
   hidden: { display: 'none' },
 }); }

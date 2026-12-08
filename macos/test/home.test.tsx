@@ -101,7 +101,7 @@ function questionFile(path: string) {
   };
 }
 
-test('Mac Catalog previews an unavailable capability from a curated release feed without installing',
+test('Mac Catalog installs a curated content pack only after confirmation and opens it from the library',
   { timeout: 20_000 }, async (t) => {
     const capability = {
       ...gridTool, id: 'survey-grid', title: 'Survey Grid', tool: 'survey-grid', version: '2.1.0',
@@ -113,9 +113,17 @@ test('Mac Catalog previews an unavailable capability from a curated release feed
       requires: [{ id: capability.id, minimumVersion: '2.0.0' }],
       activities: gridPack.activities.map((activity) => ({ ...activity, title: 'Measure the field diagonal', capabilities: [capability.id] })),
     };
+    const contentPack = {
+      ...gridPack, id: 'coordinate-basics', title: 'Coordinate Grid Basics', author: 'Field Studies Studio',
+      requires: [],
+      activities: gridPack.activities.map((activity) => ({ ...activity, capabilities: [] })),
+    };
+    const availablePack = {
+      ...gridPack, id: 'guided-grid', title: 'Guided Coordinate Grid',
+    };
     const feed = createServer((_request, response) => {
       response.setHeader('content-type', 'application/json');
-      response.end(JSON.stringify({ schemaVersion: 1, packages: [pack, capability] }));
+      response.end(JSON.stringify({ schemaVersion: 1, packages: [pack, capability, contentPack, availablePack] }));
     }).listen(0, '127.0.0.1');
     t.after(() => new Promise<void>((resolve, reject) => feed.close((err) => err ? reject(err) : resolve())));
     await once(feed, 'listening');
@@ -131,12 +139,18 @@ test('Mac Catalog previews an unavailable capability from a curated release feed
       const launch = { token: host.token, session: '', ...questionFile(resolve(fixture, 'home-questions.json')) };
       Object.assign(globalThis, { learntTestLaunch: launch });
       const catalogRequests: { path: string; method: string; body?: BodyInit | null }[] = [];
-      globalThis.fetch = (input, init) => {
+      let previewToken: string | undefined;
+      globalThis.fetch = async (input, init) => {
         const url = new URL(String(input));
         if (url.origin === host?.hostUrl && url.pathname.startsWith(`${API_PREFIX}/catalog`)) {
           catalogRequests.push({ path: url.pathname, method: init?.method ?? 'GET', body: init?.body });
         }
-        return realFetch(input, init);
+        const response = await realFetch(input, init);
+        if (url.origin === host?.hostUrl && url.pathname === `${API_PREFIX}/catalog/preview`
+          && typeof init?.body === 'string' && JSON.parse(init.body).id === contentPack.id) {
+          previewToken = (await response.clone().json()).token;
+        }
+        return response;
       };
       const { default: App } = await import(new URL('./mac-home-app.mjs?catalog', import.meta.url).href);
       const hostUrl = host.hostUrl;
@@ -155,6 +169,8 @@ test('Mac Catalog previews an unavailable capability from a curated release feed
       const previewText = () => tree?.root.findAllByProps({ testID: 'catalog-pack-preview' })[0]
         ?.findAllByType('NativeText').map((node) => node.children.join('')) ?? [];
       await until(() => previewText().includes('Installation blocked'), 'the unavailable capability preview');
+      const find = (id: string) => tree?.root.findAllByProps({ testID: id })[0];
+      assert.equal(find('confirm-catalog-install'), undefined);
       const visible = previewText();
       for (const expected of [pack.title, `By ${pack.author}`, `Lesson pack · v${pack.version}`, 'Required capabilities',
         capability.title, 'Unavailable', 'Requires v2.0.0 or later in the same major version',
@@ -162,10 +178,13 @@ test('Mac Catalog previews an unavailable capability from a curated release feed
         'Read the activity’s position and content', 'Run its declared engine on the host', 'Used by Measure the field diagonal']) {
         assert.ok(visible.includes(expected), `Preview should show ${expected}`);
       }
-      const back = tree!.root.findAllByType('NativePressable').find((button) =>
-        button.findAllByType('NativeText').some((label) => label.children.join('') === 'Back to lesson packs'));
-      assert.ok(back);
-      await act(async () => back.props.onPress());
+      const backToPacks = async () => {
+        const back = tree!.root.findAllByType('NativePressable').find((button) =>
+          button.findAllByType('NativeText').some((label) => label.children.join('') === 'Back to lesson packs'));
+        assert.ok(back);
+        await act(async () => back.props.onPress());
+      };
+      await backToPacks();
       assert.deepEqual(previewText(), []);
       assert.deepEqual(catalogRequests, [listRequest, {
         path: `${API_PREFIX}/catalog/preview`, method: 'POST',
@@ -174,7 +193,62 @@ test('Mac Catalog previews an unavailable capability from a curated release feed
 
       const api = createHostApi({ baseUrl: hostUrl, headers: () => ({ authorization: `Bearer ${launch.session}` }) });
       assert.deepEqual(await api.installedPackages(), { latestSequence: 0, packages: [] });
-      t.diagnostic(`${pack.title} · ${pack.author} · v${pack.version}. ${capability.title} unavailable. Both capability permissions and the affected activity are visible. Catalog requests: GET list, POST preview, 0 installs.`);
+
+      const previewPack = async (release: typeof contentPack | typeof availablePack) => {
+        const button = await until(() => tree?.root.findAllByProps({
+          accessibilityLabel: `Preview ${release.title}, version ${release.version}, by ${release.author}`,
+        })[0], release.title);
+        await act(async () => button.props.onPress());
+      };
+      const installs = () => catalogRequests.filter(({ path }) => path === `${API_PREFIX}/catalog/install`);
+      await previewPack(availablePack);
+      await until(() => previewText().includes('Installation blocked'), 'the available capability still requires installation');
+      assert.ok(previewText().includes('Ready to install'));
+      assert.equal(find('confirm-catalog-install'), undefined);
+      assert.equal(installs().length, 0);
+      await backToPacks();
+
+      await previewPack(contentPack);
+      const confirm = await until(() => find('confirm-catalog-install'), 'the content pack confirmation');
+      assert.ok(previewText().includes('No capabilities required.'));
+      const [activity] = contentPack.activities;
+      assert.ok(previewText().includes(activity.title));
+      assert.ok(previewToken);
+      assert.equal(installs().length, 0);
+      assert.deepEqual(await api.installedPackages(), { latestSequence: 0, packages: [] });
+      assert.equal(find(`installed-pack-${contentPack.id}`), undefined);
+      await act(async () => {
+        const confirmation = confirm.props.onPress();
+        confirm.props.onPress();
+        await confirmation;
+      });
+      await until(() => previewText().includes('Installed in your library'), 'the install receipt');
+      assert.equal(installs().length, 1);
+      const command = JSON.parse(String(installs()[0].body));
+      assert.equal(command.kind, 'package.install');
+      assert.ok(command.commandId);
+      assert.equal(command.previewToken, previewToken);
+      assert.deepEqual(command.source, { type: 'catalog', kind: 'lesson-pack', id: contentPack.id, version: contentPack.version });
+      const library = await api.installedPackages();
+      assert.equal(library.latestSequence, 1);
+      assert.deepEqual(library.packages.map(({ manifest }) => [manifest.kind, manifest.id, manifest.version]),
+        [['lesson-pack', contentPack.id, contentPack.version]]);
+      assert.deepEqual((await api.packageEvents(0)).events.map(({ type, commandId }) => [type, commandId]),
+        [['package.installed', command.commandId]]);
+
+      const installedRow = await until(() => find(`installed-pack-${contentPack.id}`), 'the installed library entry');
+      await act(async () => installedRow.props.onPress());
+      const openActivity = await until(() => find(`installed-pack-activity-${contentPack.id}-${activity.id}`), 'the installed activity');
+      await act(async () => openActivity.props.onPress());
+      const classroom = await until(() => find('pack-activity'), 'the native pack activity');
+      assert.ok(classroom.findAllByType('NativeText').some((node) => node.children.join('') === activity.prompt));
+      const { lessons } = await api.lessons();
+      assert.equal(lessons.length, 1);
+      const opened = await api.snapshot(lessons[0].id);
+      assert.equal(opened.packMaterial?.activity.id, activity.id);
+      assert.deepEqual(opened.messages, []);
+      assert.equal(installs().length, 1);
+      t.diagnostic('Catalog preview wrote zero packages. Confirmation wrote one package event. The library entry opened the activity with empty learning history.');
     } finally {
       globalThis.fetch = realFetch;
       try { await act(async () => tree?.unmount()); }

@@ -146,7 +146,8 @@ export function CatalogView({ api, colors, scale, windowId, onLibraryChange, onO
       </View>
       {selected ? (selected.kind === 'prompt-collection'
         ? <CollectionPreview key={releaseKey(selected)} api={api} collection={selected} styles={styles} savePrompts={savePrompts} />
-        : <PackPreview key={releaseKey(selected)} api={api} pack={selected} styles={styles} />) : file ? (
+        : <PackPreview key={releaseKey(selected)} api={api} pack={selected} styles={styles}
+          onLibraryChange={onLibraryChange} />) : file ? (
         <ScrollView contentContainerStyle={styles.content} testID="catalog-pack-preview">
           <PackHeader pack={file.preview.manifest} styles={styles} />
           {file.imported && <Text accessibilityRole="header" style={styles.sectionTitle}>Lesson pack imported</Text>}
@@ -198,29 +199,84 @@ export function CatalogView({ api, colors, scale, windowId, onLibraryChange, onO
   );
 }
 
-function PackPreview({ api, pack, styles }: { api: Pick<CatalogApi, 'previewPackage'>; pack: PackageSummary; styles: Styles }) {
-  const [result, setResult] = useState<Result<PackagePreview>>();
+function PackPreview({ api, pack, styles, onLibraryChange }: {
+  api: Pick<CatalogApi, 'previewPackage' | 'installPackage'>; pack: PackageSummary; styles: Styles; onLibraryChange(): void;
+}) {
+  const [result, setResult] = useState<Result<{ preview: PackagePreview; commandId: string }>>();
   const [retry, setRetry] = useState(0);
+  const [installing, setInstalling] = useState(false);
+  const [installError, setInstallError] = useState<string>();
+  const [needsReview, setNeedsReview] = useState(false);
+  const pending = useRef(false);
+  const source = { type: 'catalog', kind: 'lesson-pack', id: pack.id, version: pack.version } as const;
 
   useEffect(() => {
     let active = true;
     api.previewPackage({ type: 'catalog', kind: 'lesson-pack', id: pack.id, version: pack.version }).then(
-      (value) => { if (active) setResult({ value }); },
+      (preview) => { if (active) setResult({ value: { preview, commandId: newCommandId() } }); },
       (error: Error) => { if (active) setResult({ error: error.message }); },
     );
     return () => { active = false; };
   }, [api, pack, retry]);
 
-  const manifest = result && 'value' in result ? result.value.manifest : pack;
+  const selection = result && 'value' in result ? result.value : undefined;
+  const preview = selection?.preview;
+  const manifest = preview?.manifest ?? pack;
+  const installed = preview?.installedVersion === manifest.version;
+  const requiresInstallation = preview?.dependencies.some(({ status }) => status !== 'installed');
+  const canInstall = preview?.manifest.kind === 'lesson-pack' && !installed && !requiresInstallation && !preview.issues.length;
+
+  function reloadPreview() {
+    setResult(undefined);
+    setInstallError(undefined);
+    setNeedsReview(false);
+    setRetry((attempt) => attempt + 1);
+  }
+
+  async function install() {
+    if (!selection || !canInstall || needsReview || pending.current) return;
+    pending.current = true;
+    setInstalling(true);
+    setInstallError(undefined);
+    try {
+      const receipt = await api.installPackage({
+        kind: 'package.install', source, commandId: selection.commandId, previewToken: selection.preview.token,
+      });
+      const saved = receipt.result.installed.find(({ manifest }) => manifest.kind === 'lesson-pack' && manifest.id === pack.id);
+      if (!saved) throw new Error('The host did not confirm the installation.');
+      setResult({ value: { ...selection, preview: { ...selection.preview, installedVersion: saved.manifest.version } } });
+      onLibraryChange();
+    } catch (error) {
+      setInstallError(errorMessage(error));
+      setNeedsReview(error instanceof HttpError && error.code === 'package_preview_changed');
+    } finally {
+      pending.current = false;
+      setInstalling(false);
+    }
+  }
+
   return (
     <ScrollView contentContainerStyle={styles.content} testID="catalog-pack-preview">
       <PackHeader pack={manifest} styles={styles} />
       {!result ? <Text style={styles.meta}>Loading preview…</Text> : 'error' in result ? (
-        <LoadError message={result.error} action="Retry loading preview" styles={styles} onRetry={() => {
-          setResult(undefined);
-          setRetry((attempt) => attempt + 1);
-        }} />
-      ) : <PreviewDetails preview={result.value} styles={styles} />}
+        <LoadError message={result.error} action="Retry loading preview" styles={styles} onRetry={reloadPreview} />
+      ) : <>
+        {result.value.preview.manifest.kind === 'lesson-pack' && <View style={styles.group}>
+          <Text accessibilityRole="header" style={styles.sectionTitle}>Activities</Text>
+          {result.value.preview.manifest.activities.map(({ id, title }) => <Text key={id} style={styles.body}>{title}</Text>)}
+        </View>}
+        <PreviewDetails preview={result.value.preview} styles={styles} requiresInstallation={requiresInstallation} />
+        {installed && <Text style={styles.label}>Installed in your library</Text>}
+        {needsReview && installError ? (
+          <LoadError message={installError} action="Review updated preview" styles={styles} onRetry={reloadPreview} />
+        ) : <>
+          {installError && <Text accessibilityRole="alert" style={styles.error}>{installError}</Text>}
+          {canInstall && <Pressable accessibilityRole="button" testID="confirm-catalog-install" style={styles.confirm}
+            disabled={installing} onPress={install}>
+            <Text style={styles.confirmLabel}>{installing ? 'Installing lesson pack…' : 'Confirm installation'}</Text>
+          </Pressable>}
+        </>}
+      </>}
     </ScrollView>
   );
 }
@@ -234,7 +290,9 @@ function PackHeader({ pack, styles }: { pack: PackageSummary; styles: Styles }) 
   </View>;
 }
 
-function PreviewDetails({ preview, styles }: { preview: PackagePreview; styles: Styles }) {
+function PreviewDetails({ preview, styles, requiresInstallation }: {
+  preview: PackagePreview; styles: Styles; requiresInstallation?: boolean;
+}) {
   return <>
     <View style={styles.group}>
       <Text accessibilityRole="header" style={styles.sectionTitle}>Pack permissions</Text>
@@ -259,9 +317,10 @@ function PreviewDetails({ preview, styles }: { preview: PackagePreview; styles: 
         </View>
       ))}
     </View>
-    {preview.issues.length > 0 && <View style={styles.notice}>
+    {(preview.issues.length > 0 || requiresInstallation) && <View style={styles.notice}>
       <Text accessibilityRole="header" style={styles.warning}>Installation blocked</Text>
       {preview.issues.map((issue, index) => <Text key={index} style={styles.warning}>{issue}</Text>)}
+      {requiresInstallation && <Text style={styles.warning}>All required capabilities must already be installed.</Text>}
     </View>}
   </>;
 }
@@ -379,6 +438,8 @@ function makeStyles(colors: typeof themeColors, scale: number) {
     meta: { fontSize: 13 * scale, color: colors.secondary },
     action: { fontSize: 14 * scale, color: colors.tutorInk },
     button: { alignSelf: 'flex-start', paddingVertical: 6 },
+    confirm: { alignSelf: 'flex-start', backgroundColor: colors.primary, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 6 },
+    confirmLabel: { fontSize: 14 * scale, fontWeight: '600', color: colors.onPrimary },
     sections: { flexDirection: 'row', flexWrap: 'wrap', gap: 16 },
     activeSection: { fontWeight: '700', color: colors.text },
     group: { gap: 6 },
