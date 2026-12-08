@@ -1,6 +1,6 @@
-import { Readable, Writable } from "node:stream";
-import { BANK_NOTES, DemoAdapter, GPS_FIXTURE, gpsIds } from "@learnt/bridge";
-import { markBox, type LessonQuestions } from "@learnt/protocol";
+import { PassThrough, Readable, Writable } from "node:stream";
+import { BANK_NOTES, DemoAdapter, fractionIds, GPS_FIXTURE, gpsIds } from "@learnt/bridge";
+import { HttpError, markBox, type LessonCommand, type LessonQuestions } from "@learnt/protocol";
 import { expect, it } from "vitest";
 import { runTerminal } from "../src/terminal.ts";
 import { connectTerminal, listenForTerminal } from "../src/terminalLaunch.ts";
@@ -68,6 +68,121 @@ it("revisits the original saved exchange after canvas edits without writing an a
     expect((await browser.get(`${path}/questions`)).json()).toEqual(before);
     expect(await browser.snapshot(lesson)).toEqual(snapshot);
     expect((await browser.snapshot(other)).turns).toEqual([]);
+  } finally {
+    await close();
+  }
+});
+
+it.each([false, true])("answers fresh practice from a listed card (lost receipt: %s)", async (dropReceipt) => {
+  const dir = tempDir();
+  const tutor = new DemoAdapter(0);
+  const sendTutor = tutor.send.bind(tutor);
+  let releasePractice: (() => void) | undefined;
+  tutor.send = (params, sink) => {
+    if (params.learner?.practice) releasePractice = () => sendTutor(params, sink);
+    else sendTutor(params, sink);
+  };
+  const browser = await startHost(dir, { adapter: "demo", tutor });
+  const close = await listenForTerminal(dir, browser.port, browser.host.auth);
+  try {
+    const lesson = await browser.createLesson("Adding fractions");
+    const path = `/api/v1/lessons/${lesson}`;
+    const questionId = fractionIds(lesson).step("add");
+    await browser.send(lesson, "How do I add fractions?");
+    await browser.waitSettled(lesson);
+    const original = await browser.post(`${path}/commands`, {
+      commandId: cid(), kind: "question.submit", questionId, questionVersion: 1, answer: "3/7",
+    });
+    expect(original.status, original.text).toBe(200);
+    const saved = await browser.post(`${path}/commands`, { commandId: cid(), kind: "card.save", questionId });
+    expect(saved.status, saved.text).toBe(200);
+    const { id: cardId } = saved.json().result.card;
+    const cardPath = `${path}/cards/${cardId}`;
+    await browser.send(lesson, "Explain my first check.");
+    const seeded = await browser.waitSettled(lesson);
+    const before = (await browser.get(cardPath)).json();
+    expect(before.correction?.text).toBe(BANK_NOTES["fractions.convert-and-add"]);
+    const other = await browser.createLesson("Another lesson");
+
+    const connection = await connectTerminal(dir, browser.port);
+    const send = connection.api.command;
+    const starts: { lessonId: string; command: LessonCommand }[] = [];
+    connection.api.command = async <R>(lessonId: string, command: LessonCommand) => {
+      const receipt = await send<R>(lessonId, command);
+      if (command.kind === "card.practice") {
+        starts.push({ lessonId, command });
+        if (dropReceipt && starts.length === 1) throw new HttpError(0, "network", "Connection lost.");
+      }
+      return receipt;
+    };
+
+    let transcript = "";
+    const input = new PassThrough();
+    const output = new Writable({ write(chunk, _encoding, done) { transcript += chunk.toString(); done(); } });
+    const terminal = runTerminal(connection, input, output, { dataDir: dir, reconnect: async () => connection.api });
+    try {
+      input.write(":lessons\n:open 1\n:draft Draft in another lesson\n:bank-practice 1\n:bank\n:practice\n:bank-practice 1\n");
+      await expect.poll(() => starts.length).toBe(1);
+      if (dropReceipt) {
+        input.write(":bank-practice 1\n:retry\n");
+        await expect.poll(() => starts.length).toBe(2);
+        expect(starts[1]).toEqual(starts[0]);
+      }
+      expect(starts[0]).toMatchObject({ lessonId: lesson, command: { kind: "card.practice", cardId } });
+      input.write(":check 1\n");
+      await expect.poll(() => transcript).toContain("The tutor is preparing your practice question.");
+      await expect.poll(() => transcript).toContain("No question is open. Use :show to refresh.");
+      await expect.poll(() => releasePractice).toBeDefined();
+      releasePractice!();
+      const snapshot = await browser.waitSettled(lesson);
+      expect(snapshot.turns).toHaveLength(seeded.turns.length + 1);
+
+      const opened = (await connection.api.questions(lesson)).questions.filter(({ question }) => question.practiceOf === cardId);
+      expect(opened).toHaveLength(1);
+      const fresh = opened[0]!.question;
+      expect(fresh.skill).toEqual(before.question.skill);
+      expect(fresh.prompt).not.toBe(before.question.prompt);
+
+      input.write(":show\n:check 11/12\n:revisit 1\n:open 1\n");
+      await expect.poll(() => transcript).toContain("Message draft\n  Draft in another lesson");
+      expect(transcript).toContain("Use :bank, then :bank-practice with a listed card number.");
+      expect(transcript).toContain("No practice downloads on this device.");
+      expect(transcript).toContain(`Question (typed answer, version 1)\n  ${fresh.prompt}`);
+      expect(transcript).toContain("Answer checked");
+      const revisit = transcript.split("Revisit · Adding fractions")[1]!;
+      expect(revisit).toContain("First answer (preserved)\n  3/7");
+      expect(revisit).toContain(`Linked practice\n\nPractice 1\n  ${fresh.prompt}`);
+      expect(revisit).toContain("Attempt 1 (question version 1)\n  11/12");
+      if (dropReceipt) {
+        expect(transcript).toContain("Use :retry to resend the same command.");
+        expect(transcript).toContain("Use :retry to resolve the pending command first.");
+      }
+
+      const { practice, ...preserved } = (await browser.get(cardPath)).json();
+      const { practice: earlierPractice, ...originalCard } = before;
+      expect(earlierPractice).toEqual([]);
+      expect(preserved).toEqual(originalCard);
+      expect(practice).toMatchObject([{
+        question: { id: fresh.id },
+        attempts: [{ number: 1, answer: "11/12", result: { correct: true } }],
+      }]);
+      expect((await browser.snapshot(other)).turns).toEqual([]);
+
+      const position = transcript.length;
+      input.write(":bank-practice 1\n");
+      await expect.poll(() => starts.length).toBe(dropReceipt ? 3 : 2);
+      await expect.poll(() => transcript.slice(position)).toContain("The tutor is preparing your practice question.");
+      input.write(":stop\n:draft Let’s continue with the lesson.\n:send\n");
+      await expect.poll(() => transcript.slice(position)).toContain("Message sent.");
+      await browser.waitSettled(lesson);
+      const afterSend = transcript.length;
+      input.write(":show\n");
+      const firstQuestion = (await connection.api.questions(lesson)).questions[0]!.question;
+      await expect.poll(() => transcript.slice(afterSend)).toContain(`Question (typed answer, version 1)\n  ${firstQuestion.prompt}`);
+    } finally {
+      input.end(":quit\n");
+      await terminal;
+    }
   } finally {
     await close();
   }

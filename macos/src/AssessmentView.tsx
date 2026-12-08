@@ -205,6 +205,7 @@ function PreviewQuestion({ item, number, format, imageSource }: {
     onLayout={item.diagram ? (event) => setWidth(event.nativeEvent.layout.width) : undefined}>
     <View><Text style={styles.body}>{number}.</Text><Prose style={styles.body} text={item.prompt} /></View>
     <EvaluationCriteria item={item} />
+    {item.options?.map((option, index) => <Prose key={index} style={styles.body} text={option} />)}
     {item.diagram && <>
       <Text style={styles.meta}>Canvas revision {item.diagram.sequence}</Text>
       {width > 0 && <Diagram objects={item.diagram.objects} attempt={null} width={Math.min(640, width)}
@@ -227,13 +228,17 @@ function Button({ label, onPress, disabled, primary, accessibilityLabel }: {
 }
 
 const MAX_QUESTIONNAIRE_ITEMS = 40;
-type OpenResponseDraft = Extract<AuthoredQuestion, { kind: 'text' | 'code' }> & { kind: 'text' };
+const MAX_CHOICES = 12;
+type ComposerQuestion =
+  | (Extract<AuthoredQuestion, { kind: 'text' | 'code' }> & { kind: 'text' })
+  | (Extract<AuthoredQuestion, { kind: 'single' | 'multiple' }> & { kind: 'multiple' });
 type ComposerEntry = {
   id: number;
   prompt: string;
-  item: Extract<AuthoredQuestion, { kind: 'bank' | 'keep' }> | OpenResponseDraft;
+  item: Extract<AuthoredQuestion, { kind: 'bank' | 'keep' }> | ComposerQuestion;
   cardId?: string;
   publicCriteria?: string;
+  options?: string[];
 };
 
 function QuestionnaireComposer({ conn, original, busy, saveError, onSave, onCancel }: {
@@ -249,9 +254,9 @@ function QuestionnaireComposer({ conn, original, busy, saveError, onSave, onCanc
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<ComposerEntry[]>(() => original?.items.map((question, index) => ({
     id: index, prompt: question.prompt, item: { kind: 'keep', index },
-    cardId: question.source?.cardId, publicCriteria: question.publicCriteria,
+    cardId: question.source?.cardId, publicCriteria: question.publicCriteria, options: question.options,
   })) ?? []);
-  const [authoring, setAuthoring] = useState(false);
+  const [authoring, setAuthoring] = useState<ComposerQuestion['kind'] | null>(null);
   const nextEntryId = useRef(original?.items.length ?? 0);
 
   useEffect(() => {
@@ -271,10 +276,11 @@ function QuestionnaireComposer({ conn, original, busy, saveError, onSave, onCanc
     });
   }
 
-  function add(item: Extract<AuthoredQuestion, { kind: 'bank' }> | OpenResponseDraft, prompt: string) {
+  function add(item: Extract<AuthoredQuestion, { kind: 'bank' }> | ComposerQuestion, prompt: string) {
     const entry: ComposerEntry = { id: nextEntryId.current++, prompt, item,
       cardId: item.kind === 'bank' ? item.cardId : undefined,
-      publicCriteria: item.kind === 'text' ? item.publicCriteria : undefined };
+      publicCriteria: item.kind === 'text' ? item.publicCriteria : undefined,
+      options: item.kind === 'multiple' ? item.options : undefined };
     setSelected((previous) => previous.length >= MAX_QUESTIONNAIRE_ITEMS ||
       (entry.cardId && previous.some(({ cardId }) => cardId === entry.cardId))
       ? previous : [...previous, entry]);
@@ -295,10 +301,12 @@ function QuestionnaireComposer({ conn, original, busy, saveError, onSave, onCanc
     </View>
     <View style={styles.card}>
       <Text accessibilityRole="header" style={styles.heading}>Question order</Text>
-      {selected.map(({ id, prompt, publicCriteria }, index) => <View key={id} style={styles.item}>
+      {selected.map(({ id, prompt, publicCriteria, options, item }, index) => <View key={id} style={styles.item}>
         <Text style={styles.meta}>Question {index + 1}</Text>
         <Prose style={styles.body} text={prompt} />
         <EvaluationCriteria item={{ publicCriteria }} />
+        {options?.map((option, choice) => <Prose key={choice} style={styles.body}
+          text={item.kind === 'multiple' && item.key.includes(choice) ? `${option} (correct)` : option} />)}
         <View style={styles.actions}>
           <Button label="Move up" accessibilityLabel={`Move question ${index + 1} up`} disabled={busy || index === 0} onPress={() => move(index, -1)} />
           <Button label="Move down" accessibilityLabel={`Move question ${index + 1} down`} disabled={busy || index === selected.length - 1} onPress={() => move(index, 1)} />
@@ -307,15 +315,17 @@ function QuestionnaireComposer({ conn, original, busy, saveError, onSave, onCanc
         </View>
       </View>)}
       {atLimit && <Text style={styles.meta}>This questionnaire has reached the 40-question limit.</Text>}
-      {authoring ? <OpenResponseComposer onAdd={(question) => {
+      {authoring ? <QuestionComposer kind={authoring} onAdd={(question) => {
         add(question, question.prompt);
-        setAuthoring(false);
-      }} onCancel={() => setAuthoring(false)} /> :
-        <Button label="Write an open-response question" disabled={busy || atLimit} onPress={() => setAuthoring(true)} />}
+        setAuthoring(null);
+      }} onCancel={() => setAuthoring(null)} /> : <View style={styles.actions}>
+        <Button label="Write an open-response question" disabled={busy || atLimit} onPress={() => setAuthoring('text')} />
+        <Button label="Write a multiple-choice question" disabled={busy || atLimit} onPress={() => setAuthoring('multiple')} />
+      </View>}
       {saveError && <Text accessibilityRole="alert" style={styles.error}>{saveError}</Text>}
       <View style={styles.actions}>
         <Button label={busy ? 'Saving…' : original ? 'Save new version' : 'Save questionnaire'} primary
-          disabled={busy || authoring || !title.trim() || !objective.trim() || !selected.length} onPress={() => onSave({
+          disabled={busy || !!authoring || !title.trim() || !objective.trim() || !selected.length} onPress={() => onSave({
           title: title.trim(), objective: objective.trim(), format, goalId: original?.goalId ?? null,
           items: selected.map(({ item }) => item),
         })} />
@@ -334,7 +344,7 @@ function QuestionnaireComposer({ conn, original, busy, saveError, onSave, onCanc
           {available.map(({ card, question, lessonTitle }) => <View key={card.id} style={styles.item}>
             <Prose style={styles.body} text={question.prompt} />
             <Text style={styles.meta}>{lessonTitle} · {question.skill.label}</Text>
-            <Button label="Add card" accessibilityLabel={`Add card: ${question.prompt}`} disabled={busy || authoring || atLimit}
+            <Button label="Add card" accessibilityLabel={`Add card: ${question.prompt}`} disabled={busy || !!authoring || atLimit}
               onPress={() => add({ kind: 'bank', cardId: card.id }, question.prompt)} />
           </View>)}
         </>}
@@ -342,30 +352,67 @@ function QuestionnaireComposer({ conn, original, busy, saveError, onSave, onCanc
   </>;
 }
 
-function OpenResponseComposer({ onAdd, onCancel }: { onAdd: (item: OpenResponseDraft) => void; onCancel: () => void }) {
+function QuestionComposer({ kind, onAdd, onCancel }: {
+  kind: ComposerQuestion['kind']; onAdd: (item: ComposerQuestion) => void; onCancel: () => void;
+}) {
   const [prompt, setPrompt] = useState('');
   const [skill, setSkill] = useState('');
   const [publicCriteria, setPublicCriteria] = useState('');
   const [rubric, setRubric] = useState('');
+  const [choices, setChoices] = useState([
+    { id: 0, text: '', correct: false }, { id: 1, text: '', correct: false },
+  ]);
+  const nextChoiceId = useRef(2);
   const skillName = skill.trim();
+  const options = choices.map((choice) => choice.text.trim());
+  const key = choices.flatMap((choice, index) => choice.correct ? [index] : []);
+  const validChoices = options.every(Boolean) && new Set(options).size === options.length && key.length > 0;
+  function addQuestion() {
+    const common = { prompt: prompt.trim(), skill: { id: skillName, label: skillName } };
+    onAdd(kind === 'multiple' ? { ...common, kind, options, key } : {
+      ...common, kind, rubric: rubric.trim(),
+      ...(publicCriteria.trim() ? { publicCriteria: publicCriteria.trim() } : {}),
+    });
+  }
   return <View style={styles.item}>
-    <Text accessibilityRole="header" style={styles.heading}>Open-response question</Text>
+    <Text accessibilityRole="header" style={styles.heading}>{kind === 'multiple' ? 'Multiple-choice question' : 'Open-response question'}</Text>
     <Text style={styles.heading}>Prompt</Text>
     <TextInput style={styles.input} accessibilityLabel="Prompt" maxLength={8000} value={prompt} onChangeText={setPrompt} multiline />
     <Text style={styles.heading}>Skill</Text>
     <TextInput style={styles.input} accessibilityLabel="Skill" maxLength={160} value={skill} onChangeText={setSkill} />
-    <Text style={styles.heading}>Public evaluation criteria (optional)</Text>
-    <Text style={styles.meta}>Shown in the preview and during the round.</Text>
-    <TextInput style={styles.input} accessibilityLabel="Public evaluation criteria (optional)" maxLength={8000}
-      value={publicCriteria} onChangeText={setPublicCriteria} multiline />
-    <Text style={styles.heading}>Private rubric</Text>
-    <Text style={styles.meta}>Shown in the debrief after the round.</Text>
-    <TextInput style={styles.input} accessibilityLabel="Private rubric" maxLength={8000} value={rubric} onChangeText={setRubric} multiline />
+    {kind === 'multiple' ? <>
+      <Text style={styles.heading}>Choices</Text>
+      <Text style={styles.meta}>Enter 2–12 distinct choices and mark each correct choice. The answer key is private.</Text>
+      {choices.map(({ id, text, correct }, index) => <View key={id} style={styles.item}>
+        <Text style={styles.heading}>{`Choice ${index + 1}`}</Text>
+        <TextInput style={styles.input} accessibilityLabel={`Choice ${index + 1}`} maxLength={160} value={text}
+          onChangeText={(value) => setChoices((previous) => previous.map((choice) => choice.id === id ? { ...choice, text: value } : choice))} />
+        <View style={styles.actions}>
+          <Pressable accessibilityRole="checkbox" accessibilityLabel={`Choice ${index + 1} is correct`}
+            accessibilityState={{ checked: correct }} style={[styles.button, correct && styles.checked]}
+            onPress={() => setChoices((previous) => previous.map((choice) => choice.id === id ? { ...choice, correct: !choice.correct } : choice))}>
+            <Text style={styles.body}>{correct ? '✓ Correct' : 'Mark correct'}</Text>
+          </Pressable>
+          {choices.length > 2 && <Button label="Remove choice" accessibilityLabel={`Remove choice ${index + 1}`}
+            onPress={() => setChoices((previous) => previous.filter((choice) => choice.id !== id))} />}
+        </View>
+      </View>)}
+      <Button label="Add choice" disabled={choices.length >= MAX_CHOICES} onPress={() => {
+        const id = nextChoiceId.current++;
+        setChoices((previous) => [...previous, { id, text: '', correct: false }]);
+      }} />
+    </> : <>
+      <Text style={styles.heading}>Public evaluation criteria (optional)</Text>
+      <Text style={styles.meta}>Shown in the preview and during the round.</Text>
+      <TextInput style={styles.input} accessibilityLabel="Public evaluation criteria (optional)" maxLength={8000}
+        value={publicCriteria} onChangeText={setPublicCriteria} multiline />
+      <Text style={styles.heading}>Private rubric</Text>
+      <Text style={styles.meta}>Shown in the debrief after the round.</Text>
+      <TextInput style={styles.input} accessibilityLabel="Private rubric" maxLength={8000} value={rubric} onChangeText={setRubric} multiline />
+    </>}
     <View style={styles.actions}>
-      <Button label="Add question" primary disabled={!prompt.trim() || !skillName || !rubric.trim()} onPress={() => onAdd({
-        kind: 'text', prompt: prompt.trim(), skill: { id: skillName, label: skillName }, rubric: rubric.trim(),
-        ...(publicCriteria.trim() ? { publicCriteria: publicCriteria.trim() } : {}),
-      })} />
+      <Button label="Add question" primary disabled={!prompt.trim() || !skillName || !(kind === 'multiple' ? validChoices : rubric.trim())}
+        onPress={addQuestion} />
       <Button label="Cancel question" onPress={onCancel} />
     </View>
   </View>;
@@ -442,7 +489,8 @@ function Pending({ item, response, index, last, pair, busy, act, onOpenLesson }:
         ? <View style={styles.item}>{item.options.map((option, i) => {
           const choices = answer as number[];
           const checked = choices.includes(i);
-          return <Pressable key={i} accessibilityRole={item.kind === 'single' ? 'radio' : 'checkbox'} accessibilityState={{ checked }}
+          return <Pressable key={i} accessibilityRole={item.kind === 'single' ? 'radio' : 'checkbox'}
+            accessibilityLabel={option} accessibilityState={{ checked }}
             onPress={() => setLocal(item.kind === 'single' ? [i] : checked ? choices.filter((n) => n !== i) : [...choices, i])}
             style={[styles.button, checked && styles.checked]}><Prose style={styles.body} text={(checked ? '✓ ' : '') + option} /></Pressable>;
         })}</View>

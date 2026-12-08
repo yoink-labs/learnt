@@ -32,6 +32,7 @@ import {
   type HttpError,
   type Observation,
   type ObjectCommandResult,
+  type PackLessonMaterial,
   type QuestionVersionRef,
   type StudyChangeDecision,
   type StudyChangeProposal,
@@ -47,6 +48,7 @@ import { useLessonFeed } from './useLessonFeed';
 import { useTranscriptPosition } from './useTranscriptPosition';
 import { StudyTimer, useStudyTimer } from './StudyTimer';
 import { LessonConnections } from './ConceptMapView';
+import { ConnectPassages, type ConnectionPassage } from './ConnectPassages';
 import { NotebookView } from './NotebookView';
 import { EquationTools, type EquationEditorHandle } from './math/EquationTools';
 import { MathText } from './math/MathText';
@@ -67,6 +69,32 @@ function Action({ label, onPress, disabled, styles, link, expanded }: { label: s
     style={({ pressed }) => [styles.action, pressed && styles.actionPressed, disabled && styles.buttonDisabled]}>
     <Text style={styles.retry}>{label}</Text>
   </Pressable>;
+}
+
+function PackActivity({ material, imageSource, styles }: {
+  material: PackLessonMaterial; imageSource: HostConnection['imageSource']; styles: LessonStyles;
+}) {
+  const [explanationOpen, setExplanationOpen] = useState(false);
+  const { activity, packTitle, packAuthor, assets, sources } = material;
+  return <View style={styles.packActivity} testID="pack-activity">
+    <Text accessibilityRole="header" style={styles.body}>Pack activity</Text>
+    <Text style={styles.meta}>{packTitle} · {packAuthor}</Text>
+    <Text style={styles.body}>{activity.prompt}</Text>
+    {activity.diagram && <Text accessibilityRole="image" accessibilityLabel={activity.diagram.description}
+      style={[styles.body, styles.packDiagram]}>{activity.diagram.rows.join('\n')}</Text>}
+    {activity.position && <Text style={styles.meta}>Position · {activity.position.value}</Text>}
+    {assets?.map((asset) => <View key={asset.id} style={styles.attachment}>
+      <Text style={styles.body}>{asset.title}</Text>
+      <Image source={imageSource(asset.hash)} style={styles.photo} resizeMode="contain" accessibilityLabel={asset.title} />
+      {asset.caption && <Text style={styles.meta}>{asset.caption}</Text>}
+    </View>)}
+    <Action styles={styles} label={explanationOpen ? 'Hide explanation' : 'Show explanation'} expanded={explanationOpen}
+      onPress={() => setExplanationOpen(!explanationOpen)} />
+    {explanationOpen && <Text style={styles.body}>{activity.explanation}</Text>}
+    {sources.map((source) => <Text key={source.id} style={styles.meta}>
+      {[source.title, source.author, source.license].filter(Boolean).join(' · ')}
+    </Text>)}
+  </View>;
 }
 
 function StudyChange({ conn, lessonId, proposal, onStudy, styles }: {
@@ -439,6 +467,8 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
   }, [notebookObjects]);
   const [notebook, setNotebook] = useState(initialNotebook || target?.kind === 'notebook');
   const [connectionsOpen, setConnectionsOpen] = useState(false);
+  const [connectionSeed, setConnectionSeed] = useState<ConnectionPassage>();
+  const connectionPanelOpen = connectionsOpen || !!connectionSeed;
   const question = target?.kind === 'question' ? { questionId: target.questionId, questionVersion: target.version } : undefined;
   const diagnostic = state?.diagnostic;
   const openDiagnostic = !!diagnostic && !target;
@@ -464,7 +494,7 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
   useEffect(() => {
     if (!shortcut || shortcut.id === lastShortcut.current) return;
     lastShortcut.current = shortcut.id;
-    if (settingsOpen || connectionsOpen || !state) return;
+    if (settingsOpen || connectionPanelOpen || !state) return;
     const { action, id } = shortcut;
     if (action === 'workspace') {
       if (embedded) {
@@ -678,7 +708,7 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
 
   return (
     <View style={styles.root}>
-    <View style={styles.root} accessibilityElementsHidden={connectionsOpen} pointerEvents={connectionsOpen ? 'none' : 'auto'}
+    <View style={styles.root} accessibilityElementsHidden={connectionPanelOpen} pointerEvents={connectionPanelOpen ? 'none' : 'auto'}
       onTouchStart={studyTimer.activity} {...{ onKeyDown: studyTimer.activity }}>
       {connectionReturn && <View style={styles.connectionReturn}>
         <Pressable accessibilityRole="button" testID="back-to-connection-lesson" onPress={() => {
@@ -730,8 +760,9 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
       <View style={styles.content}>
       <View style={notebook && !embedded ? styles.workspace : styles.hidden} accessibilityElementsHidden={!notebook || embedded}>
         <NotebookView conn={conn} lessonId={lessonId} pages={state?.notebook} objects={notebookObjects}
-          active={notebook && !embedded && !connectionsOpen} target={target?.kind === 'notebook' ? target : undefined}
+          active={notebook && !embedded && !connectionPanelOpen} target={target?.kind === 'notebook' ? target : undefined}
           mathKeyboard={mathKeyboard} equationEditor={notebookEditor}
+          onConnect={onConnectionSource && setConnectionSeed}
           openCanvas={(id) => openClassroom('canvas', id)} />
       </View>
       <View style={[styles.nativeChat, embedded && styles.concealed, notebook && styles.hidden]} accessibilityElementsHidden={embedded} pointerEvents={embedded ? 'none' : 'auto'}>
@@ -781,7 +812,7 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
         contentContainerStyle={styles.scrollContent}
         scrollEventThrottle={16}
         onScroll={({ nativeEvent: { contentOffset, layoutMeasurement, contentSize } }) => {
-          if (!positioned.current || embedded || notebook || settingsOpen || connectionsOpen || !layoutMeasurement.height) return;
+          if (!positioned.current || embedded || notebook || settingsOpen || connectionPanelOpen || !layoutMeasurement.height) return;
           const atEnd = contentSize.height - layoutMeasurement.height - contentOffset.y < 8;
           let messageId: string | null = null;
           let top = -Infinity;
@@ -817,7 +848,8 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
           </View>
         )}
         {error && <Text style={[styles.statusTitle, styles.statusTitleFailed]}>{error}</Text>}
-        {state && items.length === 0 && <Text style={styles.empty}>Ask anything to begin.</Text>}
+        {state?.packMaterial && <PackActivity material={state.packMaterial} imageSource={conn.imageSource} styles={styles} />}
+        {state && !state.packMaterial && items.length === 0 && <Text style={styles.empty}>Ask anything to begin.</Text>}
         {items.map((item) => {
           if (item.kind === 'status') {
             return (
@@ -972,6 +1004,13 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
       </View>}
       </View>
     </View>
+    {connectionSeed && <View style={styles.connections}>
+      <ConnectPassages conn={conn} seed={connectionSeed} colors={colors} scale={scale}
+        onClose={() => setConnectionSeed(undefined)} onSaved={() => {
+          setConnectionSeed(undefined);
+          setConnectionsOpen(true);
+        }} />
+    </View>}
     {connectionsOpen && onConnectionSource && <View style={styles.connections}>
       <LessonConnections conn={conn} lessonId={lessonId} colors={colors} scale={scale}
         onClose={() => setConnectionsOpen(false)} onOpen={(location) => {
@@ -1066,6 +1105,8 @@ function makeStyles(colors: typeof import('./theme').colors, scale: number) { re
   headerActions: { flexDirection: 'row', gap: 14, marginRight: 18 },
   attachment: { marginTop: 6, gap: 3 },
   photo: { width: 210, height: 158 },
+  packActivity: { alignSelf: 'stretch', borderRadius: 8, padding: 14, gap: 6, backgroundColor: colors.subtle },
+  packDiagram: { fontFamily: 'Menlo' },
   watch: { margin: 12, padding: 12, borderWidth: 1, borderColor: colors.tutorBadgeBg, borderRadius: 8, gap: 6 },
   watchPaused: { backgroundColor: colors.warnBg, borderColor: colors.warnText },
   watchQuote: { color: colors.secondary, backgroundColor: colors.subtle, padding: 6 },
