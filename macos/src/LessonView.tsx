@@ -47,7 +47,7 @@ import { Diagram } from './QuestionBankView';
 import { useLessonFeed } from './useLessonFeed';
 import { useTranscriptPosition } from './useTranscriptPosition';
 import { StudyTimer, useStudyTimer } from './StudyTimer';
-import { LessonConnections } from './ConceptMapView';
+import { CanvasAppearance, conceptSourceLocation, LessonConnections } from './ConceptMapView';
 import { ConnectPassages, type ConnectionPassage } from './ConnectPassages';
 import { NotebookView } from './NotebookView';
 import { EquationTools, type EquationEditorHandle } from './math/EquationTools';
@@ -238,10 +238,12 @@ function SaveQuestion({ conn, question, saved, styles }: {
   </View>;
 }
 
-function Item({ item, conn, turn, explore, keep, evidence, questions, suggestion, openLesson, styles }: {
+function Item({ item, conn, turn, explore, keep, evidence, questions, suggestion, openLesson, openCitation, styles }: {
   item: TimelineItem; conn: HostConnection; turn?: Turn; explore?: (id: string) => void;
   keep?: React.ReactNode; evidence?: React.ReactNode; questions?: React.ReactNode; suggestion?: string;
-  openLesson: (lessonId: string, messageId?: string) => void; styles: LessonStyles;
+  openLesson: (lessonId: string, messageId?: string) => void;
+  openCitation?: (location: SearchLocation, messageId: string) => void;
+  styles: LessonStyles;
 }) {
   if (item.kind === 'message') {
     const m = item.message;
@@ -267,6 +269,7 @@ function Item({ item, conn, turn, explore, keep, evidence, questions, suggestion
       );
     }
     const related = m.relatedLesson;
+    const citation = m.conceptCitation;
     return (
       <View style={styles.tutor} testID="tutor-message">
         <View style={styles.tutorHead}>
@@ -275,6 +278,9 @@ function Item({ item, conn, turn, explore, keep, evidence, questions, suggestion
         </View>
         <Prose style={styles.tutorText} text={m.text} copy />
         {!!m.pdfCitations?.length && <PdfCitations citations={m.pdfCitations} imageSource={conn.imageSource} textStyle={styles.retry} />}
+        {citation && openCitation && <Action styles={styles} link
+          label={`${citation.name} · ${citation.lessonTitle}`}
+          onPress={() => openCitation(conceptSourceLocation(citation.source), m.id)} />}
         {related && <View>
           <Action styles={styles} link label={`Earlier material · ${related.lessonTitle}`} onPress={() => openLesson(related.lessonId, related.messageId)} />
           <Action styles={styles} label="Resume lesson" onPress={() => openLesson(related.lessonId)} />
@@ -370,8 +376,8 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
   positions: Map<string, TranscriptAnchor | null>;
   onOpen: (id: string, messageId?: string) => void;
   onStudy: (goalId?: string) => void;
-  onConnectionSource?: (location: SearchLocation, notebook: boolean) => void;
-  connectionReturn?: { anchor?: TranscriptAnchor; onBack: () => void };
+  onConnectionSource?: (location: SearchLocation, notebook: boolean, messageId?: string) => void;
+  connectionReturn?: { anchor?: TranscriptAnchor; reply: boolean; onBack: () => void };
   initialNotebook?: boolean;
   target?: SearchLocation;
   diagramPreview?: DiagramPreview;
@@ -516,6 +522,10 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
   const intents = useRef(new Intents());
   const scroller = useRef<ScrollView>(null);
   const focusMessage = targetMessage(target);
+  const citedObject = connectionReturn?.reply && target?.kind === 'object' ? target : undefined;
+  const citedPhoto = citedObject && citedObject.revision === undefined
+    ? notebookObjects.find((object) => object.id === citedObject.objectId && object.kind === 'image')
+    : undefined;
   /** Layout can resize the content after the target row reports its position. */
   const landed = useRef(false);
   const followReplies = useRef(focusMessage === null && target?.kind !== 'object');
@@ -529,6 +539,10 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
     transcript.flush();
     onOpen(id, messageId);
   };
+  const openSource = onConnectionSource && ((location: SearchLocation, messageId?: string) => {
+    transcript.flush();
+    onConnectionSource(location, notebook, messageId);
+  });
 
   const items = state ? timeline(state) : [];
   const lastItem = items.at(-1);
@@ -719,7 +733,7 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
           }
           connectionReturn.onBack();
         }}>
-          <Text style={styles.connectionReturnText}>Back to original lesson</Text>
+          <Text style={styles.connectionReturnText}>{connectionReturn.reply ? 'Back to tutor reply' : 'Back to original lesson'}</Text>
         </Pressable>
       </View>}
       <View style={styles.header}>
@@ -839,7 +853,13 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
         }}>
         {target?.kind === 'object' && (
           <View style={styles.found} testID="search-target" accessibilityRole="summary">
-            <Text style={styles.foundText}>{target.revision === undefined ? "Photo from search" : `Diagram from search · Revision ${target.revision}`}</Text>
+            <Text style={styles.foundText}>{target.revision === undefined
+              ? citedObject ? 'Cited photo' : 'Photo from search'
+              : `${citedObject ? 'Cited diagram' : 'Diagram from search'} · Revision ${target.revision}`}</Text>
+            {citedObject?.revision !== undefined && <CanvasAppearance conn={conn} {...citedObject} revision={citedObject.revision}
+              width={340} textStyle={styles.meta} errorStyle={styles.sendErrorText} />}
+            {citedPhoto && <Diagram objects={[citedPhoto]} attempt={null} width={340} maxHeight={180}
+              imageSource={conn.imageSource} accessibilityLabel="Cited photo" />}
             {diagramPreview && <Diagram objects={diagramPreview.objects} attempt={null} width={340} maxHeight={180} focusId={diagramPreview.focusId} testID="search-target-diagram" />}
             <Pressable accessibilityRole="link" testID="open-target" onPress={() => {
               Linking.openURL(`${conn.hostUrl}/#${searchLink(target)}`).catch((err) => setSendError(errorText(err)));
@@ -870,6 +890,7 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
           const evidenceIds = message?.author === 'tutor' ? evidenceByTurn.get(message.turnId) : undefined;
           const evidenceOpen = evidenceReply === message?.id;
           const row = <Item styles={styles} key={item.kind === 'message' ? item.message.id : `provisional-${item.turnId}`} item={item} conn={conn} turn={turn} openLesson={openFromHere}
+            openCitation={openSource}
             explore={explorations && !exploreBusy ? startExploration : undefined}
             evidence={message && evidenceIds && <>
               <Action styles={styles} label="Why does the tutor think this?" expanded={evidenceOpen}
@@ -1012,12 +1033,9 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
           setConnectionsOpen(true);
         }} />
     </View>}
-    {connectionsOpen && onConnectionSource && <View style={styles.connections}>
+    {connectionsOpen && openSource && <View style={styles.connections}>
       <LessonConnections conn={conn} lessonId={lessonId} colors={colors} scale={scale}
-        onClose={() => setConnectionsOpen(false)} onOpen={(location) => {
-          transcript.flush();
-          onConnectionSource(location, notebook);
-        }} />
+        onClose={() => setConnectionsOpen(false)} onOpen={openSource} />
     </View>}
     </View>
   );
