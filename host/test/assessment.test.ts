@@ -115,14 +115,14 @@ describe("assessment rounds", () => {
   it("freezes questionnaire versions and retains drafts across clients and host restarts", async () => {
     const dir = tempDir();
     const host = await startHost(dir);
-    const { id, version } = await accepted(host, { kind: "save", questionnaire: draft });
+    const { id, version } = await accepted(host, { kind: "save", questionnaire: { ...draft, format: "pair" } });
     const started = await accepted(host, { kind: "start", id, version });
     const edit = { kind: "save", id, expectedVersion: version, questionnaire: {
       ...draft, title: "Updated interview practice", items: [{ kind: "keep", index: 1 }],
     } };
     expect(await accepted(host, edit)).toMatchObject({ version: 2 });
     expect((await command(host, edit)).status).toBe(409);
-    expect((await host.get(root)).json().questionnaires[0]).toMatchObject({ version: 2, items: [{ kind: "code" }] });
+    expect((await host.get(root)).json().questionnaires[0]).toMatchObject({ version: 2, format: "independent", items: [{ kind: "code" }] });
     const saved = await act(host, started.id, started.revision, { kind: "draft", answer: [1] });
     await act(host, started.id, saved.revision, { kind: "pause" });
     await host.stop();
@@ -131,8 +131,10 @@ describe("assessment rounds", () => {
     const paused = await run(restarted, started.id);
     expect(paused).toMatchObject({ state: "paused", version: 1, title: draft.title, remaining: 2, index: 0 });
     expect(paused.responses[0]?.draft).toEqual([1]);
+    expect(paused.questionnaire.format).toBe("pair");
     expect(paused.questionnaire.items).toHaveLength(2);
-    await act(restarted, paused.id, paused.revision, { kind: "resume" });
+    const resumed = await act(restarted, paused.id, paused.revision, { kind: "resume" });
+    await act(restarted, paused.id, resumed.revision, { kind: "hint", index: 0 });
     expect((await run(restarted, paused.id)).state).toBe("active");
   });
 

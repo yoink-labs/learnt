@@ -20,6 +20,8 @@ type DraftReceipt = { revision: number; answer?: AssessmentAnswer };
 type OpenLesson = (id: string, messageId?: string) => void;
 export type AssessmentTarget = { runId: string; index: number; attemptId?: string };
 
+const questionnaireFormats = Object.keys(ASSESSMENT_FORMATS) as AssessmentFormat[];
+
 export function AssessmentView({ conn, target, onOpenLesson }: {
   conn: HostConnection; target: AssessmentTarget | null; onOpenLesson: OpenLesson;
 }) {
@@ -200,6 +202,7 @@ export function AssessmentView({ conn, target, onOpenLesson }: {
         {preview && <View style={styles.item}>
           <Text style={styles.heading}>{preview.title}</Text>
           <Prose style={styles.body} text={preview.objective} />
+          <Text style={styles.meta}>{ASSESSMENT_FORMATS[preview.format].label}</Text>
           <Text style={styles.meta}>{ASSESSMENT_FORMATS[preview.format].rules}</Text>
           {preview.items.map((item, i) => <PreviewQuestion key={i} item={item} number={i + 1} format={preview.format}
             imageSource={conn.imageSource} />)}
@@ -273,7 +276,7 @@ function QuestionnaireComposer({ conn, original, busy, saveError, onSave, onCanc
 }) {
   const [title, setTitle] = useState(original?.title ?? '');
   const [objective, setObjective] = useState(original?.objective ?? '');
-  const format = original?.format ?? 'independent';
+  const [format, setFormat] = useState<AssessmentFormat>(original?.format ?? 'independent');
   const [bank, setBank] = useState<QuestionBank | null>(null);
   const [bankError, setBankError] = useState<string | null>(null);
   const [bankRefresh, setBankRefresh] = useState(0);
@@ -323,7 +326,20 @@ function QuestionnaireComposer({ conn, original, busy, saveError, onSave, onCanc
       <TextInput style={styles.input} accessibilityLabel="Title" maxLength={160} editable={!busy} value={title} onChangeText={setTitle} />
       <Text style={styles.heading}>Objective</Text>
       <TextInput style={styles.input} accessibilityLabel="Objective" maxLength={8000} editable={!busy} value={objective} onChangeText={setObjective} multiline />
-      <Text style={styles.meta}>{ASSESSMENT_FORMATS[format].label}{original ? ` · Based on version ${original.version}` : ''}</Text>
+      <Text style={styles.heading}>Format</Text>
+      <View accessibilityRole="radiogroup" accessibilityLabel="Questionnaire format" style={styles.actions}>
+        {questionnaireFormats.map((choice) => {
+          const checked = format === choice;
+          const label = ASSESSMENT_FORMATS[choice].label;
+          return <Pressable key={choice} accessibilityRole="radio" accessibilityLabel={label}
+            accessibilityState={{ checked, disabled: busy }} disabled={busy} onPress={() => setFormat(choice)}
+            style={[styles.button, checked && styles.checked, busy && styles.disabled]}>
+            <Text style={styles.body}>{checked ? `✓ ${label}` : label}</Text>
+          </Pressable>;
+        })}
+      </View>
+      <Text style={styles.meta}>{ASSESSMENT_FORMATS[format].rules}</Text>
+      {original && <Text style={styles.meta}>Based on version {original.version}</Text>}
     </View>
     <View style={styles.card}>
       <Text accessibilityRole="header" style={styles.heading}>Question order</Text>

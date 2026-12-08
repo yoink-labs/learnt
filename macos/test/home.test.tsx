@@ -2910,6 +2910,7 @@ test('Mac authors a single-choice question, replaces its private key, and uses h
     };
     const checkedRadios = () => controls().filter(({ props }) =>
       props.accessibilityRole === 'radio' && props.accessibilityState.checked).map(({ props }) => props.accessibilityLabel);
+    const checkedKeys = () => checkedRadios().filter((label) => /^Choice \d+ is correct$/.test(label));
 
     await press('open-assessments');
     await press('New questionnaire');
@@ -2923,11 +2924,11 @@ test('Mac authors a single-choice question, replaces its private key, and uses h
     for (const [index, option] of options.entries()) await fill(`Choice ${index + 1}`, option);
     assert.ok(control('Add question')?.props.disabled, 'a key is required');
     await press('Choice 1 is correct');
-    assert.deepEqual(checkedRadios(), ['Choice 1 is correct']);
+    assert.deepEqual(checkedKeys(), ['Choice 1 is correct']);
     t.diagnostic(`Author | ${prompt} | ${options.join(', ')} | Key: ${options[0]}`);
     await press('Choice 3 is correct');
     await press('Choice 3 is correct');
-    assert.deepEqual(checkedRadios(), ['Choice 3 is correct'], 'choosing a new key clears the first and reselecting keeps the key');
+    assert.deepEqual(checkedKeys(), ['Choice 3 is correct'], 'choosing a new key clears the first and reselecting keeps the key');
     await press('Add question');
     await see('7 (correct)');
     assert.ok(!text().includes('4 (correct)'));
@@ -3140,6 +3141,13 @@ test('Mac saves a questionnaire revision, preserves started rounds, and rejects 
       await act(async () => { await button.props.onPress(); });
     };
     const input = (label: string) => tree.root.findAllByType('NativeTextInput').find((node) => node.props.accessibilityLabel === label)!;
+    const seePairEditor = async (version: number) => {
+      await see(`Based on version ${version}`);
+      const format = tree.root.findByProps({ accessibilityRole: 'radiogroup', accessibilityLabel: 'Questionnaire format' });
+      const checked = format.findAllByType('NativePressable').filter(({ props }) =>
+        props.accessibilityRole === 'radio' && props.accessibilityState.checked);
+      assert.deepEqual(checked.map(({ props }) => props.accessibilityLabel), ['Pair programming']);
+    };
 
     await press('open-assessments');
     await press('Preview');
@@ -3149,7 +3157,7 @@ test('Mac saves a questionnaire revision, preserves started rounds, and rejects 
     const firstRun = (await api.assessments()).runs.find(({ version }) => version === 1)!;
     await press('Back to assessments');
     await press('New version of Reliable requests');
-    await see('Pair programming · Based on version 1');
+    await seePairEditor(1);
     assert.equal(input('Title').props.value, original.title);
     assert.equal(input('Objective').props.value, original.objective);
     await see(publicCriteria);
@@ -3190,7 +3198,7 @@ test('Mac saves a questionnaire revision, preserves started rounds, and rejects 
 
     await press('Back to assessments');
     await press('New version of Reliable requests');
-    await see('Pair programming · Based on version 2');
+    await seePairEditor(2);
     await act(async () => input('Title').props.onChangeText('My unsaved title'));
     const otherSave = await api.assessmentCommand({
       kind: 'save', id: saved.id, expectedVersion: saved.version, commandId: newCommandId(),
@@ -3206,7 +3214,7 @@ test('Mac saves a questionnaire revision, preserves started rounds, and rejects 
     assert.equal(latest.title, 'Updated on another client');
     await press('Cancel');
     await press('New version of Updated on another client');
-    await see('Pair programming · Based on version 3');
+    await seePairEditor(3);
     assert.equal(input('Title').props.value, latest.title);
     t.diagnostic('A competing save advanced the questionnaire to version 3. The stale Mac save showed the host conflict, kept the draft, and reopened the latest version after cancel.');
   });
