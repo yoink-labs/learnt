@@ -1786,6 +1786,134 @@ test('Mac edits an unstarted duration, refits overflow and preserves a stale dra
   }
 });
 
+test('Mac Study Plan switches active goals without writing or letting a late plan replace the selection',
+  { timeout: 20_000 }, async (t) => {
+    const fixture = await mkdtemp(resolve('build', 'study-goal-switch-'));
+    let tree: ReactTestRenderer | undefined;
+    let host: Awaited<ReturnType<typeof startHost>> | undefined;
+    t.after(async () => {
+      try { await act(async () => tree?.unmount()); }
+      finally {
+        try { await host?.stop(); }
+        finally { await rm(fixture, { recursive: true, force: true }); }
+      }
+    });
+    const { hostUrl, token } = host = await startHost(resolve(fixture, 'library'), {
+      before: new Date('2026-01-05T12:00:00Z'), after: new Date('2026-01-06T12:00:00Z'),
+    });
+    const launch = { token, session: '', ...questionFile(resolve(fixture, 'home-questions.json')) };
+    Object.assign(globalThis, { learntTestLaunch: launch });
+    const realFetch = globalThis.fetch;
+    const { default: App } = await import(new URL('./mac-home-app.mjs?goal-switch', import.meta.url).href);
+    await act(async () => { tree = create(<App hostUrl={hostUrl} windowId={windowId} />); });
+    await until(() => launch.session, 'native bearer sign-in');
+    const api = createHostApi({ baseUrl: hostUrl, headers: () => ({ authorization: `Bearer ${launch.session}` }), fetch: realFetch });
+
+    const seedGoal = async (title: string, activity: string, minutes: number, activityId: string) => {
+      const timing = { deadline: '2026-01-16', timezone: 'UTC', availability: Array<number>(7).fill(60) };
+      const { result: { goalId } } = await api.studyCommand({
+        kind: 'study.import', commandId: newCommandId(), timing,
+        share: {
+          format: 'learnt.study-plan', version: 1, timeline: { kind: 'flexible' },
+          target: { title, description: `Practice ${title}.`, deadline: timing.deadline, timezone: timing.timezone },
+          proposal: {
+            summary: `A study plan for ${title}.`,
+            sources: [{ kind: 'official', title: `${title} reference`, url: 'https://example.com/reference' }],
+            activities: [
+              { id: activityId, title: activity, description: `Try ${activity}.`, skillId: `${activityId}.practice`, minutes, sourceIndexes: [0] },
+              { id: 'review', title: `${title} follow-up`, description: `Review ${title}.`, minutes: 15,
+                skillId: `${activityId}.review`, sourceIndexes: [0], prerequisiteIds: [activityId] },
+            ],
+          },
+        },
+      });
+      return goalId;
+    };
+    const reliability = await seedGoal('API reliability', 'Safe retries', 25, 'retries');
+    const performance = await seedGoal('API performance', 'Rate-limit budgeting', 35, 'limits');
+    const archived = await seedGoal('Chemistry', 'Balance reactions', 20, 'reactions');
+    const archivePlan = await api.studyPlan(archived);
+    await api.studyCommand({ kind: 'study.archive', commandId: newCommandId(), goalId: archived, expectedRevision: archivePlan.revision });
+    const { result: { sessionLessonId } } = await api.studyCommand({
+      kind: 'study.start', commandId: newCommandId(), goalId: reliability, activityId: 'retries',
+    });
+    assert.ok(sessionLessonId);
+    const question = await until(async () => (await api.questions(sessionLessonId)).questions[0]?.question, 'API reliability practice question');
+    await api.command(sessionLessonId, { kind: 'question.submit', commandId: newCommandId(),
+      questionId: question.id, questionVersion: question.version, answer: '2' });
+    const originalReliability = await api.studyPlan(reliability);
+    const originalPerformance = await api.studyPlan(performance);
+    assert.ok(originalReliability.items[0]?.evidence.attemptId, 'API reliability has a cited practice submission');
+
+    const writes: string[] = [];
+    const slow = Promise.withResolvers<void>();
+    let heldResponse: Response | undefined;
+    let holdReliability = true;
+    t.mock.method(globalThis, 'fetch', async (input, init) => {
+      const url = new URL(String(input));
+      const method = init?.method ?? 'GET';
+      if (url.origin === hostUrl) {
+        if (method !== 'GET') writes.push(`${method} ${url.pathname}`);
+        if (url.pathname === `${API_PREFIX}/study/${reliability}` && holdReliability) {
+          holdReliability = false;
+          const response = heldResponse = await realFetch(input, init);
+          await slow.promise;
+          return response;
+        }
+      }
+      return realFetch(input, init);
+    });
+
+    const find = (id: string) => tree?.root.findAllByProps({ testID: id })[0];
+    const isShown = (value: string) => tree?.root.findAllByType('NativeText').some((node) => node.children.join('').includes(value));
+    const press = async (id: string) => {
+      const button = await until(() => find(id), id);
+      await act(async () => button.props.onPress());
+    };
+    const reliabilityChoice = `study-goal-${reliability}`;
+    const performanceChoice = `study-goal-${performance}`;
+    const performanceDate = originalPerformance.items[0]?.date;
+    const followUpDate = originalReliability.items[1]?.date;
+    assert.ok(performanceDate && followUpDate);
+    const performanceSchedule = `${performanceDate} · 35 min · Not tested yet`;
+
+    await press('open-study-plan');
+    await until(() => isShown(performanceSchedule), 'API performance schedule and evidence');
+    assert.ok(isShown('Rate-limit budgeting'));
+    assert.ok(isShown('API performance reference'));
+    assert.equal(find(performanceChoice)?.props.accessibilityState.selected, true);
+    assert.equal(find(`study-goal-${archived}`), undefined);
+
+    try {
+      await press(reliabilityChoice);
+      assert.ok((await until(() => heldResponse, 'held API reliability response')).ok);
+      assert.equal(find(reliabilityChoice)?.props.accessibilityState.selected, true);
+      assert.ok(isShown('Opening your study plan…'));
+      assert.equal(isShown('Rate-limit budgeting'), false);
+      await press(performanceChoice);
+      await until(() => isShown(performanceSchedule), 'API performance while API reliability is still pending');
+    } finally {
+      await act(async () => slow.resolve());
+    }
+    assert.ok(isShown('Rate-limit budgeting'));
+    assert.equal(isShown('API reliability reference'), false);
+    assert.equal(find(performanceChoice)?.props.accessibilityState.selected, true);
+
+    await press(reliabilityChoice);
+    await until(() => isShown('View classroom submission in browser'), 'API reliability practice evidence');
+    assert.ok(isShown('Completed · 25 min · Solved on your own'));
+    assert.ok(isShown(`${followUpDate} · 15 min`));
+    assert.ok(isShown('API reliability reference'));
+    assert.equal(isShown('Rate-limit budgeting'), false);
+    await press(performanceChoice);
+    await until(() => isShown(performanceSchedule), 'return to API performance');
+    assert.equal(isShown('View classroom submission in browser'), false);
+    assert.deepEqual(writes, [], 'Browsing plans issues no host writes');
+    assert.deepEqual(await api.studyPlan(reliability), originalReliability);
+    assert.deepEqual(await api.studyPlan(performance), originalPerformance);
+    assert.equal((await api.studyLibrary()).active?.id, performance);
+  });
+
 test('Mac Study Plan resumes an unanswered diagnostic question and keeps its evidence after finishing early',
   { timeout: 45_000 }, async () => {
     const fixture = await mkdtemp(resolve('build', 'diagnostic-journey-'));
