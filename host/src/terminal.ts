@@ -69,7 +69,7 @@ export async function runTerminal(
   const interactive = Boolean(source.isTTY && output.isTTY);
   const write = (text: string) => output.write(text + "\n");
   const practice = practiceOptions && terminalPractice(practiceOptions.dataDir, practiceOptions.reconnect, write);
-  const study = terminalStudy(practiceOptions?.reconnect ?? (async () => api), write);
+  const study = terminalStudy(practiceOptions?.reconnect ?? (async () => api), write, open);
   const bank = terminalBank(api, write);
   const input = createInterface({ input: source, output, terminal: interactive, prompt: "learnt> ", crlfDelay: Infinity });
   const lines = input[Symbol.asyncIterator]();
@@ -239,6 +239,9 @@ export async function runTerminal(
       return true;
     }
     if (await practice?.command(verb, arg, line) || !verb) return true;
+    if (verb === ":study-review" && pending) {
+      throw new Error("Resolve the pending command with :retry before opening another lesson.");
+    }
     if (verb?.startsWith(":study") && await study(verb, line.trim().slice(verb.length).trim())) return true;
     if (verb === ":bank" || verb === ":revisit") {
       await bank(verb, arg);
