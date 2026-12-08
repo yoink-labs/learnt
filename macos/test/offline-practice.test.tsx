@@ -2,12 +2,107 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { createHostApi, OPEN_TEXT_PRACTICE_V1, type PracticeDownload, type PracticeUpload } from '@learnt/protocol';
+import { createHostApi, OPEN_TEXT_PRACTICE_V1, type PracticeDownload, type PracticeUpload, type SavedPractice } from '@learnt/protocol';
 import { PracticeHistory } from '../src/PracticeHistory';
 import { PracticeView } from '../src/PracticeView';
 import { NativeModules } from './notebook-native';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+
+test('Mac inserts a fraction offline and uploads the exact saved LaTeX once after remount', async (t) => {
+  const cardId = 'fraction';
+  const download: PracticeDownload = {
+    id: 'fractions-download', goal: 'Fractions', fingerprint: 'library', assets: {},
+    questions: [{ cardId, version: 2, prompt: 'Write three quarters as a fraction.', skill: 'Fractions', lesson: 'Fraction bars',
+      suggested: true, kind: 'numeric', criteria: { kind: 'numeric', value: 0.75, tolerance: 0 },
+      objects: [], assets: [], explanation: null }],
+  };
+  let storage = JSON.stringify([{ download, progress: {} }] satisfies SavedPractice[]);
+  let reads = 0;
+  Object.assign(NativeModules.LearntLaunch, {
+    readPractice: async () => { reads++; return storage; },
+    writePractice: async (json: string, expected: string | null) => {
+      if (storage !== expected) return false;
+      storage = json;
+      return true;
+    },
+  });
+  const uploads: PracticeUpload[] = [];
+  let online = false;
+  const api = createHostApi({ baseUrl: 'http://127.0.0.1:8765', fetch: async (input, init) => {
+    if (!online) throw new Error('Fixture disconnected');
+    switch (new URL(String(input)).pathname) {
+      case '/api/v1/session': return Response.json({ fingerprint: download.fingerprint });
+      case '/api/v1/study': return Response.json({ goals: [] });
+      case '/api/v1/practice/attempts': {
+        const upload: PracticeUpload = JSON.parse(String(init?.body));
+        uploads.push(upload);
+        return Response.json({ attemptId: upload.attemptId });
+      }
+      default: throw new Error(`Unexpected request ${input}`);
+    }
+  } });
+
+  let tree: ReactTestRenderer | undefined;
+  const mount = async () => { await act(async () => { tree = create(<PracticeView api={api} onClose={() => {}} />); }); };
+  const unmount = async () => { await act(async () => { tree?.unmount(); tree = undefined; }); };
+  t.after(unmount);
+  const button = (label: string) => tree!.root.findAllByType('NativePressable').find((node) =>
+    (node.props.accessibilityLabel ?? node.findByType('NativeText').children.join('')) === label);
+  const input = (label: string) => tree!.root.findAllByType('NativeTextInput').find((node) => node.props.accessibilityLabel === label)!;
+  const visible = (label: string) => tree!.root.findAllByType('NativeText').some((node) => node.children.join('') === label);
+  const press = async (label: string) => {
+    const control = button(label);
+    assert.ok(control, label);
+    assert.ok(!control.props.disabled, label);
+    await act(async () => control.props.onPress());
+  };
+  const source = String.raw`\frac{3}{4}`;
+
+  await mount();
+  assert.ok(visible('Mac unreachable. Answers stay on this device.'));
+  await press('Open practice');
+  await press('Equation editor');
+  assert.equal(input('Your answer').props.editable, false);
+  assert.equal(button('Save answer')?.props.disabled, true);
+  await press('Fraction');
+  assert.equal(input('LaTeX').props.value, String.raw`\frac{a}{b}`);
+  await act(async () => input('LaTeX').props.onChangeText(source));
+  await press('Use equation');
+  assert.equal(input('Your answer').props.value, source);
+  await press('Equation editor');
+  assert.equal(input('LaTeX').props.value, source);
+  await act(async () => input('LaTeX').props.onChangeText('0.5'));
+  await press('Cancel equation');
+  assert.equal(input('Your answer').props.value, source);
+  await press('Save answer');
+  const [pack] = JSON.parse(storage) as SavedPractice[];
+  const saved = pack?.progress[cardId]?.upload;
+  assert.deepEqual(saved?.answer, { text: source });
+
+  const readsBeforeRemount = reads;
+  await unmount();
+  await mount();
+  assert.ok(reads > readsBeforeRemount);
+  assert.ok(visible('Mac unreachable. Answers stay on this device.'));
+  await press('Open practice');
+  assert.equal(input('Your answer').props.value, source);
+  assert.equal(input('Your answer').props.editable, false);
+  assert.equal(button('Equation editor'), undefined);
+  assert.equal(uploads.length, 0);
+
+  await press('Finish practice');
+  assert.ok(visible('Practice complete. Answers are waiting to sync.'));
+  await press('All downloads');
+  online = true;
+  await press('Sync answers');
+  assert.ok(visible('0 answers pending upload'));
+  await unmount();
+  await mount();
+  await press('Review');
+  assert.ok(visible('Practice complete. All answers synced.'));
+  assert.deepEqual(uploads, [saved]);
+});
 
 test('Mac downloads a frozen written question, retries its receipts, and reopens saved feedback in lesson history', async (t) => {
   const prompt = 'Explain **stable keys**.';
