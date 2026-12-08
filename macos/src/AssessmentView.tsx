@@ -11,6 +11,7 @@ import { Diagram } from './QuestionBankView';
 import type { HostConnection } from './host';
 import { colors } from './theme';
 import { GlossaryEntries } from './Glossary';
+import { EquationEditor } from './math/EquationTools';
 import { filterBank, type AssessmentDraft, type AuthoredQuestion, type QuestionBank } from '@learnt/protocol';
 
 type WithoutId<T> = T extends unknown ? Omit<T, 'commandId'> : never;
@@ -464,6 +465,25 @@ function EvaluationCriteria({ item }: { item: Pick<AssessmentItem, 'publicCriter
   </View>;
 }
 
+const ANSWER_LIMIT = 8000;
+
+function NumericAnswer({ label, answer, busy, onChange }: {
+  label: string; answer: string; busy: boolean; onChange: (answer: string) => void;
+}) {
+  const [source, setSource] = useState<string | null>(null);
+  return <>
+    <TextInput style={styles.input} maxLength={ANSWER_LIMIT} accessibilityLabel={label}
+      value={answer} editable={!busy && source === null} onChangeText={onChange} />
+    {source === null
+      ? <Button label="Equation editor" disabled={busy} onPress={() => setSource(answer)} />
+      : <EquationEditor latex={source} display={false} numericAnswer limit={ANSWER_LIMIT}
+        disabled={busy || source !== answer} onCancel={() => setSource(null)} onSave={(equation) => {
+          onChange(equation);
+          setSource(null);
+        }} />}
+  </>;
+}
+
 function Pending({ item, response, index, last, pair, busy, act, onOpenLesson }: {
   item: AssessmentItem; response: AssessmentResponse; index: number; last: boolean; pair: boolean; busy: boolean; act: Act; onOpenLesson: OpenLesson;
 }) {
@@ -473,6 +493,7 @@ function Pending({ item, response, index, last, pair, busy, act, onOpenLesson }:
   const [open, setOpen] = useState(false);
   const [finish, setFinish] = useState(false);
   const answer = local ?? response.draft ?? (item.options || item.diagram ? [] : '');
+  const answerLabel = item.unit ? `Answer in ${item.unit}` : 'Your answer';
   const submission = response.state === 'submitted' ? response.attempts.at(-1) : undefined;
   function ask(kind: 'clarification' | 'collaboration') {
     setAsking(true);
@@ -494,9 +515,9 @@ function Pending({ item, response, index, last, pair, busy, act, onOpenLesson }:
             onPress={() => setLocal(item.kind === 'single' ? [i] : checked ? choices.filter((n) => n !== i) : [...choices, i])}
             style={[styles.button, checked && styles.checked]}><Prose style={styles.body} text={(checked ? '✓ ' : '') + option} /></Pressable>;
         })}</View>
-        : <TextInput multiline={item.kind !== 'numeric'} style={[styles.input, item.kind === 'code' && styles.code]}
-          maxLength={8000} accessibilityLabel={item.unit ? `Answer in ${item.unit}` : 'Your answer'}
-          value={answer as string} onChangeText={setLocal} />}
+        : item.kind === 'numeric' ? <NumericAnswer label={answerLabel} answer={answer as string} busy={busy} onChange={setLocal} />
+          : <TextInput multiline style={[styles.input, item.kind === 'code' && styles.code]}
+            maxLength={ANSWER_LIMIT} accessibilityLabel={answerLabel} value={answer as string} onChangeText={setLocal} />}
     <View style={styles.actions}>
       {submission ? <>
         <Button label={last ? 'Finish and debrief' : 'Next question'} primary disabled={busy} onPress={() => act({ kind: 'advance' })} />

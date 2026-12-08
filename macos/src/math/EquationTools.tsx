@@ -45,9 +45,10 @@ export function EquationTools({ ref, text, selection, limit, onChange, onClose, 
   </>;
 }
 
-export function EquationEditor({ latex, display, limit, disabled, saving, mathKeyboard = true, format = delimit, onCancel, onSave }: {
+export function EquationEditor({ latex, display, limit, disabled, saving, mathKeyboard = true, numericAnswer = false, format = delimit, onCancel, onSave }: {
   latex: string;
   mathKeyboard?: boolean;
+  numericAnswer?: boolean;
   display: boolean;
   limit: number;
   disabled?: boolean;
@@ -56,8 +57,8 @@ export function EquationEditor({ latex, display, limit, disabled, saving, mathKe
   onCancel: () => void;
   onSave: (equation: string) => void;
 }) {
-  const [original] = useState(() => readDerivation(latex));
-  const [lines, setLines] = useState(original.lines);
+  const [original] = useState(() => readDerivation(numericAnswer ? '' : latex));
+  const [lines, setLines] = useState(numericAnswer ? [latex] : original.lines);
   const [active, setActive] = useState(0);
   const [block, setBlock] = useState(display);
   const [selectionOverride, setSelectionOverride] = useState<Selection>();
@@ -67,7 +68,7 @@ export function EquationEditor({ latex, display, limit, disabled, saving, mathKe
   const source = writeDerivation(original, lines);
   const multi = lines.length > 1 || !!original.prefix;
   const needsBlock = multi || /^\s|\s$|\n/.test(source);
-  const equation = format(source, block || needsBlock);
+  const equation = numericAnswer ? source : format(source, block || needsBlock);
   const tooLong = equation.length > limit;
   const change = (value: string) => setLines((previous) => previous.map((entry, index) => index === active ? value : entry));
 
@@ -96,21 +97,23 @@ export function EquationEditor({ latex, display, limit, disabled, saving, mathKe
         glyph={`Line ${index + 1} · ${value || 'Empty'}`} selected={index === active} disabled={saving} onPress={() => select(index, value)} />)}
     </ScrollView>}
     <TextInput ref={field} accessibilityLabel={multi ? `LaTeX for line ${active + 1}` : 'LaTeX'}
-      autoFocus multiline editable={!saving} value={line} placeholder="Enter LaTeX" style={styles.source}
+      autoFocus multiline={!numericAnswer} editable={!saving} value={line} placeholder="Enter LaTeX" style={styles.source}
       autoCorrect={false} spellCheck={false} autoCapitalize="none" maxLength={limit}
       selection={selectionOverride} onSelectionChange={({ nativeEvent }) => { caret.current = nativeEvent.selection; }}
       onChangeText={(value) => { setSelectionOverride(undefined); change(value); }} />
     {!!source.trim() && <ScrollView style={styles.preview}><MathText text={delimit(source, block || needsBlock)} style={styles.text} provisional /></ScrollView>}
     {tooLong && <Text style={styles.error} accessibilityRole="alert">This equation is too long for the text field.</Text>}
     <View style={styles.row}>
-      <Key label={multi ? `Insert after line ${active + 1}` : 'Add line'} disabled={saving} onPress={() => {
-        const index = active + 1;
-        setLines((previous) => [...previous.slice(0, index), '', ...previous.slice(index)]);
-        select(index, '');
-      }} />
-      <Key label="Block equation" selected={block || needsBlock} disabled={saving || needsBlock} onPress={() => setBlock(!block)} />
+      {!numericAnswer && <>
+        <Key label={multi ? `Insert after line ${active + 1}` : 'Add line'} disabled={saving} onPress={() => {
+          const index = active + 1;
+          setLines((previous) => [...previous.slice(0, index), '', ...previous.slice(index)]);
+          select(index, '');
+        }} />
+        <Key label="Block equation" selected={block || needsBlock} disabled={saving || needsBlock} onPress={() => setBlock(!block)} />
+      </>}
       <Key label="Cancel equation" disabled={saving} onPress={onCancel} />
-      <Key label={latex ? 'Save equation' : 'Insert equation'}
+      <Key label={numericAnswer ? 'Use equation' : latex ? 'Save equation' : 'Insert equation'}
         disabled={disabled || tooLong || !lines.some((value) => value.trim())} onPress={() => onSave(equation)} />
     </View>
   </View>;
