@@ -13,7 +13,8 @@ import { test } from 'node:test';
 import { chromium, expect } from '@playwright/test';
 import React from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
-import { createHostApi, dueStudyItems, newCommandId, notebookBlockInput, studyDate, type AssessmentDraft, type CanvasObject, type KeepReplyCommand,
+import { MAX_PACK_FILE_BYTES, createHostApi, dueStudyItems, newCommandId, notebookBlockInput, studyDate,
+  type AssessmentDraft, type CanvasObject, type KeepReplyCommand, type LessonPackManifest,
   type ObjectCommandResult, type SaveCardCommand, type SaveCardResult, type SharedFocusBundle, type StudyCommand,
   type StudyCommandResult, type SubmitAnswerResult } from '@learnt/protocol';
 import type { HomeAttempt } from '../src/homeQuestionStorage';
@@ -182,6 +183,141 @@ test('Mac Catalog previews an unavailable capability from a curated release feed
         finally { await rm(fixture, { recursive: true, force: true }); }
       }
     }
+  });
+
+test('Mac previews a private lesson pack before import and opens an activity with fresh history',
+  { timeout: 20_000 }, async (t) => {
+    const fixture = await mkdtemp(resolve('build', 'mac-pack-import-'));
+    const realFetch = globalThis.fetch;
+    let host: Awaited<ReturnType<typeof startHost>> | undefined;
+    let tree: ReactTestRenderer | undefined;
+    t.after(async () => {
+      globalThis.fetch = realFetch;
+      try { await act(async () => tree?.unmount()); }
+      finally {
+        try { await host?.stop(); }
+        finally { await rm(fixture, { recursive: true, force: true }); }
+      }
+    });
+
+    const pack: LessonPackManifest = {
+      ...gridPack,
+      id: 'garden-geometry',
+      title: 'Garden Geometry',
+      author: 'Field Studies Studio',
+      description: 'Use measurements from a garden plan to find the length of a path.',
+      requires: [],
+      activities: [{
+        id: 'measure-the-garden-path',
+        title: 'Measure the garden path',
+        prompt: 'A rectangular garden measures 3 metres by 4 metres. How long is its diagonal path?',
+        explanation: 'The sides form a right triangle with a 5 metre hypotenuse.',
+        capabilities: [],
+        sourceIds: ['garden-exercise'],
+      }],
+      sources: [{ id: 'garden-exercise', title: 'Garden path exercise', author: 'Field Studies Studio' }],
+    };
+    const activity = pack.activities[0]!;
+    const packPath = resolve(fixture, 'garden-geometry.json');
+    const invalidPath = resolve(fixture, 'invalid.json');
+    const capabilityPath = resolve(fixture, 'requires-tool.json');
+    await writeFile(packPath, JSON.stringify(pack));
+    await writeFile(invalidPath, JSON.stringify({ ...pack, activities: [{ ...activity, attempts: [{ answer: 'private' }] }] }));
+    await writeFile(capabilityPath, JSON.stringify(gridPack));
+    let pickedPath: string | null = null;
+
+    host = await startHost(resolve(fixture, 'library'));
+    const hostUrl = host.hostUrl;
+    const launch = {
+      token: host.token, session: '', ...questionFile(resolve(fixture, 'home-questions.json')),
+      async chooseLessonPack(owner: string, maxBytes: number) {
+        assert.equal(owner, windowId);
+        assert.equal(maxBytes, MAX_PACK_FILE_BYTES);
+        return pickedPath === null ? null : readFile(pickedPath, 'utf8');
+      },
+    };
+    Object.assign(globalThis, { learntTestLaunch: launch });
+    const writes: string[] = [];
+    globalThis.fetch = (input, init) => {
+      const url = new URL(String(input));
+      if (url.origin === hostUrl && url.pathname.startsWith(API_PREFIX) && init?.method === 'POST') {
+        if (url.pathname.endsWith('/catalog/install') || url.pathname.endsWith('/library/packages/open-activity')) {
+          writes.push(url.pathname.slice(API_PREFIX.length));
+        }
+      }
+      return realFetch(input, init);
+    };
+    const { default: App } = await import(new URL('./mac-home-app.mjs?private-pack', import.meta.url).href);
+    await act(async () => { tree = create(<App hostUrl={hostUrl} windowId={windowId} />); });
+    await until(() => launch.session, 'native bearer sign-in');
+    const api = createHostApi({ baseUrl: hostUrl, headers: () => ({ authorization: `Bearer ${launch.session}` }) });
+    const [initialPackages, initialLessons] = await act(async () => Promise.all([api.installedPackages(), api.lessons()]));
+    const button = (id: string) => tree!.root.findAllByType('NativePressable').find((node) => node.props.testID === id);
+    const press = async (id: string) => {
+      const control = await until(() => button(id), id);
+      assert.ok(control && !control.props.disabled, `${id} must be enabled`);
+      await act(async () => control.props.onPress());
+    };
+    const visible = () => tree!.root.findAllByType('NativeText').map((node) => node.children.join(''));
+    const hasText = (text: string) => visible().some((line) => line.includes(text));
+    const assertUntouched = async () => {
+      assert.deepEqual(writes, []);
+      await act(async () => {
+        assert.deepEqual(await api.installedPackages(), initialPackages);
+        assert.deepEqual(await api.lessons(), initialLessons);
+      });
+    };
+
+    await press('open-catalog');
+    await press('choose-lesson-pack');
+    assert.ok(!button('confirm-pack-import'));
+    await assertUntouched();
+
+    pickedPath = invalidPath;
+    await press('choose-lesson-pack');
+    await until(() => hasText('attempts: unexpected field'), 'invalid file rejected by host validation');
+    assert.ok(!button('confirm-pack-import'));
+    await assertUntouched();
+
+    pickedPath = capabilityPath;
+    await press('choose-lesson-pack');
+    await until(() => hasText('Import requires all listed capabilities to be installed.'), 'new capability blocked');
+    assert.ok(!button('confirm-pack-import'));
+    await assertUntouched();
+    const back = tree!.root.findAllByType('NativePressable').find((node) =>
+      node.findAllByType('NativeText').some((label) => label.children.join('') === 'Back to lesson packs'));
+    assert.ok(back);
+    await act(async () => back.props.onPress());
+
+    pickedPath = packPath;
+    await press('choose-lesson-pack');
+    await until(() => button('confirm-pack-import'), 'validated private lesson pack preview');
+    for (const text of [pack.title, `By ${pack.author}`, `Lesson pack · v${pack.version}`, activity.title, 'No capabilities required.']) {
+      assert.ok(hasText(text), `Preview should show ${text}`);
+    }
+    await assertUntouched();
+    await press('confirm-pack-import');
+    const openButton = `open-pack-activity-${activity.id}`;
+    await until(() => button(openButton), 'the imported activity');
+    assert.deepEqual(writes, ['/catalog/install']);
+    assert.deepEqual(await api.lessons(), initialLessons);
+    const installed = await api.installedPackages();
+    assert.equal(installed.packages.length, initialPackages.packages.length + 1);
+    assert.deepEqual(installed.packages.find(({ manifest }) => manifest.id === pack.id)?.manifest, pack);
+    await until(() => tree!.root.findAllByProps({
+      accessibilityLabel: `${pack.title}, version ${pack.version}, by ${pack.author}`,
+    }).length, 'the pack in the Mac library');
+
+    await press(openButton);
+    const lesson = await until(async () => (await api.lessons()).lessons.find(({ title }) => title === activity.title), 'the imported lesson');
+    assert.ok(lesson);
+    await until(() => hasText(activity.prompt), 'activity prompt in the native classroom');
+    assert.deepEqual(writes, ['/catalog/install', '/library/packages/open-activity']);
+    const snapshot = await api.snapshot(lesson.id);
+    assert.deepEqual(snapshot.packMaterial?.activity, activity);
+    assert.deepEqual(snapshot.messages, []);
+    assert.deepEqual((await api.questions(lesson.id)).questions, []);
+    t.diagnostic('File cancellation, host validation and preview left packages and lessons untouched. Confirm installed the content only. Opening the activity created a classroom with no messages or question history.');
   });
 
 test('Mac Back from a notebook passage restores the filtered search, selected row and exact scroll offset',
