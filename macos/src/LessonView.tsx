@@ -21,6 +21,8 @@ import {
   whyByTurn,
   type CanvasObject,
   type CommandReceipt,
+  type Question,
+  type SaveCardResult,
   type DeviceAppearance,
   type LessonExplorations,
   type LessonObservations,
@@ -177,9 +179,42 @@ function KeepReply({ conn, lessonId, messageId, objects, savedId, sequence, open
   </>;
 }
 
-function Item({ item, conn, turn, explore, keep, evidence, suggestion, openLesson, styles }: {
+function SaveQuestion({ conn, question, saved, styles }: {
+  conn: HostConnection; question: Question; saved: boolean; styles: LessonStyles;
+}) {
+  const intent = useRef(new Intents());
+  const [status, setStatus] = useState<RetryState & { awaitingReceipt?: boolean }>({ busy: false, error: null });
+  const [confirmed, setConfirmed] = useState(false);
+  const isSaved = saved || confirmed;
+  // A committed save can appear in the bank before its receipt reaches this window.
+  const retryError = !isSaved || status.awaitingReceipt ? status.error : null;
+  const save = async () => {
+    if (intent.current.busy(question.id)) return;
+    setStatus({ busy: true, error: null });
+    try {
+      await intent.current.once(question.id, async (commandId) => {
+        await conn.api.command<SaveCardResult>(question.lessonId, { kind: 'card.save', commandId, questionId: question.id });
+      });
+      setConfirmed(true);
+      setStatus({ busy: false, error: null });
+    } catch (error) {
+      setStatus({ busy: false, error: errorText(error), awaitingReceipt: (error as HttpError).status === 0 });
+    }
+  };
+  return <View style={styles.question} testID={`transcript-question-${question.id}`}>
+    <Prose style={styles.statusDetail} text={question.prompt} />
+    {status.busy ? <Text style={styles.meta} accessibilityLiveRegion="polite">Saving to question bank…</Text>
+      : retryError ? <Action label="Retry saving to question bank" onPress={save} styles={styles} />
+      : isSaved ? <Text style={styles.meta} accessibilityLiveRegion="polite">Saved to question bank</Text>
+      : <Action label="Save to question bank" onPress={save} styles={styles} />}
+    {retryError && <Text accessibilityRole="alert" style={styles.sendErrorText}>{retryError}</Text>}
+  </View>;
+}
+
+function Item({ item, conn, turn, explore, keep, evidence, questions, suggestion, openLesson, styles }: {
   item: TimelineItem; conn: HostConnection; turn?: Turn; explore?: (id: string) => void;
-  keep?: React.ReactNode; evidence?: React.ReactNode; suggestion?: string; openLesson: (lessonId: string, messageId?: string) => void; styles: LessonStyles;
+  keep?: React.ReactNode; evidence?: React.ReactNode; questions?: React.ReactNode; suggestion?: string;
+  openLesson: (lessonId: string, messageId?: string) => void; styles: LessonStyles;
 }) {
   if (item.kind === 'message') {
     const m = item.message;
@@ -221,6 +256,7 @@ function Item({ item, conn, turn, explore, keep, evidence, suggestion, openLesso
         {evidence}
         {action}
         {keep}
+        {questions}
       </View>
     );
   }
@@ -330,6 +366,31 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
   const observationRead = useRef(0);
   const [evidenceReply, setEvidenceReply] = useState<string | null>(null);
   const sequence = state?.sequence;
+  const [questions, setQuestions] = useState<Question[]>([]);
+  const [savedQuestions, setSavedQuestions] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => {
+    if (sequence === undefined) return;
+    let active = true;
+    Promise.all([conn.api.questions(lessonId), conn.api.lessonCards(lessonId)]).then(
+      ([data, bank]) => {
+        if (!active) return;
+        setQuestions(data.questions.map(({ question }) => question));
+        setSavedQuestions(new Set(bank.cards.map(({ card }) => card.questionId)));
+      },
+      () => { /* A later lesson event or reconnect retries the read. */ },
+    );
+    return () => { active = false; };
+  }, [conn, lessonId, sequence, connection]);
+  const questionsByTurn = useMemo(() => {
+    const groups = new Map<string, Question[]>();
+    for (const question of questions) {
+      if (question.lessonId !== lessonId || !question.turnId) continue;
+      const group = groups.get(question.turnId);
+      if (group) group.push(question);
+      else groups.set(question.turnId, [question]);
+    }
+    return groups;
+  }, [lessonId, questions]);
   useEffect(() => {
     if (sequence === undefined) return;
     const read = ++observationRead.current;
@@ -790,6 +851,8 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
             keep={state && message?.author === 'tutor' ? <KeepReply conn={conn} lessonId={lessonId} messageId={message.id}
               objects={notebookObjects} sequence={state.sequence} savedId={keptReplies.get(message.id)}
               openCanvas={(id) => openClassroom('canvas', id)} styles={styles} /> : undefined}
+            questions={message?.author === 'tutor' && questionsByTurn.get(message.turnId)?.map((question) =>
+              <SaveQuestion key={question.id} conn={conn} question={question} saved={savedQuestions.has(question.id)} styles={styles} />)}
             suggestion={message?.author === 'tutor'
               ? explorations?.suggestions[state?.turns[message.turnId]?.learnerMessageId ?? ''] : undefined} />;
           if (!message) return row;
@@ -1068,6 +1131,7 @@ function makeStyles(colors: typeof import('./theme').colors, scale: number) { re
   statusTitle: { fontSize: 12 * scale, fontWeight: '600', color: colors.warnText },
   statusTitleFailed: { color: colors.errorText },
   statusDetail: { fontSize: 12 * scale, color: colors.secondary },
+  question: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.hairline, marginTop: 8, paddingTop: 8 },
   statusActions: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 4 },
   buttonSmall: { height: 28, paddingHorizontal: 12 },
   composer: { borderTopWidth: 1, borderTopColor: colors.hairline, padding: 12, gap: 8 },

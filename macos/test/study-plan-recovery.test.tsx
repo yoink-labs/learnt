@@ -33,6 +33,7 @@ async function mount(t: TestContext, suggestedDate: string | null, sharedSchedul
     sharedSchedule, activeStudyMs: 0, reviewIntervals: [], reviews: [],
   };
   const commands: StudyCommand[] = [];
+  const conceptOpens: { goalId: string; conceptId: string }[] = [];
   let loseReceipt = false;
   let refreshes = 0;
   let nextRefresh: Promise<void> | undefined;
@@ -70,7 +71,9 @@ async function mount(t: TestContext, suggestedDate: string | null, sharedSchedul
       void (delay ?? Promise.resolve()).then(() => api.studyPlan(plan.id)).then(setPlan, () => {});
     };
     return show ? <StudyPlanView conn={conn} plan={plan} colors={colors} scale={1} visible
-      onOpen={() => assert.fail('Recovery should stay on the plan')} onImport={() => {}} onAssessment={() => {}} onSettings={() => {}}
+      onOpen={() => assert.fail('Recovery should stay on the plan')}
+      onOpenConcept={(goalId, conceptId) => conceptOpens.push({ goalId, conceptId })}
+      onImport={() => {}} onAssessment={() => {}} onSettings={() => {}}
       refresh={retryRefresh} rescheduleRefresh={rescheduleRefresh} onRescheduleRefresh={setRescheduleRefresh} /> : null;
   }
   let tree!: ReactTestRenderer;
@@ -88,7 +91,7 @@ async function mount(t: TestContext, suggestedDate: string | null, sharedSchedul
   };
   const text = () => tree.root.findAllByType('NativeText').map((node) => node.children.join('')).join('\n');
   return {
-    initial, commands, button, press, text, read: () => api.studyPlan('goal'), refreshes: () => refreshes,
+    initial, commands, conceptOpens, button, press, text, read: () => api.studyPlan('goal'), refreshes: () => refreshes,
     loseReceipt: () => { loseReceipt = true; },
     delayRefresh: () => {
       let resolve!: () => void;
@@ -149,7 +152,7 @@ test('Mac dismisses a suggested study date without a write, then accepts exactly
 });
 
 test('Mac blocks repeat acceptance after success while a delayed refresh fails and is retried', async (t) => {
-  const openEvidence = t.mock.method(Linking, 'openURL', async () => {});
+  const openBrowser = t.mock.method(Linking, 'openURL', async () => {});
   const view = await mount(t, replacementDate);
   const refresh = view.delayRefresh();
   await view.press('Accept new date');
@@ -161,8 +164,9 @@ test('Mac blocks repeat acceptance after success while a delayed refresh fails a
   const blocked = view.button('Accept new date');
   assert.equal(blocked?.props.disabled, true);
   await act(async () => blocked?.props.onPress());
-  await view.press('View concept evidence in browser');
-  assert.deepEqual(openEvidence.mock.calls[0]?.arguments, ['http://127.0.0.1:8000/#/concepts/retry%20policy']);
+  await view.press('View concept evidence');
+  assert.deepEqual(view.conceptOpens, [{ goalId: view.initial.id, conceptId: missed.conceptId }]);
+  assert.equal(openBrowser.mock.callCount(), 0);
   assert.equal(view.commands.length, 1);
 
   await act(async () => refresh.reject(new Error('Plan unavailable')));
