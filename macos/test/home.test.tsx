@@ -21,6 +21,7 @@ import { MAX_PACK_FILE_BYTES, createHostApi, dueStudyItems, newCommandId, notebo
 import { AssessmentView } from '../src/AssessmentView';
 import type { HostConnection } from '../src/host';
 import type { HomeAttempt } from '../src/homeQuestionStorage';
+import type { NativeClassroomProps } from '../src/LessonView';
 import gridPack from '../../host/src/catalog/grid-pack.json';
 import gridTool from '../../host/src/catalog/grid-tool.json';
 import { API_PREFIX } from '@learnt/protocol';
@@ -2887,6 +2888,126 @@ test('Mac Study Plan resumes an unanswered diagnostic question and keeps its evi
         await rm(fixture, { recursive: true, force: true });
       }
     }
+  });
+
+test('Mac Study Plan opens each classroom submission with its frozen diagram and returns to the cited goal',
+  { timeout: 45_000 }, async (t) => {
+    const fixture = await mkdtemp(resolve('build', 'classroom-readiness-'));
+    let tree: ReactTestRenderer | undefined;
+    let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+    let stopHost: (() => Promise<void>) | undefined;
+    t.after(async () => {
+      try {
+        await browser?.close();
+        await act(async () => tree?.unmount());
+      } finally {
+        Reflect.deleteProperty(globalThis, 'learntTestLaunch');
+        try { await stopHost?.(); }
+        finally { await rm(fixture, { recursive: true, force: true }); }
+      }
+    });
+    const bundle = resolve(fixture, 'learnt.mjs');
+    await copyFile(hostBundle, bundle);
+    await symlink(resolve('../web/dist'), resolve(fixture, 'web'), 'dir');
+    const { hostUrl, token, stop } = await startHost(resolve(fixture, 'library'), undefined, { bundle });
+    stopHost = stop;
+    const launch = { token, session: '', ...questionFile(resolve(fixture, 'home-questions.json')) };
+    Object.assign(globalThis, { learntTestLaunch: launch });
+    const { default: App } = await import(new URL('./mac-home-app.mjs?classroom-readiness', import.meta.url).href);
+    await act(async () => { tree = create(<App hostUrl={hostUrl} windowId={windowId} />); });
+    await until(() => launch.session, 'native bearer sign-in');
+    const headers = { authorization: `Bearer ${launch.session}` };
+    const api = createHostApi({ baseUrl: hostUrl, headers: () => headers });
+    const seedGoal = async (title: string) => {
+      const { result } = await api.studyCommand({ kind: 'study.create', commandId: newCommandId(), target: {
+        title, description: 'Practice safe retries and cursor pagination.',
+        deadline: studyDate('UTC', new Date(Date.now() + 14 * 86_400_000)), timezone: 'UTC', availability: Array(7).fill(60),
+      } });
+      await until(async () => (await api.studyPlan(result.goalId)).research === 'ready', `plan for ${title}`);
+      return result.goalId;
+    };
+    const goalId = await seedGoal('API reliability');
+    const { result: { sessionLessonId: lessonId } } = await api.studyCommand({
+      kind: 'study.start', commandId: newCommandId(), goalId, activityId: 'retries',
+    });
+    assert.ok(lessonId);
+    const question = await until(async () => (await api.questions(lessonId)).questions[0]?.question, 'practice question');
+    const questionRef = { questionId: question.id, questionVersion: question.version };
+    const objectId = 'retry-window';
+    await api.command(lessonId, { kind: 'object.create', commandId: newCommandId(), objectId,
+      object: { kind: 'ring', text: 'Retry window', x: 60, y: 80, width: 180, height: 180 } });
+    const first = (await api.command<SubmitAnswerResult>(lessonId, {
+      kind: 'question.submit', commandId: newCommandId(), ...questionRef, answer: '2',
+    })).result.attempt;
+    await api.command(lessonId, { kind: 'object.update', commandId: newCommandId(), objectId,
+      expectedRevision: 1, patch: { x: 300 } });
+    await api.command(lessonId, { kind: 'question.record', commandId: newCommandId(), ...questionRef, evidence: { kind: 'hint' } });
+    const later = (await api.command<SubmitAnswerResult>(lessonId, {
+      kind: 'question.submit', commandId: newCommandId(), ...questionRef, answer: '3',
+    })).result.attempt;
+    const { items } = await api.studyPlan(goalId);
+    const tested = items.find(({ id }) => id === 'retries');
+    assert.deepEqual(tested?.evidence, { status: 'independent', lessonId, attemptId: first.id });
+    assert.deepEqual(tested.subsequentHelp, [{ lessonId, attemptId: later.id, assistance: ['feedback', 'hint'] }]);
+    assert.equal(first.objectRevisions[objectId], 1);
+    assert.equal(later.objectRevisions[objectId], 2);
+    const other = await seedGoal('API performance');
+    assert.equal((await api.studyLibrary()).active?.id, other);
+
+    const control = (label: string) => tree!.root.findAllByType('NativePressable').find((node) =>
+      node.props.testID === label || node.props.accessibilityLabel === label);
+    const press = async (label: string) => {
+      const action = await until(() => control(label), label);
+      await act(async () => action.props.onPress());
+    };
+    const selectedGoal = `study-goal-${goalId}`;
+    const independent = 'View classroom submission';
+    const helped = 'View classroom submission · Earlier feedback · Hint';
+    await press('open-study-plan');
+    await press(selectedGoal);
+    await until(() => control(helped), 'help recorded on the later submission');
+
+    const proof = process.env.LEARNT_E2E_PROOF === '1' ? resolve('../.ade/tmp/classroom-readiness-proof') : undefined;
+    browser = await chromium.launch();
+    const viewport = { width: 1440, height: 960 };
+    const context = await browser.newContext({ viewport, recordVideo: proof ? { dir: proof, size: viewport } : undefined });
+    const page = await context.newPage();
+    const viewId = `macview_${windowId}`;
+    await page.addInitScript((id) => Object.assign(window, { learntMacViewId: id }), viewId);
+    const savedView = { viewport: { x: 10, y: 20, zoom: 1 }, selectedObjectId: null, split: 0.34 };
+    await api.saveCanvasView(lessonId, viewId, savedView);
+
+    async function verifySubmission(label: string, id: string, number: number, ringCenter: string) {
+      await press(label);
+      const classroom = tree!.root.findByType('LearntClassroom');
+      const request: NativeClassroomProps['request'] = classroom.props.request;
+      assert.deepEqual(request, { mode: 'canvas', id: 0, draft: '', windowId, hostUrl, lessonId, attemptId: id });
+      // Drive the existing embedded exchange from the Mac renderer request.
+      const params = new URLSearchParams({ lesson: request.lessonId, attempt: request.attemptId! });
+      const exchange = await context.request.get(`${hostUrl}/auth/embedded?${params}`, { headers, maxRedirects: 0 });
+      assert.equal(exchange.status(), 303);
+      const url = new URL(exchange.headers().location!, hostUrl);
+      const route = `/api/v1/lessons/${lessonId}/attempts/${id}`;
+      const submission = page.waitForResponse((response) => response.ok() && new URL(response.url()).pathname === route);
+      await page.goto(url.href);
+      assert.equal((await (await submission).json()).attempt.id, id);
+      await expect(page.getByTestId('history-preview')).toContainText(`Attempt ${number} ·`);
+      const ring = page.locator(`[data-object-id="${objectId}"][role="img"]`);
+      await expect(ring).toBeVisible();
+      await expect(ring.locator('.cobj__ring')).toHaveAttribute('cx', ringCenter);
+      if (proof && number === 1) await page.screenshot({ path: resolve(proof, 'frozen-submission.png'), animations: 'disabled' });
+      if (proof) await delay(1800);
+      await press('back-to-study-goal');
+      assert.equal(tree!.root.findAllByType('LearntClassroom').length, 0);
+      await until(() => control(selectedGoal)?.props.accessibilityState.selected && control(helped), 'the same study goal and help row');
+    }
+
+    await verifySubmission(independent, first.id, 1, '150');
+    await verifySubmission(helped, later.id, 2, '390');
+    await context.close();
+    if (proof) await page.video()!.saveAs(resolve(proof, 'classroom-submissions.webm'));
+    assert.deepEqual((await api.canvasView(lessonId, viewId)).view?.viewport, savedView.viewport);
+    t.diagnostic('Mac opened attempt 1 at ring center 150 and the later helped attempt at 390. Both returned to API reliability.');
   });
 
 test('Mac authors a multiple-choice question and the saved version grades the exact selection',

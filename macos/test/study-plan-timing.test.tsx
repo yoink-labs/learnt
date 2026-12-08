@@ -65,7 +65,7 @@ async function mount(t: TestContext, sharedSchedule: 'flexible' | 'fixed' = 'fle
     return <StudyPlanView conn={conn} plan={plan} colors={colors} scale={1} visible
       onOpen={() => assert.fail('Timing edits should stay on the plan')}
       onOpenConcept={() => assert.fail('Timing edits should stay on the plan')}
-      onImport={() => {}} onAssessment={() => {}} onSettings={() => {}}
+      onImport={() => {}} onAssessment={() => {}} onClassroomAttempt={() => {}} onSettings={() => {}}
       rescheduleRefresh={rescheduleRefresh} onRescheduleRefresh={setRescheduleRefresh}
       refresh={() => { void api.studyPlan(plan.id).then(setPlan); }} />;
   }

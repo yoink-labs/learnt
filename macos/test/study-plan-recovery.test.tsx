@@ -73,7 +73,7 @@ async function mount(t: TestContext, suggestedDate: string | null, sharedSchedul
     return show ? <StudyPlanView conn={conn} plan={plan} colors={colors} scale={1} visible
       onOpen={() => assert.fail('Recovery should stay on the plan')}
       onOpenConcept={(goalId, conceptId) => conceptOpens.push({ goalId, conceptId })}
-      onImport={() => {}} onAssessment={() => {}} onSettings={() => {}}
+      onImport={() => {}} onAssessment={() => {}} onClassroomAttempt={() => {}} onSettings={() => {}}
       refresh={retryRefresh} rescheduleRefresh={rescheduleRefresh} onRescheduleRefresh={setRescheduleRefresh} /> : null;
   }
   let tree!: ReactTestRenderer;

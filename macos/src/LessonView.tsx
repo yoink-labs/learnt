@@ -346,6 +346,7 @@ interface ClassroomRequest {
   mode: 'chat' | 'canvas' | 'attach' | 'assets';
   objectId?: string;
   question?: QuestionVersionRef;
+  attemptId?: string;
   notebookSource?: Pick<NotebookSource, 'messageId' | 'canvasSequence'>;
   id: number;
   draft: string;
@@ -358,7 +359,7 @@ export interface NativeClassroomProps {
   pointerEvents?: never;
   style?: StyleProp<Omit<ViewStyle, 'pointerEvents'> & { pointerEvents?: never }>;
 }
-const EmbeddedClassroom = requireNativeComponent<NativeClassroomProps>('LearntClassroom');
+export const EmbeddedClassroom = requireNativeComponent<NativeClassroomProps>('LearntClassroom');
 
 /** The message a search result names, if it names one. */
 function targetMessage(target: SearchLocation | undefined): string | null {

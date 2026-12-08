@@ -21,7 +21,7 @@ const HELP_LABELS: Record<StudyHelpKind, string> = {
 };
 
 export function StudyPlanView({
-  conn, plan, onOpen, onOpenConcept, onImport, onAssessment, onSettings, refresh,
+  conn, plan, onOpen, onOpenConcept, onImport, onAssessment, onClassroomAttempt, onSettings, refresh,
   rescheduleRefresh, onRescheduleRefresh, colors, scale, visible,
 }: {
   conn: HostConnection;
@@ -36,6 +36,7 @@ export function StudyPlanView({
   scale: number;
   visible: boolean;
   onAssessment: (target: AssessmentTarget) => void;
+  onClassroomAttempt: (goalId: string, lessonId: string, attemptId: string) => void;
   onSettings(): void;
 }) {
   const styles = makeStyles(colors, scale);
@@ -116,17 +117,17 @@ export function StudyPlanView({
   const openSource = (source: StudySource) => {
     void Linking.openURL(source.url).catch(() => setFailure({ message: 'The source link could not be opened.' }));
   };
-  const openClassroomAttempt = (lessonId: string, attemptId: string) => {
+  const openReviewAttempt = (lessonId: string, attemptId: string) => {
     void Linking.openURL(`${conn.hostUrl}/#/lessons/${encodeURIComponent(lessonId)}?attempt=${encodeURIComponent(attemptId)}`)
       .catch((err: unknown) => setFailure({ message: errorText(err) }));
   };
   const attemptLink = ({ assessment, lessonId, attemptId }: StudyAttemptReference, help?: string) => {
     if (!attemptId || (!assessment && !lessonId)) return null;
-    const label = assessment ? 'View assessment submission' : 'View classroom submission in browser';
+    const label = assessment ? 'View assessment submission' : 'View classroom submission';
     return <Pressable accessibilityRole="link" accessibilityLabel={help ? `${label} · ${help}` : label}
       onPress={() => {
         if (assessment) onAssessment({ ...assessment, attemptId });
-        else if (lessonId) openClassroomAttempt(lessonId, attemptId);
+        else if (lessonId) onClassroomAttempt(plan.id, lessonId, attemptId);
       }}>
       <Text style={styles.link}>{label}</Text>
     </Pressable>;
@@ -236,7 +237,7 @@ export function StudyPlanView({
               ? `${review.reservation.minutes} min reserved on ${review.reservation.date}`
               : 'No review time reserved'}</Text>}
             {review.lessonId && <Pressable accessibilityRole="link" onPress={() => review.attemptId
-              ? openClassroomAttempt(review.lessonId!, review.attemptId) : onOpen(review.lessonId!)}>
+              ? openReviewAttempt(review.lessonId!, review.attemptId) : onOpen(review.lessonId!)}>
               <Text style={styles.link}>{review.attemptId ? 'View review attempt in browser' : 'Open review'}</Text>
             </Pressable>}
             {((!review.lessonId && (review.status === 'due' || review.status === 'overdue')) || review.needsFresh) &&
