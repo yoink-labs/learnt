@@ -32,6 +32,7 @@ import {
   type HttpError,
   type Observation,
   type ObjectCommandResult,
+  type PackLessonMaterial,
   type QuestionVersionRef,
   type StudyChangeDecision,
   type StudyChangeProposal,
@@ -68,6 +69,32 @@ function Action({ label, onPress, disabled, styles, link, expanded }: { label: s
     style={({ pressed }) => [styles.action, pressed && styles.actionPressed, disabled && styles.buttonDisabled]}>
     <Text style={styles.retry}>{label}</Text>
   </Pressable>;
+}
+
+function PackActivity({ material, imageSource, styles }: {
+  material: PackLessonMaterial; imageSource: HostConnection['imageSource']; styles: LessonStyles;
+}) {
+  const [explanationOpen, setExplanationOpen] = useState(false);
+  const { activity, packTitle, packAuthor, assets, sources } = material;
+  return <View style={styles.packActivity} testID="pack-activity">
+    <Text accessibilityRole="header" style={styles.body}>Pack activity</Text>
+    <Text style={styles.meta}>{packTitle} · {packAuthor}</Text>
+    <Text style={styles.body}>{activity.prompt}</Text>
+    {activity.diagram && <Text accessibilityRole="image" accessibilityLabel={activity.diagram.description}
+      style={[styles.body, styles.packDiagram]}>{activity.diagram.rows.join('\n')}</Text>}
+    {activity.position && <Text style={styles.meta}>Position · {activity.position.value}</Text>}
+    {assets?.map((asset) => <View key={asset.id} style={styles.attachment}>
+      <Text style={styles.body}>{asset.title}</Text>
+      <Image source={imageSource(asset.hash)} style={styles.photo} resizeMode="contain" accessibilityLabel={asset.title} />
+      {asset.caption && <Text style={styles.meta}>{asset.caption}</Text>}
+    </View>)}
+    <Action styles={styles} label={explanationOpen ? 'Hide explanation' : 'Show explanation'} expanded={explanationOpen}
+      onPress={() => setExplanationOpen(!explanationOpen)} />
+    {explanationOpen && <Text style={styles.body}>{activity.explanation}</Text>}
+    {sources.map((source) => <Text key={source.id} style={styles.meta}>
+      {[source.title, source.author, source.license].filter(Boolean).join(' · ')}
+    </Text>)}
+  </View>;
 }
 
 function StudyChange({ conn, lessonId, proposal, onStudy, styles }: {
@@ -821,7 +848,8 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
           </View>
         )}
         {error && <Text style={[styles.statusTitle, styles.statusTitleFailed]}>{error}</Text>}
-        {state && items.length === 0 && <Text style={styles.empty}>Ask anything to begin.</Text>}
+        {state?.packMaterial && <PackActivity material={state.packMaterial} imageSource={conn.imageSource} styles={styles} />}
+        {state && !state.packMaterial && items.length === 0 && <Text style={styles.empty}>Ask anything to begin.</Text>}
         {items.map((item) => {
           if (item.kind === 'status') {
             return (
@@ -1077,6 +1105,8 @@ function makeStyles(colors: typeof import('./theme').colors, scale: number) { re
   headerActions: { flexDirection: 'row', gap: 14, marginRight: 18 },
   attachment: { marginTop: 6, gap: 3 },
   photo: { width: 210, height: 158 },
+  packActivity: { alignSelf: 'stretch', borderRadius: 8, padding: 14, gap: 6, backgroundColor: colors.subtle },
+  packDiagram: { fontFamily: 'Menlo' },
   watch: { margin: 12, padding: 12, borderWidth: 1, borderColor: colors.tutorBadgeBg, borderRadius: 8, gap: 6 },
   watchPaused: { backgroundColor: colors.warnBg, borderColor: colors.warnText },
   watchQuote: { color: colors.secondary, backgroundColor: colors.subtle, padding: 6 },
