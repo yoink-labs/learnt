@@ -126,6 +126,71 @@ it("checks numbered choices and submits multiline code with whitespace intact", 
   }
 });
 
+it("resumes unsubmitted choices and rejects a draft for an outdated question", async () => {
+  const tutor = new FakeAdapter({ auto: false });
+  const { browser, close, terminal } = await classroom(tutor);
+  try {
+    const lesson = await browser.createLesson("Python lists");
+    const { turnId } = (await browser.send(lesson, "Ask me about Python lists.")).json().result;
+    await expect.poll(() => tutor.sinks.has(turnId)).toBe(true);
+    const open = (prompt: string) => browser.host.questions.apply(lesson, {
+      kind: "question.open", commandId: cid(), questionId: "lists", prompt,
+      criteria: { kind: "multiple_choice", options: ["[]", "()", "list()"], key: [0, 2] },
+    }, { author: "tutor", turnId });
+    open("Which expressions create a list?");
+    tutor.release(turnId);
+    await browser.waitSettled(lesson);
+    const connection = await connectTerminal(browser.host.settings.dataDir, browser.port);
+    const questionState = async () => (await connection.api.questions(lesson)).questions[0]!;
+
+    const saved = await terminal(":lessons\n:open 1\n:choose 1 3\n:quit\n");
+    expect(saved).toContain("Choices saved: 1, 3. Use :check to submit them.");
+    expect(await questionState()).toMatchObject({ answerDraft: { choices: [0, 2] }, attempts: [], evidence: [] });
+
+    const reopened = await terminal(":resume\n:show\n:quit\n");
+    expect(reopened).toContain("Saved choices: 1, 3. Use :check to submit them.");
+    expect((await questionState()).attempts).toEqual([]);
+
+    const checked = await terminal(":resume\n:check\n:show\n:quit\n");
+    expect(checked).toContain("Your selection is correct.");
+    expect(checked.split("Your selection is correct.").at(-1)).not.toContain("Saved choices:");
+    const submitted = await questionState();
+    expect(submitted.attempts).toEqual([expect.objectContaining({
+      number: 1, questionVersion: 1, result: expect.objectContaining({ correct: true, choices: [0, 2] }),
+    })]);
+    expect(submitted.answerDraft).toBeUndefined();
+
+    open("Which expressions create a new list?");
+    const save = connection.api.saveAnswerDraft;
+    connection.api.saveAnswerDraft = (...args) => {
+      open("Which expressions create a new empty list?");
+      return save(...args);
+    };
+    const stale = await terminal(":resume\n:choose 1 3\n:show\n:quit\n", connection);
+    expect(stale).toContain("The question changed (now version 3).");
+    expect(stale).not.toContain("Choices saved:");
+    const revised = await questionState();
+    expect(revised.question.version).toBe(3);
+    expect(revised.attempts).toEqual(submitted.attempts);
+    expect(revised.answerDraft).toBeUndefined();
+    expect(browser.host.db.get("SELECT 1 FROM question_answer_drafts WHERE question_id = ?", "lists")).toBeUndefined();
+
+    const cleared = await terminal(":choose 1 3\n:choose\n:show\n:check\n:quit\n");
+    expect(cleared).toContain("Saved choices cleared.");
+    expect(cleared).not.toContain("Saved choices:");
+    expect(cleared).toContain("Use :choose to save choices or :check followed by the choice numbers.");
+    expect(await questionState()).toMatchObject({ answerDraft: { choices: [] }, attempts: submitted.attempts });
+
+    const skipped = await terminal(":choose 1 3\n:skip\n:show\n:check\n:quit\n");
+    expect(skipped).toContain("Question skipped.");
+    expect(skipped).not.toContain("Saved choices:");
+    expect(skipped).toContain("No question is open.");
+    expect((await questionState()).attempts).toEqual(submitted.attempts);
+  } finally {
+    await close();
+  }
+});
+
 it("syncs downloaded terminal responses on reconnect and recovers Markdown feedback after lost receipts", async () => {
   const reviews: Record<string, unknown>[] = [];
   class PracticeTutor extends DemoAdapter {

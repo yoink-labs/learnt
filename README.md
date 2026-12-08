@@ -69,6 +69,9 @@ save it as the terminal's message draft, `:send` to send it, and `:show` to
 refresh the transcript, question, draft, and diagram. The terminal keeps its
 own per-lesson composer draft and shows committed tutor replies as they arrive.
 Math appears as LaTeX source. For a typed question, use `:check <answer>`.
+For a choice question, use `:choose 1 3` to save a selection and resume it later,
+`:choose` to clear it, and `:check` to submit it. You can also submit choice
+numbers directly with `:check 1 3`.
 For a diagram question, review the ring centers, radii and candidate marks,
 place candidates with `:mark <x> <y>`, and use `:check` to submit them. Use
 `:skip` to move past an open question without submitting an answer. Type `:help`
