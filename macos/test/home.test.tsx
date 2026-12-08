@@ -11,16 +11,22 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { createHostApi, newCommandId, studyDate, type CanvasObject, type KeepReplyCommand, type ObjectCommandResult } from '@learnt/protocol';
+import { createHostApi, dueStudyItems, newCommandId, studyDate, type CanvasObject, type KeepReplyCommand,
+  type ObjectCommandResult, type StudyCommandResult, type SubmitAnswerResult } from '@learnt/protocol';
 import type { HomeAttempt } from '../src/homeQuestionStorage';
 
 const hostBundle = resolve('../host/dist/learnt.mjs');
 const WebSocket = createRequire(hostBundle)('ws');
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, WebSocket });
 
-async function startHost(library: string) {
+async function startHost(library: string, times?: { before: Date; after: Date }) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('LEARNT_')));
-  const child = spawn(process.execPath, [hostBundle, '--packaged-host', '1'.repeat(64)], {
+  const clock = times ? ['--import', `data:text/javascript,${encodeURIComponent(`
+    import { mock } from 'node:test';
+    mock.timers.enable({ apis: ['Date'], now: ${times.before.getTime()} });
+    process.once('SIGUSR2', () => mock.timers.setTime(${times.after.getTime()}));
+  `)}`] : [];
+  const child = spawn(process.execPath, [...clock, hostBundle, '--packaged-host', '1'.repeat(64)], {
     env: { ...env, LEARNT_DATA_DIR: library, LEARNT_DEMO_DELAY_MS: '0' },
     stdio: ['pipe', 'pipe', 'inherit'],
   });
@@ -39,7 +45,9 @@ async function startHost(library: string) {
     ]);
     const { hostUrl, token } = JSON.parse(line);
     assert.ok(hostUrl && token, 'Demo host must issue a native launch handoff');
-    return { hostUrl: String(hostUrl), token: String(token), stop };
+    return { hostUrl: String(hostUrl), token: String(token), stop, advanceClock() {
+      assert.ok(times && child.kill('SIGUSR2'), 'advance the running Demo host clock');
+    } };
   } catch (err) {
     await stop().catch(() => {});
     throw err;
@@ -314,6 +322,146 @@ test('Mac Home persists isolated question retries, respects Settings, continues 
       console.log('Never-started draft survived restart and a normal start opened the new classroom');
     } finally {
       await unmount();
+      try { await host?.stop(); }
+      finally {
+        Reflect.deleteProperty(globalThis, 'learntTestLaunch');
+        await rm(fixture, { recursive: true, force: true });
+      }
+    }
+  });
+
+test('Mac Home starts the only due review, resumes it, and hides finished and upcoming reviews',
+  { timeout: 45_000 }, async () => {
+    const fixture = await mkdtemp(resolve('build', 'home-review-'));
+    const library = resolve(fixture, 'library');
+    const storage = questionFile(resolve(fixture, 'home-questions.json'));
+    const today = studyDate('UTC');
+    const lateToday = new Date(`${today}T23:30:00Z`);
+    const reviewTime = new Date(lateToday.getTime() + 60 * 60 * 1000);
+    const realFetch = globalThis.fetch;
+    let host: Awaited<ReturnType<typeof startHost>> | undefined;
+    let tree: ReactTestRenderer | undefined;
+    const find = (id: string) => tree?.root.findAllByProps({ testID: id })[0];
+    const node = (id: string) => until(() => find(id), id);
+    const press = async (id: string) => {
+      const button = await node(id);
+      assert.ok(!button.props.disabled, `${id} is enabled`);
+      await act(async () => { button.props.onPress(); });
+    };
+
+    try {
+      host = await startHost(library, { before: lateToday, after: reviewTime });
+      const { hostUrl, token } = host;
+      const launch = { token, session: '', ...storage };
+      Object.assign(globalThis, { learntTestLaunch: launch });
+      const { default: App } = await import(new URL('./mac-home-app.mjs?due-review', import.meta.url).href);
+      await act(async () => { tree = create(<App hostUrl={hostUrl} windowId={windowId} />); });
+      await until(() => launch.session, 'native bearer sign-in');
+      const api = createHostApi({ baseUrl: hostUrl, headers: () => ({ authorization: `Bearer ${launch.session}` }) });
+      const { result: { goalId } } = await api.studyCommand({
+        kind: 'study.import', commandId: newCommandId(),
+        share: {
+          format: 'learnt.study-plan', version: 1,
+          target: { title: 'API interview', description: 'Practice API integration', deadline: studyDate('UTC', reviewTime), timezone: 'UTC' },
+          timeline: { kind: 'fixed', dates: { retries: today } },
+          proposal: {
+            summary: 'Practice API essentials.',
+            sources: [{ kind: 'official', title: 'Stripe API', url: 'https://docs.stripe.com/api/idempotent_requests' }],
+            activities: [
+              { id: 'retries', skillId: 'backend.idempotency', title: 'Safe retries', description: 'Handle a lost response.', minutes: 15, sourceIndexes: [0] },
+            ],
+          },
+        },
+      });
+      await press('home-due-retries');
+      await node('tutor-message');
+      const sessionId = (await api.studyPlan(goalId)).items[0]?.lessonId;
+      assert.ok(sessionId);
+
+      const answer = async (lessonId: string, value: string, correct = true) => {
+        const question = await until(async () => (await api.questions(lessonId)).questions.at(-1)?.question, 'Demo question');
+        const { result: { attempt } } = await api.command<SubmitAnswerResult>(lessonId, {
+          kind: 'question.submit', commandId: newCommandId(), questionId: question.id, questionVersion: question.version, answer: value,
+        });
+        assert.equal(attempt.result.correct, correct);
+      };
+      const emptyDue = () => tree?.root.findAllByType('NativeText').find((item) => item.props.children === 'Nothing due today.');
+      const reviewButton = 'home-review-retries-0';
+      await answer(sessionId, '2');
+      const completedPractice = await api.studyPlan(goalId);
+      assert.deepEqual(dueStudyItems(completedPractice), []);
+      assert.deepEqual(completedPractice.reviews.map(({ status }) => status), ['upcoming']);
+      await press('open-home');
+      await until(emptyDue, 'empty due card while the first review is upcoming');
+      assert.equal(find(reviewButton), undefined);
+
+      // Cross the plan's UTC date boundary within the same native session.
+      host.advanceClock();
+      const duePlan = await until(async () => {
+        const plan = await api.studyPlan(goalId);
+        return plan.today === studyDate('UTC', reviewTime) ? plan : undefined;
+      }, 'host plan on the next UTC date');
+      await press('open-search');
+      await press('open-home');
+      assert.deepEqual(dueStudyItems(duePlan), []);
+      assert.deepEqual(duePlan.reviews.map(({ status }) => status), ['due']);
+      assert.equal((await node(reviewButton)).props.accessibilityLabel, 'Start review: Safe retries');
+      assert.equal(emptyDue(), undefined);
+      assert.equal(find('home-due-retries'), undefined);
+
+      const opened = async (lessonId: string) => {
+        await until(() => find('lesson-title')?.props.children === 'Review · Safe retries', 'review classroom');
+        assert.ok(tree?.root.findAllByProps({ lessonId, windowId }).length, 'Mac mounts the classroom with the receipt lesson ID');
+      };
+      const reviewCommands: { step: number; fresh: boolean }[] = [];
+      let reviewId: string | undefined;
+      globalThis.fetch = async (...args: Parameters<typeof fetch>) => {
+        const command = JSON.parse(String(args[1]?.body ?? '{}'));
+        const response = await realFetch(...args);
+        if (command.kind === 'study.review') {
+          assert.equal(command.goalId, goalId);
+          assert.equal(command.activityId, 'retries');
+          reviewCommands.push({ step: command.step, fresh: command.fresh });
+          assert.ok(response.ok);
+          const { result } = await response.clone().json() as { result: StudyCommandResult };
+          reviewId = result.sessionLessonId;
+        }
+        return response;
+      };
+      await press(reviewButton);
+      const startedReview = await until(() => reviewId, 'study.review receipt');
+      await opened(startedReview);
+      console.log('One due review and zero due activities → Start review opens the exact study.review receipt lesson');
+
+      await press('open-home');
+      assert.equal((await node(reviewButton)).props.accessibilityLabel, 'Resume review: Safe retries');
+      await press(reviewButton);
+      await opened(startedReview);
+      assert.deepEqual(reviewCommands, [{ step: 0, fresh: false }]);
+      console.log('Resume review reopens the same lesson without another study.review command');
+
+      await answer(startedReview, '6', false);
+      await until(async () => (await api.studyPlan(goalId)).reviews[0]?.needsFresh, 'review ready for a fresh problem');
+      await press('open-home');
+      assert.equal((await node(reviewButton)).props.accessibilityLabel, 'Try a fresh problem: Safe retries');
+      await press(reviewButton);
+      await until(async () => (await api.questions(startedReview)).questions.length === 2, 'fresh question in the same review');
+      await opened(startedReview);
+      assert.equal(reviewId, startedReview);
+      assert.deepEqual(reviewCommands, [{ step: 0, fresh: false }, { step: 0, fresh: true }]);
+      console.log('Try a fresh problem opens the same review with a new exercise');
+
+      await answer(startedReview, '9');
+      const reviewed = await api.studyPlan(goalId);
+      assert.deepEqual(reviewed.reviews.map(({ status }) => status), ['upcoming', 'completed']);
+      await press('open-home');
+      await until(emptyDue, 'empty due card after review completion');
+      assert.equal(find(reviewButton), undefined);
+      assert.equal(find('home-review-retries-1'), undefined);
+      console.log('Completed and upcoming reviews are omitted and Home shows Nothing due today');
+    } finally {
+      globalThis.fetch = realFetch;
+      if (tree) await act(async () => tree?.unmount());
       try { await host?.stop(); }
       finally {
         Reflect.deleteProperty(globalThis, 'learntTestLaunch');
