@@ -23,7 +23,7 @@ import {
   type SaveViewStateRequest,
   type ViewState,
 } from "@learnt/protocol";
-import { HttpError } from "../api.ts";
+import { api, HttpError } from "../api.ts";
 
 /** The host rejected an edit as stale (or the object's deleted state changed); `current` is its latest object. */
 export class ConflictError extends HttpError {
@@ -58,7 +58,7 @@ export const canvasApi = {
   command: (lessonId: string, command: ObjectCommand) =>
     send<CommandReceipt<ObjectCommandResult>>(`${lessonPath(lessonId)}/commands`, { method: "POST", body: JSON.stringify(command) }),
   historyCommand: (lessonId: string, command: HistoryCommand) =>
-    send<CommandReceipt<HistoryCommandResult>>(`${lessonPath(lessonId)}/commands`, { method: "POST", body: JSON.stringify(command) }),
+    api.command<HistoryCommandResult>(lessonId, command),
   attempt: (lessonId: string, id: string) =>
     send<{ attempt: Attempt; question: Question; objects: CanvasObject[] }>(`${lessonPath(lessonId)}/attempts/${encodeURIComponent(id)}`, { method: "GET" }),
   questions: (lessonId: string) => send<LessonQuestions>(`${lessonPath(lessonId)}/questions`, { method: "GET" }),

@@ -61,7 +61,7 @@ export function openLabel(result: SearchResult): string {
     case "message":
       return result.kind === "asset" ? "Go to attachment in chat" : "Go to exchange";
     case "question":
-      return "Go to exchange";
+      return "Open question";
     case "object":
       return result.location.revision === undefined ? "Go to photo on canvas" : `Go to diagram (rev ${result.location.revision})`;
     case "card":

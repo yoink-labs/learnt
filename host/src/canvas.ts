@@ -48,7 +48,7 @@ import {
   type RevisionMeta,
   type RevisionOp,
   type SaveViewStateRequest,
-  type TutorUndoPreview,
+  type UndoPreview,
   type ViewState,
 } from "@learnt/protocol";
 import { getCodeRun } from "./codeRuns.ts";
@@ -707,12 +707,24 @@ export class CanvasStore {
         return this.writeHistory(lessonId, cmd, digest, "undo", cmd.gestureId, actor,
           preview.changes.map(({ current, proposed }) => ({ current, next: stateOf(proposed) })));
       }
-      const action = cmd.kind === "canvas.undo" ? "undo" : "redo";
       const { done, undone } = this.stacks(lessonId);
+      if (cmd.kind === "canvas.confirm_undo") {
+        const preview = done.at(-1) === cmd.gestureId ? this.planUndo(lessonId, cmd.gestureId, "learner") : null;
+        if (!preview || preview.previewToken !== cmd.previewToken) {
+          throw new CommandRejected("history_moved", "The canvas changed. Press Undo to review the latest step.", 409);
+        }
+        return this.writeHistory(lessonId, cmd, digest, "undo", cmd.gestureId, actor,
+          preview.changes.map(({ current, proposed }) => ({ current, next: stateOf(proposed) })));
+      }
+      const action = cmd.kind === "canvas.undo" ? "undo" : "redo";
       const target = (action === "undo" ? done : undone).at(-1);
       if (!target) throw new CommandRejected(`nothing_to_${action}`, `There is nothing to ${action}.`, 409);
       if (cmd.expectedGestureId !== undefined && cmd.expectedGestureId !== target) {
         throw new CommandRejected("history_moved", `The canvas history changed; ${action} again to apply it to the latest step.`, 409);
+      }
+      if (action === "redo") {
+        const reviewed = this.redoReviewedUndo(lessonId, target);
+        if (reviewed) return this.writeHistory(lessonId, cmd, digest, action, target, actor, reviewed);
       }
 
       const revs = this.db.all(
@@ -747,16 +759,45 @@ export class CanvasStore {
           objectId, first.revision!, last.revision!, target,
         );
         if (competing || !sameState(stateOf(current), expected)) {
+          const undoPreview = action === "undo" ? this.planUndo(lessonId, target, "learner") : null;
           throw new CommandRejected(
             "history_conflict",
             `Can't ${action} that step: this ${noun(stateOf(current))} was changed after it.`,
             409,
-            { current },
+            { current, ...(undoPreview && { undoPreview }) },
           );
         }
         changes.push({ current, next });
       }
       return this.writeHistory(lessonId, cmd, digest, action, target, actor, changes);
+    });
+  }
+
+  /** Redo a confirmed undo by restoring the values it displaced. */
+  private redoReviewedUndo(lessonId: string, target: string): { current: CanvasObject; next: State }[] | null {
+    const undo = this.db.get(
+      `SELECT r.command_id, c.kind FROM object_revisions r JOIN command_receipts c ON c.command_id = r.command_id
+       WHERE r.lesson_id = ? AND r.history_action = 'undo' AND r.target_gesture_id = ? ORDER BY r.sequence DESC LIMIT 1`,
+      lessonId, target,
+    );
+    if (undo?.kind !== "canvas.confirm_undo") return null;
+    const rows = this.db.all(
+      `SELECT r.object_id, r.revision, r.state_json, prior.state_json AS prior_state
+       FROM object_revisions r JOIN object_revisions prior ON prior.object_id = r.object_id AND prior.revision = r.parent_revision
+       WHERE r.lesson_id = ? AND r.command_id = ? ORDER BY r.sequence`,
+      lessonId, undo.command_id!,
+    );
+    return rows.map((row) => {
+      const current = this.current(lessonId, s(row.object_id));
+      const expected = JSON.parse(s(row.state_json)) as State;
+      const competing = this.db.get(
+        "SELECT 1 FROM object_revisions WHERE object_id = ? AND revision > ? AND author = 'tutor' LIMIT 1",
+        current.id, row.revision!,
+      );
+      if (competing || !sameState(stateOf(current), expected)) {
+        throw new CommandRejected("history_conflict", `Can't redo that step: this ${noun(stateOf(current))} was changed after it.`, 409, { current });
+      }
+      return { current, next: JSON.parse(s(row.prior_state)) as State };
     });
   }
 
@@ -787,19 +828,16 @@ export class CanvasStore {
     return { receipt, events, fresh: true };
   }
 
-  previewTutorUndo(lessonId: string, gestureId: string): TutorUndoPreview {
+  previewTutorUndo(lessonId: string, gestureId: string): UndoPreview {
     return this.db.read(() => this.planTutorUndo(lessonId, gestureId));
   }
 
-  private planTutorUndo(lessonId: string, gestureId: string): TutorUndoPreview {
+  private planTutorUndo(lessonId: string, gestureId: string): UndoPreview {
     this.store.lessonRow(lessonId);
-    const touched = this.db.all(
-      `SELECT object_id, MIN(revision) AS first FROM object_revisions
-       WHERE lesson_id = ? AND gesture_key = ? AND author = 'tutor' AND history_action IS NULL
-       GROUP BY object_id ORDER BY object_id`,
+    if (!gestureId.startsWith("turn:") || !this.db.get(
+      "SELECT 1 FROM object_revisions WHERE lesson_id = ? AND gesture_key = ? AND author = 'tutor' AND history_action IS NULL",
       lessonId, gestureId,
-    );
-    if (!gestureId.startsWith("turn:") || !touched.length) {
+    )) {
       throw new CommandRejected("not_found", "Select a tutor edit in this lesson.", 404);
     }
     if (this.db.get("SELECT 1 FROM turns WHERE lesson_id = ? AND id = ? AND status = 'streaming'", lessonId, gestureId.slice(5))) {
@@ -811,7 +849,19 @@ export class CanvasStore {
     )) {
       throw new CommandRejected("history_moved", "This tutor edit was already undone.", 409);
     }
-    const changes: TutorUndoPreview["changes"] = [];
+    const preview = this.planUndo(lessonId, gestureId, "tutor");
+    if (!preview) throw new CommandRejected("history_moved", "This tutor edit has no changes to undo.", 409);
+    return preview;
+  }
+
+  private planUndo(lessonId: string, gestureId: string, author: EditAuthor): UndoPreview | null {
+    const touched = this.db.all(
+      `SELECT object_id, MIN(revision) AS first FROM object_revisions
+       WHERE lesson_id = ? AND gesture_key = ? AND author = ? AND history_action IS NULL
+       GROUP BY object_id ORDER BY object_id`,
+      lessonId, gestureId, author,
+    );
+    const changes: UndoPreview["changes"] = [];
     const revisions = touched.map(({ object_id, first }) => {
       const current = this.current(lessonId, s(object_id));
       const rows = this.db.all(
@@ -828,7 +878,7 @@ export class CanvasStore {
         const after = JSON.parse(s(row.state_json)) as State;
         for (const field of changedFields(before, after)) {
           if (row.gesture_key === gestureId) {
-            // An intervening edit is the baseline for any later tutor change to the same field.
+            // An intervening edit is the baseline for the next change in this step to the same field.
             const previous = reversal.get(field);
             reversal.set(field, {
               before: !previous || overlapping.has(field) ? before[field] : previous.before,
@@ -855,15 +905,15 @@ export class CanvasStore {
       }
       return [current.id, current.revision];
     });
-    if (!changes.length) throw new CommandRejected("history_moved", "This tutor edit has no changes to undo.", 409);
-    const attachments = this.tutorUndoAttachments(lessonId, changes);
+    if (!changes.length) return null;
+    const attachments = this.undoAttachments(lessonId, changes);
     revisions.push(...attachments.map(({ objectId, revision }) => [objectId, revision]));
     const affectedAttachments = attachments.map(({ revision: _revision, ...attachment }) => attachment);
-    return { gestureId, changes, affectedAttachments, previewToken: payloadHash(`tutor-undo:${lessonId}`, { gestureId, revisions }) };
+    return { gestureId, changes, affectedAttachments, previewToken: payloadHash(`${author}-undo:${lessonId}`, { gestureId, revisions }) };
   }
 
-  private tutorUndoAttachments(lessonId: string, changes: TutorUndoPreview["changes"]):
-    (TutorUndoPreview["affectedAttachments"][number] & { revision: number })[] {
+  private undoAttachments(lessonId: string, changes: UndoPreview["changes"]):
+    (UndoPreview["affectedAttachments"][number] & { revision: number })[] {
     const movesAttachments = changes.some(({ current, proposed }) =>
       (["x", "y", "width", "height", "deleted", "anchorId"] as const).some((field) => current[field] !== proposed[field]));
     if (!movesAttachments) return [];
@@ -874,7 +924,7 @@ export class CanvasStore {
       ...live.filter((object) => !proposed.has(object.id)),
       ...changes.map((change) => change.proposed).filter((object) => !object.deleted),
     ]).map((object) => [object.id, object]));
-    const attachments: (TutorUndoPreview["affectedAttachments"][number] & { revision: number })[] = [];
+    const attachments: (UndoPreview["affectedAttachments"][number] & { revision: number })[] = [];
     for (const { id, text, revision, anchorId, fromId, toId } of live) {
       if (proposed.has(id) || (!anchorId && !fromId && !toId)) continue;
       const a = before.get(id);

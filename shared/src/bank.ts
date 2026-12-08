@@ -61,6 +61,8 @@ export interface CardPractice {
 export interface BankEntry {
   card: BankCard;
   lessonTitle: string;
+  /** Current titles of study goals that use this lesson, when supplied by the host. */
+  goalTitles?: string[];
   /** The question at the saved version. */
   question: Question;
   /** The first answer, preserved (attempt 1), or null while unanswered. */
@@ -195,12 +197,15 @@ export function bankTopics(cards: readonly BankEntry[]): string[] {
   return [...new Set(cards.map((c) => c.question.topic ?? "general"))];
 }
 
-/** Find a card by topic, lesson or goal: every word must appear in the prompt, skill, topic or lesson title. */
+/** Find a card by topic, lesson or goal. Every query word must match some searchable text. */
 export function filterBank(cards: readonly BankEntry[], query: string, topic: string | null = null): BankEntry[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   return cards.filter((c) => {
     if (topic && (c.question.topic ?? "general") !== topic) return false;
-    const hay = [c.question.prompt, c.question.skill.label, c.question.topic ?? "", c.lessonTitle, c.card.reason ?? ""].join(" ").toLowerCase();
+    const hay = [
+      c.question.prompt, c.question.skill.label, c.question.topic ?? "", c.lessonTitle, c.card.reason ?? "",
+      ...(c.goalTitles ?? []),
+    ].join(" ").toLowerCase();
     return words.every((w) => hay.includes(w));
   });
 }

@@ -48,6 +48,7 @@ export interface QuestionCardProps {
   draftScope?: string;
   hidden?: boolean;
   readOnly?: boolean;
+  indexedVersion?: number;
   /** Open “Why does the tutor think this?” on an observation (S12). */
   onWhy?(observationId: string): void;
   /** Saved cards by question ID (S13): a saved question shows Open in bank instead of Save. */
@@ -58,7 +59,7 @@ export interface QuestionCardProps {
   saving?: string | null;
 }
 
-export function QuestionCard({ view, answers, markCount, marking, viewing, submittedQuestion, onMarkTool, onCheck, onWhy, savedCards, onSave, saving, onPause, draftScope, hidden, readOnly }: QuestionCardProps) {
+export function QuestionCard({ view, answers, markCount, marking, viewing, submittedQuestion, onMarkTool, onCheck, onWhy, savedCards, onSave, saving, onPause, draftScope, hidden, readOnly, indexedVersion }: QuestionCardProps) {
   const [confirmReveal, setConfirmReveal] = useState<string | null>(null);
   /** Typed answers being written, per question (S12). */
   const [typed, setTyped] = useState<Record<string, string>>(() => {
@@ -149,6 +150,9 @@ export function QuestionCard({ view, answers, markCount, marking, viewing, submi
           </span>
         )}
       </div>
+      {indexedVersion !== undefined && indexedVersion !== question.version && (
+        <p className="meta" role="status">Library found version {indexedVersion}. This question has changed. Showing version {question.version}.</p>
+      )}
       {question.target && (
         <p className="question-card__target" data-testid="fresh-exercise">
           <span className="pill pill--fresh">Fresh example</span> Aimed at: <strong>{question.target.step}</strong>

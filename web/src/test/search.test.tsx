@@ -121,8 +121,19 @@ describe("search results", () => {
 describe("locations and routes", () => {
   it("links each location to the web route that opens it", () => {
     expect(searchLink(lesson.location)).toBe("/lessons/lsn_1");
-    expect(searchLink({ kind: "question", lessonId: "l", questionId: "q", version: 1, messageId: null })).toBe("/lessons/l");
-    expect(searchLink({ kind: "question", lessonId: "l", questionId: "q", version: 1, messageId: "m" })).toBe("/lessons/l?message=m");
+  });
+
+  it("opens each question in the same exchange by its own ID and indexed version", () => {
+    const first = searchLink({ kind: "question", lessonId: "l", questionId: "q/1", version: 1, messageId: "m" });
+    const second = searchLink({ kind: "question", lessonId: "l", questionId: "q+2", version: 2, messageId: "m" });
+    const noExchange = searchLink({ kind: "question", lessonId: "l", questionId: "q/1", version: 1, messageId: null });
+    expect(first).toBe("/lessons/l?question=q%2F1&version=1&message=m");
+    expect(second).toBe("/lessons/l?question=q%2B2&version=2&message=m");
+    expect(noExchange).toBe("/lessons/l?question=q%2F1&version=1");
+    expect(parseRoute(`#${first}`)).toMatchObject({ target: { kind: "question", id: "q/1", version: 1 } });
+    expect(parseRoute(`#${second}`)).toMatchObject({ target: { kind: "question", id: "q+2", version: 2 } });
+    expect(parseRoute(`#${noExchange}`)).toMatchObject({ target: { kind: "question", id: "q/1", version: 1 } });
+    expect(parseRoute("#/lessons/l?question=q&version=-1&message=m")).toMatchObject({ target: { kind: "message", id: "m" } });
   });
 
   it("parses the Library route with its query and filter, and a canvas target with its revision", () => {

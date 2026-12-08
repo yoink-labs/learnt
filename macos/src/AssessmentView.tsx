@@ -133,6 +133,7 @@ export function AssessmentView({ conn, target, onOpenLesson }: {
           <Text style={styles.meta}>{ASSESSMENT_FORMATS[preview.format].rules}</Text>
           {preview.items.map((item, i) => <View key={i} style={styles.item}>
             <View><Text style={styles.body}>{i + 1}.</Text><Prose style={styles.body} text={item.prompt} /></View>
+            <EvaluationCriteria item={item} />
             {item.diagram && <Text style={styles.meta}>Canvas revision {item.diagram.sequence}</Text>}
           </View>)}
           <Button label="Start round" primary disabled={busy || !preview.items.length} onPress={() => {
@@ -196,6 +197,14 @@ function Attempt({ item, attempt, deferred }: { item: AssessmentItem; attempt: A
   </View>;
 }
 
+function EvaluationCriteria({ item }: { item: AssessmentItem }) {
+  if (!item.publicCriteria) return null;
+  return <View style={styles.item}>
+    <Text style={styles.heading}>Evaluation criteria</Text>
+    <Prose style={styles.body} text={item.publicCriteria} />
+  </View>;
+}
+
 function Pending({ item, response, index, last, pair, busy, act, onOpenLesson }: {
   item: AssessmentItem; response: AssessmentResponse; index: number; last: boolean; pair: boolean; busy: boolean; act: Act; onOpenLesson: OpenLesson;
 }) {
@@ -215,6 +224,7 @@ function Pending({ item, response, index, last, pair, busy, act, onOpenLesson }:
   return <View style={styles.card}>
     <Text style={styles.meta}>Question {index + 1} · {item.skill.label}</Text>
     <Prose style={styles.heading} text={item.prompt} />
+    <EvaluationCriteria item={item} />
     {submission ? <Attempt item={item} attempt={submission} deferred={!pair} /> : item.diagram
       ? <DiagramAnswer item={item} answer={answer} change={setLocal} /> : item.options
         ? <View style={styles.item}>{item.options.map((option, i) => {

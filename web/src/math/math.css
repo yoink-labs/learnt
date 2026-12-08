@@ -2,6 +2,9 @@
 .equation--block { display: block; min-width: 0; max-width: 100%; margin-block: .3em; }
 .equation--block .equation__typeset { display: block; overflow-x: auto; overflow-y: hidden; padding: .15em 0; }
 .equation--block math { width: max-content; min-width: 100%; }
+/* Honor KaTeX's two-column alignment in browsers that center MathML cells by default. */
+.equation mtable[columnalign="right left"] > mtr > mtd:first-child { text-align: right; }
+.equation mtable[columnalign="right left"] > mtr > mtd:nth-child(2) { text-align: left; }
 .equation__error { color: var(--status-diff-text); }
 .equation__error span, .equation__copy { font-size: .78em; margin-inline-start: .4em; }
 .equation__copy { white-space: nowrap; }

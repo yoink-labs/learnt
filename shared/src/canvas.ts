@@ -199,10 +199,18 @@ export interface UndoTutorCommand {
   previewToken: string;
 }
 
-export type HistoryCommand = UndoCommand | RedoCommand | UndoTutorCommand;
+export interface ConfirmUndoCommand {
+  commandId: string;
+  kind: "canvas.confirm_undo";
+  gestureId: string;
+  /** Binds confirmation to the latest learner gesture and the reviewed revisions. */
+  previewToken: string;
+}
+
+export type HistoryCommand = UndoCommand | RedoCommand | UndoTutorCommand | ConfirmUndoCommand;
 
 export function isHistoryCommand(cmd: { kind: string }): cmd is HistoryCommand {
-  return cmd.kind === "canvas.undo" || cmd.kind === "canvas.redo" || cmd.kind === "canvas.undo_tutor";
+  return cmd.kind === "canvas.undo" || cmd.kind === "canvas.redo" || cmd.kind === "canvas.undo_tutor" || cmd.kind === "canvas.confirm_undo";
 }
 
 export interface HistoryCommandResult {
@@ -300,7 +308,7 @@ export interface CanvasHistory {
   redo: HistoryStep | null;
 }
 
-export interface TutorUndoPreview {
+export interface UndoPreview {
   gestureId: string;
   previewToken: string;
   changes: {
@@ -316,6 +324,8 @@ export interface TutorUndoPreview {
     effect: "label_hidden" | "label_shown" | "label_moved" | "arrow_changed";
   }[];
 }
+
+export type TutorUndoPreview = UndoPreview;
 
 /** GET /lessons/{id}/canvas?atSequence=N — read-only canvas version. */
 export interface CanvasAtSequence {
