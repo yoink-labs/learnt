@@ -467,6 +467,12 @@ it("exchanges only a valid native bearer for the loopback embedded classroom coo
   const lessonLink = "/?mac=1#/lessons/" + lesson;
   const landing = async (query: string) => (await host.get(path + query, { authorization })).headers.location;
   expect(await landing("&question=q%2B2%2F%23&version=2")).toBe(lessonLink + "?question=q%2B2%2F%23&version=2");
+  const sourceLink = "/?mac=1&notebookSource=1#/lessons/" + lesson;
+  expect(await landing("&message=source%2B2%2F%23&at=4")).toBe(sourceLink + "?message=source%2B2%2F%23&at=4");
+  expect(await landing("&message=m&at=0")).toBe(sourceLink + "?message=m&at=0");
+  for (const query of ["&message=m", "&message=m&at=", "&message=m&at=%20", "&message=m&at=-1", "&message=m&at=1.5", "&at=4"]) {
+    expect(await landing(query)).toBe(lessonLink);
+  }
   for (const query of ["&question=q", "&question=q&version=0", "&question=q&version=-1", "&question=q&version=1.5", "&question=q&version=two", "&question=&version=1", "&version=1"]) {
     expect(await landing(query)).toBe(lessonLink);
   }

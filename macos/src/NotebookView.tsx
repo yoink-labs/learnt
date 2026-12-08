@@ -1,9 +1,9 @@
 import React, { useLayoutEffect, useEffect, useRef, useState } from 'react';
-import { Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { KeyEvent } from 'react-native-macos';
 import {
   Intents, NOTEBOOK_BLOCK_LIMIT, NOTEBOOK_DIAGRAM_OBJECT_LIMIT, NOTEBOOK_PAGE_LIMIT, NOTEBOOK_PASSAGE_LIMIT,
-  NOTEBOOK_TITLE_LIMIT, delimit, errorText, groupNotebookBlocks, insertAt, newCommandId, notebookBlockInput, notebookEditChanges, notebookSourceLink,
+  NOTEBOOK_TITLE_LIMIT, delimit, errorText, groupNotebookBlocks, insertAt, newCommandId, notebookBlockInput, notebookEditChanges,
   type CanvasObject, type LabelObjectCommand, type NotebookBlock, type NotebookCommand, type NotebookPage, type NotebookPosition,
   type NotebookPassageHistory, type NotebookSource, type SearchLocation,
 } from '@learnt/protocol';
@@ -40,7 +40,7 @@ const outlineKeys = [
 const EMPTY_PAGES: NotebookPage[] = [];
 
 export function NotebookView({ conn, lessonId, lessonTitle, windowId, pages: loadedPages, objects, target, active,
-  openCanvas, onConnect, mathKeyboard, equationEditor, palette = colors, scale = 1 }: {
+  openCanvas, openSource, onConnect, mathKeyboard, equationEditor, palette = colors, scale = 1 }: {
   conn: HostConnection;
   lessonId: string;
   lessonTitle: string;
@@ -50,6 +50,7 @@ export function NotebookView({ conn, lessonId, lessonTitle, windowId, pages: loa
   target?: Target;
   active: boolean;
   openCanvas: (id: string) => void;
+  openSource: (source: NotebookSource) => void;
   onConnect?: (passage: ConnectionPassage) => void;
   mathKeyboard?: boolean;
   equationEditor?: React.Ref<EquationEditorHandle>;
@@ -66,6 +67,8 @@ export function NotebookView({ conn, lessonId, lessonTitle, windowId, pages: loa
   }, [active]);
   const [selected, setSelected] = useState<string>();
   const pageButtons = useRef(new Map<string, View>());
+  const sourceButtons = useRef(new Map<string | undefined, View>());
+  const sourceReturn = useRef<{ pageId: string; blockId?: string }>(undefined);
   const refocus = useRef<{ pageId: string; previous: string[]; nextIndex: number }>(undefined);
   const lastPosition = useRef<NotebookPosition>(null);
   const handledTarget = useRef<Target>(undefined);
@@ -126,6 +129,14 @@ export function NotebookView({ conn, lessonId, lessonTitle, windowId, pages: loa
       if (active && order[focus.nextIndex] === focus.pageId) pageButtons.current.get(focus.pageId)?.focus();
     }
   });
+
+  useLayoutEffect(() => {
+    const origin = sourceReturn.current;
+    if (!active || !origin) return;
+    sourceReturn.current = undefined;
+    const source = pageId === origin.pageId ? sourceButtons.current.get(origin.blockId) : undefined;
+    (source ?? (pageId ? pageButtons.current.get(pageId) : undefined))?.focus();
+  }, [active, pageId]);
 
   const choose = (pageId: string) => {
     if (wanted === pageId) return;
@@ -253,11 +264,15 @@ export function NotebookView({ conn, lessonId, lessonTitle, windowId, pages: loa
     }
   };
 
-  const sourceLink = (source: NotebookSource) => (
-    <Pressable accessibilityRole="link" onPress={() => {
-      Linking.openURL(`${conn.hostUrl}/#${notebookSourceLink(lessonId, source)}`).catch((error) => setFailure(errorText(error)));
+  const sourceLink = (pageId: string, source: NotebookSource, blockId?: string) => (
+    <Pressable accessibilityRole="link" testID={blockId ? `notebook-block-source-${blockId}` : 'notebook-page-source'} ref={(view) => {
+      if (view) sourceButtons.current.set(blockId, view);
+      else sourceButtons.current.delete(blockId);
+    }} onPress={() => {
+      sourceReturn.current = { pageId, blockId };
+      openSource(source);
     }}>
-      <Text style={styles.link}>From this exchange in the browser ↗</Text>
+      <Text style={styles.link}>From this exchange</Text>
     </Pressable>
   );
 
@@ -319,7 +334,7 @@ export function NotebookView({ conn, lessonId, lessonTitle, windowId, pages: loa
               title: page.title, text: entry.text,
             })}>Connect passage</Button>}
           </View>
-          {source && sourceLink(source)}
+          {source && sourceLink(page.id, source, entry.id)}
           {page.revision > 1 && <PassageHistory conn={conn} lessonId={lessonId} pageId={page.id} blockId={entry.id} revision={page.revision} />}
           {picking?.after === entry.id && renderPicker()}
         </View>
@@ -334,7 +349,7 @@ export function NotebookView({ conn, lessonId, lessonTitle, windowId, pages: loa
         <NotebookDiagram conn={conn} objects={live} missing={live.length !== entry.objectIds.length}
           busy={busy} save={(objectId, expectedRevision, text) => run({ kind: 'object.label', objectId, expectedRevision, text })}
           open={openCanvas} />
-        {source && sourceLink(source)}
+        {source && sourceLink(page.id, source, entry.id)}
         <Button disabled={busy} onPress={() => void run({ kind: 'notebook.compose', pageId: page.id,
           expectedRevision: page.revision, blocks: page.blocks.filter((item) => item.id !== entry.id).map(notebookBlockInput) })}>Remove placement</Button>
       </View>
@@ -431,7 +446,7 @@ export function NotebookView({ conn, lessonId, lessonTitle, windowId, pages: loa
             <>
               {page.author === 'tutor' && <TutorEdit key={`${page.id}:${page.revision}`} conn={conn} lessonId={lessonId} page={page}
                 busy={busy} undo={() => void run({ kind: 'notebook.undo', pageId: page.id, expectedRevision: page.revision })} />}
-              {page.source && sourceLink(page.source)}
+              {page.source && sourceLink(page.id, page.source)}
               {groupNotebookBlocks(page.blocks).map((group) => (
                 <View key={group[0]?.id} style={group.length > 1 && styles.split}
                   onLayout={target?.pageId === page.id && group.some((entry) => entry.id === target.blockId)

@@ -567,7 +567,12 @@ final class LearntClassroom: NSView, WKNavigationDelegate, WKUIDelegate, WKDownl
     var url = URLComponents(url: origin, resolvingAgainstBaseURL: false)!
     url.path = "/auth/embedded"
     var query = [URLQueryItem(name: "lesson", value: lesson)]
-    if let question = request["question"] as? [String: Any],
+    if let source = request["notebookSource"] as? [String: Any],
+       let messageId = source["messageId"] as? String,
+       let sequence = source["canvasSequence"] as? Int {
+      query.append(URLQueryItem(name: "message", value: messageId))
+      query.append(URLQueryItem(name: "at", value: String(sequence)))
+    } else if let question = request["question"] as? [String: Any],
        let id = question["questionId"] as? String,
        let version = question["questionVersion"] as? Int {
       query.append(URLQueryItem(name: "question", value: id))

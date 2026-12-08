@@ -47,7 +47,7 @@ function rememberAnchor(key: string, checkpoint: AnchorCheckpoint): boolean {
  * is null until the host answered (or failed: then the local draft and the end
  * of the transcript). Saves are flushed when the tab hides or closes.
  */
-export function useResume(lessonId: string, viewClient: string, library?: string) {
+export function useResume(lessonId: string, viewClient: string, library?: string, persistAnchor = true) {
   const api = useMemo(() => libraryApi(library), [library]);
   const [restored, setRestored] = useState<Restored | null>(null);
   const keeper = useMemo(
@@ -94,7 +94,7 @@ export function useResume(lessonId: string, viewClient: string, library?: string
   }, [api, anchorKey, lessonId, viewClient]);
 
   useEffect(() => {
-    const cached = readAnchor(anchorKey);
+    const cached = persistAnchor ? readAnchor(anchorKey) : null;
     const legacyKey = `learnt:anchor:${lessonId}`;
     let live = true;
     const a = anchor.current;
@@ -107,7 +107,7 @@ export function useResume(lessonId: string, viewClient: string, library?: string
       if (!live) return;
       const saved = position.status === "fulfilled" ? position.value : null;
       const profile = draft.status === "fulfilled" ? draft.value : null;
-      const legacy = !cached && profile?.anchorAt && saved ? readAnchor(legacyKey) : null;
+      const legacy = persistAnchor && !cached && profile?.anchorAt && saved ? readAnchor(legacyKey) : null;
       let local = cached ?? legacy;
       // The profile writer used both legacy keys before window-specific anchors.
       // Retry a newer, unmarked local scroll only after verifying the library.
@@ -118,7 +118,7 @@ export function useResume(lessonId: string, viewClient: string, library?: string
       a.checkpoint = local && (!saved || local.at >= saved.anchorAt)
         ? local
         : { anchor: saved?.anchor ?? null, at: saved?.anchorAt ?? 0, pending: false };
-      if (saved) {
+      if (persistAnchor && saved) {
         if (rememberAnchor(anchorKey, a.checkpoint) && legacy) {
           try { sessionStorage.removeItem(legacyKey); } catch { /* The scoped position is available. */ }
         }
@@ -130,7 +130,7 @@ export function useResume(lessonId: string, viewClient: string, library?: string
     return () => {
       live = false;
     };
-  }, [lessonId, keeper, viewClient, anchorKey, api, flushAnchor]);
+  }, [lessonId, keeper, viewClient, anchorKey, api, flushAnchor, persistAnchor]);
 
   useEffect(() => {
     const hide = () => {
@@ -152,6 +152,7 @@ export function useResume(lessonId: string, viewClient: string, library?: string
 
   /** Record where the learner is reading; saved after a scroll pause. */
   const noteAnchor = (next: TranscriptAnchor) => {
+    if (!persistAnchor) return;
     const a = anchor.current;
     if (sameAnchor(next, a.checkpoint?.anchor ?? null)) return;
     const checkpoint: AnchorCheckpoint = { anchor: next, at: Math.max(Date.now(), (a.checkpoint?.at ?? 0) + 1), pending: true };

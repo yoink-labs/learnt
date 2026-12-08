@@ -43,7 +43,7 @@ async function mount(t: TestContext, pages: NotebookPage[], read: () => Promise<
       },
     },
   } as ComponentProps<typeof NotebookView>['conn'];
-  const props = { conn, lessonId: 'lesson', lessonTitle: 'Lesson', windowId: 'window', active: true, objects: [satellite], openCanvas() {} };
+  const props = { conn, lessonId: 'lesson', lessonTitle: 'Lesson', windowId: 'window', active: true, objects: [satellite], openCanvas() {}, openSource() {} };
   let tree!: ReactTestRenderer;
   await act(async () => {
     tree = create(<NotebookView {...props} pages={pages} />, {

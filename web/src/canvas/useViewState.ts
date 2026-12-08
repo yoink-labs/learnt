@@ -36,7 +36,7 @@ const macStore = () => localStorage;
 const tabStore = () => sessionStorage;
 
 /** A tab's own position wins. The host supplies a starting point on its first visit. */
-export function useViewState(lessonId: string, client: string, library?: string) {
+export function useViewState(lessonId: string, client: string, library?: string, persist = true) {
   const embedded = client.startsWith("macview_");
   const storage = embedded ? macStore : tabStore;
   const key = `learnt:view:${embedded ? `${client}:` : ""}${library ?? "legacy"}:${lessonId}`;
@@ -61,10 +61,10 @@ export function useViewState(lessonId: string, client: string, library?: string)
       } : initial;
       latest.current = next;
       setView(next);
-      remember(storage, key, next);
+      if (persist) remember(storage, key, next);
     }).catch(() => {}).finally(() => { if (live) setRestored(true); });
     return () => { live = false; };
-  }, [lessonId, client, key, library, storage]);
+  }, [lessonId, client, key, library, storage, persist]);
 
   const save = useCallback(
     (keepalive = false) => {
@@ -94,12 +94,12 @@ export function useViewState(lessonId: string, client: string, library?: string)
 
   const update = useCallback((patch: Partial<ClassroomView>) => {
     edited.current = true;
-    dirty.current = true;
+    dirty.current = persist;
     const next = { ...latest.current, ...patch };
     latest.current = next;
-    remember(storage, key, next);
+    if (persist) remember(storage, key, next);
     setView(next);
-  }, [key, storage]);
+  }, [key, storage, persist]);
 
   return {
     view,
