@@ -681,7 +681,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       res.once("close", disconnect);
       try {
         const choices = await practice.choices(query.get("goal"), query.get("goalId"), client.signal,
-          query.get("capability") === OPEN_TEXT_PRACTICE_V1, query.get("singleChoice") === "1");
+          query.get("capability") === OPEN_TEXT_PRACTICE_V1, query.get("singleChoice") === "1", query.get("multipleChoice") === "1");
         if (!client.signal.aborted) return sendJson(res, 200, choices, { "cache-control": "private, no-store" });
         return;
       } finally {

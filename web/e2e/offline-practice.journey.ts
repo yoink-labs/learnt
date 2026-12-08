@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test";
-import type { LessonQuestions, PracticeUpload } from "@learnt/protocol";
+import type { LessonQuestions, PracticeDownload, PracticeUpload } from "@learnt/protocol";
 import { test } from "./fixtures.ts";
 
 const offlineFractionTest = test.extend({ trace: process.env.CI ? "retain-on-failure" : "off" });
@@ -313,4 +313,127 @@ test("saves a single-choice answer before reveal and syncs it once after losing 
   expect(reveals).toHaveLength(1);
   expect(reveals[0]).toMatchObject({ questionVersion: 1, text: explanation });
   expect(reveals[0]!.sequence).toBeGreaterThan(original.attempts[0]!.sequence);
+});
+
+test("keeps multiple selections and reveal order offline and grades the frozen version once", async ({ page, context, host }, testInfo) => {
+  const proof = process.env.LEARNT_E2E_PROOF === "1";
+  const prompt = "Which of these numbers are prime?";
+  const explanation = "7 and 11 each have exactly two positive divisors.";
+  const goal = "Prime numbers";
+  await page.goto(host.signIn);
+  await page.getByRole("textbox", { name: "Your question", exact: true }).fill("Prepare prime practice");
+  await page.getByRole("button", { name: "Start lesson" }).click();
+  await expect(page.getByTestId("tutor-message")).toContainText("The prime question is ready.");
+  const api = host.origin + "/api/v1";
+  const lesson = api + new URL(page.url()).hash.slice(1).split("?")[0];
+  const post = (url: string, data: object) => page.request.post(url, { headers: { Origin: host.origin }, data });
+  const readQuestion = async () => {
+    const response = await page.request.get(lesson + "/questions");
+    expect(response.ok(), await response.text()).toBe(true);
+    const { questions }: LessonQuestions = await response.json();
+    return questions.find(({ question }) => question.id === "prime-choice")!;
+  };
+  const savedCard = await post(lesson + "/commands", { commandId: "save-primes", kind: "card.save", questionId: "prime-choice" });
+  expect(savedCard.ok(), await savedCard.text()).toBe(true);
+
+  await page.goto(host.origin + "/#/practice");
+  await page.getByRole("textbox", { name: "Practice goal" }).fill(goal);
+  await page.getByRole("button", { name: "Prepare questions" }).click();
+  await page.getByRole("checkbox", { name: prompt }).check();
+  const downloadResponse = page.waitForResponse("**/api/v1/practice/downloads");
+  await page.getByRole("button", { name: "Download selected questions" }).click();
+  const download: PracticeDownload = await (await downloadResponse).json();
+  expect(download.questions).toEqual([expect.objectContaining({
+    kind: "multiple_choice", version: 1, prompt, explanation,
+    criteria: { kind: "multiple_choice", options: ["7", "9", "11", "15"], key: [0, 2] },
+  })]);
+
+  const legacyCards = await page.request.get(api + "/practice?" + new URLSearchParams({
+    goal, capability: "open_text_v1", singleChoice: "1",
+  }));
+  expect(legacyCards.ok()).toBe(true);
+  expect(await legacyCards.json()).toMatchObject({ cards: [] });
+  const cards = [{ cardId: download.questions[0]!.cardId, version: 1 }];
+  const legacyDownload = await post(api + "/practice/downloads", {
+    goal, cards, capability: "open_text_v1", singleChoice: true,
+  });
+  expect(legacyDownload.status()).toBe(400);
+
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+  const revise = await post(lesson + "/commands", { commandId: "revise-primes", kind: "message.send", text: "Revise prime practice" });
+  expect(revise.ok(), await revise.text()).toBe(true);
+  await expect.poll(async () => (await readQuestion()).question.version).toBe(2);
+
+  await context.setOffline(true);
+  const offline = page.getByText("Mac unreachable. Answers stay on this device.");
+  await expect(offline).toBeVisible();
+  const save = page.getByRole("button", { name: "Save answer" });
+  const seven = page.getByRole("checkbox", { name: "7", exact: true });
+  const nine = page.getByRole("checkbox", { name: "9", exact: true });
+  const eleven = page.getByRole("checkbox", { name: "11", exact: true });
+  await expect(save).toBeDisabled();
+  await expect(page.getByText(explanation)).toHaveCount(0);
+  await eleven.check();
+  await seven.check();
+  await nine.check();
+  await nine.uncheck();
+  await save.click();
+  const saved = page.getByText(/Answer saved on this device/);
+  await expect(saved).toContainText("Explanation unopened");
+  await page.getByRole("button", { name: "Reveal explanation" }).click();
+  await expect(saved).toContainText("Explanation opened after answering");
+  await expect(page.getByText(explanation)).toBeVisible();
+  if (proof) await page.waitForTimeout(900);
+
+  await page.reload();
+  await expect(offline).toBeVisible();
+  await page.getByRole("button", { name: "Open practice" }).click();
+  await expect(seven).toBeChecked();
+  await expect(eleven).toBeChecked();
+  await expect(nine).not.toBeChecked();
+  await expect(seven).toBeDisabled();
+  await expect(eleven).toBeDisabled();
+  await expect(saved).toContainText("Explanation opened after answering");
+  await expect(page.getByText(explanation)).toBeVisible();
+  if (proof) {
+    await page.screenshot({ path: testInfo.outputPath("multiple-choice-offline.png") });
+    await page.waitForTimeout(1200);
+  }
+  await page.getByRole("button", { name: "Finish practice" }).click();
+  await expect(page.getByText(/Answers are waiting to sync/)).toBeVisible();
+
+  const uploads: PracticeUpload[] = [];
+  await page.route("**/api/v1/practice/attempts", async (route) => {
+    uploads.push(route.request().postDataJSON());
+    if (uploads.length > 1) return route.continue();
+    const response = await route.fetch({ maxRetries: 0 });
+    expect(response.ok(), await response.text()).toBe(true);
+    await route.abort();
+  });
+  await context.setOffline(false);
+  await expect(page.getByText(/All answers synced/)).toBeVisible({ timeout: 12000 });
+  await expect(page.getByText("7", { exact: true })).toBeVisible();
+  await expect(page.getByText("11", { exact: true })).toBeVisible();
+  expect(uploads).toHaveLength(2);
+  expect(uploads[0]).toEqual(uploads[1]);
+  expect(uploads[0]).toMatchObject({ questionVersion: 1, answer: { choices: [0, 2] }, revealOrder: "after" });
+
+  for (const [index, choices] of [[], [0, 0], [0, 4], [-1, 2], [0, 1.5]].entries()) {
+    const invalid = await post(api + "/practice/attempts", {
+      ...uploads[0], attemptId: "invalid-prime-" + index, answer: { choices },
+    });
+    expect(invalid.status()).toBe(400);
+  }
+  const original = await readQuestion();
+  expect(original.attempts).toHaveLength(1);
+  expect(original.attempts[0]).toMatchObject({
+    id: uploads[0]!.attemptId, questionVersion: 1, assistance: [],
+    result: { kind: "choice", choices: [0, 2], labels: ["7", "11"], correct: true },
+    offline: { revealOrder: "after" },
+  });
+  const reveals = original.evidence.filter((item) => item.kind === "reveal");
+  expect(reveals).toHaveLength(1);
+  expect(reveals[0]).toMatchObject({ questionVersion: 1, text: explanation });
+  expect(reveals[0]!.sequence).toBeGreaterThan(original.attempts[0]!.sequence);
+  if (proof) await page.waitForTimeout(1000);
 });

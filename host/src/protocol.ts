@@ -493,7 +493,7 @@ const questionOptions = (v: unknown, p: string) => {
   const error = arr(str({ min: 1, max: 400, nonBlank: "A choice must not be blank" }), { min: 2, max: 12 })(v, p);
   return error ?? (new Set((v as string[]).map((option) => option.trim())).size === (v as string[]).length ? null : `${p}: choices must be distinct`);
 };
-const choiceIndices = arr(int({ min: 0, max: 11 }), { min: 1, max: 12 });
+export const choiceIndices = arr(int({ min: 0, max: 11 }), { min: 1, max: 12 });
 const answerDraftInput: Check = (v, p) => isObject(v) && "choices" in v
   ? obj({ choices: arr(int({ min: 0, max: 11 }), { max: 12 }) })(v, p)
   : obj({ answer: str({ max: 16_000 }) })(v, p);

@@ -18,7 +18,7 @@ export interface PracticeChoice {
 }
 
 export interface PracticeQuestion extends PracticeChoice {
-  kind: "numeric" | "diagram_selection" | "open_text" | "single_choice";
+  kind: "numeric" | "diagram_selection" | "open_text" | "single_choice" | "multiple_choice";
   unit?: string;
   explanation: string | null;
   criteria: AnswerCriteria;
@@ -91,11 +91,15 @@ export function practicePoint(bounds: ObjectGeometry, x: number, y: number): Poi
 }
 
 export function practiceAnswerError(question: Pick<PracticeQuestion, "kind" | "criteria">, answer: PracticeResponse): string | null {
-  if (question.kind === "single_choice") {
-    const index = "choices" in answer && answer.choices.length === 1 ? answer.choices[0] : undefined;
-    return question.criteria.kind === "single_choice" && index !== undefined
-      && Number.isSafeInteger(index) && index >= 0 && index < question.criteria.options.length
-      ? null : "Select one option.";
+  if (question.kind === "single_choice" || question.kind === "multiple_choice") {
+    const criteria = question.criteria;
+    if (criteria.kind === question.kind && "choices" in answer
+      && answer.choices.length > 0 && (question.kind === "multiple_choice" || answer.choices.length === 1)
+      && new Set(answer.choices).size === answer.choices.length
+      && answer.choices.every((index) => Number.isSafeInteger(index) && index >= 0 && index < criteria.options.length)) {
+      return null;
+    }
+    return question.kind === "single_choice" ? "Select one option." : "Select one or more valid options.";
   }
   if (question.kind !== "diagram_selection") {
     if (!("text" in answer) || !answer.text.trim()) return "Enter your answer first.";

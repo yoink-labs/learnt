@@ -93,8 +93,8 @@ export function PracticePage({ initialGoalId }: { initialGoalId?: string }) {
               return <li key={q.cardId}>
                 <strong><Prose compact text={q.prompt} /></strong>
                 <span>{REVEAL_ORDER_LABEL[upload.revealOrder]}</span>
-                {q.kind === "single_choice" && "choices" in upload.answer &&
-                  <Prose text={questionOptions(q.criteria)?.[upload.answer.choices[0]!] ?? ""} />}
+                {(q.kind === "single_choice" || q.kind === "multiple_choice") && "choices" in upload.answer &&
+                  upload.answer.choices.map((index) => <Prose key={index} text={questionOptions(q.criteria)?.[index] ?? ""} />)}
                 {q.kind === "open_text" && "text" in upload.answer && <>
                   <p className="practice-response">{upload.answer.text}</p>
                   {progress.feedback ? <section className="practice-explanation" aria-label="Tutor feedback">
@@ -134,7 +134,7 @@ export function PracticePage({ initialGoalId }: { initialGoalId?: string }) {
         <form className="practice-form" onSubmit={(event) => {
           event.preventDefault();
           void perform(async () => {
-            const result = await api.practiceChoices(goal, goalId || undefined, OPEN_TEXT_PRACTICE_V1, true);
+            const result = await api.practiceChoices(goal, goalId || undefined, OPEN_TEXT_PRACTICE_V1, true, true);
             setPrepared(result);
             setSelected(result.cards.filter((c) => c.suggested).map((c) => c.cardId));
           });
@@ -164,7 +164,7 @@ export function PracticePage({ initialGoalId }: { initialGoalId?: string }) {
             </ul>
             <button className="btn btn--primary" disabled={busy || !sync.online || !selected.length} onClick={() => void perform(async () => {
               const cards = prepared.cards.filter((c) => selected.includes(c.cardId)).map(({ cardId, version }) => ({ cardId, version }));
-              const download = await api.practiceDownload(prepared.goal, cards, OPEN_TEXT_PRACTICE_V1, true);
+              const download = await api.practiceDownload(prepared.goal, cards, OPEN_TEXT_PRACTICE_V1, true, true);
               await shelf.add(download);
               void navigator.storage?.persist?.().catch(() => {});
               setPrepared(null);
@@ -182,7 +182,7 @@ function PracticeCard({ pack, question, busy, perform, onFinished }: {
   perform: (task: () => Promise<unknown>) => Promise<void>; onFinished: () => void;
 }) {
   const [text, setText] = useState("");
-  const [choice, setChoice] = useState<number | undefined>();
+  const [choices, setChoices] = useState<number[]>([]);
   const [marks, setMarks] = useState<Point[]>([]);
   const [coordinate, setCoordinate] = useState({ x: "", y: "" });
   const progress = pack.progress[question.cardId];
@@ -191,7 +191,9 @@ function PracticeCard({ pack, question, busy, perform, onFinished }: {
   const saved = progress?.upload?.answer;
   const answerText = saved && "text" in saved ? saved.text : text;
   const shownMarks = saved && "marks" in saved ? saved.marks : marks;
-  const shownChoice = saved && "choices" in saved ? saved.choices[0] : choice;
+  const shownChoices = saved && "choices" in saved ? saved.choices : choices;
+  const multipleChoice = question.kind === "multiple_choice";
+  const isChoice = multipleChoice || question.kind === "single_choice";
   const picture = question.diagram;
   const addMark = (point: Point) => setMarks((prior) => prior.length < MAX_PRACTICE_MARKS ? [...prior, point] : prior);
 
@@ -227,10 +229,15 @@ function PracticeCard({ pack, question, busy, perform, onFinished }: {
     </> : question.kind === "open_text" ? <label>Your answer
       <textarea value={answerText} maxLength={MAX_PRACTICE_ANSWER} rows={4} disabled={locked || busy}
         onChange={(event) => setText(event.target.value)} />
-    </label> : question.kind === "single_choice" ? <fieldset className="practice-options" disabled={locked || busy}>
-      <legend>Your answer</legend>
+    </label> : isChoice ? <fieldset className="practice-options" disabled={locked || busy}>
+      <legend>{multipleChoice ? "Your answer · Select all that apply" : "Your answer"}</legend>
       {questionOptions(question.criteria)?.map((option, index) => <label key={index} className="practice-choice">
-        <input type="radio" name="practice-answer" checked={shownChoice === index} onChange={() => setChoice(index)} />
+        <input type={multipleChoice ? "checkbox" : "radio"} name="practice-answer" checked={shownChoices.includes(index)}
+          onChange={(event) => {
+            const checked = event.currentTarget.checked;
+            setChoices((prior) => !multipleChoice ? [index]
+              : checked ? [...prior, index].sort((a, b) => a - b) : prior.filter((choice) => choice !== index));
+          }} />
         <Prose compact text={option} />
       </label>)}
     </fieldset> : <div>
@@ -255,10 +262,10 @@ function PracticeCard({ pack, question, busy, perform, onFinished }: {
         await shelf.finish(id, question.cardId);
         onFinished();
       })}>{practiceRemaining(pack).length > 1 ? "Next question" : "Finish practice"}</button> :
-        <button className="btn btn--primary" disabled={busy || (question.kind === "single_choice" && choice === undefined)}
+        <button className="btn btn--primary" disabled={busy || (isChoice && !choices.length)}
           onClick={() => void perform(() => shelf.answer(id, question, newCommandId(),
             question.kind === "diagram_selection" ? { marks }
-              : question.kind === "single_choice" ? { choices: choice === undefined ? [] : [choice] } : { text }))}>Save answer</button>}
+              : isChoice ? { choices } : { text }))}>Save answer</button>}
     </div>
   </article>;
 }
