@@ -85,12 +85,12 @@
 }
 .canvas__edit-form { position: absolute; z-index: 3; }
 .canvas__edit-form .canvas__editor { position: static; width: 100%; display: block; }
-.cobj__label:has(.equation--block) { overflow-y: auto; }
+.cobj__label:has(.equation--block, .equation__copy) { overflow-y: auto; }
 .cobj__label .equation--block { flex: none; margin-block: 0; }
 .cobj__label--text:has(.equation--block) { padding-block: 2px; }
 .cobj__text { min-width: 0; max-width: 100%; }
 .cobj__text:has(.equation--block) { display: block; }
-.cobj__label :is(.equation__typeset, .equation__edit) { pointer-events: auto; }
+.cobj__label :is(.equation__typeset, .equation__edit, .equation__copy) { pointer-events: auto; }
 .composer__bar { flex-wrap: wrap; gap: 4px; }
 .math-composer__actions { margin-inline-start: auto; }
 .math-keyboard button[aria-pressed="true"] { border-color: var(--tutor-ink-border); }

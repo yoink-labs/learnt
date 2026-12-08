@@ -1,13 +1,17 @@
+import { searchLink } from "./search.ts";
+
 /** An address in the library. A selection narrows a message to UTF-16 offsets. */
 export type ConceptSource =
   | { kind: "message"; lessonId: string; messageId: string; range?: { start: number; end: number } }
-  | { kind: "object"; lessonId: string; objectId: string; revision: number };
+  | { kind: "photo"; lessonId: string; objectId: string }
+  | { kind: "object"; lessonId: string; objectId: string; revision: number }
+  | { kind: "notebook"; lessonId: string; pageId: string; blockId: string; revision: number };
 
 export interface ConceptEvidence {
   source: ConceptSource;
   lessonTitle: string;
   quote: string;
-  /** Kept for inspection if the live canvas object has been deleted. */
+  /** The saved quote remains visible when its live location is unavailable. */
   available: boolean;
 }
 
@@ -47,12 +51,15 @@ export interface ConnectConcepts {
 
 /** Count each address once per concept. A move or revision does not create another appearance. */
 export function conceptSourceKey(source: ConceptSource): string {
+  if (source.kind === "notebook") return JSON.stringify([source.kind, source.lessonId, source.pageId, source.blockId]);
   return source.kind === "message"
     ? JSON.stringify([source.kind, source.lessonId, source.messageId])
     : JSON.stringify([source.kind, source.lessonId, source.objectId]);
 }
 
 export function conceptSourceLink(source: ConceptSource): string {
+  if (source.kind === "notebook") return searchLink(source);
+  if (source.kind === "photo") return searchLink({ ...source, kind: "object" });
   const lesson = `/lessons/${encodeURIComponent(source.lessonId)}`;
   if (source.kind === "object") return `${lesson}?object=${encodeURIComponent(source.objectId)}&rev=${source.revision}&citation=1`;
   const range = source.range ? `&start=${source.range.start}&end=${source.range.end}` : "";

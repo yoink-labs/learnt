@@ -8,6 +8,7 @@ import {
   equationAt,
   STATUS_TEXT,
   conflictFor,
+  diagramBounds,
   edgePoint,
   LABEL_MAX,
   ZOOM_MIN,
@@ -181,6 +182,7 @@ export interface CanvasPaneProps {
   /** Where the question card renders (above the composer in the chat column); inside the canvas when absent. */
   questionSlot?: HTMLElement | null;
   questionPaused?: boolean;
+  diagnosticFinished?: boolean;
   questionTarget?: { id: string; version: number };
   draftScope?: string;
   pausedCriteria?: Question["criteria"];
@@ -202,7 +204,7 @@ export interface CanvasPaneProps {
 export function CanvasPane({
   lessonId, connection, work, notebookLinks, viewport: workViewport, selectedObjectId, searchTarget, onViewport: saveViewport, onPan, onSelect, onTranscribe, canTranscribe,
   onAsk, onConnect, askShortcut, onOpenReply, onKeptReplies, onAttemptPreview, tutorFocus, tutorHighlight, restored, questionSlot, attemptTarget, onWhy, savedCards, onSaveQuestion, savingQuestion, workDraftId,
-  questionPaused, questionTarget, draftScope, pausedCriteria, onPauseQuestion, earlierQuestion,
+  questionPaused, diagnosticFinished, questionTarget, draftScope, pausedCriteria, onPauseQuestion, earlierQuestion,
 }: CanvasPaneProps) {
   const [follow, setFollow] = useState<TutorFollow>({ mode: "idle" });
   const handledFocus = useRef(0);
@@ -398,10 +400,9 @@ export function CanvasPane({
     setJumped(jumpNotice(searchTarget.revision, object.revision));
     onSelect(object.id);
     const photo = object.transcription && object.anchorId ? byId.get(object.anchorId) : undefined;
-    if (photo && size.width >= 540) {
-      const bounds = { x: Math.min(photo.x, object.x), y: Math.min(photo.y, object.y),
-        width: Math.max(photo.x + photo.width, object.x + object.width) - Math.min(photo.x, object.x),
-        height: Math.max(photo.y + photo.height, object.y + object.height) - Math.min(photo.y, object.y) };
+    const lines = object.kind === "image" ? placed.filter((line) => line.anchorId === object.id && line.transcription) : [];
+    if (lines.length || (photo && size.width >= 540)) {
+      const bounds = diagramBounds(photo ? [photo, object] : [object, ...lines]);
       const zoom = Math.max(ZOOM_MIN, Math.min(1, (size.width - 44) / bounds.width, (size.height - 130) / bounds.height));
       onViewport(centerOn({ ...viewport, zoom }, bounds, size));
     } else {
@@ -653,7 +654,7 @@ export function CanvasPane({
   /** Check my answer: commit any pending edit, then submit the marks on the canvas. */
   const checkAnswer = () => {
     const q = answers.current;
-    if (!q || questionPaused || earlierQuestion) return;
+    if (!q || questionPaused || diagnosticFinished || earlierQuestion) return;
     if (editingRef.current) commitEditing();
     flushNudge();
     void answers.submit(q.question.id, q.question.version, () =>
@@ -675,7 +676,7 @@ export function CanvasPane({
   // ------------------------------------------------------------ pointer
 
   const onPointerDown = (e: PointerEvent<SVGSVGElement>) => {
-    if (e.button !== 0 || drag || (e.target as Element).closest("[data-reply-link], [data-chess-interactive], .prose a, .equation__edit")) return;
+    if (e.button !== 0 || drag || (e.target as Element).closest("[data-reply-link], [data-chess-interactive], .prose a, .equation__edit, .equation__copy")) return;
     if (scrollableMath(e.target as Element)) return;
     if (editing) commitEditing();
     flushNudge();
@@ -778,7 +779,7 @@ export function CanvasPane({
 
   /** Shortcuts for the whole pane (tools, undo); typing in the label editor keeps its own. */
   const onPaneKeyDown = (e: KeyboardEvent<HTMLElement>) => {
-    if ((e.target as Element).closest(".canvas__edit-form, .equation-dialog, .equation__typeset, .equation__edit, [data-chess-interactive]")) return;
+    if ((e.target as Element).closest(".canvas__edit-form, .equation-dialog, .equation__typeset, .equation__edit, .equation__copy, [data-chess-interactive]")) return;
     const typing = (e.target as HTMLElement).closest("textarea, input");
     const mod = e.metaKey || e.ctrlKey;
     if (typing && !(e.target as HTMLElement).matches("input[type=range]")) return;
@@ -805,7 +806,7 @@ export function CanvasPane({
   };
 
   const onKeyDown = (e: KeyboardEvent<SVGSVGElement>) => {
-    if (editing || e.metaKey || e.ctrlKey || (e.target as Element).closest(".equation__typeset, .equation__edit, [data-chess-interactive]")) return;
+    if (editing || e.metaKey || e.ctrlKey || (e.target as Element).closest(".equation__typeset, .equation__edit, .equation__copy, [data-chess-interactive]")) return;
     const step = nudgeFor(e);
     if (step) {
       e.preventDefault();
@@ -978,8 +979,8 @@ export function CanvasPane({
             <div data-kept-content={o.sourceMessageId ? "" : undefined} className={`cobj__label cobj__label--${o.kind}${o.anchorId ? " cobj__label--attached" : ""}`}>
               {tutor && <span className="badge badge--tutor cobj__badge">Tutor</span>}
               {o.text ? <div className="cobj__text">{tutor || o.sourceMessageId
-                ? <Prose text={o.text} onEditEquation={onEditEquation} />
-                : <MathText text={o.text} onEditEquation={onEditEquation} />}</div> : <span className="cobj__placeholder">{o.kind === "text" ? "Empty note" : ""}</span>}
+                ? <Prose text={o.text} copy={note && !readOnly} onEditEquation={onEditEquation} />
+                : <MathText text={o.text} copy={note && !readOnly} onEditEquation={onEditEquation} />}</div> : <span className="cobj__placeholder">{o.kind === "text" ? "Empty note" : ""}</span>}
             </div>
           </foreignObject>
         )}
@@ -1063,7 +1064,7 @@ export function CanvasPane({
         onLostPointerCapture={onPointerUp}
         onKeyDown={onKeyDown}
         onDoubleClick={(e) => {
-          if (tool !== "select" || (e.target as Element).closest(".equation__edit")) return;
+          if (tool !== "select" || (e.target as Element).closest(".equation__edit, .equation__copy")) return;
           const target = (e.target as Element).closest<SVGGElement>("[data-object-id]");
           const o = target ? byId.get(target.dataset.objectId!) : undefined;
           if (o) startEditing(o);
@@ -1393,6 +1394,7 @@ export function CanvasPane({
             saving={savingQuestion}
             onPause={onPauseQuestion}
             draftScope={`learnt:numeric-drafts:${draftScope ?? lessonId}`}
+            finished={diagnosticFinished}
             indexedVersion={openedQuestion?.version}
             hidden={questionPaused && !attemptPreview && !openedQuestion}
             readOnly={!attemptPreview && (!!earlierQuestion || !!(questionPaused && openedQuestion))}

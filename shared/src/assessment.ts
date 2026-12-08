@@ -68,14 +68,28 @@ export interface AssessmentAttempt {
   grade?: { correct: boolean; feedback: string };
 }
 
+export const ASSESSMENT_OUTCOMES = ["independent", "with_help", "difficulty"] as const;
+export type AssessmentOutcome = (typeof ASSESSMENT_OUTCOMES)[number];
+
 export type AssessmentNote =
-  | { kind: "note" | "feedback"; text: string }
+  | { kind: "note"; text: string }
+  | { kind: "feedback"; text: string; outcome?: AssessmentOutcome }
   | { kind: "vocabulary"; term: string; text: string; example: string };
 
 export interface AssessmentExchange {
   id: string;
   attemptId: string | null;
   note: AssessmentNote;
+}
+
+/** Feedback without an outcome doesn't replace the latest recorded outcome. */
+export function assessmentReview(notes: AssessmentExchange[], attemptId: string) {
+  for (let index = notes.length - 1; index >= 0; index--) {
+    const entry = notes[index]!;
+    if (entry.attemptId === attemptId && entry.note.kind === "feedback" && entry.note.outcome) {
+      return { text: entry.note.text, outcome: entry.note.outcome };
+    }
+  }
 }
 
 export interface AssessmentResponse {

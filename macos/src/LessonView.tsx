@@ -1,12 +1,13 @@
 import { Prose } from "./markdown/Prose";
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Image, Linking, Pressable, requireNativeComponent, ScrollView, StyleSheet, Text, TextInput, View, type StyleProp, type ViewStyle } from 'react-native';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Image, Linking, Platform, Pressable, requireNativeComponent, ScrollView, StyleSheet, Text, TextInput, View, type StyleProp, type ViewStyle } from 'react-native';
 import {
   activeTurn,
   handoffLabel,
   composerHint,
   composerMode,
   errorText,
+  focused as focusedObservations,
   glossaryExchanges,
   Intents,
   layoutObjects,
@@ -17,10 +18,12 @@ import {
   timeline,
   turnNotice,
   WORLD_LIMIT,
+  whyByTurn,
   type CanvasObject,
   type CommandReceipt,
   type DeviceAppearance,
   type LessonExplorations,
+  type LessonObservations,
   type DiagramPreview,
   type SearchLocation,
   type EffectiveInstructions,
@@ -43,6 +46,7 @@ import { MathText } from './math/MathText';
 import { LessonGlossary } from './Glossary';
 import { PdfCitations } from './PdfCitations';
 import { PracticeHistory } from './PracticeHistory';
+import { LessonEvidence } from './LessonEvidence';
 
 const MESSAGE_LIMIT = 20_000;
 type LessonStyles = ReturnType<typeof makeStyles>;
@@ -51,8 +55,8 @@ function time(iso: string) {
   return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
-function Action({ label, onPress, disabled, styles, link }: { label: string; onPress: () => void; disabled?: boolean; styles: LessonStyles; link?: boolean }) {
-  return <Pressable accessibilityRole={link ? 'link' : 'button'} accessibilityState={{ disabled }} onPress={onPress} disabled={disabled}
+function Action({ label, onPress, disabled, styles, link, expanded }: { label: string; onPress: () => void; disabled?: boolean; styles: LessonStyles; link?: boolean; expanded?: boolean }) {
+  return <Pressable accessibilityRole={link ? 'link' : 'button'} accessibilityState={{ disabled, expanded }} onPress={onPress} disabled={disabled}
     style={({ pressed }) => [styles.action, pressed && styles.actionPressed, disabled && styles.buttonDisabled]}>
     <Text style={styles.retry}>{label}</Text>
   </Pressable>;
@@ -111,9 +115,9 @@ function KeepReply({ conn, lessonId, messageId, objects, savedId, sequence, open
   </>;
 }
 
-function Item({ item, conn, turn, explore, keep, suggestion, openLesson, styles }: {
+function Item({ item, conn, turn, explore, keep, evidence, suggestion, openLesson, styles }: {
   item: TimelineItem; conn: HostConnection; turn?: Turn; explore?: (id: string) => void;
-  keep?: React.ReactNode; suggestion?: string; openLesson: (lessonId: string, messageId?: string) => void; styles: LessonStyles;
+  keep?: React.ReactNode; evidence?: React.ReactNode; suggestion?: string; openLesson: (lessonId: string, messageId?: string) => void; styles: LessonStyles;
 }) {
   if (item.kind === 'message') {
     const m = item.message;
@@ -152,6 +156,7 @@ function Item({ item, conn, turn, explore, keep, suggestion, openLesson, styles 
           <Action styles={styles} label="Resume lesson" onPress={() => openLesson(related.lessonId)} />
         </View>}
         {suggestion && <Text style={styles.meta}>Suggested exploration · {suggestion}</Text>}
+        {evidence}
         {action}
         {keep}
       </View>
@@ -254,6 +259,20 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
   const draftState = useLessonDraft(conn, lessonId, connection === 'live');
   const { draft, selection } = draftState;
   const transcript = useTranscriptPosition(conn, lessonId, windowId, positions);
+  const [observations, setObservations] = useState<LessonObservations | null>(null);
+  const [evidenceReply, setEvidenceReply] = useState<string | null>(null);
+  const sequence = state?.sequence;
+  useEffect(() => {
+    if (sequence === undefined) return;
+    let active = true;
+    conn.api.observations(lessonId).then(
+      (data) => { if (active) setObservations(data); },
+      () => { /* A later lesson event or reconnect retries the read. */ },
+    );
+    return () => { active = false; };
+  }, [conn, lessonId, sequence, connection]);
+  const lessonObservations = observations?.lessonId === lessonId ? observations : null;
+  const evidenceByTurn = useMemo(() => whyByTurn(lessonObservations), [lessonObservations]);
   const [explorations, setExplorations] = useState<LessonExplorations | null>(null);
   const [exploreError, setExploreError] = useState<string | null>(null);
   const [exploreBusy, setExploreBusy] = useState(false);
@@ -321,7 +340,8 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
   const focusMessage = targetMessage(target);
   /** Layout can resize the content after the target row reports its position. */
   const landed = useRef(false);
-  const followReplies = useRef(focusMessage === null);
+  const followReplies = useRef(focusMessage === null && target?.kind !== 'object');
+  const [hasUnseenActivity, setHasUnseenActivity] = useState(false);
 
   const messageTops = useRef(new Map<string, number>());
   const contentLaidOut = useRef(false);
@@ -333,6 +353,26 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
   };
 
   const items = state ? timeline(state) : [];
+  const lastItem = items.at(-1);
+  const activityKey = `${items.length}:${state?.messages.at(-1)?.id}:${lastItem?.kind}:${lastItem?.kind === 'provisional' ? lastItem.text.length : 0}`;
+  const previousActivity = useRef(activityKey);
+  useLayoutEffect(() => {
+    const changed = previousActivity.current !== activityKey;
+    previousActivity.current = activityKey;
+    if (Platform.OS === 'macos' && changed && positioned.current && !place.current.atEnd) {
+      setHasUnseenActivity(true);
+    }
+  }, [activityKey]);
+
+  const returnToLatest = () => {
+    landed.current = true;
+    followReplies.current = true;
+    place.current = { messageId: null, offset: 0, atEnd: true };
+    transcript.note(place.current);
+    setHasUnseenActivity(false);
+    scroller.current?.scrollToEnd({ animated: false });
+  };
+
   const placeInitial = () => {
     if (positioned.current || !contentLaidOut.current) return;
     const anchor = transcript.initial;
@@ -411,7 +451,7 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
   const send = async (text: string, isAnswer: boolean) => {
     const key = `send:${JSON.stringify([text, isAnswer])}`;
     if (intents.current.busy(key)) return;
-    followReplies.current = true;
+    if (target?.kind !== 'object') followReplies.current = true;
     if (focusMessage) place.current.atEnd = true;
     setSending(true);
     setSendError(null);
@@ -566,10 +606,12 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
       )}
       {exploreError && <Text accessibilityRole="alert" style={styles.sendErrorText}>{exploreError}</Text>}
       <LessonGlossary exchanges={glossaryExchanges(state?.messages ?? [])} onSource={onOpen} colors={colors} scale={scale} />
-      {transcript.initial !== undefined && (state || error) && <ScrollView
+      {transcript.initial !== undefined && (state || error) && <View style={styles.scroll}>
+      <ScrollView
         onScrollBeginDrag={studyTimer.activity}
         ref={scroller}
         style={styles.scroll}
+        testID="lesson-transcript"
         contentContainerStyle={styles.scrollContent}
         scrollEventThrottle={16}
         onScroll={({ nativeEvent: { contentOffset, layoutMeasurement, contentSize } }) => {
@@ -587,13 +629,14 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
             offset: atEnd ? 0 : Math.max(0, Math.round(contentOffset.y - (messageId ? top : 0))),
             atEnd,
           };
+          if (atEnd) setHasUnseenActivity(false);
           transcript.note(place.current);
         }}
         onContentSizeChange={() => {
           contentLaidOut.current = true;
           const wasPositioned = positioned.current;
           placeInitial();
-          if (wasPositioned && followReplies.current && place.current.atEnd && target?.kind !== 'object') scroller.current?.scrollToEnd({ animated: !reducedMotion && wasLoaded.current && !streaming });
+          if (wasPositioned && followReplies.current && place.current.atEnd) scroller.current?.scrollToEnd({ animated: !reducedMotion && wasLoaded.current && !streaming });
           if (state) wasLoaded.current = true;
         }}>
         {target?.kind === 'object' && (
@@ -625,8 +668,16 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
           const turn = item.kind === 'message' && item.message.author === 'learner' ? turnsByMessage.get(item.message.id)
             : state?.turns[item.kind === 'message' ? item.message.turnId : item.turnId];
           const message = item.kind === 'message' ? item.message : null;
+          const evidenceIds = message?.author === 'tutor' ? evidenceByTurn.get(message.turnId) : undefined;
+          const evidenceOpen = evidenceReply === message?.id;
           const row = <Item styles={styles} key={item.kind === 'message' ? item.message.id : `provisional-${item.turnId}`} item={item} conn={conn} turn={turn} openLesson={openFromHere}
             explore={explorations && !exploreBusy ? startExploration : undefined}
+            evidence={message && evidenceIds && <>
+              <Action styles={styles} label="Why does the tutor think this?" expanded={evidenceOpen}
+                onPress={() => setEvidenceReply(evidenceOpen ? null : message.id)} />
+              {evidenceOpen && <LessonEvidence views={focusedObservations(lessonObservations, evidenceIds)} conn={conn}
+                colors={colors} scale={scale} onMessage={openFromHere} />}
+            </>}
             keep={state && message?.author === 'tutor' ? <KeepReply conn={conn} lessonId={lessonId} messageId={message.id}
               objects={notebookObjects} sequence={state.sequence} savedId={keptReplies.get(message.id)}
               openCanvas={(id) => openClassroom('canvas', id)} styles={styles} /> : undefined}
@@ -654,7 +705,12 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
         })}
         {state && <PracticeHistory key={lessonId} api={conn.api} lessonId={lessonId} sequence={state.sequence}
           textStyle={styles.tutorText} labelStyle={styles.retry} />}
-      </ScrollView>}
+      </ScrollView>
+      {hasUnseenActivity && <Pressable accessibilityRole="button" accessibilityLabel="Return to latest"
+        style={[styles.button, styles.returnToLatest]} onPress={returnToLatest}>
+        <Text style={styles.buttonText}>Return to latest</Text>
+      </Pressable>}
+      </View>}
       {note && <WatchNote styles={styles} key={note.id} {...{ conn, lessonId, note }} connected={connection === 'live'} replying={!!streaming} />}
       <View style={styles.composer}>
         <Pressable accessibilityRole="button" accessibilityState={{ expanded: guidanceOpen }} onPress={() => setGuidanceOpen(!guidanceOpen)}>
@@ -847,6 +903,7 @@ function makeStyles(colors: typeof import('./theme').colors, scale: number) { re
   hidden: { display: 'none' },
   switchView: { color: colors.text, paddingHorizontal: 12, textDecorationLine: 'underline' },
   scroll: { flex: 1 },
+  returnToLatest: { position: 'absolute', right: 20, bottom: 12, height: 44 },
   exploration: { marginHorizontal: 20, marginTop: 8, padding: 8, gap: 4, backgroundColor: colors.subtle, borderRadius: 6 },
   explorationHeading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
   explorationList: { maxHeight: 138 },

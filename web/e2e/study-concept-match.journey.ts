@@ -4,7 +4,7 @@ import { test } from "./fixtures.ts";
 
 test.use({ deviceScaleFactor: 2 });
 
-test("keeps matched concept evidence through missed-session recovery and opens fresh practice for a gap", async ({ page, host }, info) => {
+test("keeps matched concept evidence through duration edits and recovery, and opens fresh gap practice", async ({ page, host }, info) => {
   const proof = process.env.LEARNT_E2E_PROOF === "1";
   const quote = "Clock drift makes physical timestamps disagree across machines.";
   const monday = new Date("2026-01-05T12:00:00Z");
@@ -44,7 +44,7 @@ test("keeps matched concept evidence through missed-session recovery and opens f
   await page.getByLabel("Deadline").fill("2026-01-07");
   await page.getByRole("spinbutton", { name: "Mon minutes" }).fill("15");
   await page.getByRole("spinbutton", { name: "Tue minutes" }).fill("25");
-  await page.getByRole("spinbutton", { name: "Wed minutes" }).fill("15");
+  await page.getByRole("spinbutton", { name: "Wed minutes" }).fill("10");
   await page.getByRole("button", { name: "Research and build plan" }).click();
   await host.finishResearch(1, "concept-match");
 
@@ -81,22 +81,35 @@ test("keeps matched concept evidence through missed-session recovery and opens f
   await page.clock.setFixedTime(tuesday);
   await page.reload();
   await expect(matched).toContainText("Overdue · Jan 5 · 15 min");
-  await expect(matched).toContainText("Proposed date Jan 7");
+  await expect(matched).toContainText("No slot fits this session before the target date.");
   await expect(evidence).toHaveAttribute("href", conceptHref);
   const overdue = await readPlan();
+  await matched.getByRole("button", { name: "Edit duration", exact: true }).click();
+  await matched.getByRole("spinbutton", { name: "Estimated minutes" }).fill("10");
+  await matched.getByRole("button", { name: "Save and refit", exact: true }).click();
+  await expect(matched).toContainText("Overdue · Jan 5 · 10 min");
+  await expect(matched).toContainText("Proposed date Jan 7");
+  await expect(evidence).toHaveAttribute("href", conceptHref);
+  const shortened = await readPlan();
+  expect(shortened.revision).toBe(overdue.revision + 1);
+  expect(shortened.proposal).toEqual({
+    ...plan.proposal,
+    activities: [{ ...plan.proposal?.activities[0], minutes: 10 }, plan.proposal?.activities[1]],
+  });
+  expect(shortened.items).toEqual([{ ...overdue.items[0], minutes: 10, suggestedDate: "2026-01-07" }, overdue.items[1]]);
   if (proof) {
     await scheduled.scrollIntoViewIfNeeded();
     await page.waitForTimeout(1600);
   }
   await matched.getByRole("button", { name: "Accept new date" }).click();
-  await expect(matched).toContainText("Jan 7 · 15 min");
+  await expect(matched).toContainText("Jan 7 · 10 min");
   await expect(matched).not.toContainText("Overdue");
   await expect(gap).toContainText("Due today · 25 min");
   await expect(evidence).toHaveAttribute("href", conceptHref);
   const recovered = await readPlan();
-  expect(recovered.revision).toBe(overdue.revision + 1);
-  expect(recovered.proposal).toEqual(plan.proposal);
-  expect(recovered.items).toEqual([{ ...plan.items[0], date: "2026-01-07" }, plan.items[1]]);
+  expect(recovered.revision).toBe(shortened.revision + 1);
+  expect(recovered.proposal).toEqual(shortened.proposal);
+  expect(recovered.items).toEqual([{ ...plan.items[0], minutes: 10, date: "2026-01-07" }, plan.items[1]]);
   if (proof) await page.waitForTimeout(1200);
 
   await evidence.click();

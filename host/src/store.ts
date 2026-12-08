@@ -181,6 +181,7 @@ export class Store {
       const turns = this.db.all("SELECT * FROM turns WHERE lesson_id = ? AND background = 0 ORDER BY rowid", lessonId);
       const coaching = this.db.get("SELECT state_json FROM coaching_sessions WHERE lesson_id = ?", lessonId);
       const packLesson = this.db.get("SELECT material_json FROM pack_lessons WHERE lesson_id = ?", lessonId);
+      const diagnostic = this.diagnosticIn(lessonId);
       const messages = this.db.all("SELECT * FROM messages WHERE lesson_id = ? ORDER BY position", lessonId);
       // Reply metadata lives in the same completion event used for replay and restore.
       const replyMetadata = new Map(this.db.all(
@@ -213,11 +214,22 @@ export class Store {
         }),
         ...(coaching && { coaching: JSON.parse(s(coaching.state_json)) }),
         ...(packLesson && { packMaterial: JSON.parse(s(packLesson.material_json)) as PackLessonMaterial }),
+        ...(diagnostic && { diagnostic }),
         objects: this.db
           .all("SELECT * FROM canvas_objects WHERE lesson_id = ? AND deleted = 0 ORDER BY created_at, id", lessonId)
           .map(toCanvasObject),
       };
     });
+  }
+
+  // The committed finish event is the durable completion record for the diagnostic.
+  diagnosticIn(lessonId: string): LessonSnapshot["diagnostic"] {
+    const row = this.db.get(
+      `SELECT s.goal_id, (SELECT e.created_at FROM events e WHERE e.lesson_id = s.lesson_id
+           AND e.type = 'study.diagnostic_finished' ORDER BY e.sequence DESC LIMIT 1) AS finished_at
+         FROM study_sessions s WHERE s.lesson_id = ? AND s.activity_id = 'diagnostic'`, lessonId,
+    );
+    return row && { goalId: s(row.goal_id), finishedAt: row.finished_at ? s(row.finished_at) : null };
   }
 
   searchEquations(lessonId: string, query: string): EquationMatch[] {

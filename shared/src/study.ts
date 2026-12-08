@@ -4,6 +4,7 @@ import type { SettingsSnapshot } from "./settings.ts";
 import type { RecoveryAction } from "./tutor.ts";
 
 export const STUDY_DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+export const STUDY_ACTIVITY_MAX_MINUTES = 1440;
 
 export interface StudyTiming {
   /** Calendar dates and weekdays are interpreted in this IANA timezone. */
@@ -138,6 +139,7 @@ export interface StudyPlan extends StudyGoalSummary, StudyTarget {
   proposal: StudyProposal | null;
   items: StudyItem[];
   diagnosticLessonId: string | null;
+  diagnosticFinishedAt?: string;
   availableMinutes: number;
   /** Minutes in this goal's capacity reserved for reviews across active goals. */
   reviewReservedMinutes?: number;
@@ -147,6 +149,11 @@ export interface StudyPlan extends StudyGoalSummary, StudyTarget {
   activeStudyMs: number;
   reviewIntervals: ReviewInterval[];
   reviews: StudyReview[];
+}
+
+export interface StudyDiagnostic {
+  goalId: string;
+  finishedAt: string | null;
 }
 
 export interface StudyLibrary {
@@ -198,9 +205,11 @@ export type StudyCommand =
   | { kind: "study.create"; commandId: string; target: StudyTarget }
   | { kind: "study.research"; commandId: string; goalId: string; expectedRevision?: number }
   | { kind: "study.edit"; commandId: string; goalId: string; expectedRevision: number; timing: StudyTiming }
+  | { kind: "study.edit"; commandId: string; goalId: string; expectedRevision: number; activity: { id: string; minutes: number } }
   | { kind: "study.archive"; commandId: string; goalId: string; expectedRevision: number }
   | { kind: "study.reschedule"; commandId: string; goalId: string; expectedRevision: number; activityId: string; date: string }
   | { kind: "study.start"; commandId: string; goalId: string; activityId?: string }
+  | { kind: "study.finish_diagnostic"; commandId: string; goalId: string; lessonId: string }
   | { kind: "study.review"; commandId: string; goalId: string; activityId: string; step: number; fresh?: boolean }
   | { kind: "study.review_intervals"; commandId: string; goalId: string; expectedRevision: number; intervals: ReviewInterval[] };
 
@@ -209,12 +218,18 @@ export interface StudyCommandResult {
   revision: number;
   /** The classroom to open when starting diagnostic or practice. */
   sessionLessonId?: string;
+  diagnosticFinishedAt?: string;
 }
 
 export function dueStudyItems(plan: StudyPlan): StudyItem[] {
   if (plan.archivedAt) return [];
   return plan.items.filter((item) => !item.completed && item.date !== null && item.date <= plan.today)
     .sort((a, b) => a.date!.localeCompare(b.date!));
+}
+
+export function dueStudyReviews(plan: StudyPlan): StudyReview[] {
+  if (plan.archivedAt) return [];
+  return plan.reviews.filter(({ status }) => status === "due" || status === "overdue");
 }
 
 /** Local calendar date for a supplied instant, without relying on the machine's timezone. */

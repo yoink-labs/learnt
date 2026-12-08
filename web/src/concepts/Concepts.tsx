@@ -35,11 +35,28 @@ function useConceptGraph(lessonId?: string) {
 function candidate(result: SearchResult): ConceptSource | null {
   const location = result.location;
   if (result.kind === "asset") return null;
+  if (location.kind === "notebook" && location.blockId && location.passageRevision !== undefined) {
+    return {
+      kind: "notebook", lessonId: location.lessonId, pageId: location.pageId,
+      blockId: location.blockId, revision: location.passageRevision,
+    };
+  }
   if (location.kind === "message") return { kind: "message", lessonId: location.lessonId, messageId: location.messageId };
   if (location.kind === "object" && location.revision !== undefined) {
     return { kind: "object", lessonId: location.lessonId, objectId: location.objectId, revision: location.revision };
   }
   return null;
+}
+
+function photoCandidate({ location, preview }: SearchResult): ConceptSource | null {
+  if (location.kind !== "object" || !preview) return null;
+  const focus = preview.objects.find((object) => object.id === location.objectId);
+  const photo = focus?.transcription
+    ? preview.objects.find((object) => object.id === focus.anchorId)
+    : focus;
+  if (photo?.kind !== "image" || !preview.objects.some((object) =>
+    object.anchorId === photo.id && object.transcription && object.text.trim())) return null;
+  return { kind: "photo", lessonId: location.lessonId, objectId: photo.id };
 }
 
 function ConnectForm({ seed, onClose, onSaved }: {
@@ -48,10 +65,12 @@ function ConnectForm({ seed, onClose, onSaved }: {
   onSaved(id: string): void;
 }) {
   const [other, setOther] = useState<SearchResult>();
+  const [pickPhoto, setPickPhoto] = useState(false);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ error: boolean; text: string }>();
   const attempt = useRef<string | null>(null);
-  const target = other && candidate(other);
+  const addressOf = pickPhoto ? photoCandidate : candidate;
+  const target = other && addressOf(other);
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (busy || !target) return;
@@ -71,31 +90,39 @@ function ConnectForm({ seed, onClose, onSaved }: {
 
   return (
     <div className="concept-form">
-      <h3>Connect two passages</h3>
+      <h3>{pickPhoto ? "Connect a photographed page" : "Connect two passages"}</h3>
       <blockquote className="concept-quote">{seed.plainPreview ? seed.preview : <Prose text={seed.preview} />}</blockquote>
       {other ? (
         <form onSubmit={(event) => void submit(event)}>
           <strong>{other.lessonTitle}</strong>
           <blockquote className="concept-quote"><MathText text={snippetParts(other.snippet).map((part) => part.text).join("") || other.title} /></blockquote>
-          <p className="meta">The tutor compares these passages and saves a connection when both support it.</p>
+          <p className="meta">{pickPhoto
+            ? "The tutor uses the photo’s transcription to check for a connection."
+            : "The tutor compares these passages and saves a connection when both support it."}</p>
           <div className="concept-actions">
             <button type="submit" className="btn btn--primary btn--small" disabled={busy || feedback?.error === false}>
               {busy ? "Comparing passages…" : "Find and save connection"}
             </button>
             <button type="button" className="link-btn" disabled={busy} onClick={() => { setOther(undefined); setFeedback(undefined); attempt.current = null; }}>
-              Change passage
+              {pickPhoto ? "Change photo" : "Change passage"}
             </button>
           </div>
           {feedback && <p className={feedback.error ? "form-error" : "meta"} role={feedback.error ? "alert" : "status"}>{feedback.text}</p>}
         </form>
       ) : <>
-        <p className="meta">Find a second passage or a captioned canvas object.</p>
-        <LibrarySearch layout="panel" autoFocus pick={{
+        <p className="meta">{pickPhoto
+          ? "Find a photo with an editable transcription by its caption or handwritten work."
+          : "Find a second passage or a captioned canvas object."}</p>
+        <button type="button" className="link-btn" onClick={() => setPickPhoto(!pickPhoto)}>
+          {pickPhoto ? "Search passages instead" : "Find a photographed page"}
+        </button>
+        <LibrarySearch key={String(pickPhoto)} layout="panel" autoFocus initialFilter={pickPhoto ? "diagrams" : "all"} pick={{
           accepts: (result) => {
-            const address = candidate(result);
+            const address = addressOf(result);
             return address !== null && conceptSourceKey(address) !== conceptSourceKey(seed.source);
           },
           choose: setOther,
+          useLabel: pickPhoto ? "Use this photo" : undefined,
         }} />
       </>}
       <button type="button" className="link-btn" disabled={busy} onClick={onClose}>Cancel comparison</button>
@@ -105,17 +132,24 @@ function ConnectForm({ seed, onClose, onSaved }: {
 
 function Evidence({ evidence, onExplore }: { evidence: ConceptEvidence; onExplore?(): void }) {
   const { source, lessonTitle, quote, available } = evidence;
+  const label = source.kind === "photo" ? "Photographed page"
+    : source.kind === "object" ? `Canvas · cited at rev ${source.revision}`
+    : source.kind === "notebook" ? "Notebook passage" : "Chat passage";
+  const open = source.kind === "photo" ? "Open photo and transcription"
+    : source.kind === "object" ? "Open on canvas"
+    : source.kind === "notebook" ? "Open in notebook" : "Open passage";
   return (
     <div className="concept-appearance">
       <div className="concept-appearance__head">
         <strong>{lessonTitle}</strong>
-        <span className="meta">{source.kind === "message" ? "Chat passage" : `Canvas · cited at rev ${source.revision}`}</span>
+        <span className="meta">{label}</span>
       </div>
-      <blockquote className="concept-quote"><Prose text={quote} /></blockquote>
+      <blockquote className="concept-quote">{source.kind === "photo" ? quote : <Prose text={quote} />}</blockquote>
       {available ? <div className="concept-actions">
-        <a className="link-btn" href={`#${conceptSourceLink(source)}`}>{source.kind === "message" ? "Open passage" : "Open on canvas"}</a>
+        <a className="link-btn" href={`#${conceptSourceLink(source)}`}>{open}</a>
         {onExplore && <button className="link-btn" type="button" onClick={onExplore}>Explore from here</button>}
-      </div> : <span className="meta">Canvas object unavailable</span>}
+      </div> : <span className="meta">{source.kind === "photo" ? "Photo unavailable"
+        : source.kind === "notebook" ? "Notebook passage unavailable" : "Canvas object unavailable"}</span>}
     </div>
   );
 }
@@ -167,7 +201,7 @@ export function LessonConnections({ lessonId, seed, onSeed, onClose }: {
         <section>
           <h3>From this lesson</h3>
           {outgoing.length ? outgoing.map((edge) => <Connection key={edge.id} edge={edge} graph={data} open={edge.id === saved} />)
-            : <p className="meta">Select a passage or open Message actions in chat to connect it. On the canvas, use Connect.</p>}
+            : <p className="meta">Use Connect on a notebook passage or canvas object. In chat, select text or open Message actions.</p>}
         </section>
         <section>
           <h3>Backlinks</h3>
@@ -284,7 +318,7 @@ export function ConceptPage({ demo, conceptId }: { demo: boolean; conceptId?: st
               <section>
                 <h3>Appearances</h3>
                 {node.appearances.map((evidence) => <Evidence key={conceptSourceKey(evidence.source)} evidence={evidence} onExplore={() => setSeed({
-                  source: evidence.source, preview: evidence.quote, fromConceptId: node.id,
+                  source: evidence.source, preview: evidence.quote, plainPreview: evidence.source.kind === "photo", fromConceptId: node.id,
                 })} />)}
               </section>
               {outgoing.length > 0 && <section>
