@@ -56,6 +56,12 @@ function parseUpload(body: unknown): PracticeUpload {
     attemptId: id(data.attemptId), downloadId: id(data.downloadId), cardId: id(data.cardId),
     questionVersion: version(data.questionVersion), answeredAt, revealOrder,
   };
+  if ("choices" in answer) {
+    const choices = answer.choices;
+    if ("text" in answer || "marks" in answer || !Array.isArray(choices) || choices.length !== 1
+      || !Number.isSafeInteger(choices[0]) || choices[0] < 0) throw invalid();
+    return { ...common, answer: { choices: [choices[0]] } };
+  }
   if (typeof answer.text === "string" && !("marks" in answer)) {
     return { ...common, answer: { text: string(answer.text, MAX_PRACTICE_ANSWER) } };
   }
@@ -74,7 +80,7 @@ type CardVersion = Pick<PracticeChoice, "cardId" | "version">;
 type FeedbackOutcome = { receipt: PracticeFeedback; events: LessonEvent[] };
 
 function supportsDownload(kind: unknown): kind is PracticeQuestion["kind"] {
-  return kind === "numeric" || kind === "diagram_selection" || kind === "open_text";
+  return kind === "numeric" || kind === "diagram_selection" || kind === "open_text" || kind === "single_choice";
 }
 
 function validateSelection(text: string, candidates: CardVersion[]): CardVersion[] | null {
@@ -148,12 +154,12 @@ export class OfflinePractice {
 
   close() { this.stop.abort(); }
 
-  async choices(rawGoal: string | null, goalId: string | null, clientSignal: AbortSignal, openText = false): Promise<{ goal: string; cards: PracticeChoice[] }> {
+  async choices(rawGoal: string | null, goalId: string | null, clientSignal: AbortSignal, openText = false, singleChoice = false): Promise<{ goal: string; cards: PracticeChoice[] }> {
     const plan = goalId ? this.study.plan(id(goalId), { includeDeleted: true }) : null;
     if (plan?.archivedAt) throw new CommandRejected("goal_archived", "Choose an active goal.", 409);
     const goal = plan?.title ?? string(rawGoal, 200).trim();
     const skills = new Set(plan?.items.map((item) => item.skillId));
-    const ranked = this.rank(goal, skills, openText);
+    const ranked = this.rank(goal, skills, openText, singleChoice);
     const candidates = ranked.slice(0, MAX_TUTOR_CANDIDATES).map(({ question, card }) => ({
       cardId: card.cardId, version: card.version,
       prompt: card.prompt.slice(0, 480), lesson: card.lesson.slice(0, 120),
@@ -176,7 +182,7 @@ export class OfflinePractice {
     if (this.stop.signal.aborted || clientSignal.aborted) return { goal, cards: [] };
 
     // A lesson or card can disappear while the tutor is working.
-    const current = this.rank(goal, skills, openText);
+    const current = this.rank(goal, skills, openText, singleChoice);
     const available = new Map(current.map(({ card }) => [card.cardId, card]));
     if (selected && selected.every(({ cardId, version }) => available.get(cardId)?.version === version)) {
       const suggested = selected.map(({ cardId }) => {
@@ -258,7 +264,7 @@ export class OfflinePractice {
     }
   }
 
-  private rank(goal: string, skills: Set<string>, openText: boolean) {
+  private rank(goal: string, skills: Set<string>, openText: boolean, singleChoice: boolean) {
     const terms = [...new Set(goal.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [])];
     const cards = this.db.all(`SELECT q.*, b.id AS card_id, l.title,
         (SELECT json_extract(a.result_json, '$.correct') FROM attempts a
@@ -268,8 +274,8 @@ export class OfflinePractice {
          WHERE a.question_id = q.id AND a.question_version = q.version AND json_extract(a.result_json, '$.status') <> 'ungraded') AS last_attempt
       FROM bank_cards b JOIN questions q ON q.id = b.question_id AND q.version = b.question_version
       JOIN lessons l ON l.id = b.lesson_id
-      WHERE q.kind IN ('numeric', 'diagram_selection') OR (? = 1 AND q.kind = 'open_text')
-      ORDER BY b.created_at DESC, b.id`, Number(openText));
+      WHERE q.kind IN ('numeric', 'diagram_selection') OR (? = 1 AND q.kind = 'open_text') OR (? = 1 AND q.kind = 'single_choice')
+      ORDER BY b.created_at DESC, b.id`, Number(openText), Number(singleChoice));
     return cards.map((row) => {
       const question = toQuestion(row);
       const words = new Set(`${row.title} ${question.skill.label} ${question.topic ?? ""} ${question.prompt}`
@@ -316,7 +322,8 @@ export class OfflinePractice {
         JOIN questions q ON q.id = b.question_id AND q.version = b.question_version
         JOIN lessons l ON l.id = b.lesson_id WHERE b.id = ? AND b.question_version = ?`, card.cardId, card.version);
       if (!row) throw new CommandRejected("card_not_found", "A selected card changed or was removed. Prepare the selection again.", 409);
-      if (!supportsDownload(row.kind) || (row.kind === "open_text" && !openText)) {
+      if (!supportsDownload(row.kind) || (row.kind === "open_text" && !openText)
+        || (row.kind === "single_choice" && data.singleChoice !== true)) {
         throw new InvalidPayload("This question format is available in connected classroom practice.");
       }
       const { q, objects, explanation } = this.material(row);
@@ -368,7 +375,7 @@ export class OfflinePractice {
       if (row.kind === "numeric" && "text" in upload.answer) upload.answer.text = upload.answer.text.trim();
       const digest = payloadHash("practice.attempt", { ...upload });
       const { objects } = this.material(row);
-      const error = practiceAnswerError({ kind: row.kind }, upload.answer);
+      const error = practiceAnswerError({ kind: row.kind, criteria: criteriaOf(row) }, upload.answer);
       if (error) throw new InvalidPayload(error);
       const events = this.questions.recordOfflineIn(row, objects, item.explanation, upload);
       this.store.saveReceipt(upload.attemptId, item.lessonId, "practice.attempt", digest, {

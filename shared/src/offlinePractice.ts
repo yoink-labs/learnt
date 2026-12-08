@@ -18,7 +18,7 @@ export interface PracticeChoice {
 }
 
 export interface PracticeQuestion extends PracticeChoice {
-  kind: "numeric" | "diagram_selection" | "open_text";
+  kind: "numeric" | "diagram_selection" | "open_text" | "single_choice";
   unit?: string;
   explanation: string | null;
   criteria: AnswerCriteria;
@@ -43,7 +43,7 @@ export const REVEAL_ORDER_LABEL: Record<RevealOrder, string> = {
   after: "Explanation opened after answering",
 };
 
-export type PracticeResponse = { text: string } | { marks: Point[] };
+export type PracticeResponse = { text: string } | { marks: Point[] } | { choices: number[] };
 export interface PracticeUpload {
   attemptId: string;
   downloadId: string;
@@ -90,7 +90,13 @@ export function practicePoint(bounds: ObjectGeometry, x: number, y: number): Poi
   return { x: coord(x, bounds.x, bounds.width), y: coord(y, bounds.y, bounds.height) };
 }
 
-export function practiceAnswerError(question: Pick<PracticeQuestion, "kind">, answer: PracticeResponse): string | null {
+export function practiceAnswerError(question: Pick<PracticeQuestion, "kind" | "criteria">, answer: PracticeResponse): string | null {
+  if (question.kind === "single_choice") {
+    const index = "choices" in answer && answer.choices.length === 1 ? answer.choices[0] : undefined;
+    return question.criteria.kind === "single_choice" && index !== undefined
+      && Number.isSafeInteger(index) && index >= 0 && index < question.criteria.options.length
+      ? null : "Select one option.";
+  }
   if (question.kind !== "diagram_selection") {
     if (!("text" in answer) || !answer.text.trim()) return "Enter your answer first.";
     if (answer.text.length > MAX_PRACTICE_ANSWER) return "This answer is too long.";

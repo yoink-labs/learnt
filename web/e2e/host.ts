@@ -97,6 +97,20 @@ class JourneyTutor extends DemoAdapter {
       sink.completed(JSON.stringify([{ cardId: card.cardId, version: card.version }]), DEMO_MODEL);
       return;
     }
+    if (params.text === "Prepare dictionary practice" || params.text === "Revise dictionary practice") {
+      const revised = params.text.startsWith("Revise");
+      const opened = sink.question!({
+        questionId: "dictionary-choice",
+        prompt: revised ? "Which type represents a fixed, ordered sequence?" : "Which Python type stores key-value pairs?",
+        criteria: { kind: "single_choice", options: revised ? ["Dictionary", "List", "Tuple"] : ["List", "Dictionary", "Tuple"],
+          key: revised ? [2] : [1] },
+        solution: revised ? "A tuple is an ordered sequence." : "A dictionary maps each key to a value.",
+        skill: { id: "python-collections", label: "Python collections" },
+      });
+      if (!opened.ok) throw new Error(opened.message);
+      sink.completed(revised ? "The dictionary question was revised." : "The dictionary question is ready.", DEMO_MODEL);
+      return;
+    }
     if (params.turnId.startsWith("practice_feedback_")) {
       const attempt = JSON.parse(params.text.split("\n").at(-1)!);
       if (attempt.questionId !== RETRY_EXERCISE.questionId || attempt.questionVersion !== 1
