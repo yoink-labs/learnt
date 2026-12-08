@@ -3,10 +3,11 @@ import { test, type TestContext } from 'node:test';
 import React, { type ReactElement } from 'react';
 import { Clipboard, Platform } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { createHostApi, DEFAULT_APPEARANCE, type AssessmentRun, type AssessmentVersion, type LessonSnapshot, type ReadingState, type ReadingUpdate, type SavedPractice } from '@learnt/protocol';
+import { createHostApi, DEFAULT_APPEARANCE, type AssessmentRun, type AssessmentVersion, type CardRevisit, type LessonSnapshot, type ReadingState, type ReadingUpdate, type SavedPractice } from '@learnt/protocol';
 import { AssessmentView } from '../src/AssessmentView';
 import { LessonView } from '../src/LessonView';
 import { PracticeView } from '../src/PracticeView';
+import { QuestionBankView } from '../src/QuestionBankView';
 import { practiceShelf } from '../src/practiceStorage';
 import { Prose } from '../src/markdown/Prose';
 import { MathText } from '../src/math/MathText';
@@ -74,6 +75,61 @@ test('a wide block keeps its copy action outside the horizontal viewport', async
   assert.equal(viewport.findAllByType('NativePressable').length, 0);
   await act(async () => buttons()[0]!.props.onPress());
   assert.deepEqual(clipboard, [wideBlock]);
+});
+
+test('Mac Question Bank Revisit copies the frozen inline and block LaTeX without issuing a command', async (t) => {
+  const stamp = '2026-12-07T12:00:00.000Z';
+  const saved: CardRevisit = {
+    card: { id: 'saved', lessonId: 'algebra', questionId: 'variables', questionVersion: 1, savedBy: 'learner',
+      turnId: null, messageId: null, reason: null, note: null, sequence: 2, createdAt: stamp },
+    lessonTitle: 'Variables',
+    question: { id: 'variables', lessonId: 'algebra', version: 1, kind: 'numeric', prompt: source,
+      criteria: { kind: 'numeric', tolerance: 0 }, author: 'tutor', turnId: null, createdAt: stamp,
+      skill: { id: 'variables', label: 'Variables' }, hintCount: 0, topic: 'algebra', target: null },
+    firstAttempt: null, attempts: 0, hints: 0, status: { status: 'unknown', attemptId: null, correctionId: null },
+    correction: null, exchange: { turnId: null, messageId: null }, practice: [], canvasSequence: 1, objects: [], messages: [],
+  };
+  const first = { ...saved, card: { ...saved.card, id: 'first', questionId: 'first-question' },
+    question: { ...saved.question, id: 'first-question', prompt: 'Find the next term.' } };
+  const hostUrl = 'http://127.0.0.1:8000';
+  const requests: [string, string][] = [];
+  const api = createHostApi({ baseUrl: hostUrl, fetch: async (url, init) => {
+    const path = new URL(String(url)).pathname;
+    requests.push([init?.method ?? 'GET', path]);
+    switch (path) {
+      case '/api/v1/bank': return Response.json({ cards: [first, saved] });
+      case '/api/v1/lessons/algebra/cards/first': return Response.json(first);
+      case '/api/v1/lessons/algebra/cards/saved': return Response.json(saved);
+      default: throw new Error(`Unexpected request ${url}`);
+    }
+  } });
+  const conn = {
+    api, hostUrl, imageSource() { throw new Error('Unexpected image'); }, openSocket() { throw new Error('Unexpected socket'); },
+  };
+  const onOpenLesson = t.mock.fn();
+  const { tree, buttons, clipboard } = await mount(t, <QuestionBankView conn={conn} onOpenLesson={onOpenLesson} />);
+  const detail = () => tree.root.findByProps({ testID: 'card-detail' });
+  assert.ok(detail().findByProps({ text: first.question.prompt }));
+  assert.equal(buttons().length, 0);
+  const savedRow = tree.root.findAllByProps({ testID: 'bank-card' })[1]!;
+  await act(async () => savedRow.findByProps({ testID: 'revisit' }).props.onPress());
+
+  const prompt = detail().findByProps({ text: saved.question.prompt });
+  assert.deepEqual(buttons(), prompt.findAllByType('NativePressable'));
+  assert.equal(buttons().length, 2);
+  assert.deepEqual(clipboard, []);
+  await act(async () => buttons()[0]!.props.onPress());
+  assert.deepEqual(clipboard, [inline]);
+  await act(async () => buttons()[1]!.props.onPress());
+  assert.deepEqual(clipboard, [inline, block]);
+  assert.deepEqual(buttons().map((button) => button.props.accessibilityValue), [{ text: 'Copied' }, { text: 'Copied' }]);
+  assert.ok(detail().findByProps({ testID: 'detail-practice' }));
+  assert.equal(onOpenLesson.mock.callCount(), 0);
+  assert.deepEqual(requests, [
+    ['GET', '/api/v1/bank'],
+    ['GET', '/api/v1/lessons/algebra/cards/first'],
+    ['GET', '/api/v1/lessons/algebra/cards/saved'],
+  ]);
 });
 
 for (const state of ['active', 'finished'] as const) {

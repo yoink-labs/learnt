@@ -122,7 +122,7 @@ function Detail({ data, onOpenExchange, onOpenDiagram, onPractice, practicing, e
         {topicName(question.topic)} · {card.savedBy === 'tutor' ? 'Saved automatically by Tutor' : 'Saved by you'} · “{data.lessonTitle}”
       </Text>
       <View style={styles.detailHead}>
-        <Prose style={styles.title} text={question.prompt} />
+        <Prose style={styles.title} text={question.prompt} copy />
         <Pressable onPress={onPractice} disabled={practicing} accessibilityRole="button" testID="detail-practice" style={[styles.primary, practicing && styles.disabled]}>
           <Text style={styles.primaryText}>{practicing ? 'Starting…' : 'Practice'}</Text>
         </Pressable>
