@@ -498,7 +498,11 @@ export class LibrarySearch {
       SELECT c.id FROM object_revisions origin JOIN canvas_objects c ON c.id = origin.object_id
       WHERE origin.lesson_id = ? AND origin.asset_hash = ? AND origin.revision = 1 AND c.deleted = 0
         AND COALESCE(json_extract(origin.payload_json, '$.importSource.page'), 0) = ?
-      ORDER BY c.created_at, c.id LIMIT 1`, lessonId, hash, page);
+      ORDER BY (c.id IN (
+        SELECT json_extract(state_json, '$.anchorId') FROM canvas_objects
+        WHERE lesson_id = ? AND deleted = 0 AND json_type(state_json, '$.transcription') = 'object'
+          AND trim(json_extract(state_json, '$.text')) != ''
+      )) DESC, c.created_at, c.id LIMIT 1`, lessonId, hash, page, lessonId);
     if (placement) return { kind: "object", lessonId, objectId: s(placement.id) };
     const message = this.db.get(`
       SELECT m.id FROM messages m
@@ -528,9 +532,15 @@ export class LibrarySearch {
     const near = placed.filter((o) => o.x < box.right && o.x + o.width > box.x && o.y < box.bottom && o.y + o.height > box.y);
     const ids = new Set([objectId, ...near.slice(0, 40).map((o) => o.id)]);
     // Keep the label used for the title even when the surrounding diagram is crowded.
-    if (!objects.find((o) => o.id === objectId)?.text.trim()) {
+    const focusedObject = objects.find((o) => o.id === objectId);
+    if (!focusedObject?.text.trim()) {
       const label = objects.find((o) => o.anchorId === objectId && o.text.trim());
       if (label) ids.add(label.id);
+    }
+    // The photo picker needs a linked transcription even on a crowded canvas.
+    if (focusedObject?.kind === "image") {
+      const line = objects.find((o) => o.anchorId === objectId && o.transcription && o.text.trim());
+      if (line) ids.add(line.id);
     }
     // A label is drawn relative to its object: keep the object with it.
     for (const o of objects) if (ids.has(o.id) && o.anchorId) ids.add(o.anchorId);

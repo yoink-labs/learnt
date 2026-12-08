@@ -8,6 +8,7 @@ import {
   equationAt,
   STATUS_TEXT,
   conflictFor,
+  diagramBounds,
   edgePoint,
   LABEL_MAX,
   ZOOM_MIN,
@@ -399,10 +400,9 @@ export function CanvasPane({
     setJumped(jumpNotice(searchTarget.revision, object.revision));
     onSelect(object.id);
     const photo = object.transcription && object.anchorId ? byId.get(object.anchorId) : undefined;
-    if (photo && size.width >= 540) {
-      const bounds = { x: Math.min(photo.x, object.x), y: Math.min(photo.y, object.y),
-        width: Math.max(photo.x + photo.width, object.x + object.width) - Math.min(photo.x, object.x),
-        height: Math.max(photo.y + photo.height, object.y + object.height) - Math.min(photo.y, object.y) };
+    const lines = object.kind === "image" ? placed.filter((line) => line.anchorId === object.id && line.transcription) : [];
+    if (lines.length || (photo && size.width >= 540)) {
+      const bounds = diagramBounds(photo ? [photo, object] : [object, ...lines]);
       const zoom = Math.max(ZOOM_MIN, Math.min(1, (size.width - 44) / bounds.width, (size.height - 130) / bounds.height));
       onViewport(centerOn({ ...viewport, zoom }, bounds, size));
     } else {

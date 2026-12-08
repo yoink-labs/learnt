@@ -16,6 +16,7 @@ const sourceCheck = union("kind", {
   object: obj({ kind: lit("object"), lessonId: objectIdCheck, objectId: objectIdCheck, revision: int({ min: 1 }) }),
   notebook: obj({ kind: lit("notebook"), lessonId: objectIdCheck, pageId: objectIdCheck,
     blockId: objectIdCheck, revision: int({ min: 1 }) }),
+  photo: obj({ kind: lit("photo"), lessonId: objectIdCheck, objectId: objectIdCheck }),
 });
 
 export const parseConnectConcepts = (value: unknown) => parse<ConnectConcepts>(obj({
@@ -68,6 +69,21 @@ export class ConceptStore {
   private get db() { return this.store.db; }
 
   private resolve(source: ConceptSource): ResolvedSource {
+    if (source.kind === "photo") {
+      if (!this.photoAvailable(source.lessonId, source.objectId)) {
+        throw new CommandRejected("not_found", "The photo is no longer available in that lesson.", 404);
+      }
+      const lines = this.db.all(
+        `SELECT json_extract(state_json, '$.text') AS text FROM canvas_objects
+          WHERE lesson_id = ? AND deleted = 0 AND json_extract(state_json, '$.anchorId') = ?
+            AND json_type(state_json, '$.transcription') = 'object'
+          ORDER BY json_extract(state_json, '$.transcription.line'), id`,
+        source.lessonId, source.objectId,
+      );
+      const text = lines.map((line) => String(line.text)).join("\n");
+      if (!text.trim()) throw new InvalidPayload("Choose a photo with an editable transcription.");
+      return { source, text, offset: 0 };
+    }
     if (source.kind === "object") {
       if (!this.objectAvailable(source.lessonId, source.objectId)) {
         throw new CommandRejected("not_found", "The canvas object is no longer available.", 404);
@@ -107,6 +123,15 @@ export class ConceptStore {
         WHERE o.id = ? AND o.lesson_id = ? AND o.deleted = 0
           AND (json_extract(o.state_json, '$.anchorId') IS NULL OR a.deleted = 0)`,
       objectId, lessonId,
+    );
+  }
+
+  private photoAvailable(lessonId: string, objectId: string): boolean {
+    return !!this.db.get(
+      `SELECT 1 FROM canvas_objects
+        WHERE lesson_id = ? AND id = ? AND kind = 'image' AND deleted = 0
+          AND json_type(state_json, '$.assetHash') = 'text'`,
+      lessonId, objectId,
     );
   }
 
@@ -152,9 +177,9 @@ export class ConceptStore {
   private evidence(row: Row, side: "source" | "target"): ConceptEvidence {
     const source = JSON.parse(String(row[`${side}_json`])) as ConceptSource;
     const available = source.kind === "notebook" ? !!this.notebookPassage(source)
+      : source.kind === "photo" ? this.photoAvailable(source.lessonId, source.objectId)
       : source.kind === "message" || this.objectAvailable(source.lessonId, source.objectId);
-    return { source, quote: String(row[`${side}_quote`]), lessonTitle: String(row[`${side}_title`]),
-      available };
+    return { source, quote: String(row[`${side}_quote`]), lessonTitle: String(row[`${side}_title`]), available };
   }
 
   async connect(command: ConnectConcepts): Promise<Receipt> {
@@ -202,9 +227,13 @@ export class ConceptStore {
       if (!lesson || !this.db.get("SELECT 1 FROM lessons WHERE id = ?", target.lessonId)) {
         throw new CommandRejected("not_found", "One of the lessons is no longer available.", 404);
       }
-      // Recheck availability after the model returns. Its evidence was read from immutable revisions.
-      this.resolve(source);
-      this.resolve(target);
+      // The photo opens live, so its transcription can change while the tutor is comparing it.
+      for (const evidence of [left, right]) {
+        const current = this.resolve(evidence.source);
+        if (current.text !== evidence.text) {
+          throw new CommandRejected("evidence_changed", "The transcription changed. Compare the passages again.", 409);
+        }
+      }
       let connectionId: string | null = null;
       if (proposal) {
         const from = this.upsertConcept(proposal.sourceConcept), to = this.upsertConcept(proposal.targetConcept);
