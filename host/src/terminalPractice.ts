@@ -11,7 +11,7 @@ import { diagramDescription, proseBlock, terminalText, textBlock } from "./termi
 export const PRACTICE_HELP = `  :practice [goal]  List downloads or prepare saved cards for a goal
   :download <n …>   Download the selected card numbers
   :practice-open <n>  Open a download and show its next question
-  :practice-answer <answer>  Save a written answer, number, or diagram marks such as 360,260 160,200 (or none)
+  :practice-answer <answer>  Save a written answer, number, choice number, or diagram marks such as 360,260 160,200 (or none)
   :practice-answer  Enter a multiline open response, then :save or :cancel
   :practice-reveal  Reveal the prepared explanation
   :practice-next    Finish the question and move on
@@ -52,7 +52,7 @@ function localPractice(dataDir: string) {
 
 export function terminalPractice(dataDir: string, connect: () => Promise<HostApi>, write: (text: string) => void) {
   const shelf = localPractice(dataDir);
-  let choices: { goal: string; cards: PracticeChoice[] } | undefined;
+  let prepared: { goal: string; cards: PracticeChoice[] } | undefined;
   let selected: string | undefined;
   let draft: { downloadId: string; cardId: string; lines: string[] } | undefined;
 
@@ -76,6 +76,10 @@ export function terminalPractice(dataDir: string, connect: () => Promise<HostApi
     if (question.objects.length) write(diagramDescription(question.objects, null));
     if (question.assets.length) write(question.assets.map((asset, i) => `Image ${i + 1}: ${terminalText(asset.name)}`).join("\n"));
     const progress = pack.progress[question.cardId];
+    if (question.criteria.kind === "single_choice") {
+      write(question.criteria.options.map((option, i) => textBlock(`  ${i + 1}.`, option)).join("\n"));
+      if (!progress?.upload) write("Use :practice-answer with one option number.");
+    }
     if (progress?.revealed && question.explanation !== null) write(proseBlock("Explanation", question.explanation));
     if (progress?.upload) write(`Answer saved on this device. ${REVEAL_ORDER_LABEL[progress.upload.revealOrder]}.`);
   }
@@ -122,17 +126,17 @@ export function terminalPractice(dataDir: string, connect: () => Promise<HostApi
       if (!arg) {
         write(packs.length ? packs.map((p, i) => `${i + 1}. ${terminalText(p.download.goal)} · ${practiceRemaining(p).length} remaining · ${practicePending(p)} pending`).join("\n") : "No practice downloads on this device.");
       } else {
-        choices = await (await connect()).practiceChoices(arg, undefined, OPEN_TEXT_PRACTICE_V1);
-        write(choices.cards.length ? choices.cards.map((c, i) => proseBlock(`Card ${i + 1}${c.suggested ? " (suggested)" : ""}`, c.prompt)).join("\n") : "Save questions to the question bank first.");
-        if (choices.cards.length) write("Use :download with the card numbers you want.");
+        prepared = await (await connect()).practiceChoices(arg, undefined, OPEN_TEXT_PRACTICE_V1, true);
+        write(prepared.cards.length ? prepared.cards.map((c, i) => proseBlock(`Card ${i + 1}${c.suggested ? " (suggested)" : ""}`, c.prompt)).join("\n") : "Save questions to the question bank first.");
+        if (prepared.cards.length) write("Use :download with the card numbers you want.");
       }
       return true;
     }
     if (verb === ":download") {
-      const selectedCards = [...new Set(arg.split(/\s+/))].map((n) => choices?.cards[Number(n) - 1]);
-      if (!choices || selectedCards.some((card) => !card)) throw new Error("Prepare questions with :practice <goal>, then use :download with their numbers.");
+      const selectedCards = [...new Set(arg.split(/\s+/))].map((n) => prepared?.cards[Number(n) - 1]);
+      if (!prepared || selectedCards.some((card) => !card)) throw new Error("Prepare questions with :practice <goal>, then use :download with their numbers.");
       const api = await connect();
-      const download = await api.practiceDownload(choices.goal, selectedCards.map((card) => ({ cardId: card!.cardId, version: card!.version })), OPEN_TEXT_PRACTICE_V1);
+      const download = await api.practiceDownload(prepared.goal, selectedCards.map((card) => ({ cardId: card!.cardId, version: card!.version })), OPEN_TEXT_PRACTICE_V1, true);
       await shelf.add(download);
       selected = download.id;
       display(shelf.snapshot()!.find((pack) => pack.download.id === download.id)!);
@@ -183,7 +187,10 @@ export function terminalPractice(dataDir: string, connect: () => Promise<HostApi
         await shelf.reveal(pack.download.id, question.cardId);
         break;
       case ":practice-answer": {
-        if (question.kind !== "diagram_selection") {
+        if (question.kind === "single_choice") {
+          const choices = /^\d+$/.test(arg) ? [Number(arg) - 1] : [];
+          await shelf.answer(pack.download.id, question, newCommandId(), { choices });
+        } else if (question.kind !== "diagram_selection") {
           if (question.kind === "open_text" && !arg && !draft) {
             if (pack.progress[question.cardId]?.upload) throw new Error("This answer is already saved. Use :practice-next to continue.");
             draft = { downloadId: pack.download.id, cardId: question.cardId, lines: [] };
