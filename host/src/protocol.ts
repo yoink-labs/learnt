@@ -2,7 +2,7 @@ import {
   FOCUS_BUNDLE_PROMPT_LIMIT, STUDY_ACTIVITY_MAX_MINUTES, STUDY_SHARE_MAX_BYTES, STUDY_SOURCE_KINDS,
   type FocusBundleSelection, type StudyCommand, type StudyProposal, type StudyShare,
 } from "@learnt/protocol";
-import { MAX_ASSET_CAPTION, MAX_ATTACHMENT_PAGES } from "@learnt/protocol";
+import { ASSESSMENT_OUTCOMES, MAX_ASSET_CAPTION, MAX_ATTACHMENT_PAGES } from "@learnt/protocol";
 import { GLOSSARY_EXCERPT_LENGTH, GLOSSARY_TERM_LENGTH, GLOSSARY_TERMS_PER_REPLY, type GlossaryTerm } from "@learnt/protocol";
 import { fixedStudyDates, studyActivityOrder } from "./scheduleStudy.ts";
 /**
@@ -260,6 +260,7 @@ export const lessonSnapshot = obj({
   objects: (v, p) => arr(canvasObject)(v, p),
   notebook: optional((v, p) => arr(notebookPage)(v, p)),
   coaching: optional((v, p) => coachingState(v, p)),
+  diagnostic: optional(obj({ goalId: str(), finishedAt: nullable(str()) })),
 });
 
 // ---------------------------------------------------------------- commands
@@ -342,7 +343,9 @@ const ref = nullable(objectIdCheck);
 const optionalProps = { text: optional(label), points: optional(points), anchorId: optional(ref), fromId: optional(ref), toId: optional(ref) };
 
 const assetHash = optional(pattern(/^[a-f0-9]{64}$/, "a SHA-256 hash"));
-const transcription = optional(obj({ photoRevision: revisionNo, line: int({ min: 1 }), uncertainty: optional(str({ max: 200 })) }));
+const transcription = optional(obj({
+  photoRevision: revisionNo, line: int({ min: 1 }), uncertainty: optional(str({ max: 200 })), format: optional(lit("text")),
+}));
 const fen = str({ min: 1, max: 120 });
 const chessMove = pattern(/^[a-h][1-8][a-h][1-8][qrbn]?$(?![\s\S])/, "a chess move in UCI notation");
 const chessNavigate = optional(union("kind", {
@@ -887,7 +890,7 @@ const searchLocation = union("kind", {
   }),
   question: obj({ kind: lit("question"), lessonId: str(), questionId: str(), version: int({ min: 1 }), messageId: nullable(str()) }),
   object: obj({ kind: lit("object"), lessonId: str(), objectId: str(), revision: optional(revisionNo) }),
-  notebook: obj({ kind: lit("notebook"), lessonId: str(), pageId: str(), blockId: optional(str()) }),
+  notebook: obj({ kind: lit("notebook"), lessonId: str(), pageId: str(), blockId: optional(str()), passageRevision: optional(revisionNo) }),
   card: obj({ kind: lit("card"), lessonId: str(), cardId: str(), questionVersion: int({ min: 1 }) }),
 });
 
@@ -1050,7 +1053,8 @@ export const lessonEvent = union("type", {
   "exploration.changed": event("exploration.changed", exploration),
   "exploration.suggested": event("exploration.suggested", obj({ messageId: str(), topic: str() })),
   "study.changed": event("study.changed", obj({ revision: int({ min: 1 }),
-    change: lit("created", "research", "proposed", "edited", "archived", "started", "rescheduled") })),
+    change: lit("created", "research", "proposed", "edited", "archived", "started", "rescheduled", "diagnostic_finished") })),
+  "study.diagnostic_finished": event("study.diagnostic_finished", obj({ goalId: objectIdCheck, finishedAt: str() })),
   "card.saved": event("card.saved", obj({ card: bankCard })),
   "notebook.page_changed": event("notebook.page_changed", obj({ pageId: objectIdCheck, page: nullable(notebookPage) })),
   "notebook.reordered": event("notebook.reordered", obj({ pageIds: notebookPageIds })),
@@ -1389,6 +1393,7 @@ const studyCommands = union("kind", {
   }),
   "study.reschedule": studyCommand("study.reschedule", { goalId, expectedRevision: studyRevision, activityId, date: calendarDate }),
   "study.start": studyCommand("study.start", { goalId, activityId: optional(activityId) }),
+  "study.finish_diagnostic": studyCommand("study.finish_diagnostic", { goalId, lessonId: objectIdCheck }),
 });
 
 export const parseStudyTimeUpdate = (value: unknown) => parse<import("@learnt/protocol").StudyTimeUpdate>(union("kind", {
@@ -1433,7 +1438,7 @@ const assessmentAnswer: Check = (value, path) => typeof value === "string"
 const assessmentNote = union("kind", {
   vocabulary: obj({ kind: lit("vocabulary"), term: assessmentLabel, text: assessmentText, example: assessmentText }),
   note: obj({ kind: lit("note"), text: assessmentText }),
-  feedback: obj({ kind: lit("feedback"), text: assessmentText }),
+  feedback: obj({ kind: lit("feedback"), text: assessmentText, outcome: optional(lit(...ASSESSMENT_OUTCOMES)) }),
 });
 const assessmentAction = union("kind", {
   ...Object.fromEntries(["advance", "skip", "revise", "pause", "resume", "finish"].map((kind) => [kind, obj({ kind: lit(kind) })])),

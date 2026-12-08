@@ -33,6 +33,11 @@ export interface NotebookPage {
   updatedAt: string;
 }
 
+export interface NotebookPassageHistory {
+  versions: { revision: number; text: string; author: MessageAuthor }[];
+  beforeRevision: number | null;
+}
+
 /** Omit expectedRevision for a new page. Blocks, when supplied, are the full ordered list. */
 export interface ComposeNotebookCommand {
   commandId: string;

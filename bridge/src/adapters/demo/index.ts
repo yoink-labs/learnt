@@ -44,6 +44,13 @@ export * from "./bank.ts";
 
 export const DEMO_MODEL = "demo-tutor";
 
+const SAMPLE_TRANSCRIPTION = [
+  { latex: "2x+5=17" },
+  { latex: "2x=13", uncertainty: "The last digit looks like a 3." },
+  { text: "Divide by two.", uncertainty: "The first word is faint." },
+  { latex: "x=6" },
+];
+
 interface DemoThread {
   transient?: boolean;
   lessonId: string;
@@ -137,10 +144,8 @@ export class DemoAdapter implements TutorAdapter {
       const place = !readOnly && !noPlacement && /(?:put|place|keep|add).*canvas/.test(text);
       const transcribe = !readOnly && !noTranscription && (/transcrib/.test(text) || (!place && /handwrit/.test(text)));
       if (transcribe) {
-        const written = sink.tool({ name: "write_transcription", actionId: "demo-attachment-transcription", args: { lines: [
-          { latex: "2x+5=17" }, { latex: "2x=13", uncertainty: "The last digit looks like a 3." }, { latex: "x=6" },
-        ] } });
-        reply = written.ok ? "I added a sample transcription beside the photo. You can edit the three lines on the canvas."
+        const written = sink.tool({ name: "write_transcription", actionId: "demo-attachment-transcription", args: { lines: SAMPLE_TRANSCRIPTION } });
+        reply = written.ok ? "I added a sample transcription beside the photo. You can edit the lines on the canvas."
           : "I couldn’t add a transcription for that photo.";
       } else if (place) {
         const placed = sink.tool({ name: "place_photo", actionId: "demo-place-attachment", args: {} });
@@ -150,10 +155,8 @@ export class DemoAdapter implements TutorAdapter {
       }
     } else if (!makeNotebook && object?.kind === "image" && selection?.kind === "object" && selection.intent === "transcribe" && sink.tool) {
       const photo = sink.tool({ name: "read_photo", actionId: "demo-photo", args: {} });
-      const written = photo.ok && sink.tool({ name: "write_transcription", actionId: "demo-transcription", args: { lines: [
-        { latex: "2x+5=17" }, { latex: "2x=13", uncertainty: "The last digit looks like a 3." }, { latex: "x=6" },
-      ] } });
-      reply = written && written.ok ? "I added three editable lines beside the photo. Check the last digit on line 2." : "I couldn't add transcription lines for that photo.";
+      const written = photo.ok && sink.tool({ name: "write_transcription", actionId: "demo-transcription", args: { lines: SAMPLE_TRANSCRIPTION } });
+      reply = written && written.ok ? "I added four editable lines beside the photo. Check the last digit on line 2 and the first word on line 3." : "I couldn't add transcription lines for that photo.";
     } else if (!makeNotebook && object?.transcription && sink.tool) {
       sink.tool({ name: "highlight", actionId: "demo-line", args: { objectId: object.id, expectedRevision: object.revision } });
       reply = "Looking at line " + object.transcription.line + ", " + object.text + " What operation connects this step to the one before it?";

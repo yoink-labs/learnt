@@ -12,6 +12,7 @@ import {
   HIT_LABEL,
   newCommandId,
   noMatchText,
+  literalDiagramTitle,
   SEARCH_FILTERS,
   SEARCH_QUERY_MAX,
   snippetParts,
@@ -33,7 +34,7 @@ const plain = (text: string) => text.replace(/\$\$?/g, '');
 function Snippet({ text }: { text: string }) {
   return (
     <Text style={styles.snippet} numberOfLines={2}>
-      {snippetParts(plain(text)).map((p, i) => (
+      {snippetParts(text).map((p, i) => (
         <Text key={i} style={p.hit ? styles.hit : undefined}>{p.text}</Text>
       ))}
     </Text>
@@ -131,7 +132,7 @@ export function SearchView({ conn, onOpen, onAsked }: {
         {results.map((r) => (
           <Pressable key={r.key} onPress={() => onOpen(r)} style={styles.hitRow} accessibilityRole="button" accessibilityLabel={`${HIT_LABEL[r.kind]}: ${r.title}, in ${r.lessonTitle}`} testID="search-hit">
             <View style={styles.hitTop}>
-              <Text style={styles.title} numberOfLines={1}>{plain(r.title)}</Text>
+              <Text style={styles.title} numberOfLines={1}>{literalDiagramTitle(r) ? r.title : plain(r.title)}</Text>
               <Text style={styles.badge}>{HIT_LABEL[r.kind]}</Text>
             </View>
             {r.equation

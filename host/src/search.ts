@@ -36,6 +36,7 @@ import {
 } from "@learnt/protocol";
 import type { Database, Row } from "./db.ts";
 import { toCanvasObject } from "./canvas.ts";
+import { notebookPageAt } from "./notebook.ts";
 import { CommandRejected } from "./store.ts";
 
 const s = (v: unknown) => v as string;
@@ -78,6 +79,7 @@ interface Entry {
   title: string;
   body: string;
   context: string;
+  literalBody?: boolean;
 }
 
 const clip = (text: string, max = 80) => {
@@ -101,7 +103,7 @@ function put(db: Database, entry: Entry): void {
   )!;
   const id = Number(row.id);
   db.run("INSERT INTO search_text (rowid, title, body, context) VALUES (?, ?, ?, ?)", id, entry.title, entry.body, entry.context);
-  const latex = equationsOf(entry.body);
+  const latex = entry.literalBody ? "" : equationsOf(entry.body);
   if (latex) db.run("INSERT INTO search_latex (rowid, latex) VALUES (?, ?)", id, latex);
 }
 
@@ -188,6 +190,7 @@ function indexObject(db: Database, objectId: string): void {
     kind: "diagram", refId: o.id, lessonId: o.lessonId, revision: o.revision,
     label: named ? `${SHAPE_NAME[o.kind]} · ${clip(named, 60)}` : SHAPE_NAME[o.kind],
     title: "", body: o.text, context: [...labels.map((l) => l.text!), ...words].join("\n"),
+    literalBody: o.transcription?.format === "text",
   });
 }
 
@@ -216,10 +219,12 @@ function placedObjects(db: Database, lessonId: string, objectIds: string[]): Can
 
 function indexNotebookBlock(db: Database, lessonId: string, page: NotebookPage, block: NotebookBlock): void {
   const refId = notebookRef(lessonId, page.id, block.id);
+  const objects = block.kind === "diagram" ? placedObjects(db, lessonId, block.objectIds).filter((object) => object.text) : [];
   const body = block.kind === "passage" ? block.text
-    : placedObjects(db, lessonId, block.objectIds).map((object) => object.text).filter(Boolean).join("\n");
-  if (!body.trim()) return drop(db, "notebook", refId);
-  put(db, { kind: "notebook", refId, lessonId, revision: page.revision, label: page.title, title: "", body, context: "" });
+    : objects.filter((object) => object.transcription?.format !== "text").map((object) => object.text).join("\n");
+  const context = objects.filter((object) => object.transcription?.format === "text").map((object) => object.text).join("\n");
+  if (!body.trim() && !context.trim()) return drop(db, "notebook", refId);
+  put(db, { kind: "notebook", refId, lessonId, revision: page.revision, label: page.title, title: "", body, context });
 }
 
 const CURRENT_NOTEBOOK_PAGES = `FROM notebook_pages p JOIN notebook_revisions r
@@ -459,10 +464,11 @@ export class LibrarySearch {
         const [, pageId, blockId] = refId.split("/");
         location = { kind: "notebook", lessonId, pageId: pageId!, ...(blockId ? { blockId } : {}) };
         if (blockId) {
-          const row = this.db.get("SELECT page_json FROM notebook_revisions WHERE lesson_id = ? AND page_id = ? AND revision = ?", lessonId, pageId!, revision);
-          const page = row ? JSON.parse(s(row.page_json)) as NotebookPage : null;
+          const page = notebookPageAt(this.db, lessonId, pageId!, revision);
           const block = page?.blocks.find((item) => item.id === blockId);
-          if (block?.kind === "diagram") {
+          if (block?.kind === "passage") {
+            location.passageRevision = revision;
+          } else if (block?.kind === "diagram") {
             const objects = placedObjects(this.db, lessonId, block.objectIds);
             if (objects[0]) preview = { focusId: objects[0].id, objects };
           }
@@ -521,6 +527,11 @@ export class LibrarySearch {
     };
     const near = placed.filter((o) => o.x < box.right && o.x + o.width > box.x && o.y < box.bottom && o.y + o.height > box.y);
     const ids = new Set([objectId, ...near.slice(0, 40).map((o) => o.id)]);
+    // Keep the label used for the title even when the surrounding diagram is crowded.
+    if (!objects.find((o) => o.id === objectId)?.text.trim()) {
+      const label = objects.find((o) => o.anchorId === objectId && o.text.trim());
+      if (label) ids.add(label.id);
+    }
     // A label is drawn relative to its object: keep the object with it.
     for (const o of objects) if (ids.has(o.id) && o.anchorId) ids.add(o.anchorId);
     return { focusId: objectId, objects: objects.filter((o) => ids.has(o.id)) };

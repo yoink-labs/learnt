@@ -103,7 +103,11 @@ export function EquationEditor({ latex, display, limit, disabled, saving, mathKe
     {!!source.trim() && <ScrollView style={styles.preview}><MathText text={delimit(source, block || needsBlock)} style={styles.text} provisional /></ScrollView>}
     {tooLong && <Text style={styles.error} accessibilityRole="alert">This equation is too long for the text field.</Text>}
     <View style={styles.row}>
-      <Key label="Add line" disabled={saving} onPress={() => { setLines([...lines, '']); select(lines.length, ''); }} />
+      <Key label={multi ? `Insert after line ${active + 1}` : 'Add line'} disabled={saving} onPress={() => {
+        const index = active + 1;
+        setLines((previous) => [...previous.slice(0, index), '', ...previous.slice(index)]);
+        select(index, '');
+      }} />
       <Key label="Block equation" selected={block || needsBlock} disabled={saving || needsBlock} onPress={() => setBlock(!block)} />
       <Key label="Cancel equation" disabled={saving} onPress={onCancel} />
       <Key label={latex ? 'Save equation' : 'Insert equation'}

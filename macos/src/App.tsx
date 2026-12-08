@@ -5,7 +5,7 @@ import { connect, connectRestoredLibrary, type MacHostConnection, type RestoredL
 import { LessonView } from './LessonView';
 import { HomeView } from './HomeView';
 import { StudyPlanView } from './StudyPlanView';
-import { AssessmentView } from './AssessmentView';
+import { AssessmentView, type AssessmentTarget } from './AssessmentView';
 import { syncPracticeInBackground } from './practiceStorage';
 import { PracticeView } from './PracticeView';
 import { QuestionBankView } from './QuestionBankView';
@@ -91,7 +91,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
   const scale = TEXT_SIZES[appearance.textSize];
   const styles = makeStyles(colors, scale);
 
-  const [assessmentTarget, setAssessmentTarget] = useState<{ runId: string; index: number } | null>(null);
+  const [assessmentTarget, setAssessmentTarget] = useState<AssessmentTarget | null>(null);
   const [selectedGoal, setSelectedGoal] = useState<string | null>(null);
   const [planView, setPlanView] = useState<{ conn: MacHostConnection; goalId: string | null; plan: StudyPlan | null; error?: string }>();
   const [planRefresh, setPlanRefresh] = useState(0);
@@ -454,7 +454,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
               : !visiblePlan && <Text style={styles.muted}>Opening your study plan…</Text>}
           </>
         ) : panel === 'assessment' ? (
-          <AssessmentView key={assessmentTarget?.runId ?? 'library'} conn={conn} target={assessmentTarget} onOpenLesson={openLesson} />
+          <AssessmentView key={assessmentTarget?.attemptId ?? assessmentTarget?.runId ?? 'library'} conn={conn} target={assessmentTarget} onOpenLesson={openLesson} />
         ) : panel === 'search' ? (
           <SearchView
             conn={conn}

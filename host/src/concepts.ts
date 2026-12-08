@@ -5,6 +5,7 @@ import {
 } from "@learnt/protocol";
 import { resolveSelection } from "./canvas.ts";
 import type { Row } from "./db.ts";
+import { notebookPageAt } from "./notebook.ts";
 import { int, InvalidPayload, lit, obj, objectIdCheck, optional, parse, str, union } from "./protocol.ts";
 import { CommandRejected, newId, payloadHash, type Receipt, type Store } from "./store.ts";
 import type { TurnService } from "./turns.ts";
@@ -13,6 +14,8 @@ const sourceCheck = union("kind", {
   message: obj({ kind: lit("message"), lessonId: objectIdCheck, messageId: objectIdCheck,
     range: optional(obj({ start: int({ min: 0 }), end: int({ min: 1 }) })) }),
   object: obj({ kind: lit("object"), lessonId: objectIdCheck, objectId: objectIdCheck, revision: int({ min: 1 }) }),
+  notebook: obj({ kind: lit("notebook"), lessonId: objectIdCheck, pageId: objectIdCheck,
+    blockId: objectIdCheck, revision: int({ min: 1 }) }),
 });
 
 export const parseConnectConcepts = (value: unknown) => parse<ConnectConcepts>(obj({
@@ -74,6 +77,14 @@ export class ConceptStore {
       if (!text.trim()) throw new InvalidPayload("Use a canvas object with a caption, a label, or a written note.");
       return { source, text, offset: 0 };
     }
+    if (source.kind === "notebook") {
+      const passage = this.notebookPassage(source, source.revision);
+      if (!passage || !this.notebookPassage(source)) {
+        throw new CommandRejected("not_found", "The notebook passage is no longer available.", 404);
+      }
+      if (!passage.text.trim()) throw new InvalidPayload("Use a non-empty notebook passage.");
+      return { source, text: passage.text, offset: 0 };
+    }
     const row = this.db.get("SELECT text FROM messages WHERE lesson_id = ? AND id = ?", source.lessonId, source.messageId);
     if (!row) throw new CommandRejected("not_found", "Passage not found in that lesson.", 404);
     const body = String(row.text);
@@ -82,6 +93,11 @@ export class ConceptStore {
     const text = body.slice(offset, end);
     if (end > body.length || !text.trim()) throw new InvalidPayload("Select a non-empty passage in the message.");
     return { source, text, offset };
+  }
+
+  private notebookPassage({ lessonId, pageId, blockId }: Extract<ConceptSource, { kind: "notebook" }>, revision?: number) {
+    const block = notebookPageAt(this.db, lessonId, pageId, revision)?.blocks.find((entry) => entry.id === blockId);
+    return block?.kind === "passage" ? block : undefined;
   }
 
   private objectAvailable(lessonId: string, objectId: string): boolean {
@@ -135,8 +151,10 @@ export class ConceptStore {
 
   private evidence(row: Row, side: "source" | "target"): ConceptEvidence {
     const source = JSON.parse(String(row[`${side}_json`])) as ConceptSource;
+    const available = source.kind === "notebook" ? !!this.notebookPassage(source)
+      : source.kind === "message" || this.objectAvailable(source.lessonId, source.objectId);
     return { source, quote: String(row[`${side}_quote`]), lessonTitle: String(row[`${side}_title`]),
-      available: source.kind === "message" || this.objectAvailable(source.lessonId, source.objectId) };
+      available };
   }
 
   async connect(command: ConnectConcepts): Promise<Receipt> {

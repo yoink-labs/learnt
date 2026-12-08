@@ -8,6 +8,7 @@ import {
 import { StudySharing } from './StudySharing';
 import { Prose } from './markdown/Prose';
 import type { HostConnection } from './host';
+import type { AssessmentTarget } from './AssessmentView';
 
 type WithoutId<T> = T extends unknown ? Omit<T, 'commandId'> : never;
 type PlanAction = WithoutId<StudyCommand> | { kind: 'turn.cancel'; goalId: string; turnId: string };
@@ -21,7 +22,7 @@ export function StudyPlanView({ conn, plan, onOpen, onImport, onAssessment, onSe
   colors: typeof import('./theme').colors;
   scale: number;
   visible: boolean;
-  onAssessment: (target: { runId: string; index: number }) => void;
+  onAssessment: (target: AssessmentTarget) => void;
   onSettings(): void;
 }) {
   const styles = makeStyles(colors, scale);
@@ -134,7 +135,8 @@ export function StudyPlanView({ conn, plan, onOpen, onImport, onAssessment, onSe
                   <Text style={styles.link}>{[source.title, studySourceDates(source)].filter(Boolean).join(' · ')}</Text>
                 </Pressable>;
               })}
-              {item.evidence.assessment && <Pressable accessibilityRole="link" onPress={() => onAssessment(item.evidence.assessment!)}>
+              {item.evidence.assessment && item.evidence.attemptId && <Pressable accessibilityRole="link"
+                onPress={() => onAssessment({ ...item.evidence.assessment!, attemptId: item.evidence.attemptId! })}>
                 <Text style={styles.link}>View assessment submission</Text>
               </Pressable>}
               <Pressable accessibilityRole="button" disabled={busy} onPress={() => start(item.lessonId, item.id)}>
