@@ -1,5 +1,6 @@
 import { Prose } from "../markdown/Prose.tsx";
 import { StudyTimer } from "./StudyTimer.tsx";
+import { StudyChange } from "./StudyChange.tsx";
 import { Explorations, useExplorations } from "./Explorations.tsx";
 import { GlossaryDialog } from "./Glossary.tsx";
 import { glossaryExchanges } from "@learnt/protocol";
@@ -1122,8 +1123,10 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
         )}
         {keepError && <div className="turn-status turn-status--failed" role="alert">{keepError}</div>}
         {state?.packMaterial && <PackLesson material={state.packMaterial} />}
-        {items.map((item) =>
-          item.kind === "status" ? (
+        {items.map((item) => {
+          const replyTo = item.kind === "message" && item.message.author === "tutor" ? state?.turns[item.message.turnId]?.learnerMessageId : undefined;
+          const studyChange = replyTo ? state?.studyChanges?.[replyTo] : undefined;
+          return item.kind === "status" ? (
             <TurnStatus
               key={`status-${item.turn.id}`}
               turn={item.turn}
@@ -1137,13 +1140,13 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
               <Item item={item} model={modelOf}
                 citation={item.kind === "message" && target?.kind === "message" && target.id === item.message.id ? target.range : undefined}
                 onKeep={keepReply} onConnect={openConnections} onPlace={placeAsset} onAsk={askAbout} attemptPreview={attemptPreview} kept={item.kind === "message" && kept.has(item.message.id)} why={whyFor}
-                onExplore={explore} exploreDisabled={!restored || !view.restored || explorations.busy} suggestion={item.kind === "message" && item.message.author === "tutor"
-                  ? explorations.data?.suggestions[state?.turns[item.message.turnId]?.learnerMessageId ?? ""] : undefined} />
+                onExplore={explore} exploreDisabled={!restored || !view.restored || explorations.busy} suggestion={replyTo ? explorations.data?.suggestions[replyTo] : undefined} />
+              {studyChange && <StudyChange lessonId={lessonId} proposal={studyChange} />}
               {item.kind === "message" && item.message.author === "learner" && noticeByMessage.has(item.message.id)
                 && <RouteNotice route={noticeByMessage.get(item.message.id)!} />}
             </div>
-          ),
-        )}
+          );
+        })}
       </div>
       {hasUnseenActivity && <div className="chat__latest">
         <button type="button" className="btn btn--primary btn--small action-target" onClick={() => {

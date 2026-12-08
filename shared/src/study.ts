@@ -93,6 +93,32 @@ export interface StudyGoalSummary {
   archivedAt: string | null;
 }
 
+export interface StudyChangeContext {
+  goalTitle: string;
+  revision: number;
+  activities: Pick<StudyItem, "id" | "title" | "minutes" | "date">[];
+}
+
+export interface StudyChangeProposal {
+  id: string;
+  messageId: string;
+  goalId: string;
+  goalTitle: string;
+  revision: number;
+  activityId: string;
+  fromMinutes: number;
+  toMinutes: number;
+  schedule: { activityId: string; title: string; from: string | null; to: string | null }[];
+  status: "pending" | "applied" | "dismissed" | "stale";
+}
+
+export interface StudyChangeDecision {
+  kind: "study.change_decide";
+  commandId: string;
+  proposalId: string;
+  decision: "accept" | "dismiss";
+}
+
 export interface StudyItem extends StudyActivity {
   date: string | null;
   /** For an overdue session, the next valid date or null when no slot fits. */
