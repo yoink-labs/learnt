@@ -239,7 +239,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   turns.notebook = notebook;
   const librarySettings = new LibrarySettings(store, turns.router, observations);
   turns.librarySettings = librarySettings;
-  const study = new StudyStore(store, questions, librarySettings);
+  const study = new StudyStore(store, questions, librarySettings, concepts);
   turns.study = study;
   const practice = new OfflinePractice(store, canvas, questions, assets, study, devices.fingerprint,
     adapter, turns.router, opts.practiceSelectionTimeoutMs);

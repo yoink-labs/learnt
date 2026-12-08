@@ -12,8 +12,7 @@ import { connectTerminal, listenForTerminal, terminalSocketPath } from "../src/t
 import { FakeAdapter } from "./fakes.ts";
 import { cid, startHost, tempDir } from "./harness.ts";
 
-async function classroom(tutor: TutorAdapter = new DemoAdapter(0)) {
-  const dir = tempDir();
+async function classroom(tutor: TutorAdapter = new DemoAdapter(0), dir = tempDir()) {
   const browser = await startHost(dir, { adapter: "demo", tutor });
   const close = await listenForTerminal(dir, browser.port, browser.host.auth);
   async function terminal(script: string) {
@@ -227,6 +226,52 @@ it("exports and previews a focus bundle from the terminal before importing it", 
     expect(goals).toHaveLength(2);
     expect(active.milestoneIds).toEqual(bundle.milestoneIds);
     expect(active.items.map(({ id }: { id: string }) => id)).toEqual(["retries", "limits"]);
+  } finally {
+    await close();
+  }
+});
+
+it("retries an interrupted graphical lesson after restart and preserves the follow-up draft", async () => {
+  const dir = tempDir();
+  const first = await classroom(new DemoAdapter(60_000), dir);
+  const question = "How does GPS find my position?";
+  const draft = "Why does the third ring help?";
+  let lesson: string;
+  let turnId: string;
+  try {
+    lesson = await first.browser.createLesson("How GPS finds you");
+    const sent = await first.browser.send(lesson, question);
+    expect(sent.status, sent.text).toBe(200);
+    ({ turnId } = sent.json().result);
+    const before = await first.terminal(`:draft ${draft}\n:quit\n`);
+    expect(before).toContain("The tutor is replying");
+    expect(before).toContain("Draft saved");
+  } finally {
+    await first.close();
+    await first.browser.stop();
+  }
+
+  const { browser, close, terminal } = await classroom(new DemoAdapter(0), dir);
+  try {
+    const interrupted = await browser.snapshot(lesson);
+    expect(interrupted.turns).toEqual([expect.objectContaining({ id: turnId, status: "interrupted", reason: "host_restart" })]);
+    const transcript = await terminal(":lessons\n:open 1\n:retry\n:retry\n:show\n:quit\n");
+    expect(transcript).toContain("The tutor reply was interrupted. Use :retry to try again.");
+    expect(transcript).toContain('Distance ring "Satellite A"');
+    expect(transcript).toContain("Retrying the tutor reply.");
+    expect(transcript).toContain("There is no interrupted tutor reply to retry.");
+    expect(transcript.split("There is no interrupted tutor reply to retry.")[1]).toContain(`Message draft\n  ${draft}`);
+
+    const receipts = browser.host.db.all("SELECT receipt_json FROM command_receipts WHERE lesson_id = ? AND kind = 'turn.retry'", lesson);
+    expect(receipts).toHaveLength(1);
+    const { result } = JSON.parse(String(receipts[0]!.receipt_json));
+    expect(result.retryOf).toBe(turnId);
+    const settled = await browser.waitSettled(lesson);
+    expect(settled.turns.at(-1)).toMatchObject({ id: result.turnId, status: "completed", learnerMessageId: result.messageId });
+    expect(settled.messages.filter(({ author }) => author === "learner")).toEqual([
+      expect.objectContaining({ id: result.messageId, turnId, text: question }),
+    ]);
+    expect((await terminal(":quit\n"))).toContain(`Message draft\n  ${draft}`);
   } finally {
     await close();
   }

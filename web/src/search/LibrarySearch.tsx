@@ -73,10 +73,11 @@ export function openLabel(result: SearchResult): string {
 }
 
 /** A result previewed in place: the larger diagram, the equation or the full match, and Open. */
-export function ResultPreview({ result, onOpen, onUse }: {
+export function ResultPreview({ result, onOpen, onUse, useLabel = "Use this passage" }: {
   result: SearchResult;
   onOpen?: (event: MouseEvent<HTMLAnchorElement>) => void;
   onUse?(result: SearchResult): void;
+  useLabel?: string;
 }) {
   return (
     <div className="search-preview" data-testid="search-preview">
@@ -95,7 +96,7 @@ export function ResultPreview({ result, onOpen, onUse }: {
         <p className="search-preview__text"><Snippet text={result.snippet} /></p>
       )}
       {onUse ? (
-        <button type="button" className="btn btn--primary btn--small" onClick={() => onUse(result)}>Use this passage</button>
+        <button type="button" className="btn btn--primary btn--small" onClick={() => onUse(result)}>{useLabel}</button>
       ) : (
         <a className="btn btn--primary btn--small" href={`#${searchLink(result.location)}`} data-testid="search-open" onClick={onOpen}>
           {openLabel(result)}
@@ -118,10 +119,11 @@ export interface SearchResultsProps {
   onSelect(key: string | null): void;
   onAsk?(query: string): void;
   onUse?(result: SearchResult): void;
+  useLabel?: string;
 }
 
 /** The result list, the no-match offer and the in-place preview. Presentational. */
-export function SearchResults({ query, response, loading, error, selected, layout, asking, listRef, onOpen, onSelect, onAsk, onUse }: SearchResultsProps) {
+export function SearchResults({ query, response, loading, error, selected, layout, asking, listRef, onOpen, onSelect, onAsk, onUse, useLabel }: SearchResultsProps) {
   if (error) return <p className="form-error" role="alert">{error}</p>;
   if (!query.trim()) {
     return <p className="meta search-hint">Search lesson titles, chat, notebook passages, captions on diagrams, question cards and equations such as <code>$x^2$</code>.</p>;
@@ -154,7 +156,7 @@ export function SearchResults({ query, response, loading, error, selected, layou
             <span className="search-hit__lesson">{r.kind === "lesson" ? "Lesson" : `in ${r.lessonTitle}`}</span>
           </button>
           {r.preview && r.key !== selected && <DiagramThumb result={r} size="small" />}
-          {layout === "panel" && r.key === selected && <ResultPreview result={r} onUse={onUse} />}
+          {layout === "panel" && r.key === selected && <ResultPreview result={r} onUse={onUse} useLabel={useLabel} />}
         </li>
       ))}
     </ul>
@@ -192,7 +194,7 @@ export function LibrarySearch({ initialQuery = "", initialFilter = "all", layout
   layout: "panel" | "page";
   autoFocus?: boolean;
   onAsk?(query: string): void;
-  pick?: { accepts(result: SearchResult): boolean; choose(result: SearchResult): void };
+  pick?: { accepts(result: SearchResult): boolean; choose(result: SearchResult): void; useLabel?: string };
   asking?: boolean;
   onChange?(query: string, filter: SearchFilter): void;
 }) {
@@ -285,6 +287,7 @@ export function LibrarySearch({ initialQuery = "", initialFilter = "all", layout
         onSelect={setSelected}
         onAsk={onAsk}
         onUse={pick?.choose}
+        useLabel={pick?.useLabel}
       />
     </div>
   );
