@@ -174,6 +174,18 @@ it("resumes unsubmitted choices and rejects a draft for an outdated question", a
     expect(revised.attempts).toEqual(submitted.attempts);
     expect(revised.answerDraft).toBeUndefined();
     expect(browser.host.db.get("SELECT 1 FROM question_answer_drafts WHERE question_id = ?", "lists")).toBeUndefined();
+
+    const cleared = await terminal(":choose 1 3\n:choose\n:show\n:check\n:quit\n");
+    expect(cleared).toContain("Saved choices cleared.");
+    expect(cleared).not.toContain("Saved choices:");
+    expect(cleared).toContain("Use :choose to save choices or :check followed by the choice numbers.");
+    expect(await questionState()).toMatchObject({ answerDraft: { choices: [] }, attempts: submitted.attempts });
+
+    const skipped = await terminal(":choose 1 3\n:skip\n:show\n:check\n:quit\n");
+    expect(skipped).toContain("Question skipped.");
+    expect(skipped).not.toContain("Saved choices:");
+    expect(skipped).toContain("No question is open.");
+    expect((await questionState()).attempts).toEqual(submitted.attempts);
   } finally {
     await close();
   }

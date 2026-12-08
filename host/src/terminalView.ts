@@ -3,7 +3,7 @@ import { terminalProse } from "./terminalProse.ts";
 import { stripVTControlCharacters } from "node:util";
 import type { Chess } from "chess.js";
 import { checkedBoard } from "./chessRules.ts";
-import { isNumericResult, layoutObjects, markPoint, QUESTION_KIND_LABEL, questionOptions, ringCircle, STATUS_TEXT, type Attempt, type CanvasObject, type Message, type PlacedObject, type QuestionState } from "@learnt/protocol";
+import { isNumericResult, isQuestionOpen, layoutObjects, markPoint, QUESTION_KIND_LABEL, questionOptions, ringCircle, STATUS_TEXT, type Attempt, type CanvasObject, type Message, type PlacedObject, type QuestionState } from "@learnt/protocol";
 
 // Learner and tutor text can contain terminal escape codes. Preserve line breaks and LaTeX source.
 export function terminalText(text: string): string {
@@ -85,7 +85,7 @@ export function questionDescription(state: QuestionState | null): string {
   const reveal = help.filter((entry) => entry.kind === "reveal").at(-1);
   const sections = [proseBlock(`Question (${kind}, version ${question.version})`, question.prompt)];
   questionOptions(question.criteria)?.forEach((option, index) => sections.push(textBlock(`  ${index + 1}.`, option)));
-  if (answerDraft && "choices" in answerDraft && answerDraft.choices.length) {
+  if (answerDraft && "choices" in answerDraft && answerDraft.choices.length && isQuestionOpen(state)) {
     const choices = answerDraft.choices.map((index) => index + 1).join(", ");
     sections.push(`Saved choices: ${choices}. Use :check to submit them.`);
   }

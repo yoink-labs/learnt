@@ -475,10 +475,14 @@ export async function runTerminal(
         break;
       }
       case ":check": {
-        if (!question) throw new Error("No question is open. Use :show to refresh.");
+        const state = view.question;
+        if (!state) throw new Error("No question is open. Use :show to refresh.");
+        const { question, answerDraft: draft } = state;
         const options = questionOptions(question.criteria);
-        const draft = view.question?.answerDraft;
         const savedChoices = draft && "choices" in draft ? draft.choices : [];
+        if (options && !arg && savedChoices.length && !isQuestionOpen(state)) {
+          throw new Error("No question is open. Use :show to refresh.");
+        }
         const choices = options && (arg ? choiceIndices(rest, options.length, verb) : savedChoices);
         if (choices && !choices.length) {
           throw new Error("Use :choose to save choices or :check followed by the choice numbers.");
