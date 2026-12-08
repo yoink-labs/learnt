@@ -260,7 +260,7 @@ test('Mac Catalog installs a curated content pack only after confirmation and op
   });
 
 test('Mac reopens the saved pack preview with an unavailable tool and curated feed',
-  { timeout: 20_000 }, async (t) => {
+  { timeout: 30_000 }, async (t) => {
     const [toolActivity] = gridPack.activities;
     const contentActivity = {
       ...toolActivity, id: 'read-the-grid', title: 'Read the grid by hand',
@@ -340,12 +340,42 @@ test('Mac reopens the saved pack preview with an unavailable tool and curated fe
       assert.ok(text(classroom).includes(contentActivity.prompt));
       assert.ok(text(savedPreview()).includes(reason));
 
-      const api = createHostApi({ baseUrl: hostUrl, headers: () => ({ authorization: `Bearer ${launch.session}` }) });
+      const api = createHostApi({ baseUrl: hostUrl, fetch: realFetch, headers: () => ({ authorization: `Bearer ${launch.session}` }) });
       const { lessons } = await act(async () => api.lessons());
       assert.equal(lessons.length, 1);
       const opened = await act(async () => api.snapshot(lessons[0].id));
       assert.equal(opened.packMaterial?.activity.id, contentActivity.id);
+
+      const refresh = tree!.root.findByProps({ accessibilityLabel: 'Refresh library' });
+      const toolSource = { type: 'catalog', kind: 'capability', id: gridTool.id, version: gridTool.version } as const;
+      const installTool = () => act(async () => {
+        const { token } = await api.previewPackage(toolSource);
+        await api.installPackage({ kind: 'package.install', commandId: newCommandId(), source: toolSource, previewToken: token });
+      });
+      const healthy = () => text(activityRow(toolActivity.id)).length === 2;
+      requests.length = 0;
+
+      await installTool();
+      await act(async () => refresh.props.onPress());
+      await until(healthy, 'the warning to clear after tool installation');
+      await act(async () => {
+        await api.uninstallCapability({
+          kind: 'capability.uninstall', commandId: newCommandId(), id: gridTool.id, version: gridTool.version,
+          after: (await api.installedPackages()).latestSequence,
+        });
+      });
+      await until(() => text(activityRow(toolActivity.id)).includes(reason), 'the library poll to restore the warning');
+      assert.ok(text(savedPreview()).includes(pack.description));
+      assert.deepEqual(text(activityRow(contentActivity.id)), [contentActivity.title, contentActivity.prompt]);
+      await installTool();
+      await act(async () => refresh.props.onPress());
+      await until(healthy, 'the warning to clear after tool reinstallation');
+      assert.deepEqual(text(activityRow(toolActivity.id)), [toolActivity.title, toolActivity.prompt]);
+      assert.equal(find(`installed-pack-${pack.id}`)?.props.accessibilityState.expanded, true);
+      assert.equal(requests.some((path) => path.startsWith(`${API_PREFIX}/catalog`)), false);
+      assert.equal(requests.includes(`${API_PREFIX}/library/packages/open-activity`), false);
       t.diagnostic('With the curated feed unreachable, the saved preview showed both prompts and the missing tool reason beside the affected activity. The content-only activity opened.');
+      t.diagnostic('The expanded preview updated when the tool was uninstalled and reinstalled without a catalog lookup from the Mac renderer.');
     } finally {
       globalThis.fetch = realFetch;
       try { await act(async () => tree?.unmount()); }

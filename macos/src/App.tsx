@@ -38,8 +38,8 @@ interface Props {
 type Panel = 'home' | 'lesson' | 'bank' | 'search' | 'concepts' | 'plan' | 'assessment' | 'practice' | 'catalog';
 type GoalConcept = { goalId: string; conceptId: string };
 
-function InstalledPackRow({ pack, api, styles, onOpen }: {
-  pack: LessonPackManifest; api: Pick<HostApi, 'installedPackDependencyIssues'>;
+function InstalledPackRow({ pack, packageSequence, api, styles, onOpen }: {
+  pack: LessonPackManifest; packageSequence: number; api: Pick<HostApi, 'installedPackDependencyIssues'>;
   styles: ReturnType<typeof makeStyles>; onOpen(activityId: string): Promise<void>;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -59,7 +59,7 @@ function InstalledPackRow({ pack, api, styles, onOpen }: {
       (err: Error) => { if (active) setDependencies({ error: err.message }); },
     );
     return () => { active = false; };
-  }, [api, expanded, hasTools, packId, version]);
+  }, [api, expanded, hasTools, packId, version, packageSequence]);
 
   async function openActivity(activityId: string) {
     if (pending.current) return;
@@ -122,7 +122,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
   const [fatal, setFatal] = useState<string | null>(null);
   const [lessons, setLessons] = useState<Lesson[]>([]);
   const [listError, setListError] = useState<string | null>(null);
-  const [packs, setPacks] = useState<LessonPackManifest[] | null>(null);
+  const [packLibrary, setPackLibrary] = useState<{ packs: LessonPackManifest[]; sequence: number } | null>(null);
   const [packsError, setPacksError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(lessonId ?? null);
   /** The active sidebar destination. */
@@ -297,7 +297,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
     setStudyGoals(undefined);
     setPlanView(undefined);
     setRescheduleRefresh(undefined);
-    setPacks(null);
+    setPackLibrary(null);
     setListError(null);
     setPacksError(null);
     setAssessmentTarget(null);
@@ -344,9 +344,10 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
       (err: Error) => { if (activeConnection.current === conn) setListError(err.message); },
     );
     conn.api.installedPackages().then(
-      ({ packages }) => {
+      ({ packages, latestSequence }) => {
         if (activeConnection.current !== conn) return;
-        setPacks(packages.map(({ manifest }) => manifest).filter((manifest) => manifest.kind === 'lesson-pack'));
+        const packs = packages.map(({ manifest }) => manifest).filter((manifest) => manifest.kind === 'lesson-pack');
+        setPackLibrary((current) => current && current.sequence > latestSequence ? current : { packs, sequence: latestSequence });
         setPacksError(null);
       },
       (err: Error) => { if (activeConnection.current === conn) setPacksError(err.message); },
@@ -515,8 +516,9 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
           {listError && <Text style={styles.errorPad}>{listError}</Text>}
           <View accessibilityRole="list" accessibilityLabel="Installed lesson packs" style={styles.packList}>
             <Text accessibilityRole="header" style={styles.libraryHeading}>Installed lesson packs</Text>
-            {conn && packs?.map((pack) => (
-              <InstalledPackRow key={`${conn.hostUrl}/${pack.id}/${pack.version}`} pack={pack} api={conn.api} styles={styles}
+            {conn && packLibrary?.packs.map((pack) => (
+              <InstalledPackRow key={`${conn.hostUrl}/${pack.id}/${pack.version}`} pack={pack}
+                packageSequence={packLibrary.sequence} api={conn.api} styles={styles}
                 onOpen={async (activityId) => {
                   const { lessonId } = await conn.api.openPackActivity({ id: pack.id, version: pack.version, activityId });
                   if (activeConnection.current !== conn) return;
@@ -524,7 +526,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
                   refreshLibrary();
                 }} />
             ))}
-            {packs?.length === 0 && !packsError && <Text style={styles.mutedPad}>No lesson packs installed.</Text>}
+            {packLibrary?.packs.length === 0 && !packsError && <Text style={styles.mutedPad}>No lesson packs installed.</Text>}
             {packsError && <Text style={styles.errorPad}>{packsError}</Text>}
           </View>
         </ScrollView>
