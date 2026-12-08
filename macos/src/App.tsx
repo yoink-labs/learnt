@@ -216,7 +216,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
   const [jump, setJump] = useState(0);
 
   const openResult = (result: Pick<SearchResult, 'location' | 'preview'>, search?: SearchReturn, origin?: GoalConcept) => {
-    setSearchReturn(result.location.kind === 'notebook' ? search : undefined);
+    setSearchReturn(result.location.kind === 'notebook' || result.location.kind === 'question' ? search : undefined);
     setSearchResult(result);
     setResumeNotebook(false);
     setJump((n) => n + 1);
@@ -570,7 +570,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
               </Pressable>
             </View>
           )}
-          {panel === 'lesson' && searchReturn && target?.kind === 'notebook' && target.lessonId === selected && (
+          {panel === 'lesson' && searchReturn && (target?.kind === 'notebook' || target?.kind === 'question') && target.lessonId === selected && (
             <View style={styles.libraryBanner}>
               <Pressable accessibilityRole="button" testID="back-to-search" onPress={() => {
                 setSearchResult(undefined);
