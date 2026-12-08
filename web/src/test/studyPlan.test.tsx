@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { studyDate, type StudyPlan } from "@learnt/protocol";
+import { HttpError, studyDate, type StudyItem, type StudyPlan } from "@learnt/protocol";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { StudyPage } from "../components/StudyPlan.tsx";
 
@@ -145,4 +145,85 @@ it("uses the saved stop outcome when the stop receipt is lost", async () => {
   expect(mount.querySelector('[role="alert"]')?.textContent).toBe("This research attempt was stopped.");
   expect(mount.textContent).not.toContain("Couldn't reach learnt");
   expect(button("Retry research").disabled).toBe(false);
+});
+
+const missedItem: StudyItem = {
+  id: "retries", title: "Practice retries", description: "Choose a retry policy.", minutes: 25,
+  skillId: "retries", conceptId: "retry policy", sourceIndexes: [], date: "2026-03-08", suggestedDate: "2026-03-10",
+  lessonId: null, completed: false, evidence: { status: "unknown", lessonId: null, attemptId: null },
+};
+const missedPlan: StudyPlan = {
+  ...savedPlan, today: "2026-03-09", deadline: "2026-03-14", research: "ready",
+  researchError: null, researchRecovery: undefined,
+  proposal: { summary: "Practice API retries.", sources: [], activities: [missedItem] }, items: [missedItem],
+};
+
+it("blocks repeat acceptance after success through a delayed refresh and read-only retry", async () => {
+  const refresh = deferred<StudyPlan>();
+  const saved = { ...missedPlan, revision: 2, items: [{ ...missedItem, date: "2026-03-10", suggestedDate: undefined }] };
+  api.studyPlan.mockResolvedValueOnce(missedPlan).mockReturnValueOnce(refresh.promise).mockResolvedValue(saved);
+  api.studyCommand.mockResolvedValue({ result: { goalId, revision: 2 } });
+  await act(async () => root.render(<StudyPage demo goalId={goalId} />));
+
+  await click(button("Accept new date"));
+  expect(api.studyPlan).toHaveBeenCalledTimes(2);
+  expect(mount.textContent).toContain("Date saved. Waiting for the updated plan.");
+  expect(mount.textContent).toContain("Overdue");
+  expect(button("Accept new date").disabled).toBe(true);
+  expect(mount.querySelector('a[href="#/concepts/retry%20policy"]')?.textContent).toBe("View concept evidence");
+  expect(button("Edit duration").disabled).toBe(false);
+  await click(button("Accept new date"));
+  expect(api.studyCommand).toHaveBeenCalledTimes(1);
+
+  await act(async () => refresh.reject(new Error("Plan unavailable")));
+  expect(mount.querySelector('[role="alert"]')?.textContent).toContain("Plan unavailable");
+  expect(button("Accept new date").disabled).toBe(true);
+  await click(button("Retry"));
+  expect(mount.textContent).not.toContain("Overdue");
+  expect(mount.textContent).not.toContain("Date saved");
+  expect(mount.textContent).not.toContain("Accept new date");
+  expect(api.studyCommand).toHaveBeenCalledTimes(1);
+});
+
+it("refreshes a stale 409 proposal and waits for explicit acceptance of the revised slot", async () => {
+  const refresh = deferred<StudyPlan>();
+  const newDate = "2026-03-12";
+  const revised = { ...missedPlan, items: [{ ...missedItem, suggestedDate: newDate }] };
+  const saved = { ...revised, revision: 2, items: [{ ...missedItem, date: newDate, suggestedDate: undefined }] };
+  api.studyPlan.mockResolvedValueOnce(missedPlan).mockReturnValueOnce(refresh.promise).mockResolvedValue(saved);
+  api.studyCommand
+    .mockRejectedValueOnce(new HttpError(409, "study_slot_unavailable", "Review the current plan."))
+    .mockResolvedValueOnce({ result: { goalId, revision: 2 } });
+  await act(async () => root.render(<StudyPage demo goalId={goalId} />));
+
+  await click(button("Accept new date"));
+  expect(mount.querySelector('[role="alert"]')?.textContent).toBe("Review the current plan.");
+  expect(button("Accept new date").disabled).toBe(true);
+  await act(async () => refresh.resolve(revised));
+  expect(mount.textContent).toContain("Proposed date Mar 12");
+  expect(api.studyCommand).toHaveBeenCalledTimes(1);
+  await click(button("Accept new date"));
+  expect(api.studyCommand).toHaveBeenCalledTimes(2);
+  expect(api.studyCommand).toHaveBeenLastCalledWith(expect.objectContaining({
+    kind: "study.reschedule", goalId, expectedRevision: missedPlan.revision, activityId: missedItem.id, date: newDate,
+  }));
+  expect(api.studyCommand.mock.calls[1]?.[0].commandId).not.toBe(api.studyCommand.mock.calls[0]?.[0].commandId);
+  expect(mount.textContent).not.toContain("Overdue");
+});
+
+it("reconciles a lost reschedule receipt before allowing an explicit same-ID retry", async () => {
+  const refresh = deferred<StudyPlan>();
+  api.studyPlan.mockResolvedValueOnce(missedPlan).mockReturnValueOnce(refresh.promise)
+    .mockResolvedValue({ ...missedPlan, revision: 2, items: [] });
+  api.studyCommand.mockRejectedValueOnce(new HttpError(0, "network", "Response lost"))
+    .mockResolvedValueOnce({ result: { goalId, revision: 2 } });
+  await act(async () => root.render(<StudyPage demo goalId={goalId} />));
+  await click(button("Accept new date"));
+  expect(button("Accept new date").disabled).toBe(true);
+  expect(mount.textContent).not.toContain("Date saved");
+  await act(async () => refresh.resolve({ ...missedPlan }));
+  expect(api.studyCommand).toHaveBeenCalledTimes(1);
+  await click(button("Accept new date"));
+  expect(api.studyCommand.mock.calls[1]).toEqual(api.studyCommand.mock.calls[0]);
+  expect(mount.textContent).not.toContain("Accept new date");
 });

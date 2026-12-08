@@ -427,7 +427,16 @@ final class LearntClassroom: NSView, WKNavigationDelegate, WKUIDelegate, WKDownl
     }
     var url = URLComponents(url: origin, resolvingAgainstBaseURL: false)!
     url.path = "/auth/embedded"
-    url.queryItems = [URLQueryItem(name: "lesson", value: lesson)]
+    var query = [URLQueryItem(name: "lesson", value: lesson)]
+    if let question = request["question"] as? [String: Any],
+       let id = question["questionId"] as? String,
+       let version = question["questionVersion"] as? Int {
+      query.append(URLQueryItem(name: "question", value: id))
+      query.append(URLQueryItem(name: "version", value: String(version)))
+    }
+    url.queryItems = query
+    // URLComponents leaves "+" as it is, and the host reads that as a space.
+    url.percentEncodedQuery = url.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
     guard let endpoint = url.url else { return }
     self.origin = origin
     var navigation = URLRequest(url: endpoint)
