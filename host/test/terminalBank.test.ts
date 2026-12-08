@@ -119,7 +119,7 @@ it.each([false, true])("answers fresh practice from a listed card (lost receipt:
     let transcript = "";
     const input = new PassThrough();
     const output = new Writable({ write(chunk, _encoding, done) { transcript += chunk.toString(); done(); } });
-    const terminal = runTerminal(connection, input, output, { dataDir: dir, reconnect: async () => connection.api });
+    const terminal = runTerminal(connection, input, output, { dataDir: dir, reconnect: async () => connection });
     try {
       input.write(":lessons\n:open 1\n:draft Draft in another lesson\n:bank-practice 1\n:bank\n:practice\n:bank-practice 1\n");
       await expect.poll(() => starts.length).toBe(1);

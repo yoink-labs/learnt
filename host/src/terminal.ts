@@ -9,7 +9,7 @@ import {
 } from "@learnt/protocol";
 import { MAX_MESSAGE } from "./protocol.ts";
 import { BANK_HELP, terminalBank } from "./terminalBank.ts";
-import type { connectTerminal } from "./terminalLaunch.ts";
+import type { TerminalConnection } from "./terminalLaunch.ts";
 import { PRACTICE_HELP, terminalPractice } from "./terminalPractice.ts";
 import { STUDY_HELP, terminalStudy } from "./terminalStudy.ts";
 import { answerHistory, diagramDescription, proseBlock, questionDescription, terminalText, textBlock, transcriptLine } from "./terminalView.ts";
@@ -58,20 +58,25 @@ interface OpenLesson {
 }
 
 export async function runTerminal(
-  { api, headers, eventsUrl }: Awaited<ReturnType<typeof connectTerminal>>,
+  connection: TerminalConnection,
   source: Readable & { isTTY?: boolean } = stdin,
   output: Writable & { isTTY?: boolean } = stdout,
-  practiceOptions?: { dataDir: string; reconnect: () => Promise<Awaited<ReturnType<typeof connectTerminal>>["api"]> },
+  practiceOptions?: { dataDir: string; reconnect: () => Promise<TerminalConnection> },
 ): Promise<void> {
+  let { api } = connection;
   const start = await api.continuePreview(CLIENT_ID).catch((cause) => {
     if (!practiceOptions) throw cause;
     return null;
   });
   const interactive = Boolean(source.isTTY && output.isTTY);
   const write = (text: string) => output.write(text + "\n");
-  const practice = practiceOptions && terminalPractice(practiceOptions.dataDir, practiceOptions.reconnect, write);
-  const study = terminalStudy(practiceOptions?.reconnect ?? (async () => api), write, open);
-  const bank = terminalBank(api, write, async (lessonId, cardId) => {
+  const connect = practiceOptions?.reconnect ?? (async () => connection);
+  const practice = practiceOptions && terminalPractice(practiceOptions.dataDir, async () => (await connect()).api, write);
+  const study = terminalStudy(connect, write, (lessonId, recovered) => open(lessonId, undefined, recovered));
+  const bank = terminalBank({
+    bank: () => api.bank(),
+    revisitCard: (lessonId, cardId) => api.revisitCard(lessonId, cardId),
+  }, write, async (lessonId, cardId) => {
     if (pending) throw new Error("Use :retry to resolve the pending command first.");
     await dispatch(lessonId, { commandId: newCommandId(), kind: "card.practice", cardId });
   });
@@ -121,8 +126,10 @@ export async function runTerminal(
     return true;
   }
 
-  async function review(lessonId: string, draft: OpenLesson["draft"], practice?: PracticeCardResult): Promise<OpenLesson> {
-    const [snapshot, { questions }] = await Promise.all([api.snapshot(lessonId), api.questions(lessonId)]);
+  async function review(
+    lessonId: string, draft: OpenLesson["draft"], practice?: PracticeCardResult, lessonApi = api,
+  ): Promise<OpenLesson> {
+    const [snapshot, { questions }] = await Promise.all([lessonApi.snapshot(lessonId), lessonApi.questions(lessonId)]);
     // A practice review targets the question from this request, including a retried tutor turn.
     // Until it arrives, an answer must never fall through to an older question.
     if (!practice) return { snapshot, question: activeQuestion(questions), questions, draft };
@@ -170,19 +177,22 @@ export async function runTerminal(
     write("\n" + diagramDescription(snapshot.objects, question) + "\n");
   }
 
-  async function open(lessonId: string, practice?: PracticeCardResult): Promise<void> {
+  async function open(lessonId: string, practice?: PracticeCardResult, nextConnection = connection): Promise<void> {
     if (pending && !practice) throw new Error("Resolve the pending command with :retry before opening another lesson.");
-    const reading = await api.saveReading(lessonId, { clientId: CLIENT_ID, opened: true });
+    const { api: lessonApi, headers, eventsUrl } = nextConnection;
+    const reading = await lessonApi.saveReading(lessonId, { clientId: CLIENT_ID, opened: true });
     const draft = practice && current?.snapshot.lesson.id === lessonId ? current.draft : reading;
-    const next = await review(lessonId, draft, practice);
+    const next = await review(lessonId, draft, practice, lessonApi);
     stopFeed?.();
+    connection = nextConnection;
+    api = lessonApi;
     feed = undefined;
     feedError = null;
     current = next;
     display(next);
     stopFeed = openLessonFeed({
       lessonId,
-      loadSnapshot: api.snapshot,
+      loadSnapshot: lessonApi.snapshot,
       openSocket: () => {
         const socket = new WebSocket(eventsUrl, { headers, handshakeTimeout: 10000 });
         socket.on("error", () => { /* the shared feed reconnects on close */ });

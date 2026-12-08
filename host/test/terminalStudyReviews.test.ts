@@ -1,6 +1,6 @@
-import { Readable, Writable } from "node:stream";
+import { PassThrough, Readable, Writable } from "node:stream";
 import { DemoAdapter } from "@learnt/bridge";
-import { HttpError, type StudyPlan } from "@learnt/protocol";
+import { createHostApi, HttpError, type StudyPlan } from "@learnt/protocol";
 import { expect, it, vi } from "vitest";
 import { runTerminal } from "../src/terminal.ts";
 import { connectTerminal, listenForTerminal } from "../src/terminalLaunch.ts";
@@ -102,6 +102,27 @@ it("lists due reviews and opens, resumes, and refreshes the review lesson", asyn
     const question = await terminal(`${listing}\n:study-review 1`);
     expect(question).toContain("A batch contains 10 distinct orders.");
     expect(turnCount(lessonId)).toBe(2);
+
+    let reconnectedTranscript = "";
+    const input = new PassThrough();
+    const output = new Writable({ write(chunk, _encoding, done) { reconnectedTranscript += chunk.toString(); done(); } });
+    const offline = { ...connection, headers: { authorization: "" }, api: createHostApi({ baseUrl: host.origin }) };
+    const running = runTerminal(offline, input, output, { dataDir: dir, reconnect: async () => connection });
+    try {
+      await expect.poll(() => reconnectedTranscript).toContain("Mac unreachable.");
+      input.write(`${listing}\n:study-review 2\n:draft Count the remaining pages\n`);
+      await expect.poll(() => reconnectedTranscript).toContain("Draft saved.");
+      expect(reconnectedTranscript).toContain("\nReview · Cursor pagination\n\nTranscript");
+      const reopened = (await studyReview.mock.results.at(-1)?.value)?.result.sessionLessonId;
+      if (!reopened) throw new Error("The reconnected fixture did not return a review lesson.");
+      await host.waitSettled(reopened);
+      const response = await host.send(reopened, "I am checking the pagination example.");
+      expect(response.status, response.text).toBe(200);
+      await expect.poll(() => reconnectedTranscript).toContain("I am checking the pagination example.");
+    } finally {
+      input.end(":quit\n");
+      await running;
+    }
   } finally {
     await close();
     vi.useRealTimers();

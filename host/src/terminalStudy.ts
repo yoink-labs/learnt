@@ -2,8 +2,9 @@ import { constants } from "node:fs";
 import { open, writeFile } from "node:fs/promises";
 import {
   initialSharedStudyTiming, Intents, sharedStudyPrompts, STUDY_DAYS, STUDY_SHARE_MAX_BYTES, studyPrerequisiteSummary, studyReviewLabel, studySourceDates,
-  type FocusBundleOptions, type HostApi, type StudyActivity, type StudyGoalSummary, type StudyPlan, type StudyReview, type StudyShare,
+  type FocusBundleOptions, type StudyActivity, type StudyGoalSummary, type StudyPlan, type StudyReview, type StudyShare,
 } from "@learnt/protocol";
+import type { TerminalConnection } from "./terminalLaunch.ts";
 import { terminalText, textBlock } from "./terminalView.ts";
 
 export const STUDY_HELP = `  :study                        List study plans
@@ -69,9 +70,9 @@ async function readShare(file: string): Promise<unknown> {
 }
 
 export function terminalStudy(
-  connect: () => Promise<HostApi>,
+  connect: () => Promise<TerminalConnection>,
   write: (text: string) => void,
-  openLesson: (lessonId: string) => Promise<void>,
+  openLesson: (lessonId: string, connection: TerminalConnection) => Promise<void>,
 ) {
   let goals: StudyGoalSummary[] = [];
   let due: { goalId: string; reviews: StudyReview[] } | undefined;
@@ -85,14 +86,14 @@ export function terminalStudy(
     switch (verb) {
       case ":study":
         due = undefined;
-        ({ goals } = await (await connect()).studyLibrary());
+        ({ goals } = await (await connect()).api.studyLibrary());
         write(goals.length ? goals.map(({ title }, index) => `${index + 1}. ${terminalText(title)}`).join("\n") : "No study plans yet.");
         return true;
       case ":study-reviews": {
         due = undefined;
         const goal = /^[1-9]\d*$/.test(arg) ? goals[Number(arg) - 1] : undefined;
         if (!goal) throw new Error("Use :study to list plans, then :study-reviews with a plan number.");
-        const plan = await (await connect()).studyPlan(goal.id);
+        const plan = await (await connect()).api.studyPlan(goal.id);
         const reviews = plan.reviews.filter(({ status }) => status === "due" || status === "overdue");
         due = { goalId: plan.id, reviews };
         write([
@@ -110,11 +111,11 @@ export function terminalStudy(
         if (!due || !review) throw new Error("Use :study-reviews <plan>, then :study-review with a review number.");
         // Let the host decide whether fresh evidence is needed at the time of the command.
         const data = { goalId: due.goalId, activityId: review.activityId, step: review.step, fresh: true };
-        const api = await connect();
+        const connection = await connect();
         await reviewIntents.once(JSON.stringify(data), async (commandId) => {
-          const { result } = await api.studyCommand({ kind: "study.review", commandId, ...data });
+          const { result } = await connection.api.studyCommand({ kind: "study.review", commandId, ...data });
           if (!result.sessionLessonId) throw new Error("The host did not return a review lesson.");
-          await openLesson(result.sessionLessonId);
+          await openLesson(result.sessionLessonId, connection);
         });
         return true;
       }
@@ -122,7 +123,7 @@ export function terminalStudy(
         author = exported = undefined;
         const goal = /^[1-9]\d*$/.test(arg) ? goals[Number(arg) - 1] : undefined;
         if (!goal) throw new Error("Use :study to list plans, then :study-export with a plan number.");
-        const api = await connect();
+        const { api } = await connect();
         const [plan, options] = await Promise.all([api.studyPlan(goal.id), api.focusBundleOptions(goal.id)]);
         if (!plan.proposal) throw new Error("Finish building the plan before sharing it.");
         author = { plan, options };
@@ -145,7 +146,7 @@ export function terminalStudy(
           throw new Error("Use :study-export <number>, then :study-select <flexible|fixed> <lessons> <milestones> <prompts> [guidance].");
         }
         const { plan, options } = author;
-        exported = await (await connect()).exportFocusBundle(plan.id, {
+        exported = await (await connect()).api.exportFocusBundle(plan.id, {
           schedule, activityIds: selectedIds(lessons, plan.items, false), milestoneIds: selectedIds(milestones, plan.items, true),
           promptIds: selectedIds(prompts, options.prompts, true), guidance: guidance === "guidance",
         });
@@ -160,7 +161,7 @@ export function terminalStudy(
       case ":study-preview": {
         incoming = undefined;
         const content = await readShare(arg);
-        incoming = await (await connect()).previewStudy(content);
+        incoming = await (await connect()).api.previewStudy(content);
         write(describeShare(incoming));
         write(incoming.timeline.kind === "fixed" ? "Use :study-import to keep the shared dates."
           : "Use :study-import <YYYY-MM-DD> [Sun,Mon,Tue,Wed,Thu,Fri,Sat minutes] to choose your deadline and availability.");
@@ -169,7 +170,7 @@ export function terminalStudy(
       case ":study-import": {
         if (!incoming) throw new Error("Use :study-preview <file> before importing.");
         const share = incoming;
-        const api = await connect();
+        const { api } = await connect();
         let timing;
         if (share.timeline.kind === "flexible") {
           const [deadline, minutes, extra] = arg.split(/\s+/);
