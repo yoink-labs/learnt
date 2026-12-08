@@ -479,15 +479,31 @@ export class StudyStore {
           if (goal.sharedSchedule === "fixed") {
             throw new CommandRejected("fixed_schedule", "This plan follows the dates in the shared calendar.", 409);
           }
-          checkDeadline(command.timing);
-          const target = { ...goal.target, ...command.timing };
           const plan = this.planIn(goal);
+          const target = "timing" in command ? { ...goal.target, ...command.timing } : goal.target;
+          let proposal = goal.proposal;
+          if ("activity" in command) {
+            const { id, minutes } = command.activity;
+            const item = plan.items.find((entry) => entry.id === id);
+            if (!proposal || !item || item.completed || item.lessonId || item.sharedWith) {
+              throw new CommandRejected("study_activity_unavailable", "Only unstarted activities on this plan can change duration.", 409);
+            }
+            proposal = { ...proposal, activities: proposal.activities.map((activity) => activity.id === id ? { ...activity, minutes } : activity) };
+          } else {
+            checkDeadline(command.timing);
+          }
           const dates = {
             ...goal.dates,
-            ...this.fit(goal.id, target, goal.proposal?.activities ?? [], goal.sharedSchedule === "flexible", plan.items, !goal.milestoneIds),
+            ...this.fit(goal.id, target, proposal?.activities ?? [], goal.sharedSchedule === "flexible", plan.items,
+              !goal.milestoneIds, "activity" in command),
           };
-          this.db.run("UPDATE study_goals SET target_json = ?, dates_json = ?, revision = revision + 1 WHERE lesson_id = ?",
-            JSON.stringify(target), JSON.stringify(dates), goal.id);
+          if ("activity" in command) {
+            this.db.run("UPDATE study_goals SET proposal_json = ?, dates_json = ?, revision = revision + 1 WHERE lesson_id = ?",
+              JSON.stringify({ ...proposal, milestoneIds: goal.milestoneIds }), JSON.stringify(dates), goal.id);
+          } else {
+            this.db.run("UPDATE study_goals SET target_json = ?, dates_json = ?, revision = revision + 1 WHERE lesson_id = ?",
+              JSON.stringify(target), JSON.stringify(dates), goal.id);
+          }
           change = "edited";
         } else if (command.kind === "study.reschedule") {
           const slot = this.revisedSlot(goal, command.activityId);
@@ -597,19 +613,20 @@ export class StudyStore {
   }
 
   private fit(goalId: string, timing: StudyTiming, activities: readonly StudyActivity[], flexible: boolean,
-    existing: readonly StudyItem[] = [], reuseObjectives = true) {
+    existing: readonly StudyItem[] = [], reuseObjectives = true, keepMissed = false) {
     const today = studyDate(timing.timezone);
     // Persist the underlying practice calendar so completing a review releases its slot.
     const bookings = this.otherBookings(goalId);
     const previous = new Map(existing.map((item) => [item.id, item]));
-    const completed = existing.filter((item) => item.completed);
-    const completedIds = new Set(completed.map(({ id }) => id));
+    // A duration edit refits future capacity. Moving a missed session still needs acceptance.
+    const retained = existing.filter((item) => item.completed || (keepMissed && item.date && item.date < today));
+    const retainedIds = new Set(retained.map(({ id }) => id));
     // Keep linked sequences local so another goal's refit cannot break their order.
     const constrained = prerequisiteActivities(activities);
     const dates: Goal["dates"] = {};
     const pending = activities.filter((activity) => {
       const item = previous.get(activity.id);
-      if (item?.completed) return false;
+      if (retainedIds.has(activity.id)) return false;
       if (!reuseObjectives || constrained.has(activity.id)) return true;
       if (item?.lessonId) {
         const shared = item.sharedWith;
@@ -631,7 +648,7 @@ export class StudyStore {
       return false;
     });
     const fit = flexible ? fitSharedStudy : fitStudy;
-    return { ...dates, ...fit(pending, today, timing.deadline, timing.availability, [...bookings, ...completed], completedIds) };
+    return { ...dates, ...fit(pending, today, timing.deadline, timing.availability, [...bookings, ...retained], retainedIds) };
   }
 
   private changed(lessonId: string, commandId: string, revision: number, change: StudyChangedEvent["result"]["change"]) {
