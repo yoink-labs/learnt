@@ -92,14 +92,16 @@ struct LaunchHandoff {
 final class LearntLaunch: RCTEventEmitter {
   static let openSettings = Notification.Name("LearntOpenSettings")
   private var settingsObserver: NSObjectProtocol?
+  private var focusObservers: [NSObjectProtocol] = []
   private var keyMonitor: Any?
   private var shortcuts: [String: [String: String]] = [:]
   private var capturingShortcut = Set<String>()
   fileprivate static let windowRoots = LessonWindowRoots<NSView, NSWindow>(window: { $0.window })
   private static let keyboardEvent = "LearntKeyboard"
+  private static let focusEvent = "LearntWindowFocus"
   private static let appearanceKey = "learnt.deviceAppearance"
 
-  override func supportedEvents() -> [String]! { [Self.openSettings.rawValue, Self.keyboardEvent] }
+  override func supportedEvents() -> [String]! { [Self.openSettings.rawValue, Self.keyboardEvent, Self.focusEvent] }
 
   override func startObserving() {
     DispatchQueue.main.async { [weak self] in
@@ -107,6 +109,18 @@ final class LearntLaunch: RCTEventEmitter {
       self.settingsObserver = NotificationCenter.default.addObserver(forName: Self.openSettings, object: nil, queue: .main) { [weak self] _ in
         guard let windowId = Self.windowRoots.id(for: NSApp.keyWindow) else { return }
         self?.sendEvent(withName: Self.openSettings.rawValue, body: ["windowId": windowId])
+      }
+      self.focusObservers = [
+        (NSWindow.didBecomeKeyNotification, true),
+        (NSWindow.didResignKeyNotification, false),
+        (NSApplication.didBecomeActiveNotification, true),
+        (NSApplication.willResignActiveNotification, false),
+      ].map { name, focused in
+        NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] event in
+          let window = event.object as? NSWindow ?? NSApp.keyWindow
+          guard let windowId = Self.windowRoots.id(for: window) else { return }
+          self?.sendEvent(withName: Self.focusEvent, body: ["windowId": windowId, "focused": focused && NSApp.isActive])
+        }
       }
       self.keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
         guard let self else { return event }
@@ -118,10 +132,19 @@ final class LearntLaunch: RCTEventEmitter {
   override func stopObserving() {
     DispatchQueue.main.async { [self] in
       if let settingsObserver { NotificationCenter.default.removeObserver(settingsObserver) }
+      for observer in focusObservers { NotificationCenter.default.removeObserver(observer) }
+      focusObservers.removeAll()
       if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
       settingsObserver = nil
       keyMonitor = nil
       capturingShortcut.removeAll()
+    }
+  }
+
+  @objc(isWindowFocused:resolver:rejecter:)
+  func isWindowFocused(_ windowId: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      resolve(NSApp.isActive && Self.windowRoots.id(for: NSApp.keyWindow) == windowId)
     }
   }
 
