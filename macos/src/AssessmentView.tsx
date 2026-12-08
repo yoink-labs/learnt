@@ -181,11 +181,11 @@ export function AssessmentView({ conn, target, onOpenLesson }: {
           setSelected(index); setCitedAttempt(attemptId ?? null);
           if (attemptId && attemptId === citedAttempt) scrollToSubmission();
         }} citedAttempt={citedAttempt} citedView={citedView} scrollToSubmission={scrollToSubmission}
-          act={act} busy={busy} onOpenLesson={onOpenLesson} /> : current && response && <Pending
+          act={act} busy={busy} onOpenLesson={onOpenLesson} imageSource={conn.imageSource} /> : current && response && <Pending
           key={`${run.id}/${run.index}/${response.state}/${response.attempts.length}`} item={current} response={response} index={run.index}
           last={run.index === run.responses.length - 1} pair={run.questionnaire.format === 'pair'} busy={busy}
           revision={run.revision} perform={act} writeDraft={writeDraft}
-          onOpenLesson={onOpenLesson} />}
+          onOpenLesson={onOpenLesson} imageSource={conn.imageSource} />}
       </> : <Text style={styles.meta}>Opening round…</Text>}
     </> : <>
       <Text accessibilityRole="header" style={styles.title}>Assessments</Text>
@@ -506,7 +506,10 @@ function QuestionComposer({ kind, onAdd, onCancel }: {
 
 function marks(answer: AssessmentAnswer): Point[] { return Array.isArray(answer) ? answer as Point[] : []; }
 
-function DiagramAnswer({ item, answer, change }: { item: AssessmentItem; answer: AssessmentAnswer; change?: (next: AssessmentAnswer) => void }) {
+function DiagramAnswer({ item, answer, change, imageSource }: {
+  item: AssessmentItem; answer: AssessmentAnswer; change?: (next: AssessmentAnswer) => void;
+  imageSource: HostConnection['imageSource'];
+}) {
   const [width, setWidth] = useState(1);
   const [x, setX] = useState('');
   const [y, setY] = useState('');
@@ -514,7 +517,8 @@ function DiagramAnswer({ item, answer, change }: { item: AssessmentItem; answer:
   const add = (point: Point) => { if (points.length < 32) change?.([...points, point]); };
   return <View style={styles.item} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
     {change && <Text style={styles.meta}>Mark each shared intersection. Submit with zero marks if there are none.</Text>}
-    <Diagram objects={item.diagram!.objects} attempt={null} width={Math.min(640, width)} points={points} onMark={change ? add : undefined} />
+    <Diagram objects={item.diagram!.objects} attempt={null} width={Math.min(640, width)} points={points} onMark={change ? add : undefined}
+      imageSource={imageSource} />
     {change && <View style={styles.actions}>
       <Text style={styles.meta}>{points.length} marks</Text>
       <Button label="Undo mark" disabled={!points.length} onPress={() => change(points.slice(0, -1))} />
@@ -526,11 +530,12 @@ function DiagramAnswer({ item, answer, change }: { item: AssessmentItem; answer:
   </View>;
 }
 
-function Attempt({ item, attempt, deferred, review }: {
+function Attempt({ item, attempt, deferred, review, imageSource }: {
   item: AssessmentItem; attempt: AssessmentAttempt; deferred?: boolean; review?: ReturnType<typeof assessmentReview>;
+  imageSource: HostConnection['imageSource'];
 }) {
   return <View style={styles.item}>
-    {item.diagram ? <DiagramAnswer item={item} answer={attempt.answer} />
+    {item.diagram ? <DiagramAnswer item={item} answer={attempt.answer} imageSource={imageSource} />
       : item.options ? (attempt.answer as number[]).map((index) =>
         <Prose key={index} style={styles.body} text={item.options![index]!} />)
       : <Text selectable style={[styles.body, item.kind === 'code' && styles.code]}>{attempt.answer as string}</Text>}
@@ -569,10 +574,11 @@ function NumericAnswer({ label, answer, busy, onChange, source, setSource }: {
   </>;
 }
 
-function Pending({ item, response, index, last, pair, busy, revision, perform, writeDraft, onOpenLesson }: {
+function Pending({ item, response, index, last, pair, busy, revision, perform, writeDraft, onOpenLesson, imageSource }: {
   item: AssessmentItem; response: AssessmentResponse; index: number; last: boolean; pair: boolean; busy: boolean;
   revision: number; perform: (action: AssessmentAction, draft?: AssessmentAnswer, pending?: DraftReceipt | Promise<DraftReceipt>) => Promise<boolean>;
   writeDraft: (answer: AssessmentAnswer, expectedRevision: number) => Promise<number>; onOpenLesson: OpenLesson;
+  imageSource: HostConnection['imageSource'];
 }) {
   const [local, setLocal] = useState<{ answer: AssessmentAnswer }>();
   const [draftError, setDraftError] = useState<string | null>(null);
@@ -640,8 +646,8 @@ function Pending({ item, response, index, last, pair, busy, revision, perform, w
     <Text style={styles.meta}>Question {index + 1} · {item.skill.label}</Text>
     <Prose style={styles.heading} text={item.prompt} copy={Platform.OS === 'macos'} />
     <EvaluationCriteria item={item} />
-    {submission ? <Attempt item={item} attempt={submission} deferred={!pair} /> : item.diagram
-      ? <DiagramAnswer item={item} answer={answer} change={busy ? undefined : change} /> : item.options
+    {submission ? <Attempt item={item} attempt={submission} deferred={!pair} imageSource={imageSource} /> : item.diagram
+      ? <DiagramAnswer item={item} answer={answer} change={busy ? undefined : change} imageSource={imageSource} /> : item.options
         ? <View style={styles.item}>{item.options.map((option, i) => {
           const choices = answer as number[];
           const checked = choices.includes(i);
@@ -767,10 +773,10 @@ function AssessmentGlossary({ response, onOpenLesson }: { response: AssessmentRe
   </View>;
 }
 
-function Debrief({ run, selected, select, citedAttempt, citedView, scrollToSubmission, act, busy, onOpenLesson }: {
+function Debrief({ run, selected, select, citedAttempt, citedView, scrollToSubmission, act, busy, onOpenLesson, imageSource }: {
   run: AssessmentRun; selected: number; select: (index: number, attemptId?: string | null) => void;
   citedAttempt: string | null; citedView: React.RefObject<View | null>; scrollToSubmission: () => void;
-  act: Act; busy: boolean; onOpenLesson: OpenLesson;
+  act: Act; busy: boolean; onOpenLesson: OpenLesson; imageSource: HostConnection['imageSource'];
 }) {
   const item = run.questionnaire.items[selected]!;
   const response = run.responses[selected]!;
@@ -795,7 +801,7 @@ function Debrief({ run, selected, select, citedAttempt, citedView, scrollToSubmi
         collapsable={attempt.id !== citedAttempt} ref={attempt.id === citedAttempt ? citedView : undefined}
         onLayout={attempt.id === citedAttempt ? scrollToSubmission : undefined}>
         <Text style={styles.heading}>Submission {i + 1}{attempt.revisionOf ? ' · Revision' : ''}</Text>
-        <Attempt item={item} attempt={attempt} review={assessmentReview(response.notes, attempt.id)} />
+        <Attempt item={item} attempt={attempt} review={assessmentReview(response.notes, attempt.id)} imageSource={imageSource} />
       </View>)}
       {!response.attempts.length && <Text style={styles.meta}>{response.state === 'skipped' ? 'Skipped' : 'Unsubmitted'}</Text>}
       {response.rubric && <View style={styles.item}><Text style={styles.heading}>Evaluation criteria</Text><Prose style={styles.body} text={response.rubric} /></View>}

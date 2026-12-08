@@ -3010,6 +3010,126 @@ test('Mac Study Plan opens each classroom submission with its frozen diagram and
     t.diagnostic('Mac opened attempt 1 at ring center 150 and the later helped attempt at 390. Both returned to API reliability.');
   });
 
+test('Mac keeps the saved diagram image through preview, answer and debrief after a live replacement',
+  { timeout: 20_000 }, async (t) => {
+    const fixture = await mkdtemp(resolve('build', 'assessment-diagram-'));
+    let host: Awaited<ReturnType<typeof startHost>> | undefined;
+    let tree: ReactTestRenderer;
+    t.after(async () => {
+      try { await act(async () => tree?.unmount()); }
+      finally {
+        Reflect.deleteProperty(globalThis, 'learntTestLaunch');
+        try { await host?.stop(); }
+        finally { await rm(fixture, { recursive: true, force: true }); }
+      }
+    });
+    host = await startHost(resolve(fixture, 'library'));
+    const { token, hostUrl } = host;
+    const launch = { token, session: '', ...questionFile(resolve(fixture, 'home-questions.json')) };
+    Object.assign(globalThis, { learntTestLaunch: launch });
+    const { default: App } = await import(new URL('./mac-home-app.mjs?assessment-diagram', import.meta.url).href);
+    await act(async () => { tree = create(<App hostUrl={hostUrl} windowId={windowId} />); });
+    await until(() => launch.session, 'native bearer sign-in');
+    const headers = { authorization: `Bearer ${launch.session}` };
+    const api = createHostApi({ baseUrl: hostUrl, headers: () => headers });
+    const { result: { lesson } } = await api.createLesson('GPS distance rings');
+    const sharp = createRequire(hostBundle)('sharp');
+    const upload = async (background: string, grid: string) => {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480">
+        <defs><pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+          <path d="M40 0H0V40" fill="none" stroke="${grid}" stroke-width="2"/>
+        </pattern></defs><rect width="640" height="480" fill="${background}"/>
+        <rect width="640" height="480" fill="url(#grid)"/>
+      </svg>`;
+      return api.uploadImage(new Blob([await sharp(Buffer.from(svg)).png().toBuffer()], { type: 'image/png' }));
+    };
+    const place = (objectId: string, assetHash: string) => api.command(lesson.id, {
+      kind: 'object.create', commandId: newCommandId(), objectId,
+      object: { kind: 'image', assetHash, text: 'Coordinate grid', x: 0, y: 0, width: 640, height: 480 },
+    });
+    const original = await upload('#e6f3fb', '#8dbad5');
+    await place('original-grid', original.hash);
+    await api.command(lesson.id, { kind: 'message.send', commandId: newCommandId(), text: 'How does GPS find my position?' });
+    const question = await until(async () => (await api.questions(lesson.id)).questions.find(({ question }) =>
+      question.skill?.id === 'gps.third-ring')?.question, 'GPS receiver diagram question');
+    const { result: { card } } = await api.command<SaveCardResult>(lesson.id, {
+      kind: 'card.save', commandId: newCommandId(), questionId: question.id,
+    });
+
+    const text = (node = tree.root) => node.findAllByType('NativeText').map((entry) => entry.children.join(''));
+    const press = async (label: string) => {
+      const control = await until(() => tree.root.findAllByType('NativePressable').find((node) => !node.props.disabled &&
+        (node.props.accessibilityLabel ?? node.props.testID ?? text(node).join('')) === label), label);
+      await act(async () => { control.props.onPress(); });
+    };
+    const fill = async (label: string, value: string) => {
+      const input = tree.root.findAllByType('NativeTextInput').find((node) => node.props.accessibilityLabel === label);
+      assert.ok(input, label);
+      await act(async () => { input.props.onChangeText(value); });
+    };
+    await press('open-assessments');
+    await press('New questionnaire');
+    await fill('Title', 'Find the GPS receiver');
+    await fill('Objective', 'Use three satellite distances to locate the receiver.');
+    await press(`Add card: ${question.prompt}`);
+    await press('Save questionnaire');
+    const saved = await until(async () => (await api.assessments()).questionnaires[0], 'saved questionnaire');
+    assert.equal(saved.items[0]?.source?.cardId, card.id);
+
+    const replacement = await upload('#fae9d5', '#d89c65');
+    assert.notEqual(replacement.hash, original.hash);
+    await api.command(lesson.id, { kind: 'object.delete', commandId: newCommandId(), objectId: 'original-grid', expectedRevision: 1 });
+    await place('replacement-grid', replacement.hash);
+    const live = (await api.snapshot(lesson.id)).objects.filter(({ kind, deleted }) => kind === 'image' && !deleted);
+    assert.deepEqual(live.map(({ assetHash }) => assetHash), [replacement.hash]);
+
+    const diagram = () => tree.root.findAllByType('NativeView').find((node) => node.props.testID === 'frozen-diagram');
+    const checkDiagram = async (stage: string, point?: { x: number; y: number }) => {
+      const layout = await until(() => {
+        const preview = tree.root.findAllByType('NativeView').find((node) => node.props.testID === 'assessment-preview-question-1');
+        return preview ?? diagram()?.parent?.parent;
+      }, `${stage} layout`);
+      await act(async () => { layout.props.onLayout({ nativeEvent: { layout: { width: 640 } } }); });
+      const rendered = await until(diagram, `${stage} diagram`);
+      const [image, ...others] = rendered.findAllByType('NativeImage');
+      assert.ok(image, `${stage} should render the frozen image`);
+      assert.equal(others.length, 0);
+      const { source, style } = image.props;
+      assert.deepEqual(source, { uri: `${hostUrl}${API_PREFIX}/assets/${original.hash}?preview=1`, headers });
+      const response = await fetch(source.uri, { headers: source.headers });
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get('content-type') ?? '', /^image\//);
+      const marks = rendered.findAllByType('NativeText').filter((node) => node.children.join('') === '✚');
+      assert.equal(marks.length, point ? 1 : 0, stage);
+      if (point) {
+        const scale = style.width / 640;
+        assert.ok(Math.abs(marks[0]!.props.style.left - (style.left + point.x * scale - 7)) < 0.01, stage);
+        assert.ok(Math.abs(marks[0]!.props.style.top - (style.top + point.y * scale - 7)) < 0.01, stage);
+      }
+      t.diagnostic(`${stage}: ${original.hash}${point ? ` with mark (${point.x}, ${point.y})` : ''}`);
+    };
+    await press('Preview');
+    await checkDiagram('Preview');
+    await press('Start round');
+    await until(() => text().includes(`Question 1 · ${question.skill!.label}`), 'active diagram question');
+    await checkDiagram('Active answer');
+    const point = { x: 300, y: 260 };
+    await fill('X coordinate', String(point.x));
+    await fill('Y coordinate', String(point.y));
+    await press('Add mark');
+    await press('Submit answer');
+    await until(() => text().includes('Answer recorded. Feedback is held for the debrief.'), 'submitted answer');
+    await checkDiagram('Submitted answer', point);
+    await press('Finish and debrief');
+    await until(() => text().includes('Debrief'), 'finished debrief');
+    await checkDiagram('Debrief', point);
+    const [round] = (await api.assessments()).runs;
+    assert.ok(round);
+    const finished = await api.assessmentRun(round.id);
+    assert.deepEqual(finished.responses[0]?.attempts[0]?.answer, [point]);
+    assert.equal(finished.responses[0]?.attempts[0]?.grade?.correct, true);
+  });
+
 test('Mac authors a multiple-choice question and the saved version grades the exact selection',
   { timeout: 20_000 }, async (t) => {
     const fixture = await mkdtemp(resolve('build', 'questionnaire-choices-'));
