@@ -213,6 +213,10 @@ describe("equations and photo transcriptions", () => {
     const l = library();
     const lesson = l.lesson("Handwritten algebra");
     l.db.write(() => l.db.run("INSERT INTO assets (hash, mime, size, width, height, created_at) VALUES (?, 'image/png', 10, 80, 120, 'now')", HASH));
+    // Older objects can fill the neighborhood preview before the transcription.
+    for (let i = 0; i < 40; i++) {
+      l.create(lesson, { kind: "text", x: 10, y: 10, width: 80, height: 30, text: "Nearby note" }, `near_${i}`);
+    }
     l.create(lesson, { kind: "image", x: 0, y: 0, width: 80, height: 120, assetHash: HASH, text: "" }, "photo");
     const tutor = l.tutorTurn(lesson, "Transcribe this");
     const line = l.create(lesson, { kind: "text", x: 90, y: 0, width: 160, height: 30, text: "$$2x=13$$", anchorId: "photo", transcription: { photoRevision: 1, line: 2 } }, "line2", tutor);
@@ -223,9 +227,11 @@ describe("equations and photo transcriptions", () => {
     expect(keys(l.find("2x=13"))).toEqual([]);
     // The photo itself is found by its transcription and by describing it.
     expect(keys(l.find("handwritten photo"))).toContain("diagram:photo");
-    expect(only(l.find("handwritten photo"), "diagram:photo").preview?.objects.map((o) => o.id).sort()).toEqual(["line2", "photo"]);
+    l.update(lesson, "photo", 1, { text: "Worksheet" });
+    const preview = only(l.find("Worksheet"), "diagram:photo").preview;
+    expect(preview?.objects.map((o) => o.id)).toEqual(expect.arrayContaining(["line2", "photo"]));
     // Deleting the photo hides its transcription too.
-    l.remove(lesson, "photo", 1);
+    l.remove(lesson, "photo", 2);
     expect(keys(l.find("2x=12"))).toEqual([]);
   });
 });
@@ -286,6 +292,23 @@ describe("GET /search", () => {
 });
 
 describe("lesson asset captions", () => {
+  it("opens a caption at its transcribed placement when the same photo was placed twice", () => {
+    const l = library();
+    const lesson = l.lesson("Worksheet copies");
+    l.db.run("INSERT INTO assets (hash, mime, size, width, height, created_at) VALUES (?, 'image/png', 10, 80, 120, 'now')", HASH);
+    const photo = { kind: "image", x: 0, y: 0, width: 80, height: 120, assetHash: HASH };
+    l.create(lesson, photo, "first");
+    l.create(lesson, photo, "second");
+    const tutor = l.tutorTurn(lesson);
+    l.create(lesson, { kind: "text", x: 90, y: 0, width: 80, height: 30, text: "$$x=2$$",
+      anchorId: "second", transcription: { photoRevision: 1, line: 1 } }, "line", tutor);
+    updateLessonAsset(l.store, lesson, HASH, 0, { caption: "Algebra exercise" });
+    const location = () => l.find("Algebra exercise", "diagrams").results[0]?.location;
+    expect(location()).toEqual({ kind: "object", lessonId: lesson, objectId: "second" });
+    l.remove(lesson, "line", 1);
+    expect(location()).toEqual({ kind: "object", lessonId: lesson, objectId: "first" });
+  });
+
   it("keeps identical PDF page images distinct through placement, deletion, restoration and reindexing", () => {
     const l = library();
     const lessonId = l.lesson("Worksheet");

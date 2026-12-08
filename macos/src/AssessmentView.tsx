@@ -3,8 +3,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
   ASSESSMENT_FORMATS, ASSESSMENT_OUTCOMES, Intents, SKILL_STATUS_TEXT, assessmentReview, errorText,
-  type AssessmentAction, type AssessmentAnswer, type AssessmentOutcome,
-  type AssessmentAttempt, type AssessmentCommand, type AssessmentItem, type AssessmentLibrary, type AssessmentNote,
+  type AssessmentAction, type AssessmentAnswer, type AssessmentAttempt, type AssessmentCommand, type AssessmentFormat,
+  type AssessmentItem, type AssessmentLibrary, type AssessmentNote, type AssessmentOutcome,
   type AssessmentResponse, type AssessmentResult, type AssessmentRun, type AssessmentVersion, type Point,
 } from '@learnt/protocol';
 import { Diagram } from './QuestionBankView';
@@ -144,11 +144,8 @@ export function AssessmentView({ conn, target, onOpenLesson }: {
           <Text style={styles.heading}>{preview.title}</Text>
           <Prose style={styles.body} text={preview.objective} />
           <Text style={styles.meta}>{ASSESSMENT_FORMATS[preview.format].rules}</Text>
-          {preview.items.map((item, i) => <View key={i} style={styles.item}>
-            <View><Text style={styles.body}>{i + 1}.</Text><Prose style={styles.body} text={item.prompt} /></View>
-            <EvaluationCriteria item={item} />
-            {item.diagram && <Text style={styles.meta}>Canvas revision {item.diagram.sequence}</Text>}
-          </View>)}
+          {preview.items.map((item, i) => <PreviewQuestion key={i} item={item} number={i + 1} format={preview.format}
+            imageSource={conn.imageSource} />)}
           <Button label="Start round" primary disabled={busy || !preview.items.length} onPress={() => {
             void execute(async (send) => {
               const result = await send({ kind: 'start', id: preview.id, version: preview.version });
@@ -168,6 +165,27 @@ export function AssessmentView({ conn, target, onOpenLesson }: {
       </View>
     </>}
   </View></ScrollView>;
+}
+
+function PreviewQuestion({ item, number, format, imageSource }: {
+  item: AssessmentItem; number: number; format: AssessmentFormat; imageSource: HostConnection['imageSource'];
+}) {
+  const [width, setWidth] = useState(0);
+  const timing = format === 'pair' ? 'during the question or in the debrief' : 'in the debrief';
+  return <View style={styles.item} testID={`assessment-preview-question-${number}`}
+    onLayout={item.diagram ? (event) => setWidth(event.nativeEvent.layout.width) : undefined}>
+    <View><Text style={styles.body}>{number}.</Text><Prose style={styles.body} text={item.prompt} /></View>
+    <EvaluationCriteria item={item} />
+    {item.diagram && <>
+      <Text style={styles.meta}>Canvas revision {item.diagram.sequence}</Text>
+      {width > 0 && <Diagram objects={item.diagram.objects} attempt={null} width={Math.min(640, width)}
+        imageSource={imageSource} accessibilityLabel="Frozen assessment diagram" />}
+    </>}
+    <View style={styles.actions}>
+      <Text style={styles.meta}>{item.hintCount ? `${item.hintCount} ${item.hintCount === 1 ? 'hint' : 'hints'} ${timing}` : 'No hints'}</Text>
+      <Text style={styles.meta}>{item.canReveal ? `Solution reveal ${timing}` : 'No solution to reveal'}</Text>
+    </View>
+  </View>;
 }
 
 function Button({ label, onPress, disabled, primary }: { label: string; onPress: () => void; disabled?: boolean; primary?: boolean }) {
@@ -399,6 +417,8 @@ function Debrief({ run, selected, select, citedAttempt, citedView, scrollToSubmi
       {!response.attempts.length && <Text style={styles.meta}>{response.state === 'skipped' ? 'Skipped' : 'Unsubmitted'}</Text>}
       {response.rubric && <View style={styles.item}><Text style={styles.heading}>Evaluation criteria</Text><Prose style={styles.body} text={response.rubric} /></View>}
       <Support response={response} />
+      {response.support.filter(({ kind }) => kind === 'hint').length < item.hintCount &&
+        <Button label="Show hint" disabled={busy} onPress={() => act({ kind: 'hint', index: selected })} />}
       {item.canReveal && !response.support.some(({ kind }) => kind === 'reveal') &&
         <Button label="Reveal solution" disabled={busy} onPress={() => act({ kind: 'reveal', index: selected })} />}
       {item.source && <Button label="Open source lesson" onPress={() => onOpenLesson(item.source!.lessonId)} />}

@@ -127,6 +127,45 @@ describe("concept connections", () => {
     expect((await graph(restarted)).connections[0]?.target).toMatchObject({ available: false, quote: timing });
   });
 
+  it("compares only the selected transcription and rejects a correction during inference", async () => {
+    const tutor = new FakeAdapter();
+    const host = await startHost(tempDir(), { tutor });
+    const source = await message(host, await host.createLesson("Clocks"), clock);
+    const lessonId = await host.createLesson("Photographed worksheet");
+    tutor.auto = false;
+    const sent = await host.send(lessonId, "Private background outside the comparison");
+    const transcriptionTurn = sent.json().result.turnId;
+    await expect.poll(() => tutor.held.has(transcriptionTurn)).toBe(true);
+    const assetHash = "a".repeat(64);
+    host.host.db.run("INSERT INTO assets (hash, mime, size, width, height, created_at) VALUES (?, 'image/png', 10, 80, 120, 'now')", assetHash);
+    const box = { x: 0, y: 0, width: 80, height: 120 };
+    host.host.canvas.apply(lessonId, { kind: "object.create", commandId: cid(), objectId: "photo",
+      object: { ...box, kind: "image", assetHash, text: "Private photo caption" },
+    }, { author: "learner" });
+    host.host.canvas.apply(lessonId, { kind: "object.create", commandId: cid(), objectId: "line",
+      object: { ...box, kind: "text", text: timing, anchorId: "photo", transcription: { line: 1, photoRevision: 1, format: "text" } },
+    }, { author: "tutor", turnId: transcriptionTurn });
+    tutor.release(transcriptionTurn);
+    await host.waitSettled(lessonId);
+
+    tutor.opts.reply = JSON.stringify(proposal);
+    const pending = host.post("/api/v1/concepts/connect", {
+      commandId: cid(), source, target: { kind: "photo", lessonId, objectId: "photo" },
+    });
+    await expect.poll(() => tutor.held.size).toBe(1);
+    const prompt = [...tutor.held.values()][0]!;
+    expect(prompt.conceptComparison).toEqual({ source: clock, target: timing });
+    expect(prompt.text).not.toContain("Private");
+    expect(tutor.sinks.get(prompt.turnId)?.tool).toBeUndefined();
+    const edit = await host.post(`/api/v1/lessons/${lessonId}/commands`, {
+      commandId: cid(), kind: "object.update", objectId: "line", expectedRevision: 1, patch: { text: rings },
+    });
+    expect(edit.status).toBe(200);
+    tutor.release(prompt.turnId);
+    expect((await pending).status).toBe(409);
+    expect((await graph(host)).connections).toEqual([]);
+  });
+
   it("quotes the chosen notebook revision and keeps the live backlink tied to the same block", async () => {
     const tutor = new FakeAdapter();
     const host = await startHost(tempDir(), { tutor });
