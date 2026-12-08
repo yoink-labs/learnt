@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
-  assessmentReadiness, errorText, formatReviewIntervals, Intents, parseReviewIntervals, REVIEW_INTERVAL_HELP,
+  assessmentReadiness, conceptPath, errorText, formatReviewIntervals, Intents, parseReviewIntervals, REVIEW_INTERVAL_HELP,
   SKILL_STATUS_TEXT, STUDY_DAYS, STUDY_SOURCE_LABEL, studyDuration, studyReviewLabel, studySourceDates,
   type StudyCommand, type StudyPlan, type StudySource, type StudyTiming,
 } from '@learnt/protocol';
 import { StudySharing } from './StudySharing';
+import { StudyGoalForm } from './StudyGoalForm';
 import { Prose } from './markdown/Prose';
 import type { HostConnection } from './host';
 import type { AssessmentTarget } from './AssessmentView';
@@ -46,7 +47,8 @@ export function StudyPlanView({ conn, plan, onOpen, onImport, onAssessment, onSe
 
   const sharing = <StudySharing key={plan?.id ?? 'empty'} conn={conn} plan={plan} colors={colors} scale={scale} onImport={onImport} />;
   if (!plan) return <ScrollView contentContainerStyle={styles.page}>
-    {sharing}<Text style={styles.meta}>Create a study goal in the browser to see it here.</Text>
+    <StudyGoalForm conn={conn} colors={colors} scale={scale} onSaved={onImport} />
+    {sharing}
   </ScrollView>;
 
   const readiness = assessmentReadiness(plan);
@@ -138,6 +140,12 @@ export function StudyPlanView({ conn, plan, onOpen, onImport, onAssessment, onSe
               {item.evidence.assessment && item.evidence.attemptId && <Pressable accessibilityRole="link"
                 onPress={() => onAssessment({ ...item.evidence.assessment!, attemptId: item.evidence.attemptId! })}>
                 <Text style={styles.link}>View assessment submission</Text>
+              </Pressable>}
+              {item.conceptId && <Pressable accessibilityRole="link" onPress={() => {
+                void Linking.openURL(`${conn.hostUrl}/#${conceptPath(item.conceptId!)}`)
+                  .catch(() => setFailure({ message: 'The concept evidence could not be opened.' }));
+              }}>
+                <Text style={styles.link}>View concept evidence in browser</Text>
               </Pressable>}
               {!plan.archivedAt && item.suggestedDate !== undefined && <MissedSession
                 key={JSON.stringify([plan.id, item.date, item.suggestedDate])}

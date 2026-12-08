@@ -27,16 +27,16 @@ const HELP = `Terminal classroom
   :mark <x> <y>     Add a candidate mark for a diagram question
   :unmark <id>      Remove a candidate mark shown in the diagram
   :check            Submit the candidate marks you last reviewed
-  :retry            Retry a command whose receipt was lost
+  :retry            Retry a command with a lost receipt or an interrupted tutor reply
 ${PRACTICE_HELP}
 ${STUDY_HELP}
   :help             Show commands
   :quit             Leave the classroom`;
 
-function turnLine(turn: Turn): string {
+function turnLine(turn: Turn, latest: boolean): string {
   switch (turn.status) {
     case "streaming": return "The tutor is replying…";
-    case "interrupted": return "The tutor reply was interrupted.";
+    case "interrupted": return "The tutor reply was interrupted." + (latest ? " Use :retry to try again." : "");
     case "failed": return textBlock("The tutor could not reply.", turn.error?.message ?? "See the host for details.");
     case "completed": return "";
   }
@@ -91,10 +91,11 @@ export async function runTerminal(
         updates.push(transcriptLine(message));
       }
       let completed = false;
-      for (const turn of Object.values(state.turns)) {
+      const turns = Object.values(state.turns);
+      for (const turn of turns) {
         if (seenTurns.get(turn.id) === turn.status) continue;
         seenTurns.set(turn.id, turn.status);
-        if (turn.status !== "completed") updates.push(turnLine(turn));
+        if (turn.status !== "completed") updates.push(turnLine(turn, turn === turns.at(-1)));
         else completed = true;
       }
       if (completed) updates.push("Use :show to refresh the question and diagram.");
@@ -122,7 +123,7 @@ export async function runTerminal(
     if (!snapshot.messages.length) write("  No messages yet.");
     for (const message of snapshot.messages) write(transcriptLine(message));
     const last = snapshot.turns.at(-1);
-    if (last && last.status !== "completed") write(turnLine(last));
+    if (last && last.status !== "completed") write(turnLine(last, true));
     write("\n" + questionDescription(question));
     for (const row of view.questions) {
       for (const attempt of row.attempts) {
@@ -184,6 +185,8 @@ export async function runTerminal(
       codeLines = undefined;
       const { result: grade } = (result as SubmitAnswerResult).attempt;
       write(proseBlock(grade.status === "ungraded" ? "Answer submitted" : "Answer checked", grade.feedback));
+    } else if (command.kind === "turn.retry") {
+      write("Retrying the tutor reply.");
     } else {
       write(command.kind === "object.create" ? "Candidate mark added." : "Candidate mark removed.");
       current = await review(lessonId, view.draft);
@@ -234,8 +237,13 @@ export async function runTerminal(
       return true;
     }
     if (verb === ":retry") {
-      if (!pending) throw new Error("There is no command to retry.");
-      await dispatch(view, pending);
+      if (pending) {
+        await dispatch(view, pending);
+        return true;
+      }
+      const turn = (await api.snapshot(lessonId)).turns.at(-1);
+      if (turn?.status !== "interrupted") throw new Error("There is no interrupted tutor reply to retry.");
+      await dispatch(view, { commandId: newCommandId(), kind: "turn.retry", turnId: turn.id });
       return true;
     }
     if (pending) throw new Error("Use :retry to resolve the pending command first.");

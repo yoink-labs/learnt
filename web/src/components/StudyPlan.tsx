@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import {
-  assessmentReadiness, dueStudyItems, dueStudyReviews, errorText, initialStudySchedule, Intents, studyDuration, SKILL_STATUS_TEXT, STUDY_DAYS, STUDY_SOURCE_LABEL, studyDate, studyReviewLabel, studySourceDates,
+  assessmentReadiness, conceptPath, dueStudyItems, dueStudyReviews, errorText, initialStudySchedule, Intents, studyDuration, SKILL_STATUS_TEXT,
+  STUDY_ACTIVITY_MAX_MINUTES, STUDY_DAYS, STUDY_SOURCE_LABEL, studyDate, studyReviewLabel, studySourceDates,
   type StudyCommand, type StudyCommandResult, type StudyItem, type StudyLibrary, type StudyPlan, type StudyTarget, type StudyTiming,
 } from "@learnt/protocol";
 import { api } from "../api.ts";
@@ -222,6 +223,55 @@ function StartPractice({ item, start, busy, archived }: {
   return archived ? null : <button type="button" className="btn btn--secondary btn--small" disabled={busy} onClick={() => start(item)}>Practice</button>;
 }
 
+function ConceptEvidenceLink({ conceptId }: Pick<StudyItem, "conceptId">) {
+  return conceptId ? <div><a className="study-link" href={`#${conceptPath(conceptId)}`}>View concept evidence</a></div> : null;
+}
+
+function ActivityDuration({ plan, item, action, reload }: {
+  plan: StudyPlan;
+  item: StudyItem;
+  action: ReturnType<typeof useStudyAction>;
+  reload(): void;
+}) {
+  const [draft, setDraft] = useState<{ minutes: string; revision: number } | null>(null);
+  if (plan.archivedAt || plan.sharedSchedule === "fixed" || item.completed || item.lessonId || item.sharedWith) return null;
+
+  if (!draft) return <button type="button" className="link-btn study-duration-edit" disabled={action.busy}
+    onClick={() => {
+      action.clearError();
+      setDraft({ minutes: String(item.minutes), revision: plan.revision });
+    }}>Edit duration</button>;
+
+  const failed = action.failure?.command;
+  const error = failed?.kind === "study.edit" && "activity" in failed && failed.goalId === plan.id && failed.activity.id === item.id
+    ? action.failure?.message : undefined;
+  const stale = draft.revision !== plan.revision;
+  return <form className="study-duration-edit" onSubmit={(event) => {
+    event.preventDefault();
+    if (stale) return;
+    void action.run({ kind: "study.edit", goalId: plan.id, expectedRevision: draft.revision,
+      activity: { id: item.id, minutes: Number(draft.minutes) } }).then((result) => {
+      if (result) setDraft(null);
+      reload();
+    });
+  }}>
+    <label>Estimated minutes <input type="number" autoFocus required min={1} max={STUDY_ACTIVITY_MAX_MINUTES}
+      value={draft.minutes} disabled={action.busy} onChange={(event) => setDraft({ ...draft, minutes: event.currentTarget.value })} /></label>
+    <div className="study-actions">
+      {stale ? <button type="button" className="btn btn--secondary btn--small" disabled={action.busy} onClick={() => {
+        action.clearError();
+        setDraft({ minutes: String(item.minutes), revision: plan.revision });
+      }}>Load current duration</button> : <button className="btn btn--primary btn--small"
+        disabled={action.busy || Number(draft.minutes) === item.minutes}>Save and refit</button>}
+      <button type="button" className="btn btn--secondary btn--small" disabled={action.busy} onClick={() => {
+        action.clearError();
+        setDraft(null);
+      }}>Cancel</button>
+    </div>
+    {(error || stale) && <p className="form-error" role="alert">{error ?? "The plan changed while you were editing."}</p>}
+  </form>;
+}
+
 export function HomeStudy() {
   const { library } = useStudy();
   const action = useStudyAction();
@@ -286,6 +336,7 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
   const failedCommand = action.failure?.command;
   const createError = failedCommand?.kind === "study.create" ? action.failure?.message : undefined;
   const showActionError = failedCommand && failedCommand.kind !== "study.create"
+    && (failedCommand.kind !== "study.edit" || !("activity" in failedCommand))
     && (failedCommand.kind !== "study.research" || (plan?.id === failedCommand.goalId
       && plan.research === "retry" && plan.revision === failedCommand.expectedRevision))
     && (failedCommand.kind !== "turn.cancel" || plan?.researchTurnId === failedCommand.turnId);
@@ -481,6 +532,8 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                     <div className="meta">{item.minutes} min{plan.milestoneIds?.includes(item.id) && " · Milestone"}</div>
                     <StudyPrerequisites item={item} titles={activityTitles} />
                     <StudyCitations item={item} sources={ready.sources} />
+                    <ConceptEvidenceLink conceptId={item.conceptId} />
+                    <ActivityDuration key={plan.id} plan={plan} item={item} action={action} reload={reload} />
                   </div>
                   <StartPractice item={item} busy={action.busy} archived={!active} start={() => start(plan, item.id)} />
                 </div>)}
@@ -513,12 +566,14 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                       <StudyPrerequisites item={item} titles={activityTitles} />
                       <div className="study-item-description"><Prose text={item.description} /></div>
                       <StudyCitations item={item} sources={ready.sources} />
+                      <ConceptEvidenceLink conceptId={item.conceptId} />
                       {active && item.suggestedDate !== undefined && <MissedSession
                         key={JSON.stringify([plan.id, item.date, item.suggestedDate])}
                         date={item.suggestedDate} fixed={plan.sharedSchedule === "fixed"} busy={action.busy} accept={(date) => {
                           void action.run({ kind: "study.reschedule", goalId: plan.id, expectedRevision: plan.revision,
                             activityId: item.id, date }).then(reload);
                         }} />}
+                      <ActivityDuration key={plan.id} plan={plan} item={item} action={action} reload={reload} />
                     </div>
                     <StartPractice item={item} busy={action.busy} archived={!active} start={() => start(plan, item.id)} />
                   </div>)}
@@ -528,6 +583,7 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                         ? dateLabel(item.sharedWith!.date) : "Beyond capacity"}{plan.milestoneIds?.includes(item.id) && " · Milestone"}</div>
                       <strong><Prose compact text={item.title} /></strong>
                       <StudyCitations item={item} sources={ready.sources} />
+                      <ConceptEvidenceLink conceptId={item.conceptId} />
                     </div>
                     <StartPractice item={item} busy={action.busy} archived={!active} start={() => start(plan, item.id)} />
                   </div>)}

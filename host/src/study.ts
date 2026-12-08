@@ -5,8 +5,9 @@ import {
 } from "@learnt/protocol";
 import { LEARNER } from "./canvas.ts";
 import { assessmentGoalEvidence } from "./assessment.ts";
+import type { ConceptStore } from "./concepts.ts";
 import { utcnow, type Row } from "./db.ts";
-import { parseSharedStudy, parseStudyProposal } from "./protocol.ts";
+import { InvalidPayload, parseSharedStudy, parseStudyProposal } from "./protocol.ts";
 import type { QuestionStore } from "./questions.ts";
 import { CommandRejected, newId, payloadHash, type Outcome, type Store } from "./store.ts";
 import type { LibrarySettings } from "./settings.ts";
@@ -68,7 +69,8 @@ function checkDeadline(timing: StudyTiming): void {
 }
 
 export class StudyStore {
-  constructor(readonly store: Store, readonly questions: QuestionStore, readonly settings: LibrarySettings) {}
+  constructor(readonly store: Store, readonly questions: QuestionStore, readonly settings: LibrarySettings,
+    private readonly concepts: ConceptStore) {}
 
   private get db() { return this.store.db; }
 
@@ -299,7 +301,7 @@ export class StudyStore {
       const { activePromptId, prompts, guidance } = this.settings.focusSharing(goalId);
       const active = prompts.find(({ id }) => id === activePromptId);
       // The legacy export keeps its original activity shape.
-      const activities = goal.proposal.activities.map(({ prerequisiteIds: _prerequisiteIds, ...activity }) => activity);
+      const activities = goal.proposal.activities.map(({ prerequisiteIds: _prerequisiteIds, conceptId: _conceptId, ...activity }) => activity);
       return {
         format: "learnt.study-plan", version: 1, target: { title, description, deadline, timezone },
         proposal: { ...goal.proposal, activities },
@@ -358,7 +360,9 @@ export class StudyStore {
     const research = this.db.get("SELECT * FROM study_goals WHERE lesson_id = ? AND deleted_at IS NULL AND research_message_id = ?", lessonId, messageId);
     if (research) {
       const goal = goalFromRow(research);
-      if (!goal.archivedAt && !goal.proposal) return { kind: "research", target: goal.target };
+      if (!goal.archivedAt && !goal.proposal) {
+        return { kind: "research", target: goal.target, libraryConcepts: this.concepts.studyCandidates() };
+      }
     }
     const review = this.db.get(
       `SELECT r.goal_id, r.skill_id, r.step, t.exercise FROM study_review_turns t
@@ -412,6 +416,13 @@ export class StudyStore {
       throw new CommandRejected("study_not_ready", "Use this tool on the goal's current research turn.", 409);
     }
     const proposal = parseStudyProposal(args);
+    const citedConcepts = proposal.activities.flatMap(({ conceptId }) => conceptId === undefined ? [] : [conceptId]);
+    if (citedConcepts.length) {
+      const knownConcepts = new Set(this.concepts.studyCandidates().map(({ id }) => id));
+      if (citedConcepts.some((id) => !knownConcepts.has(id))) {
+        throw new InvalidPayload("Use an existing library concept ID or omit conceptId for a gap.");
+      }
+    }
     const dates = this.fit(goal.id, goal.target, proposal.activities, false);
     this.db.run("UPDATE study_goals SET proposal_json = ?, dates_json = ?, revision = revision + 1 WHERE lesson_id = ?",
       JSON.stringify(proposal), JSON.stringify(dates), goal.id);
@@ -479,15 +490,31 @@ export class StudyStore {
           if (goal.sharedSchedule === "fixed") {
             throw new CommandRejected("fixed_schedule", "This plan follows the dates in the shared calendar.", 409);
           }
-          checkDeadline(command.timing);
-          const target = { ...goal.target, ...command.timing };
           const plan = this.planIn(goal);
+          const target = "timing" in command ? { ...goal.target, ...command.timing } : goal.target;
+          let proposal = goal.proposal;
+          if ("activity" in command) {
+            const { id, minutes } = command.activity;
+            const item = plan.items.find((entry) => entry.id === id);
+            if (!proposal || !item || item.completed || item.lessonId || item.sharedWith) {
+              throw new CommandRejected("study_activity_unavailable", "Only unstarted activities on this plan can change duration.", 409);
+            }
+            proposal = { ...proposal, activities: proposal.activities.map((activity) => activity.id === id ? { ...activity, minutes } : activity) };
+          } else {
+            checkDeadline(command.timing);
+          }
           const dates = {
             ...goal.dates,
-            ...this.fit(goal.id, target, goal.proposal?.activities ?? [], goal.sharedSchedule === "flexible", plan.items, !goal.milestoneIds),
+            ...this.fit(goal.id, target, proposal?.activities ?? [], goal.sharedSchedule === "flexible", plan.items,
+              !goal.milestoneIds, "activity" in command),
           };
-          this.db.run("UPDATE study_goals SET target_json = ?, dates_json = ?, revision = revision + 1 WHERE lesson_id = ?",
-            JSON.stringify(target), JSON.stringify(dates), goal.id);
+          if ("activity" in command) {
+            this.db.run("UPDATE study_goals SET proposal_json = ?, dates_json = ?, revision = revision + 1 WHERE lesson_id = ?",
+              JSON.stringify({ ...proposal, milestoneIds: goal.milestoneIds }), JSON.stringify(dates), goal.id);
+          } else {
+            this.db.run("UPDATE study_goals SET target_json = ?, dates_json = ?, revision = revision + 1 WHERE lesson_id = ?",
+              JSON.stringify(target), JSON.stringify(dates), goal.id);
+          }
           change = "edited";
         } else if (command.kind === "study.reschedule") {
           const slot = this.revisedSlot(goal, command.activityId);
@@ -597,19 +624,20 @@ export class StudyStore {
   }
 
   private fit(goalId: string, timing: StudyTiming, activities: readonly StudyActivity[], flexible: boolean,
-    existing: readonly StudyItem[] = [], reuseObjectives = true) {
+    existing: readonly StudyItem[] = [], reuseObjectives = true, keepMissed = false) {
     const today = studyDate(timing.timezone);
     // Persist the underlying practice calendar so completing a review releases its slot.
     const bookings = this.otherBookings(goalId);
     const previous = new Map(existing.map((item) => [item.id, item]));
-    const completed = existing.filter((item) => item.completed);
-    const completedIds = new Set(completed.map(({ id }) => id));
+    // A duration edit refits future capacity. Moving a missed session still needs acceptance.
+    const retained = existing.filter((item) => item.completed || (keepMissed && item.date && item.date < today));
+    const retainedIds = new Set(retained.map(({ id }) => id));
     // Keep linked sequences local so another goal's refit cannot break their order.
     const constrained = prerequisiteActivities(activities);
     const dates: Goal["dates"] = {};
     const pending = activities.filter((activity) => {
       const item = previous.get(activity.id);
-      if (item?.completed) return false;
+      if (retainedIds.has(activity.id)) return false;
       if (!reuseObjectives || constrained.has(activity.id)) return true;
       if (item?.lessonId) {
         const shared = item.sharedWith;
@@ -631,7 +659,7 @@ export class StudyStore {
       return false;
     });
     const fit = flexible ? fitSharedStudy : fitStudy;
-    return { ...dates, ...fit(pending, today, timing.deadline, timing.availability, [...bookings, ...completed], completedIds) };
+    return { ...dates, ...fit(pending, today, timing.deadline, timing.availability, [...bookings, ...retained], retainedIds) };
   }
 
   private changed(lessonId: string, commandId: string, revision: number, change: StudyChangedEvent["result"]["change"]) {
