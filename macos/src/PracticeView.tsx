@@ -3,7 +3,7 @@ import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react
 import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
   HttpError, MAX_PRACTICE_ANSWER, MAX_PRACTICE_CARDS, MAX_PRACTICE_MARKS, OPEN_TEXT_PRACTICE_V1, WORLD_LIMIT, newCommandId, practicePending, practicePoint,
-  practiceRemaining, REVEAL_ORDER_LABEL, type HostApi, type Point, type PracticeChoice, type PracticeQuestion, type SavedPractice, type StudyGoalSummary,
+  practiceRemaining, questionOptions, REVEAL_ORDER_LABEL, type HostApi, type Point, type PracticeChoice, type PracticeQuestion, type SavedPractice, type StudyGoalSummary,
 } from '@learnt/protocol';
 import { practiceShelf as shelf } from './practiceStorage';
 import { colors as defaultColors } from './theme';
@@ -11,7 +11,8 @@ import { colors as defaultColors } from './theme';
 type Theme = typeof defaultColors;
 type ThemeStyles = ReturnType<typeof stylesFor>;
 const message = (error: unknown) => error instanceof Error ? error.message : 'Could not save offline practice.';
-const macCapability = Platform.OS === 'macos' ? OPEN_TEXT_PRACTICE_V1 : undefined;
+const isMac = Platform.OS === 'macos';
+const macCapability = isMac ? OPEN_TEXT_PRACTICE_V1 : undefined;
 
 export function PracticeView({ api, fingerprint, colors = defaultColors, onClose, onPair }: {
   api?: HostApi; fingerprint?: string; colors?: Theme; onClose: () => void; onPair?: () => void;
@@ -94,9 +95,12 @@ export function PracticeView({ api, fingerprint, colors = defaultColors, onClose
           {pack.download.questions.map((q) => {
             const progress = pack.progress[q.cardId]!;
             const upload = progress.upload!;
-            return <View key={q.cardId} style={macCapability && q.kind === 'open_text' ? styles.review : undefined}>
+            const savedOption = q.kind === 'single_choice' && 'choices' in upload.answer
+              ? questionOptions(q.criteria)?.[upload.answer.choices[0]!] : undefined;
+            return <View key={q.cardId} style={savedOption !== undefined || (macCapability && q.kind === 'open_text') ? styles.review : undefined}>
               <Prose style={styles.copy} text={q.prompt} copy={Platform.OS === 'macos'} />
               <Text style={styles.muted}>{REVEAL_ORDER_LABEL[upload.revealOrder]}</Text>
+              {savedOption !== undefined && <Prose style={styles.copy} text={savedOption} />}
               {macCapability && q.kind === 'open_text' && 'text' in upload.answer && <>
                 <Text selectable style={styles.copy}>{upload.answer.text}</Text>
                 {progress.feedback ? <View style={styles.explanation}>
@@ -136,7 +140,7 @@ export function PracticeView({ api, fingerprint, colors = defaultColors, onClose
         placeholder="Enter a practice goal" placeholderTextColor={colors.tertiary} maxLength={200} style={styles.input} />}
       <Button styles={styles} label="Prepare questions" primary disabled={busy || !api || !sync.online || !(goalId || goal.trim())}
         action={() => void perform(async () => {
-          const result = await api!.practiceChoices(goal, goalId || undefined, macCapability);
+          const result = await api!.practiceChoices(goal, goalId || undefined, macCapability, isMac);
           setChoices(result);
           setSelected(result.cards.filter((card) => card.suggested).map((card) => card.cardId));
         })} />
@@ -159,7 +163,7 @@ export function PracticeView({ api, fingerprint, colors = defaultColors, onClose
         <Button styles={styles} label="Download selected questions" primary disabled={!sync.online || busy || !selected.length}
           action={() => void perform(async () => {
             const cards = choices.cards.filter((c) => selected.includes(c.cardId)).map(({ cardId, version }) => ({ cardId, version }));
-            const download = await api!.practiceDownload(choices.goal, cards, macCapability);
+            const download = await api!.practiceDownload(choices.goal, cards, macCapability, isMac);
             await shelf.add(download);
             setChoices(null);
             setOpen(download.id);
@@ -174,6 +178,7 @@ function Question({ pack, question, busy, perform, onFinished, styles }: {
   perform: (task: () => Promise<unknown>) => Promise<void>;
 }) {
   const [text, setText] = useState('');
+  const [choice, setChoice] = useState<number>();
   const [marks, setMarks] = useState<Point[]>([]);
   const [coordinate, setCoordinate] = useState({ x: '', y: '' });
   const point = { x: Number(coordinate.x), y: Number(coordinate.y) };
@@ -185,6 +190,7 @@ function Question({ pack, question, busy, perform, onFinished, styles }: {
   const [showDiagram, setShowDiagram] = useState(false);
   const progress = pack.progress[question.cardId];
   const saved = progress?.upload?.answer;
+  const shownChoice = saved && 'choices' in saved ? saved.choices[0] : choice;
   const shownMarks = saved && 'marks' in saved ? saved.marks : marks;
   const id = pack.download.id;
   const picture = question.diagram;
@@ -214,7 +220,18 @@ function Question({ pack, question, busy, perform, onFinished, styles }: {
         <Text style={styles.muted}>{asset.name}</Text>
       </View>)}
     </>}
-    {question.kind !== 'diagram_selection' ? <>
+    {question.kind === 'single_choice' ? <View accessibilityRole="radiogroup" accessibilityLabel="Your answer" style={styles.options}>
+      <Text style={styles.muted}>Your answer</Text>
+      {questionOptions(question.criteria)?.map((option, index) => {
+        const checked = shownChoice === index;
+        const disabled = !!saved || busy;
+        return <Pressable key={index} accessibilityRole="radio" accessibilityState={{ checked, disabled }}
+          disabled={disabled} onPress={() => setChoice(index)} style={[styles.card, styles.choicePrompt, checked && styles.checkedOption]}>
+          <Text style={styles.copy} aria-hidden>{checked ? '◉' : '○'}</Text>
+          <Prose style={styles.copy} text={option} />
+        </Pressable>;
+      })}
+    </View> : question.kind !== 'diagram_selection' ? <>
       <Text style={styles.muted}>Your answer{question.unit && ` (${question.unit})`}</Text>
       <TextInput accessibilityLabel="Your answer" editable={!saved && !busy} style={styles.input} multiline={question.kind === 'open_text'}
         maxLength={MAX_PRACTICE_ANSWER} value={saved && 'text' in saved ? saved.text : text} onChangeText={setText} />
@@ -238,8 +255,10 @@ function Question({ pack, question, busy, perform, onFinished, styles }: {
       {!progress?.revealed && question.explanation !== null && <Button styles={styles} label="Reveal explanation" disabled={busy} action={() => void perform(() => shelf.reveal(id, question.cardId))} />}
       {saved ? <Button styles={styles} label={practiceRemaining(pack).length > 1 ? 'Next question' : 'Finish practice'} primary disabled={busy}
         action={() => void perform(async () => { await shelf.finish(id, question.cardId); onFinished(); })} />
-        : <Button styles={styles} label="Save answer" primary disabled={busy} action={() => void perform(() =>
-          shelf.answer(id, question, newCommandId(), question.kind === 'diagram_selection' ? { marks } : { text }))} />}
+        : <Button styles={styles} label="Save answer" primary disabled={busy || (question.kind === 'single_choice' && choice === undefined)}
+          action={() => void perform(() => shelf.answer(id, question, newCommandId(),
+            question.kind === 'diagram_selection' ? { marks }
+              : question.kind === 'single_choice' ? { choices: choice === undefined ? [] : [choice] } : { text }))} />}
     </View>
   </View>;
 }
@@ -262,7 +281,9 @@ const stylesFor = (colors: Theme) => StyleSheet.create({
   error: { color: colors.errorText },
   card: { borderWidth: 1, borderRadius: 12, borderColor: colors.border, padding: 14, gap: 10 },
   review: { gap: 6 },
+  options: { gap: 8 },
   choicePrompt: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
+  checkedOption: { borderColor: colors.primary, backgroundColor: colors.subtle },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   input: { borderWidth: 1, borderColor: colors.border, borderRadius: 8, padding: 10, color: colors.text, fontSize: 16 },
   coordinate: { width: 70 },

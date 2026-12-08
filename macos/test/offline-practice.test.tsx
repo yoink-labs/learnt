@@ -42,10 +42,11 @@ test('Mac downloads a frozen written question, retries its receipts, and reopens
       case '/api/v1/study': return Response.json({ goals: [] });
       case '/api/v1/practice':
         assert.equal(url.searchParams.get('capability'), OPEN_TEXT_PRACTICE_V1);
+        assert.equal(url.searchParams.get('singleChoice'), '1');
         assert.equal(url.searchParams.get('goal'), 'Retries');
         return Response.json({ goal: download.goal, cards: [card] });
       case '/api/v1/practice/downloads':
-        assert.deepEqual(body, { goal: download.goal, cards: [{ cardId: card.cardId, version: 2 }], capability: OPEN_TEXT_PRACTICE_V1 });
+        assert.deepEqual(body, { goal: download.goal, cards: [{ cardId: card.cardId, version: 2 }], capability: OPEN_TEXT_PRACTICE_V1, singleChoice: true });
         return Response.json(download);
       case '/api/v1/practice/attempts':
         uploads.push(body);
@@ -138,4 +139,125 @@ test('Mac downloads a frozen written question, retries its receipts, and reopens
   assert.equal(visible('Revised prompt'), false);
   assert.equal(visible('Another answer'), false);
   renderedFeedback();
+});
+
+test('Mac saves a downloaded choice offline, locks it across remount, and syncs it once at the frozen version', async (t) => {
+  const card = { cardId: 'dictionary', version: 2, prompt: 'Which Python type maps keys to values?',
+    skill: 'Python collections', lesson: 'Working with data', suggested: true };
+  const explanation = 'A dictionary maps each key to a value.';
+  const download: PracticeDownload = {
+    id: 'collections-download', goal: 'Python collections', fingerprint: 'library', assets: {},
+    questions: [{ ...card, kind: 'single_choice', explanation, objects: [], assets: [],
+      criteria: { kind: 'single_choice', options: ['Dictionary', 'List', 'Tuple'], key: [0] } }],
+  };
+  let storage: string | null = null;
+  Object.assign(NativeModules.LearntLaunch, {
+    readPractice: async () => storage,
+    writePractice: async (json: string, expected: string | null) => {
+      if (storage !== expected) return false;
+      storage = json;
+      return true;
+    },
+  });
+  const uploads: PracticeUpload[] = [];
+  let online = true;
+  let currentVersion = card.version;
+  let onlineSessions = 0;
+  const api = createHostApi({ baseUrl: 'http://127.0.0.1:8765', fetch: async (input, init) => {
+    if (!online) throw new Error('Fixture disconnected');
+    const url = new URL(String(input));
+    switch (url.pathname) {
+      case '/api/v1/session':
+        onlineSessions++;
+        return Response.json({ fingerprint: download.fingerprint });
+      case '/api/v1/study': return Response.json({ goals: [] });
+      case '/api/v1/practice':
+        assert.equal(url.searchParams.get('singleChoice'), '1');
+        return Response.json({ goal: download.goal, cards: [{ ...card, version: currentVersion }] });
+      case '/api/v1/practice/downloads':
+        assert.deepEqual(JSON.parse(String(init?.body)), {
+          goal: download.goal, cards: [{ cardId: card.cardId, version: currentVersion }],
+          capability: OPEN_TEXT_PRACTICE_V1, singleChoice: true,
+        });
+        return Response.json(download);
+      case '/api/v1/practice/attempts': {
+        const upload: PracticeUpload = JSON.parse(String(init?.body));
+        uploads.push(upload);
+        return Response.json({ attemptId: upload.attemptId });
+      }
+      default: throw new Error(`Unexpected request ${url.pathname}`);
+    }
+  } });
+
+  let tree: ReactTestRenderer | undefined;
+  const mount = async () => { await act(async () => { tree = create(<PracticeView api={api} onClose={() => {}} />); }); };
+  const unmount = async () => { await act(async () => { tree?.unmount(); tree = undefined; }); };
+  t.after(unmount);
+  const controls = () => tree!.root.findAllByType('NativePressable');
+  const labelOf = (node: ReactTestRenderer['root']) => node.findAllByType('NativeText').map((child) => child.children.join(''));
+  const button = (label: string) => controls().find((node) => node.props.accessibilityRole === 'button' && labelOf(node).includes(label));
+  const radio = (label: string) => controls().find((node) => node.props.accessibilityRole === 'radio' && labelOf(node).includes(label));
+  const press = async (control: ReturnType<typeof button>) => {
+    assert.ok(control);
+    assert.equal(Boolean(control.props.disabled), false);
+    await act(async () => control.props.onPress());
+  };
+  const visible = (label: string) => tree!.root.findAllByType('NativeText').some((node) => node.children.join('') === label);
+  const saved = () => JSON.parse(storage!)[0].progress[card.cardId].upload;
+
+  await mount();
+  const goal = tree!.root.findByType('NativeTextInput');
+  await act(async () => goal.props.onChangeText(download.goal));
+  await press(button('Prepare questions'));
+  await press(button('Download selected questions'));
+  assert.ok(visible(card.prompt));
+  currentVersion++;
+  online = false;
+  await unmount();
+  await mount();
+  assert.ok(visible('Mac unreachable. Answers stay on this device.'));
+  await press(button('Open practice'));
+  assert.equal(button('Save answer')?.props.disabled, true);
+  assert.equal(visible(explanation), false);
+  await press(radio('List'));
+  await press(radio('Dictionary'));
+  assert.equal(radio('List')?.props.accessibilityState.checked, false);
+  await press(button('Save answer'));
+  const upload = saved();
+  assert.deepEqual(upload.answer, { choices: [0] });
+  assert.equal(upload.revealOrder, 'never');
+  assert.equal(visible(explanation), false);
+  await press(button('Reveal explanation'));
+  assert.ok(visible(explanation));
+  assert.deepEqual(saved(), { ...upload, revealOrder: 'after' });
+
+  await unmount();
+  await mount();
+  assert.ok(visible('Mac unreachable. Answers stay on this device.'));
+  await press(button('Open practice'));
+  assert.deepEqual(radio('Dictionary')?.props.accessibilityState, { checked: true, disabled: true });
+  assert.deepEqual(radio('List')?.props.accessibilityState, { checked: false, disabled: true });
+  assert.deepEqual(radio('Tuple')?.props.accessibilityState, { checked: false, disabled: true });
+  assert.equal(button('Save answer'), undefined);
+  assert.ok(visible(explanation));
+  assert.ok(visible('Answer saved on this device. Explanation opened after answering.'));
+  await press(button('Finish practice'));
+  assert.ok(visible('Practice complete. Answers are waiting to sync.'));
+  assert.equal(uploads.length, 0);
+
+  await press(button('All downloads'));
+  online = true;
+  await press(button('Sync answers'));
+  assert.ok(visible('0 answers pending upload'));
+  const sessionsAfterSync = onlineSessions;
+  await unmount();
+  await mount();
+  assert.ok(onlineSessions > sessionsAfterSync);
+  await press(button('Review'));
+  assert.ok(visible('Practice complete. All answers synced.'));
+  assert.ok(visible('Dictionary'));
+  assert.deepEqual(uploads, [{
+    attemptId: upload.attemptId, downloadId: download.id, cardId: card.cardId,
+    questionVersion: card.version, answer: { choices: [0] }, revealOrder: 'after', answeredAt: upload.answeredAt,
+  }]);
 });
