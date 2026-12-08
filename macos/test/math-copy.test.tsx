@@ -3,7 +3,8 @@ import { test, type TestContext } from 'node:test';
 import React, { type ReactElement } from 'react';
 import { Clipboard, Platform } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { createHostApi, DEFAULT_APPEARANCE, type LessonSnapshot, type ReadingState, type ReadingUpdate, type SavedPractice } from '@learnt/protocol';
+import { createHostApi, DEFAULT_APPEARANCE, type AssessmentRun, type AssessmentVersion, type LessonSnapshot, type ReadingState, type ReadingUpdate, type SavedPractice } from '@learnt/protocol';
+import { AssessmentView } from '../src/AssessmentView';
 import { LessonView } from '../src/LessonView';
 import { PracticeView } from '../src/PracticeView';
 import { practiceShelf } from '../src/practiceStorage';
@@ -74,6 +75,49 @@ test('a wide block keeps its copy action outside the horizontal viewport', async
   await act(async () => buttons()[0]!.props.onPress());
   assert.deepEqual(clipboard, [wideBlock]);
 });
+
+for (const state of ['active', 'finished'] as const) {
+  test(`a Mac assessment ${state === 'active' ? 'round' : 'debrief'} copies the frozen prompt without issuing a command`, async (t) => {
+    const questionnaire: AssessmentVersion = {
+      id: 'algebra', version: 1, title: 'Algebra round', objective: 'Explain your approach.',
+      format: 'independent', goalId: null, items: [{
+        kind: 'text', prompt: source, skill: { id: 'algebra', label: 'Algebra' }, hintCount: 0, canReveal: false,
+      }],
+    };
+    const run: AssessmentRun = {
+      id: 'round', assessmentId: questionnaire.id, version: questionnaire.version, title: questionnaire.title,
+      state, index: 0, revision: 1, completed: 0, skipped: 0, remaining: state === 'active' ? 1 : 0,
+      readiness: null, skills: [], questionnaire,
+      responses: [{ draft: null, state: 'pending', attempts: [], support: [], notes: [] }],
+    };
+    const hostUrl = 'http://127.0.0.1:8000';
+    const commands: unknown[] = [];
+    const api = createHostApi({ baseUrl: hostUrl, fetch: async (url, init) => {
+      if (url === `${hostUrl}/api/v1/assessments/commands`) commands.push(init?.body);
+      assert.equal(url, `${hostUrl}/api/v1/assessments/runs/${run.id}`);
+      return Response.json(run);
+    } });
+    const conn = {
+      api, hostUrl, imageSource() { throw new Error('Unexpected image'); }, openSocket() { throw new Error('Unexpected socket'); },
+    };
+    const target = { runId: run.id, index: 0 };
+    const view = () => <AssessmentView conn={conn} target={target} onOpenLesson={() => {}} />;
+    const { tree, buttons, clipboard } = await mount(t, view());
+    const prompt = tree.root.findByProps({ text: source });
+    assert.ok(prompt.findByProps({ accessibilityLabel: inline }).props.accessible);
+    assert.ok(prompt.findByProps({ accessibilityLabel: block }).props.accessible);
+    assert.equal(buttons().length, 2);
+    assert.deepEqual(clipboard, []);
+    for (const button of buttons()) await act(async () => button.props.onPress());
+    assert.deepEqual(clipboard, [inline, block]);
+    assert.deepEqual(commands, []);
+
+    t.mock.property(Platform, 'OS', 'ios');
+    await act(async () => tree.update(view()));
+    assert.ok(tree.root.findByProps({ accessibilityLabel: block }));
+    assert.equal(buttons().length, 0);
+  });
+}
 
 test('a Mac opening reply offers equation copy alongside both earlier-lesson actions', async (t) => {
   const lessonId = 'opening';

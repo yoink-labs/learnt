@@ -1,6 +1,6 @@
 import { Prose } from "./markdown/Prose";
 import React, { useEffect, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
   ASSESSMENT_FORMATS, ASSESSMENT_OUTCOMES, Intents, SKILL_STATUS_TEXT, assessmentReview, errorText,
   type AssessmentAction, type AssessmentAnswer, type AssessmentAttempt, type AssessmentCommand, type AssessmentFormat,
@@ -590,7 +590,7 @@ function Pending({ item, response, index, last, pair, busy, revision, perform, w
   }
   return <View style={styles.card}>
     <Text style={styles.meta}>Question {index + 1} · {item.skill.label}</Text>
-    <Prose style={styles.heading} text={item.prompt} />
+    <Prose style={styles.heading} text={item.prompt} copy={Platform.OS === 'macos'} />
     <EvaluationCriteria item={item} />
     {submission ? <Attempt item={item} attempt={submission} deferred={!pair} /> : item.diagram
       ? <DiagramAnswer item={item} answer={answer} change={busy ? undefined : change} /> : item.options
@@ -742,7 +742,7 @@ function Debrief({ run, selected, select, citedAttempt, citedView, scrollToSubmi
         <Text style={styles.meta}>Question {selected + 1} of {run.responses.length}</Text>
         <Button label="Next question" disabled={selected === run.responses.length - 1} onPress={() => select(selected + 1)} />
       </View>
-      <Prose style={styles.heading} text={item.prompt} />
+      <Prose style={styles.heading} text={item.prompt} copy={Platform.OS === 'macos'} />
       {response.attempts.map((attempt, i) => <View key={`${attempt.id}/${attempt.id === citedAttempt}`} style={styles.item}
         collapsable={attempt.id !== citedAttempt} ref={attempt.id === citedAttempt ? citedView : undefined}
         onLayout={attempt.id === citedAttempt ? scrollToSubmission : undefined}>
