@@ -4,8 +4,8 @@ import type { Readable, Writable } from "node:stream";
 import WebSocket from "ws";
 import {
   activeQuestion, HttpError, isQuestionOpen, markBox, MARK_SIZE, newCommandId, openLessonFeed, questionOptions, WORLD_LIMIT,
-  type CancelTurnResult, type Lesson, type LessonCommand, type LessonFeedState, type LessonQuestions, type LessonSnapshot, type QuestionState, type ReadingState,
-  type RecordEvidenceResult, type SubmitAnswerResult, type Turn,
+  type CancelTurnResult, type Lesson, type LessonCommand, type LessonFeedState, type LessonQuestions, type LessonSnapshot,
+  type PracticeCardResult, type QuestionState, type ReadingState, type RecordEvidenceResult, type SubmitAnswerResult, type Turn,
 } from "@learnt/protocol";
 import { MAX_MESSAGE } from "./protocol.ts";
 import { BANK_HELP, terminalBank } from "./terminalBank.ts";
@@ -54,6 +54,7 @@ interface OpenLesson {
   question: QuestionState | null;
   questions: LessonQuestions["questions"];
   draft: Pick<ReadingState, "draft" | "draftAt">;
+  practice?: PracticeCardResult;
 }
 
 export async function runTerminal(
@@ -70,13 +71,16 @@ export async function runTerminal(
   const write = (text: string) => output.write(text + "\n");
   const practice = practiceOptions && terminalPractice(practiceOptions.dataDir, practiceOptions.reconnect, write);
   const study = terminalStudy(practiceOptions?.reconnect ?? (async () => api), write);
-  const bank = terminalBank(api, write);
+  const bank = terminalBank(api, write, async (lessonId, cardId) => {
+    if (pending) throw new Error("Use :retry to resolve the pending command first.");
+    await dispatch(lessonId, { commandId: newCommandId(), kind: "card.practice", cardId });
+  });
   const input = createInterface({ input: source, output, terminal: interactive, prompt: "learnt> ", crlfDelay: Infinity });
   const lines = input[Symbol.asyncIterator]();
   const prompt = () => { if (interactive) input.prompt(true); };
   let lessons: Lesson[] = [];
   let current: OpenLesson | undefined;
-  let pending: LessonCommand | undefined;
+  let pending: { lessonId: string; command: LessonCommand } | undefined;
   let codeLines: string[] | undefined;
   let stopFeed: (() => void) | undefined;
   let busy = true;
@@ -117,13 +121,21 @@ export async function runTerminal(
     return true;
   }
 
-  async function review(lessonId: string, draft: OpenLesson["draft"]): Promise<OpenLesson> {
-    const [snapshot, questions] = await Promise.all([api.snapshot(lessonId), api.questions(lessonId)]);
-    return { snapshot, question: activeQuestion(questions.questions), questions: questions.questions, draft };
+  async function review(lessonId: string, draft: OpenLesson["draft"], practice?: PracticeCardResult): Promise<OpenLesson> {
+    const [snapshot, { questions }] = await Promise.all([api.snapshot(lessonId), api.questions(lessonId)]);
+    // A practice review targets the question from this request, including a retried tutor turn.
+    // Until it arrives, an answer must never fall through to an older question.
+    if (!practice) return { snapshot, question: activeQuestion(questions), questions, draft };
+    const practiceTurns = new Set(snapshot.turns
+      .filter((turn) => turn.learnerMessageId === practice.messageId)
+      .map((turn) => turn.id));
+    const question = questions.find(({ question }) =>
+      question.practiceOf === practice.cardId && question.turnId !== null && practiceTurns.has(question.turnId)) ?? null;
+    return { snapshot, question, questions, draft, practice };
   }
 
   function display(view: OpenLesson): void {
-    const { snapshot, question, draft } = view;
+    const { snapshot, question, draft, practice } = view;
     reviewedSequence = snapshot.latestSequence;
     seenMessages = new Set(snapshot.messages.map((message) => message.id));
     seenTurns = new Map(snapshot.turns.map((turn) => [turn.id, turn.status]));
@@ -132,7 +144,14 @@ export async function runTerminal(
     for (const message of snapshot.messages) write(transcriptLine(message));
     const last = snapshot.turns.at(-1);
     if (last && last.status !== "completed") write(turnLine(last, true));
-    write("\n" + questionDescription(question));
+    if (practice && !question) {
+      const preparing = snapshot.turns.some((turn) => turn.learnerMessageId === practice.messageId && turn.status === "streaming");
+      write(preparing
+        ? "\nThe tutor is preparing your practice question. Use :show to refresh."
+        : "\nNo fresh practice question is available. Use :show to refresh.");
+    } else {
+      write("\n" + questionDescription(question));
+    }
     for (const row of view.questions) {
       if (row !== question && row.attempts.length) {
         write("\n" + proseBlock(`Question (version ${row.question.version})`, row.question.prompt));
@@ -151,10 +170,11 @@ export async function runTerminal(
     write("\n" + diagramDescription(snapshot.objects, question) + "\n");
   }
 
-  async function open(lessonId: string): Promise<void> {
-    if (pending) throw new Error("Resolve the pending command with :retry before opening another lesson.");
+  async function open(lessonId: string, practice?: PracticeCardResult): Promise<void> {
+    if (pending && !practice) throw new Error("Resolve the pending command with :retry before opening another lesson.");
     const reading = await api.saveReading(lessonId, { clientId: CLIENT_ID, opened: true });
-    const next = await review(lessonId, reading);
+    const draft = practice && current?.snapshot.lesson.id === lessonId ? current.draft : reading;
+    const next = await review(lessonId, draft, practice);
     stopFeed?.();
     feed = undefined;
     feedError = null;
@@ -176,9 +196,8 @@ export async function runTerminal(
     });
   }
 
-  async function dispatch(view: OpenLesson, command: LessonCommand): Promise<void> {
-    pending = command;
-    const lessonId = view.snapshot.lesson.id;
+  async function dispatch(lessonId: string, command: LessonCommand): Promise<void> {
+    pending = { lessonId, command };
     let result: unknown;
     try {
       ({ result } = await api.command(lessonId, command));
@@ -189,8 +208,19 @@ export async function runTerminal(
       pending = undefined;
       throw err;
     }
+    if (command.kind === "card.practice") {
+      try {
+        await open(lessonId, result as PracticeCardResult);
+      } catch (err) {
+        throw new Error(`${(err as Error).message} Use :retry to open the same practice request.`);
+      }
+      pending = undefined;
+      return;
+    }
     pending = undefined;
+    const view = current!;
     if (command.kind === "message.send") {
+      view.practice = undefined;
       if (view.draft.draftAt === command.draftAt) view.draft.draft = "";
       write("Message sent.");
     } else if (command.kind === "question.submit") {
@@ -209,7 +239,7 @@ export async function runTerminal(
         const row = view.questions.find(({ question }) => question.id === evidence.questionId);
         if (row && !row.evidence.some(({ id }) => id === evidence.id)) row.evidence.push(evidence);
         const question = activeQuestion(view.questions);
-        current = { ...view, question };
+        current = { ...view, question, practice: undefined };
         if (question !== view.question) {
           write(questionDescription(question));
           write(diagramDescription(view.snapshot.objects, question));
@@ -221,7 +251,7 @@ export async function runTerminal(
       write("Retrying the tutor reply.");
     } else {
       write(command.kind === "object.create" ? "Candidate mark added." : "Candidate mark removed.");
-      current = await review(lessonId, view.draft);
+      current = await review(lessonId, view.draft, view.practice);
       write(questionDescription(current.question));
       write(diagramDescription(current.snapshot.objects, current.question));
     }
@@ -240,7 +270,7 @@ export async function runTerminal(
     }
     if (await practice?.command(verb, arg, line) || !verb) return true;
     if (verb?.startsWith(":study") && await study(verb, line.trim().slice(verb.length).trim())) return true;
-    if (verb === ":bank" || verb === ":revisit") {
+    if (verb === ":bank" || verb === ":revisit" || verb === ":bank-practice") {
       await bank(verb, arg);
       return true;
     }
@@ -264,22 +294,22 @@ export async function runTerminal(
         return true;
       }
     }
+    if (verb === ":retry" && pending) {
+      await dispatch(pending.lessonId, pending.command);
+      return true;
+    }
     if (!current) throw new Error("Open a lesson with :resume or :lessons and :open.");
     const view = current;
     const lessonId = view.snapshot.lesson.id;
     if (verb === ":show") {
-      current = await review(lessonId, view.draft);
+      current = await review(lessonId, view.draft, view.practice);
       display(current);
       return true;
     }
     if (verb === ":retry") {
-      if (pending) {
-        await dispatch(view, pending);
-        return true;
-      }
       const turn = (await api.snapshot(lessonId)).turns.at(-1);
       if (turn?.status !== "interrupted") throw new Error("There is no interrupted tutor reply to retry.");
-      await dispatch(view, { commandId: newCommandId(), kind: "turn.retry", turnId: turn.id });
+      await dispatch(lessonId, { commandId: newCommandId(), kind: "turn.retry", turnId: turn.id });
       return true;
     }
     if (pending) throw new Error("Use :retry to resolve the pending command first.");
@@ -289,13 +319,13 @@ export async function runTerminal(
         if (arg) throw new Error("Use :stop on its own.");
         const turn = (await api.snapshot(lessonId)).turns.find(({ status }) => status === "streaming");
         if (!turn) throw new Error("There is no running tutor reply to stop.");
-        await dispatch(view, { commandId: newCommandId(), kind: "turn.cancel", turnId: turn.id });
+        await dispatch(lessonId, { commandId: newCommandId(), kind: "turn.cancel", turnId: turn.id });
         break;
       }
       case ":skip":
         if (arg) throw new Error("Use :skip on its own.");
         if (!view.question || !isQuestionOpen(view.question)) throw new Error("No question is open. Use :show to refresh.");
-        await dispatch(view, {
+        await dispatch(lessonId, {
           commandId: newCommandId(), kind: "question.record", questionId: view.question.question.id,
           questionVersion: view.question.question.version, evidence: { kind: "skip" },
         });
@@ -304,7 +334,7 @@ export async function runTerminal(
       case ":reveal": {
         if (arg) throw new Error(`Use ${verb} on its own.`);
         if (!question) throw new Error("No question is open. Use :show to refresh.");
-        await dispatch(view, {
+        await dispatch(lessonId, {
           commandId: newCommandId(), kind: "question.record", questionId: question.id, questionVersion: question.version,
           evidence: { kind: verb === ":hint" ? "hint" : "reveal" },
         });
@@ -317,7 +347,7 @@ export async function runTerminal(
         break;
       case ":send":
         if (!view.draft.draft.trim()) throw new Error("Type a message before sending.");
-        await dispatch(view, { commandId: newCommandId(), kind: "message.send", text: view.draft.draft.trim(), clientId: CLIENT_ID, draftAt: view.draft.draftAt });
+        await dispatch(lessonId, { commandId: newCommandId(), kind: "message.send", text: view.draft.draft.trim(), clientId: CLIENT_ID, draftAt: view.draft.draftAt });
         break;
       case ":check": {
         if (!question) throw new Error("No question is open. Use :show to refresh.");
@@ -332,7 +362,7 @@ export async function runTerminal(
         }
         if (question.kind === "diagram_selection" && arg) throw new Error("Use :mark to position candidates, then :check.");
         const objects = view.snapshot.objects;
-        await dispatch(view, {
+        await dispatch(lessonId, {
           commandId: newCommandId(), kind: "question.submit", questionId: question.id, questionVersion: question.version,
           ...(choices ? { choices } : question.kind !== "diagram_selection" ? { answer } : {
             markIds: objects.filter((object) => object.kind === "mark").map((object) => object.id),
@@ -347,13 +377,13 @@ export async function runTerminal(
         if (rest.length !== 2 || x === undefined || y === undefined || ![x, y].every((n) => Number.isInteger(n) && Math.abs(n) <= WORLD_LIMIT - MARK_SIZE / 2)) {
           throw new Error("Use :mark followed by whole-number coordinates, for example :mark 360 260.");
         }
-        await dispatch(view, { commandId: newCommandId(), kind: "object.create", object: { kind: "mark", ...markBox({ x, y }) } });
+        await dispatch(lessonId, { commandId: newCommandId(), kind: "object.create", object: { kind: "mark", ...markBox({ x, y }) } });
         break;
       }
       case ":unmark": {
         const mark = view.snapshot.objects.find((object) => object.kind === "mark" && object.id === arg);
         if (!mark) throw new Error("Use :unmark followed by a candidate mark ID from the diagram.");
-        await dispatch(view, { commandId: newCommandId(), kind: "object.delete", objectId: mark.id, expectedRevision: mark.revision });
+        await dispatch(lessonId, { commandId: newCommandId(), kind: "object.delete", objectId: mark.id, expectedRevision: mark.revision });
         break;
       }
       default: {
