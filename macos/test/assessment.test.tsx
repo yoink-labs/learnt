@@ -5,6 +5,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { createHostApi, type AssessmentCommand, type AssessmentRun, type AssessmentVersion, type CanvasObject } from '@learnt/protocol';
 import { AssessmentView } from '../src/AssessmentView';
 import type { HostConnection } from '../src/host';
+import type { BankEntry } from '@learnt/protocol';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -65,7 +66,10 @@ for (const [format, timing] of [
     let tree!: ReactTestRenderer;
     await act(async () => { tree = create(<AssessmentView conn={conn} target={null} onOpenLesson={() => {}} />); });
     t.after(async () => { await act(async () => tree.unmount()); });
-    await act(async () => tree.root.findByType('NativePressable').props.onPress());
+    const preview = tree.root.findAllByType('NativePressable').find((node) =>
+      node.findByType('NativeText').children.join('') === 'Preview');
+    assert.ok(preview);
+    await act(async () => preview.props.onPress());
 
     const withoutHelp = tree.root.findByProps({ testID: 'assessment-preview-question-1' });
     const withDiagram = tree.root.findByProps({ testID: 'assessment-preview-question-2' });
@@ -88,7 +92,7 @@ for (const [format, timing] of [
     assert.equal(withoutHelp.findAllByProps({ testID: 'frozen-diagram' }).length, 0);
     const buttons = () => new Map(tree.root.findAllByType('NativePressable').map((button) => [text(button).join(''), button]));
     const press = async (label: string) => { await act(async () => buttons().get(label)!.props.onPress()); };
-    assert.deepEqual([...buttons().keys()], ['Close preview', 'Start round']);
+    assert.deepEqual([...buttons().keys()], ['New questionnaire', 'Close preview', 'Start round']);
     assert.doesNotMatch(JSON.stringify(tree.toJSON()), /PRIVATE_HINT|PRIVATE_SOLUTION|PRIVATE_KEY/);
     assert.deepEqual(commands, []);
 
@@ -115,6 +119,219 @@ for (const [format, timing] of [
     assert.equal(buttons().has('Show hint'), false);
   });
 }
+
+test('reopens a saved Mac questionnaire with the reversed card order and starts on its first card', async (t) => {
+  const hostUrl = 'http://127.0.0.1:8000';
+  const apiUrl = `${hostUrl}/api/v1`;
+  const title = 'Reliable requests';
+  const objective = 'Explain safe retries and when to stop.';
+  const createdAt = '2026-01-01T00:00:00.000Z';
+  const skill = { id: 'retries', label: 'Retries' };
+  const first = 'When should a request time out?';
+  const second = 'When is a request safe to retry?';
+  const cards = [first, second].map((prompt, index): BankEntry => ({
+    card: { id: `card-${index}`, lessonId: 'lesson', questionId: `question-${index}`, questionVersion: 2,
+      savedBy: 'learner', turnId: null, messageId: null, reason: null, note: null, sequence: index, createdAt },
+    lessonTitle: 'Request handling', question: { id: `question-${index}`, lessonId: 'lesson', version: 2,
+      kind: 'open_text', criteria: { kind: 'open_text' }, prompt, author: 'tutor', turnId: null, createdAt,
+      skill, hintCount: 0, topic: null, target: null }, firstAttempt: null, attempts: 0, hints: 0,
+    status: { status: 'unknown', attemptId: null, correctionId: null }, correction: null,
+    exchange: { turnId: null, messageId: null }, practice: [],
+  }));
+  let saved: AssessmentVersion | undefined;
+  let saveCommandId: string | undefined;
+  let run: AssessmentRun | undefined;
+  const api = createHostApi({ baseUrl: hostUrl, fetch: async (url, init) => {
+    if (url === `${apiUrl}/bank`) return Response.json({ cards });
+    if (url === `${apiUrl}/assessments`) return Response.json({ questionnaires: saved ? [saved] : [], runs: [] });
+    if (url === `${apiUrl}/assessments/runs/round`) return Response.json(run);
+    assert.equal(url, `${apiUrl}/assessments/commands`);
+    const command = JSON.parse(String(init?.body)) as AssessmentCommand;
+    assert.ok(command.commandId);
+    if (command.kind === 'save') {
+      assert.deepEqual(command.questionnaire, {
+        title, objective, format: 'independent', goalId: null,
+        items: [{ kind: 'bank', cardId: cards[1]!.card.id }, { kind: 'bank', cardId: cards[0]!.card.id }],
+      });
+      if (!saved) {
+        saved = { ...command.questionnaire, id: 'questionnaire', version: 1,
+          items: command.questionnaire.items.map((item) => {
+            assert.equal(item.kind, 'bank');
+            const entry = cards.find(({ card }) => card.id === item.cardId)!;
+            return { kind: 'text', prompt: entry.question.prompt, skill, hintCount: 0, canReveal: false };
+          }) };
+        saveCommandId = command.commandId;
+        throw new Error('Simulated lost save response after commit');
+      }
+      assert.equal(command.commandId, saveCommandId);
+      return Response.json({ kind: 'save', id: saved.id, version: saved.version });
+    }
+    assert.equal(command.kind, 'start');
+    assert.ok(saved);
+    assert.equal(command.id, saved.id);
+    assert.equal(command.version, saved.version);
+    run = { id: 'round', assessmentId: saved.id, title, version: saved.version, index: 0,
+      state: 'active', revision: 1, completed: 0, skipped: 0, remaining: 2, readiness: null, skills: [], questionnaire: saved,
+      responses: saved.items.map(() => ({ draft: null, state: 'pending', attempts: [], support: [], notes: [] })) };
+    return Response.json({ kind: 'run', id: run.id, revision: run.revision });
+  } });
+  const conn: HostConnection = {
+    api, hostUrl, imageSource() { throw new Error('Unexpected image'); }, openSocket() { throw new Error('Unexpected socket'); },
+  };
+  const view = <AssessmentView conn={conn} target={null} onOpenLesson={() => {}} />;
+  let tree!: ReactTestRenderer;
+  await act(async () => { tree = create(view); });
+  t.after(async () => { await act(async () => tree.unmount()); });
+  const button = (label: string) => {
+    const match = tree.root.findAllByType('NativePressable').find((node) =>
+      (node.props.accessibilityLabel ?? node.findByType('NativeText').children.join('')) === label);
+    assert.ok(match, `Missing button: ${label}`);
+    return match;
+  };
+  const press = (label: string) => act(async () => {
+    const control = button(label);
+    assert.ok(!control.props.disabled, `Disabled button: ${label}`);
+    return control.props.onPress();
+  });
+  const fill = (label: string, value: string) => act(async () => {
+    tree.root.findAllByType('NativeTextInput').find((node) => node.props.accessibilityLabel === label)!.props.onChangeText(value);
+  });
+  const text = (node = tree.root) => node.findAllByType('NativeText').map((entry) => entry.children.join(''));
+
+  await press('New questionnaire');
+  assert.ok(button('Save questionnaire').props.disabled);
+  await fill('Title', title);
+  await fill('Objective', objective);
+  await press(`Add card: ${first}`);
+  await press(`Add card: ${second}`);
+  assert.ok(text().indexOf(first) < text().indexOf(second));
+  await press('Move question 2 up');
+  assert.ok(text().indexOf(second) < text().indexOf(first));
+  await press('Save questionnaire');
+  assert.ok(text().includes("Couldn't reach learnt. Nothing was lost."));
+  await press('Save questionnaire');
+  assert.ok(text().includes(title));
+
+  // Return to Assessments with a fresh view after the source cards have changed.
+  cards[1]!.question.prompt = 'Updated source prompt';
+  cards.reverse();
+  await act(async () => tree.unmount());
+  await act(async () => { tree = create(view); });
+  await press('Preview');
+  assert.ok(text().includes(objective));
+  assert.ok(text(tree.root.findByProps({ testID: 'assessment-preview-question-1' })).includes(second));
+  assert.ok(text(tree.root.findByProps({ testID: 'assessment-preview-question-2' })).includes(first));
+  assert.ok(!text().includes('Updated source prompt'));
+  await press('Start round');
+  assert.ok(text().includes('Question 1 · Retries'));
+  assert.ok(text().includes(second));
+  assert.ok(!text().includes(first));
+  t.diagnostic(`Reopened objective: ${objective} Frozen order: 1. ${second} 2. ${first} Round opened on: ${second}`);
+});
+
+test('authors an open response, moves it ahead of a saved card, and withholds the rubric until debrief', async (t) => {
+  const hostUrl = 'http://127.0.0.1:8000';
+  const prompt = 'How would you prevent a duplicate charge after a timeout?';
+  const publicCriteria = 'Explain how the retry preserves the original operation.';
+  const rubric = 'Full credit requires reuse of the original idempotency key.';
+  const skill = { id: 'Safe retries', label: 'Safe retries' };
+  const savedPrompt = 'When should a request time out?';
+  const createdAt = '2026-01-01T00:00:00.000Z';
+  const card: BankEntry = {
+    card: { id: 'saved-card', lessonId: 'lesson', questionId: 'timeout', questionVersion: 1, savedBy: 'learner',
+      turnId: null, messageId: null, reason: null, note: null, sequence: 0, createdAt },
+    lessonTitle: 'Request handling',
+    question: { id: 'timeout', lessonId: 'lesson', version: 1, kind: 'open_text', criteria: { kind: 'open_text' },
+      prompt: savedPrompt, author: 'tutor', turnId: null, createdAt, skill, hintCount: 0, topic: null, target: null },
+    firstAttempt: null, attempts: 0, hints: 0, status: { status: 'unknown', attemptId: null, correctionId: null },
+    correction: null, exchange: { turnId: null, messageId: null }, practice: [],
+  };
+  let saved: AssessmentVersion | undefined;
+  let run: AssessmentRun | undefined;
+  const api = createHostApi({ baseUrl: hostUrl, fetch: async (url, init) => {
+    if (url === `${hostUrl}/api/v1/bank`) return Response.json({ cards: [card] });
+    if (url === `${hostUrl}/api/v1/assessments`) return Response.json({ questionnaires: saved ? [saved] : [], runs: [] });
+    if (url === `${hostUrl}/api/v1/assessments/runs/round`) return Response.json(run);
+    assert.equal(url, `${hostUrl}/api/v1/assessments/commands`);
+    const command = JSON.parse(String(init?.body)) as AssessmentCommand;
+    if (command.kind === 'save') {
+      assert.deepEqual(command.questionnaire.items, [
+        { kind: 'text', prompt, skill, publicCriteria, rubric }, { kind: 'bank', cardId: card.card.id },
+      ]);
+      saved = { ...command.questionnaire, id: 'questionnaire', version: 1, items: [
+        { kind: 'text', prompt, skill, publicCriteria, hintCount: 0, canReveal: false },
+        { kind: 'text', prompt: savedPrompt, skill, hintCount: 0, canReveal: false },
+      ] };
+      return Response.json({ kind: 'save', id: saved.id, version: saved.version });
+    }
+    if (command.kind === 'start') {
+      assert.ok(saved);
+      assert.equal(command.id, saved.id);
+      assert.equal(command.version, saved.version);
+      run = { id: 'round', assessmentId: saved.id, title: saved.title, version: saved.version, index: 0,
+        state: 'active', revision: 1, completed: 0, skipped: 0, remaining: 2, readiness: null, skills: [], questionnaire: saved,
+        responses: saved.items.map(() => ({ draft: null, state: 'pending', attempts: [], support: [], notes: [] })) };
+    } else {
+      assert.ok(run);
+      assert.equal(command.kind, 'act');
+      assert.deepEqual(command.action, { kind: 'finish' });
+      run.state = 'finished';
+      run.responses[0]!.rubric = rubric;
+      run.revision++;
+    }
+    return Response.json({ kind: 'run', id: run.id, revision: run.revision });
+  } });
+  const conn: HostConnection = {
+    api, hostUrl, imageSource() { throw new Error('Unexpected image'); }, openSocket() { throw new Error('Unexpected socket'); },
+  };
+  let tree!: ReactTestRenderer;
+  await act(async () => { tree = create(<AssessmentView conn={conn} target={null} onOpenLesson={() => {}} />); });
+  t.after(async () => { await act(async () => tree.unmount()); });
+  const text = (node = tree.root) => node.findAllByType('NativeText').map((entry) => entry.children.join(''));
+  const button = (label: string) => {
+    const match = tree.root.findAllByType('NativePressable').find((node) => (node.props.accessibilityLabel ?? text(node).join('')) === label);
+    assert.ok(match, `Missing button: ${label}`);
+    return match;
+  };
+  const press = (label: string) => act(async () => {
+    const control = button(label);
+    assert.ok(!control.props.disabled, `Disabled button: ${label}`);
+    await control.props.onPress();
+  });
+  const fill = (label: string, value: string) => act(async () => {
+    tree.root.findAllByType('NativeTextInput').find((node) => node.props.accessibilityLabel === label)!.props.onChangeText(value);
+  });
+
+  await press('New questionnaire');
+  await fill('Title', 'Payment retries');
+  await fill('Objective', 'Explain safe retry behavior.');
+  await press(`Add card: ${savedPrompt}`);
+  await press('Write an open-response question');
+  await fill('Prompt', prompt);
+  await fill('Skill', skill.label);
+  await fill('Public evaluation criteria (optional)', publicCriteria);
+  await fill('Private rubric', '  ');
+  assert.ok(button('Add question').props.disabled);
+  assert.ok(button('Save questionnaire').props.disabled);
+  await fill('Private rubric', rubric);
+  await press('Add question');
+  assert.ok(text().indexOf(savedPrompt) < text().indexOf(prompt));
+  await press('Move question 2 up');
+  assert.ok(text().indexOf(prompt) < text().indexOf(savedPrompt));
+  await press('Save questionnaire');
+  await press('Preview');
+  const first = text(tree.root.findByProps({ testID: 'assessment-preview-question-1' }));
+  assert.ok(first.includes(prompt) && first.includes(publicCriteria));
+  assert.ok(text(tree.root.findByProps({ testID: 'assessment-preview-question-2' })).includes(savedPrompt));
+  assert.ok(!JSON.stringify(tree.toJSON()).includes(rubric));
+  await press('Start round');
+  assert.ok(text().includes('Question 1 · Safe retries') && text().includes(prompt) && text().includes(publicCriteria));
+  assert.ok(!JSON.stringify(tree.toJSON()).includes(rubric));
+  await press('Finish early');
+  await press('Finish round and open debrief');
+  assert.ok(text().includes(rubric));
+  t.diagnostic(`Saved and started in order: 1. ${prompt} 2. ${savedPrompt} Public criteria visible in preview and round: ${publicCriteria} Private rubric appeared only in debrief.`);
+});
 
 test('asks for clarification on the current Mac assessment item and displays the reply', async (t) => {
   const hostUrl = 'http://127.0.0.1:8000';

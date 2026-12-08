@@ -10,9 +10,9 @@ import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import React from 'react';
-import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { createHostApi, dueStudyItems, newCommandId, studyDate, type CanvasObject, type KeepReplyCommand,
-  type ObjectCommandResult, type StudyCommandResult, type SubmitAnswerResult } from '@learnt/protocol';
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
+import { createHostApi, dueStudyItems, newCommandId, notebookBlockInput, studyDate, type CanvasObject, type KeepReplyCommand,
+  type ObjectCommandResult, type SharedFocusBundle, type StudyCommand, type StudyCommandResult, type SubmitAnswerResult } from '@learnt/protocol';
 import type { HomeAttempt } from '../src/homeQuestionStorage';
 
 const hostBundle = resolve('../host/dist/learnt.mjs');
@@ -183,6 +183,126 @@ test('Mac Back from a notebook passage restores the filtered search, selected ro
     await press('open-search');
     assert.equal(find('search-input')?.props.value, '');
     assert.equal(find('search-filter-all')?.props.accessibilityState.selected, true);
+  });
+
+test('Mac Concept map shows two appearances and opens a notebook backlink at the exact passage in the same window',
+  { timeout: 20_000 }, async (t) => {
+    const fixture = await mkdtemp(resolve('build', 'concept-map-'));
+    let runningHost: Awaited<ReturnType<typeof startHost>> | undefined;
+    let tree: ReactTestRenderer | undefined;
+    t.after(async () => {
+      try {
+        await act(async () => tree?.unmount());
+      } finally {
+        try { await runningHost?.stop(); }
+        finally { await rm(fixture, { recursive: true, force: true }); }
+      }
+    });
+    const host = runningHost = await startHost(resolve(fixture, 'library'));
+    const launch = { token: host.token, session: '', ...questionFile(resolve(fixture, 'home-questions.json')) };
+    Object.assign(globalThis, { learntTestLaunch: launch });
+    const { default: App } = await import(new URL('./mac-home-app.mjs?concept-map', import.meta.url).href);
+    const scrolls: { y: number; animated: boolean }[] = [];
+    await act(async () => {
+      tree = create(<App hostUrl={host.hostUrl} windowId={windowId} />, {
+        createNodeMock: ({ props }) => props.scrollEventThrottle === 16 && !props.testID
+          ? { scrollTo: (offset: typeof scrolls[number]) => scrolls.push(offset) } : null,
+      });
+    });
+    await until(() => launch.session, 'native bearer sign-in');
+    const api = createHostApi({ baseUrl: host.hostUrl, headers: () => ({ authorization: `Bearer ${launch.session}` }) });
+    const { result: { lesson: clockLesson } } = await api.createLesson('Distributed systems');
+    const { result: { lesson: signalLesson } } = await api.createLesson('GPS measurements');
+    const drift = 'Clock drift makes physical timestamps disagree across machines.';
+    const timing = 'The signal travel time determines the measured distance.';
+    const timingAgain = 'Signal timing gives another estimate of the distance.';
+    const compose = async (lessonId: string, pageId: string, title: string, ...passages: string[]) => {
+      await api.command(lessonId, {
+        kind: 'notebook.compose', commandId: newCommandId(), pageId, title,
+        blocks: passages.map((text, index) => ({ kind: 'passage', id: `${pageId}-${index}`, text })),
+      });
+      return { kind: 'notebook' as const, lessonId, pageId, blockId: `${pageId}-${passages.length - 1}`, revision: 1 };
+    };
+    await compose(clockLesson.id, 'overview', 'Experiment overview', 'Calibrate the equipment before taking a reading.');
+    const source = await compose(clockLesson.id, 'clock', 'Clock lab notes', 'Each machine has a physical clock.', drift);
+    const first = await compose(signalLesson.id, 'receiver', 'Receiver timing', timing);
+    const second = await compose(signalLesson.id, 'repeat', 'Repeat measurement', timingAgain);
+    const rings = { kind: 'object' as const, lessonId: signalLesson.id, objectId: 'rings', revision: 1 };
+    await api.command(signalLesson.id, {
+      kind: 'object.create', commandId: newCommandId(), objectId: rings.objectId,
+      object: { kind: 'text', x: 120, y: -60, width: 200, height: 60, text: 'The distance rings cross at two candidate positions.' },
+    });
+    const before = await api.snapshot(signalLesson.id);
+    for (const [left, right] of [[source, first], [second, rings]] as const) {
+      const { result } = await api.connectConcepts({ commandId: newCommandId(), source: left, target: right });
+      assert.ok(result.connectionId, 'the packaged Demo adapter saves the fixture relationship');
+    }
+    const graph = await api.concepts();
+    assert.deepEqual(graph.concepts.map(({ name, referenceCount }) => [name, referenceCount]),
+      [['Clock drift', 1], ['Signal timing', 2], ['Distance rings', 1]]);
+    assert.deepEqual((await api.snapshot(signalLesson.id)).objects, before.objects, 'saving edges preserves the arranged canvas');
+
+    const find = (id: string) => tree?.root.findAllByProps({ testID: id })[0];
+    const press = async (id: string) => {
+      const button = await until(() => find(id), id);
+      await act(async () => button.props.onPress());
+    };
+    const hasText = (root: typeof tree.root, value: string) =>
+      root.findAllByType('NativeText').some((text) => text.children.join('') === value);
+    await press('open-concept-map');
+    assert.equal(find('open-concept-map')?.props.accessibilityState.selected, true);
+    const board = await until(() => find('concept-graph'), 'global concept graph');
+    const nodes = board.findAllByType('NativePressable');
+    assert.deepEqual(nodes.map((item) => item.props.accessibilityLabel), ['Clock drift, 1 reference', 'Signal timing, 2 references', 'Distance rings, 1 reference']);
+    assert.ok(hasText(board, 'relates to') && hasText(board, 'explains'), 'the graph labels its connections');
+    assert.ok(nodes[1]!.props.style.at(-1).width > nodes[0]!.props.style.at(-1).width, 'distinct appearances size the nodes');
+    await act(async () => nodes[1]!.props.onPress());
+    const detail = await until(() => find('concept-details'), 'Signal timing details');
+    const appearances = detail.findAllByType('NativeView').filter((item) => item.props.testID === 'concept-appearance');
+    assert.equal(appearances.length, 2);
+    assert.ok(hasText(appearances[0]!, timing) && hasText(appearances[1]!, timingAgain));
+    await press('concept-connection-open');
+    await until(() => detail.findAllByProps({ accessibilityLabel: 'Canvas object at revision 1' })[0], 'native cited canvas preview');
+    const backlink = await until(() => find('concept-backlink'), 'notebook backlink');
+    assert.ok(hasText(backlink, drift));
+    console.log('Mac sidebar → global map → Signal timing, 2 distinct notebook appearances, and a native canvas preview.');
+    await press('concept-backlink-open');
+    assert.equal(find('concept-map'), undefined);
+    const notebook = await until(() => tree?.root.findAllByType('NativeView').find((item) =>
+      item.props.accessibilityLabel === 'Lesson notebook' && hasText(item, drift)), 'Clock lab notes in the same Mac root');
+    assert.equal(find('lesson-title')?.props.children, clockLesson.title);
+    const page = notebook.findAllByType('NativePressable').find((button) => hasText(button, 'Clock lab notes'));
+    assert.equal(page?.props.accessibilityState.selected, true);
+    const scroller = notebook.findAllByType('NativeScrollView').find((item) => item.props.scrollEventThrottle === 16)!;
+    const layout = (height: number, y = 0) => ({ nativeEvent: { layout: { height, y } } });
+    const [document, passage] = scroller.findAllByType('NativeView').filter((item) => item.props.onLayout);
+    assert.ok(passage && hasText(passage, drift) && !hasText(passage, 'Each machine has a physical clock.'));
+    await act(async () => {
+      scroller.props.onLayout(layout(400));
+      document!.props.onLayout(layout(1200));
+      passage.props.onLayout(layout(60, 380));
+    });
+    assert.deepEqual(scrolls, [{ y: 368, animated: false }]);
+    console.log('Notebook backlink → Distributed systems → Clock lab notes → exact second passage at 368 pt in the same window.');
+
+    // A newer host can return live photo placements before this client updates its protocol package.
+    const photo = { kind: 'photo', lessonId: signalLesson.id, objectId: 'receiver-photo' };
+    const evidence = { source: photo, available: true, quote: timing, lessonTitle: signalLesson.title };
+    const fetchHost = globalThis.fetch;
+    t.mock.method(globalThis, 'fetch', (input, init) => String(input).endsWith('/concepts')
+      ? Promise.resolve(Response.json({
+        concepts: [{ id: 'receiver', name: 'Receiver', referenceCount: 1, appearances: [evidence] }], connections: [],
+      }))
+      : fetchHost(input, init));
+    await press('open-concept-map');
+    await press('concept-node-receiver');
+    assert.equal(find('concept-appearance-open')?.props.accessibilityLabel, 'Open photo, GPS measurements');
+    await press('concept-appearance-open');
+    await until(() => find('search-target'), 'live photo destination');
+    assert.ok(tree!.root.findAll((item) => item.props.target?.kind === 'object').some((item) =>
+      item.props.target.lessonId === photo.lessonId && item.props.target.objectId === photo.objectId &&
+      item.props.target.revision === undefined));
+
   });
 
 test('Mac Home persists isolated question retries, respects Settings, continues drafts and opens due practice',
@@ -565,6 +685,129 @@ test('Mac Home starts the only due review, resumes it, and hides finished and up
     }
   });
 
+test('Mac passage history keeps tutor and learner wording attached to the same passage after rename, reorder and restart',
+  { timeout: 45_000 }, async () => {
+    const fixture = await mkdtemp(resolve('build', 'notebook-history-'));
+    const library = resolve(fixture, 'library');
+    const storage = questionFile(resolve(fixture, 'home-questions.json'));
+    let host: Awaited<ReturnType<typeof startHost>> | undefined;
+    let tree: ReactTestRenderer | undefined;
+    const mount = async (run: number, lessonId?: string) => {
+      host = await startHost(library);
+      const { token, hostUrl } = host;
+      const launch = { token, session: '', ...storage };
+      Object.assign(globalThis, { learntTestLaunch: launch });
+      const { default: App } = await import(new URL(`./mac-home-app.mjs?history=${run}`, import.meta.url).href);
+      await act(async () => { tree = create(<App hostUrl={hostUrl} windowId={windowId} lessonId={lessonId} />); });
+      await until(() => launch.session, 'native bearer sign-in');
+      return createHostApi({ baseUrl: hostUrl, headers: () => ({ authorization: `Bearer ${launch.session}` }) });
+    };
+    const unmount = async () => {
+      await act(async () => tree?.unmount());
+      tree = undefined;
+      await host?.stop();
+      host = undefined;
+    };
+    const text = (root: ReactTestInstance | undefined, label: string) =>
+      root?.findAllByType('NativeText').find((node) => node.children.join('') === label);
+    const buttons = (label: string) => tree?.root.findAllByType('NativePressable').filter((button) => text(button, label)) ?? [];
+    const press = async (label: string, index = 0) => {
+      const button = await until(() => buttons(label)[index], label);
+      assert.ok(!button.props.disabled, `${label} is enabled`);
+      await act(async () => button.props.onPress());
+    };
+    const input = async (name: string, value: string) => {
+      const field = await until(() => tree?.root.findAllByType('NativeTextInput').find((node) =>
+        node.props.accessibilityLabel === name || node.props.testID === name), name);
+      await act(async () => field.props.onChangeText(value));
+    };
+    const original = 'Where two rings cross, both distance measurements agree. A third ring can resolve the ambiguity.';
+    const firstCorrection = 'Two distance rings can cross twice.';
+    const corrected = 'A third range can distinguish the two candidate positions.';
+    const title = 'Checking the two crossings';
+    const panel = () => tree?.root.findAllByType('NativeView').find((node) => node.props.accessibilityLabel === 'Earlier passage wording');
+    try {
+      let api = await mount(1);
+      await until(() => tree?.root.findAllByProps({ testID: 'home-question' })[0]?.props.editable, 'editable Home question');
+      await input('home-question', 'How do distance rings help locate a receiver?');
+      const start = await until(() => tree?.root.findAllByProps({ testID: 'home-start' })[0], 'Start lesson');
+      await act(async () => start.props.onPress());
+      const lesson = await until(async () => (await api.lessons()).lessons[0], 'saved lesson');
+      const notebook = async () => (await api.snapshot(lesson.id)).notebook ?? [];
+      await until(async () => (await api.snapshot(lesson.id)).turns[0]?.status === 'completed', 'initial Demo reply');
+      await api.command(lesson.id, { kind: 'message.send', commandId: newCommandId(), text: 'Create a notebook page for this example.' });
+      const tutorPage = await until(async () => (await notebook())[0], 'Demo tutor notebook page');
+      const passage = tutorPage.blocks.find((block) => block.kind === 'passage');
+      assert.ok(passage?.author === 'tutor' && passage.text.includes(original));
+      await press('Notebook');
+      await until(() => text(tree?.root, original), 'original tutor wording');
+      const savePassage = async (wording: string) => {
+        await press('Edit passage');
+        await input('Notebook passage', `${wording}\n\n$r=ct$`);
+        await press('Save passage');
+        await until(() => text(tree?.root, wording), 'saved learner correction');
+      };
+      await savePassage(firstCorrection);
+      const [firstSaved] = await notebook();
+      assert.ok(firstSaved);
+      for (let edit = 1; edit <= 9; edit++) {
+        await api.command(lesson.id, { kind: 'notebook.compose', commandId: newCommandId(), pageId: firstSaved.id,
+          expectedRevision: firstSaved.revision + edit - 1, blocks: firstSaved.blocks.map((block) => block.id === passage.id
+            ? { kind: 'passage', id: block.id, text: `Learner working note ${edit}.` } : notebookBlockInput(block)) });
+      }
+      await until(() => text(tree?.root, 'Learner working note 9.'), 'synced learner revisions');
+      await savePassage(corrected);
+      await press('Rename');
+      await input('Page title', title);
+      await press('Save title');
+      await until(async () => (await notebook())[0]?.title === title, 'saved new title');
+      const [saved] = await notebook();
+      assert.ok(saved);
+      await api.command(lesson.id, { kind: 'notebook.compose', commandId: newCommandId(), pageId: saved.id, expectedRevision: saved.revision,
+        blocks: [{ kind: 'passage', id: 'sibling-passage', text: 'An independent note.' }, ...saved.blocks.map(notebookBlockInput)] });
+      await api.command(lesson.id, { kind: 'notebook.compose', commandId: newCommandId(), pageId: 'sibling-page', title: 'More notes' });
+      await until(() => buttons('More notes')[0], 'second notebook page');
+      await press('Move page down');
+      await until(async () => (await notebook())[1]?.id === tutorPage.id, 'reordered notebook page');
+      await unmount();
+
+      api = await mount(2, lesson.id);
+      await press('Notebook');
+      await press(title);
+      await until(() => text(tree?.root, corrected), 'current wording after restart');
+      assert.equal(text(tree?.root, original), undefined);
+      await press('Passage history');
+      await until(() => text(panel(), 'No earlier wording for this passage.'), 'empty history on the neighboring passage');
+      await press('Passage history');
+      await press('Passage history', 1);
+      await until(() => text(panel(), 'You · Revision 2'), 'first page of history');
+      assert.equal(text(panel(), original), undefined);
+      await press('Show older versions');
+      await until(() => text(panel(), original), 'original tutor wording after restart');
+      assert.ok(text(text(panel(), 'Tutor · Revision 1')?.parent, original));
+      assert.ok(text(text(panel(), 'You · Revision 2')?.parent, firstCorrection));
+      assert.equal(buttons('Show older versions').length, 0);
+      assert.equal(text(panel(), corrected), undefined);
+      assert.ok(text(tree?.root, corrected));
+      assert.ok(text(panel(), 'Copy LaTeX'));
+      assert.equal(panel()?.findAllByType('NativePressable').some((node) => node.props.accessibilityLabel?.startsWith('Edit equation: ')), false);
+      const equation = tree?.root.findAllByType('NativePressable').find((node) => node.props.accessibilityLabel === 'Edit equation: r=ct');
+      assert.ok(equation && !equation.props.disabled);
+      await act(async () => equation.props.onPress());
+      await until(() => tree?.root.findAllByType('NativeTextInput').find((node) => node.props.accessibilityLabel === 'LaTeX'), 'live equation editor');
+      await press('Cancel equation');
+      await press('Passage history', 1);
+      assert.equal(panel(), undefined);
+      assert.equal((await notebook())[1]?.blocks.find((block) => block.id === passage.id && block.kind === 'passage')?.author, 'learner');
+    } finally {
+      try { await unmount(); }
+      finally {
+        Reflect.deleteProperty(globalThis, 'learntTestLaunch');
+        await rm(fixture, { recursive: true, force: true });
+      }
+    }
+  });
+
 test('a committed Home start reuses its IDs after a sibling starts another question and the app restarts',
   { timeout: 45_000 }, async () => {
     const fixture = await mkdtemp(resolve('build', 'home-two-windows-'));
@@ -869,6 +1112,202 @@ test('Mac transcript recovers pins across lost requests, lost receipts and anoth
     }
   });
 
+test('Mac edits an unstarted duration, refits overflow and preserves a stale draft', { timeout: 30_000 }, async () => {
+  const fixture = await mkdtemp(resolve('build', 'study-duration-'));
+  const realFetch = globalThis.fetch;
+  let host: Awaited<ReturnType<typeof startHost>> | undefined;
+  let tree: ReactTestRenderer | undefined;
+  try {
+    const before = new Date('2026-01-05T23:59:00Z');
+    const after = new Date('2026-01-06T00:01:00Z');
+    host = await startHost(resolve(fixture, 'library'), { before, after });
+    const { hostUrl, token } = host;
+    const launch = { token, session: '', ...questionFile(resolve(fixture, 'home-questions.json')) };
+    Object.assign(globalThis, { learntTestLaunch: launch });
+    const { default: App } = await import(new URL('./mac-home-app.mjs?run=duration', import.meta.url).href);
+    await act(async () => { tree = create(<App hostUrl={hostUrl} windowId={windowId} />); });
+    await until(() => launch.session, 'native bearer sign-in');
+    const api = createHostApi({ baseUrl: hostUrl, headers: () => ({ authorization: `Bearer ${launch.session}` }), fetch: realFetch });
+    const writes: { command: StudyCommand; status: number }[] = [];
+    let beforeMacWrite: (() => Promise<unknown>) | undefined;
+    globalThis.fetch = async (input, init) => {
+      if (input === `${hostUrl}/api/v1/study/commands` && typeof init?.body === 'string') {
+        const write = beforeMacWrite;
+        beforeMacWrite = undefined;
+        await write?.();
+        const response = await realFetch(input, init);
+        writes.push({ command: JSON.parse(init.body), status: response.status });
+        return response;
+      }
+      return realFetch(input, init);
+    };
+
+    const today = studyDate('UTC', before);
+    const tomorrow = studyDate('UTC', after);
+    const timing = { deadline: tomorrow, timezone: 'UTC', availability: Array<number>(7).fill(30) };
+    const share: SharedFocusBundle = {
+      format: 'learnt.study-plan', version: 2, prompts: [], milestoneIds: ['integration'], timeline: { kind: 'flexible' },
+      target: { title: 'API interview practice', description: 'Practice safe API requests.', deadline: tomorrow, timezone: 'UTC' },
+      proposal: {
+        summary: 'Practice retries before API integration.',
+        sources: [{ kind: 'official', title: 'Stripe API', url: 'https://docs.stripe.com/api/idempotent_requests' }],
+        activities: [
+          { id: 'retries', title: 'Safe retries', description: 'Handle a lost response.',
+            skillId: 'backend.idempotency', minutes: 30, sourceIndexes: [0] },
+          { id: 'integration', title: 'API integration drill', description: 'Use retries in a payment API.',
+            skillId: 'backend.integration', minutes: 45, sourceIndexes: [0], prerequisiteIds: ['retries'] },
+        ],
+      },
+    };
+    const { result: { goalId } } = await api.studyCommand({ kind: 'study.import', commandId: newCommandId(), timing, share });
+    const original = await api.studyPlan(goalId);
+    const find = (predicate: Parameters<ReactTestRenderer['root']['findAll']>[0]) => tree?.root.findAll(predicate)[0];
+    const field = () => find((node) => node.props.accessibilityLabel === 'Estimated minutes');
+    const text = (pattern: RegExp) => find((node) => node.type === 'NativeText'
+      && pattern.test(React.Children.toArray(node.props.children).join('')));
+    const control = (label: string) => find((node) => node.type === 'NativePressable'
+      && (node.props.accessibilityLabel === label || node.props.testID === label
+        || node.findAll((child) => child.type === 'NativeText' && child.props.children === label).length > 0));
+    const press = async (label: string) => {
+      const button = await until(() => control(label), label);
+      assert.ok(!button.props.disabled, `${label} is enabled`);
+      await act(async () => { button.props.onPress(); });
+    };
+    const enter = async (value: string) => {
+      const input = await until(field, 'estimated minutes field');
+      await act(async () => { input.props.onChangeText(value); });
+    };
+    const editLabel = 'Edit duration for API integration drill';
+    const expectedWrite = (index: number, status: number, expectedRevision: number, minutes: number, target = goalId) => {
+      const { command, status: actualStatus } = writes[index]!;
+      const { commandId, ...payload } = command;
+      assert.ok(commandId);
+      assert.equal(actualStatus, status);
+      assert.deepEqual(payload, { kind: 'study.edit', goalId: target, expectedRevision, activity: { id: 'integration', minutes } });
+    };
+
+    await press('open-study-plan');
+    await until(() => text(/Beyond capacity · 45 min/), 'overflow estimate');
+    await until(() => text(/75 min planned/), 'original planned minutes');
+    await press(editLabel);
+    assert.equal(field()?.props.value, '45');
+    assert.equal(control('Save and refit')?.props.disabled, true);
+    await enter('0');
+    assert.equal(control('Save and refit')?.props.disabled, true);
+    await enter('20');
+    await press('Save and refit');
+    await until(() => text(new RegExp(`${tomorrow} · 20 min`)), 'refitted integration date');
+    assert.ok(text(new RegExp(`${today} · 30 min`)));
+    assert.ok(text(/50 min planned/));
+    assert.equal(text(/Beyond capacity/), undefined);
+    assert.equal(field(), undefined);
+    expectedWrite(0, 200, original.revision, 20);
+    const refitted = await api.studyPlan(goalId);
+    assert.deepEqual(refitted.items.map(({ date }) => date), [today, tomorrow]);
+    console.log('Mac duration fixture: 45-minute overflow moved onto the calendar at 20 minutes, with 50 minutes planned.');
+
+    await press(editLabel);
+    await enter('22');
+    beforeMacWrite = () => api.studyCommand({ kind: 'study.edit', commandId: newCommandId(), goalId, expectedRevision: refitted.revision,
+      activity: { id: 'integration', minutes: 25 } });
+    await press('Save and refit');
+    await until(() => text(/The plan changed. The current estimate is 25 min/), 'stale draft review');
+    expectedWrite(1, 409, refitted.revision, 22);
+    assert.equal(field()?.props.value, '22');
+    assert.equal(control('Save and refit'), undefined);
+    const newer = await api.studyPlan(goalId);
+    assert.equal(newer.items[1]?.minutes, 25);
+    await press('Use latest plan');
+    assert.equal(field()?.props.value, '22');
+    await press('Save and refit');
+    await until(() => text(new RegExp(`${tomorrow} · 22 min`)), 'reviewed duration on the latest revision');
+    expectedWrite(2, 200, newer.revision, 22);
+    console.log('Mac duration fixture: the host rejected the stale revision with 409, and the 22-minute draft survived for explicit review.');
+
+    const { result: { sessionLessonId } } = await api.studyCommand({
+      kind: 'study.start', commandId: newCommandId(), goalId, activityId: 'retries',
+    });
+    assert.ok(sessionLessonId);
+    const question = await until(async () => (await api.questions(sessionLessonId)).questions[0]?.question, 'Demo practice question');
+    await press('Refresh library');
+    await until(() => control('Open lesson'), 'started practice');
+    assert.equal(control('Edit duration for Safe retries'), undefined);
+    await api.command(sessionLessonId, { kind: 'question.submit', commandId: newCommandId(),
+      questionId: question.id, questionVersion: question.version, answer: '2' });
+    await press('Refresh library');
+    await until(() => text(/Completed · 30 min/), 'completed practice');
+    assert.equal(control('Edit duration for Safe retries'), undefined);
+    assert.ok(control(editLabel));
+
+    const current = await api.studyPlan(goalId);
+    await api.studyCommand({ kind: 'study.archive', commandId: newCommandId(), goalId, expectedRevision: current.revision });
+    const { result: { goalId: fixedGoal } } = await api.studyCommand({ kind: 'study.import', commandId: newCommandId(), share: {
+      ...share, timeline: { kind: 'fixed', dates: { retries: today, integration: tomorrow } },
+    } });
+    await press('open-study-plan');
+    await until(() => text(/Fixed calendar/), 'fixed-date plan');
+    assert.equal(control('Edit duration for Safe retries'), undefined);
+    assert.equal(control(editLabel), undefined);
+    assert.equal(writes.length, 3);
+    console.log('Mac duration fixture: started and completed practice and fixed-date activities offered no editor.');
+
+    const fixed = await api.studyPlan(fixedGoal);
+    await api.studyCommand({ kind: 'study.archive', commandId: newCommandId(), goalId: fixed.id, expectedRevision: fixed.revision });
+    const replacementDate = '2026-01-07';
+    const { result: { goalId: missedGoal } } = await api.studyCommand({
+      kind: 'study.import', commandId: newCommandId(),
+      timing: { ...timing, deadline: replacementDate, availability: [0, 25, 0, 20, 0, 0, 0] },
+      share: {
+        ...share, target: { ...share.target, deadline: replacementDate },
+        proposal: { ...share.proposal, activities: [
+          { ...share.proposal.activities[1]!, minutes: 25, prerequisiteIds: [] },
+        ] },
+      },
+    });
+    const readMissed = () => api.studyPlan(missedGoal);
+    assert.equal((await readMissed()).items[0]?.date, today);
+    host.advanceClock();
+    const overdue = await until(async () => {
+      const plan = await readMissed();
+      return plan.today === tomorrow && plan;
+    }, 'plan after midnight');
+    assert.equal(overdue.items[0]?.suggestedDate, null);
+    await press('open-study-plan');
+    await until(() => text(/No slot fits this session/), 'initial recovery constraint');
+    assert.equal(control('Accept new date'), undefined);
+
+    await press(editLabel);
+    await enter('20');
+    await press('Save and refit');
+    await until(() => text(new RegExp(`Proposed date ${replacementDate}`)), 'replacement date after shortening');
+    assert.ok(text(new RegExp(`${today} · 20 min`)));
+    expectedWrite(3, 200, overdue.revision, 20, missedGoal);
+    const shortened = await readMissed();
+    assert.deepEqual(shortened.items.map(({ date, minutes, suggestedDate }) => ({ date, minutes, suggestedDate })),
+      [{ date: today, minutes: 20, suggestedDate: replacementDate }]);
+
+    await press('Accept new date');
+    await until(() => text(new RegExp(`${replacementDate} · 20 min`)), 'accepted recovery on the calendar');
+    assert.equal((await readMissed()).items[0]?.date, replacementDate);
+    assert.equal(writes.length, 5);
+    const { command, status } = writes[4]!;
+    const { commandId, ...payload } = command;
+    assert.ok(commandId);
+    assert.equal(status, 200);
+    assert.deepEqual(payload, { kind: 'study.reschedule', goalId: missedGoal, expectedRevision: shortened.revision,
+      activityId: 'integration', date: replacementDate });
+    console.log('Mac duration and recovery fixture: shortening overdue work exposed a date, and only acceptance moved the booking.');
+  } finally {
+    globalThis.fetch = realFetch;
+    if (tree) await act(async () => tree?.unmount());
+    try { await host?.stop(); }
+    finally {
+      Reflect.deleteProperty(globalThis, 'learntTestLaunch');
+      await rm(fixture, { recursive: true, force: true });
+    }
+  }
+});
+
 test('Home questions survive two windows, slow writes and a damaged file', async () => {
   let file: string | null = null;
   // Runs once between a window's read and its write, where another window's save can land.
@@ -958,3 +1397,87 @@ test('Home questions survive two windows, slow writes and a damaged file', async
     Reflect.deleteProperty(globalThis, 'learntTestLaunch');
   }
 });
+
+test('Mac Revisit opens the older source message in its lesson without creating an attempt',
+  { timeout: 20_000 }, async (t) => {
+    const fixture = await mkdtemp(resolve('build', 'revisit-exchange-'));
+    let host: Awaited<ReturnType<typeof startHost>> | undefined;
+    let tree: ReactTestRenderer | undefined;
+    t.after(async () => {
+      try { await act(async () => tree?.unmount()); }
+      finally {
+        try { await host?.stop(); }
+        finally {
+          Reflect.deleteProperty(globalThis, 'learntTestLaunch');
+          await rm(fixture, { recursive: true, force: true });
+        }
+      }
+    });
+    host = await startHost(resolve(fixture, 'library'));
+    const { hostUrl, token } = host;
+    const launch = { token, session: '', ...questionFile(resolve(fixture, 'home-questions.json')) };
+    Object.assign(globalThis, { learntTestLaunch: launch });
+    const { default: App } = await import(new URL('./mac-home-app.mjs?revisit-exchange', import.meta.url).href);
+    const scrolls: { y: number; animated: boolean }[] = [];
+    await act(async () => {
+      tree = create(<App hostUrl={hostUrl} windowId={windowId} />, {
+        createNodeMock: (element) => element.props.testID === 'lesson-transcript'
+          ? { scrollTo: (offset: typeof scrolls[number]) => scrolls.push(offset) }
+          : null,
+      });
+    });
+    await until(() => launch.session, 'native bearer sign-in');
+    const api = createHostApi({ baseUrl: hostUrl, headers: () => ({ authorization: `Bearer ${launch.session}` }) });
+    const { result: { lesson } } = await api.createLesson('Adding fractions');
+    const send = (text: string) => api.command(lesson.id, { kind: 'message.send', commandId: newCommandId(), text });
+    await send('How do I add fractions?');
+    const source = await until(async () => (await api.snapshot(lesson.id)).messages.find((message) => message.author === 'tutor'),
+      'original Demo tutor reply');
+    const question = (await api.questions(lesson.id)).questions.find(({ question }) => question.skill?.id === 'fractions.convert-and-add')?.question;
+    assert.ok(question);
+    const { result: { attempt } } = await api.command<SubmitAnswerResult>(lesson.id, {
+      kind: 'question.submit', commandId: newCommandId(), questionId: question.id, questionVersion: question.version, answer: '3/7',
+    });
+    await api.command(lesson.id, {
+      kind: 'card.save', commandId: newCommandId(), questionId: question.id,
+    });
+    await send('What should I remember about this?');
+    const before = await until(async () => {
+      const snapshot = await api.snapshot(lesson.id);
+      return snapshot.messages.filter((message) => message.author === 'tutor').length === 2 ? snapshot : undefined;
+    }, 'a newer Demo tutor reply');
+    assert.notEqual(before.messages.at(-1)?.text, source.text);
+    const card = (await api.bank()).cards.find(({ card }) => card.questionId === question.id)?.card;
+    assert.ok(card);
+    const saved = await api.revisitCard(lesson.id, card.id);
+    assert.equal(saved.exchange.messageId, source.id);
+    assert.equal(saved.firstAttempt?.id, attempt.id);
+    assert.equal(saved.attempts, 1);
+    assert.deepEqual(saved.practice, []);
+
+    const node = (id: string) => until(() => tree?.root.findAllByProps({ testID: id })[0], id);
+    for (const id of ['open-bank', 'revisit']) {
+      const button = await node(id);
+      await act(async () => button.props.onPress());
+    }
+    await node('frozen-diagram');
+    const answer = await node('first-answer');
+    assert.ok(answer.findAll((child) => child.type === 'NativeText' && child.children.includes('“3/7”')).length);
+    const link = tree!.root.findAllByType('NativePressable').find((button) => button.props.accessibilityRole === 'link' &&
+      button.findAll((child) => child.type === 'NativeText' && child.children.includes('Open original exchange')).length);
+    assert.ok(link);
+    await act(async () => link.props.onPress());
+
+    const focused = await node('search-target-message');
+    assert.equal((await node('lesson-title')).props.children, lesson.title);
+    assert.equal(tree!.root.findAllByProps({ testID: 'card-detail' }).length, 0);
+    assert.equal(tree!.root.findAllByProps({ testID: 'search-target-message' }).length, 1);
+    assert.ok(focused.findAll((child) => child.props.testID === 'tutor-message').length);
+    assert.ok(focused.findAll((child) => child.props.text === source.text).length);
+    assert.ok(focused.props.style?.borderLeftWidth > 0);
+    await act(async () => focused.props.onLayout({ nativeEvent: { layout: { y: 260 } } }));
+    assert.deepEqual(scrolls, [{ y: 220, animated: false }]);
+    assert.deepEqual(await api.revisitCard(lesson.id, card.id), saved);
+    assert.equal((await api.snapshot(lesson.id)).latestSequence, before.latestSequence);
+    console.log('Revisit showed the frozen diagram and first answer. Open original exchange highlighted the older tutor reply in Adding fractions and scrolled to it. The card still had one attempt, zero practice questions, and the lesson sequence was unchanged.');
+  });

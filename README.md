@@ -73,6 +73,9 @@ For a diagram question, review the ring centers, radii and candidate marks,
 place candidates with `:mark <x> <y>`, and use `:check` to submit them. Type
 `:help` for the full command list.
 
+Use `:bank` to list saved cards across lessons and `:revisit <number>` to read
+the original exchange, frozen diagram, first answer, and tutor correction.
+
 ## Curated catalog releases
 
 The host ships with a starter catalog. To load additional curated releases, set

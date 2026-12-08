@@ -7,7 +7,7 @@ import { makeSettings } from "../../host/src/config.ts";
 import type { StudyProposal } from "@learnt/protocol";
 
 export type HostEvent =
-  | { kind: "listening"; origin: string; signIn: string }
+  | { kind: "listening"; origin: string; signIn: string; nativeLaunch: string }
   | { kind: "research-ready"; attempt: number; turnId: string }
   | { kind: "clock-set"; time: number };
 
@@ -119,6 +119,15 @@ class JourneyTutor extends DemoAdapter {
       const opened = sink.question!({ ...FREEFORM_QUESTION, prompt });
       if (!opened.ok) throw new Error(opened.message);
       sink.completed("The next version is ready.", DEMO_MODEL);
+      return;
+    }
+    if (params.text === "Give me a fraction addition question with LaTeX equations.") {
+      const prompt = String.raw`Start with $\frac{1}{4}$. Use a common denominator to find the sum.
+
+$$\frac{1}{4}  +  \frac{2}{3}$$`;
+      const opened = sink.question!({ ...FREEFORM_QUESTION, prompt });
+      if (!opened.ok) throw new Error(opened.message);
+      sink.completed("Try converting both fractions to twelfths.", DEMO_MODEL);
       return;
     }
     if (params.text === "Can we practice adding fractions?") {
@@ -333,7 +342,7 @@ const tutor = new JourneyTutor(5);
 const host = createHost(makeSettings({ dataDir, webDist, port: Number(port), lan: false }), { adapter: tutor });
 const boundPort = await host.listen();
 const origin = `http://127.0.0.1:${boundPort}`;
-send({ kind: "listening", origin, signIn: `${origin}/auth/bootstrap?token=${host.auth.issueBootstrap()}` });
+send({ kind: "listening", origin, signIn: `${origin}/auth/bootstrap?token=${host.auth.issueBootstrap()}`, nativeLaunch: host.auth.issueBootstrap("native") });
 let clockSet = false;
 process.on("message", (message: ResearchResolution | SetClock) => {
   if ("kind" in message) {

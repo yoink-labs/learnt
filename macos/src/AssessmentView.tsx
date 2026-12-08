@@ -11,6 +11,7 @@ import { Diagram } from './QuestionBankView';
 import type { HostConnection } from './host';
 import { colors } from './theme';
 import { GlossaryEntries } from './Glossary';
+import { filterBank, type AssessmentDraft, type AuthoredQuestion, type QuestionBank } from '@learnt/protocol';
 
 type WithoutId<T> = T extends unknown ? Omit<T, 'commandId'> : never;
 type Act = (action: AssessmentAction, draft?: AssessmentAnswer) => Promise<boolean>;
@@ -26,6 +27,8 @@ export function AssessmentView({ conn, target, onOpenLesson }: {
   const [library, setLibrary] = useState<AssessmentLibrary | null>(null);
   const [run, setRun] = useState<AssessmentRun | null>(null);
   const [preview, setPreview] = useState<AssessmentVersion | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [libraryRefresh, setLibraryRefresh] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -62,7 +65,7 @@ export function AssessmentView({ conn, target, onOpenLesson }: {
     }
     void load();
     return () => { closed = true; clearTimeout(timer); };
-  }, [conn, runId]);
+  }, [conn, runId, libraryRefresh]);
 
   async function execute(work: (send: (command: WithoutId<AssessmentCommand>) => Promise<AssessmentResult>) => Promise<void>) {
     if (lock.current) return false;
@@ -86,6 +89,16 @@ export function AssessmentView({ conn, target, onOpenLesson }: {
       setBusy(false);
     }
   }
+
+  if (creating) return <ScrollView contentContainerStyle={styles.page}>
+    <QuestionnaireComposer conn={conn} busy={busy} saveError={error}
+      onCancel={() => { setError(null); setCreating(false); }}
+      onSave={(questionnaire) => execute(async (send) => {
+        await send({ kind: 'save', questionnaire });
+        setCreating(false);
+        setLibraryRefresh((refresh) => refresh + 1);
+      })} />
+  </ScrollView>;
 
   const act: Act = async (action, draft) => {
     if (!run) return false;
@@ -132,9 +145,11 @@ export function AssessmentView({ conn, target, onOpenLesson }: {
       </> : <Text style={styles.meta}>Opening round…</Text>}
     </> : <>
       <Text accessibilityRole="header" style={styles.title}>Assessments</Text>
-      <Text style={styles.meta}>Create or revise questionnaires in the browser.</Text>
       <View style={styles.card}>
         <Text style={styles.heading}>Questionnaires</Text>
+        <Button label="New questionnaire" primary disabled={busy} onPress={() => {
+          setError(null); setPreview(null); setCreating(true);
+        }} />
         {library?.questionnaires.map((questionnaire) => <View key={questionnaire.id} style={styles.item}>
           <Text style={styles.body}>{questionnaire.title}</Text>
           <Text style={styles.meta}>Version {questionnaire.version} · {questionnaire.items.length} questions</Text>
@@ -188,11 +203,145 @@ function PreviewQuestion({ item, number, format, imageSource }: {
   </View>;
 }
 
-function Button({ label, onPress, disabled, primary }: { label: string; onPress: () => void; disabled?: boolean; primary?: boolean }) {
-  return <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress}
+function Button({ label, onPress, disabled, primary, accessibilityLabel }: {
+  label: string; onPress: () => void; disabled?: boolean; primary?: boolean; accessibilityLabel?: string;
+}) {
+  return <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} disabled={disabled} onPress={onPress}
     style={[styles.button, primary && styles.primary, disabled && styles.disabled]}>
     <Text style={primary ? styles.primaryText : styles.body}>{label}</Text>
   </Pressable>;
+}
+
+const MAX_QUESTIONNAIRE_ITEMS = 40;
+type OpenResponseDraft = Extract<AuthoredQuestion, { kind: 'text' | 'code' }> & { kind: 'text' };
+type ComposerEntry = { id: number; prompt: string; item: Extract<AuthoredQuestion, { kind: 'bank' }> | OpenResponseDraft };
+
+function QuestionnaireComposer({ conn, busy, saveError, onSave, onCancel }: {
+  conn: HostConnection; busy: boolean; saveError: string | null;
+  onSave: (questionnaire: AssessmentDraft) => void; onCancel: () => void;
+}) {
+  const [title, setTitle] = useState('');
+  const [objective, setObjective] = useState('');
+  const [bank, setBank] = useState<QuestionBank | null>(null);
+  const [bankError, setBankError] = useState<string | null>(null);
+  const [bankRefresh, setBankRefresh] = useState(0);
+  const [query, setQuery] = useState('');
+  const [selected, setSelected] = useState<ComposerEntry[]>([]);
+  const [authoring, setAuthoring] = useState(false);
+  const nextEntryId = useRef(0);
+
+  useEffect(() => {
+    let closed = false;
+    void conn.api.bank().then((next) => { if (!closed) setBank(next); }, (err) => {
+      if (!closed) setBankError(errorText(err));
+    });
+    return () => { closed = true; };
+  }, [conn, bankRefresh]);
+
+  function move(index: number, offset: number) {
+    setSelected((previous) => {
+      const next = [...previous];
+      const target = index + offset;
+      [next[index], next[target]] = [next[target]!, next[index]!];
+      return next;
+    });
+  }
+
+  function add(item: ComposerEntry['item'], prompt: string) {
+    const entry = { id: nextEntryId.current++, prompt, item };
+    setSelected((previous) => previous.length >= MAX_QUESTIONNAIRE_ITEMS ||
+      (item.kind === 'bank' && previous.some(({ item: existing }) => existing.kind === 'bank' && existing.cardId === item.cardId))
+      ? previous : [...previous, entry]);
+  }
+
+  const available = filterBank(bank?.cards ?? [], query).filter(({ card }) =>
+    !selected.some(({ item }) => item.kind === 'bank' && item.cardId === card.id));
+  const atLimit = selected.length >= MAX_QUESTIONNAIRE_ITEMS;
+
+  return <>
+    <Text accessibilityRole="header" style={styles.title}>New questionnaire</Text>
+    <View style={styles.card}>
+      <Text style={styles.heading}>Title</Text>
+      <TextInput style={styles.input} accessibilityLabel="Title" maxLength={160} editable={!busy} value={title} onChangeText={setTitle} />
+      <Text style={styles.heading}>Objective</Text>
+      <TextInput style={styles.input} accessibilityLabel="Objective" maxLength={8000} editable={!busy} value={objective} onChangeText={setObjective} multiline />
+      <Text style={styles.meta}>{ASSESSMENT_FORMATS.independent.label}</Text>
+    </View>
+    <View style={styles.card}>
+      <Text accessibilityRole="header" style={styles.heading}>Question order</Text>
+      {selected.map(({ id, item, prompt }, index) => <View key={id} style={styles.item}>
+        <Text style={styles.meta}>Question {index + 1}</Text>
+        <Prose style={styles.body} text={prompt} />
+        {item.kind === 'text' && <EvaluationCriteria item={item} />}
+        <View style={styles.actions}>
+          <Button label="Move up" accessibilityLabel={`Move question ${index + 1} up`} disabled={busy || index === 0} onPress={() => move(index, -1)} />
+          <Button label="Move down" accessibilityLabel={`Move question ${index + 1} down`} disabled={busy || index === selected.length - 1} onPress={() => move(index, 1)} />
+          <Button label="Remove" accessibilityLabel={`Remove question ${index + 1}`} disabled={busy}
+            onPress={() => setSelected((previous) => previous.filter((entry) => entry.id !== id))} />
+        </View>
+      </View>)}
+      {atLimit && <Text style={styles.meta}>This questionnaire has reached the 40-question limit.</Text>}
+      {authoring ? <OpenResponseComposer onAdd={(question) => {
+        add(question, question.prompt);
+        setAuthoring(false);
+      }} onCancel={() => setAuthoring(false)} /> :
+        <Button label="Write an open-response question" disabled={busy || atLimit} onPress={() => setAuthoring(true)} />}
+      {saveError && <Text accessibilityRole="alert" style={styles.error}>{saveError}</Text>}
+      <View style={styles.actions}>
+        <Button label={busy ? 'Saving…' : 'Save questionnaire'} primary disabled={busy || authoring || !title.trim() || !objective.trim() || !selected.length} onPress={() => onSave({
+          title: title.trim(), objective: objective.trim(), format: 'independent', goalId: null,
+          items: selected.map(({ item }) => item),
+        })} />
+        <Button label="Cancel" disabled={busy} onPress={onCancel} />
+      </View>
+    </View>
+    <View style={styles.card}>
+      <Text accessibilityRole="header" style={styles.heading}>Question Bank</Text>
+      {bankError ? <>
+        <Text accessibilityRole="alert" style={styles.error}>{bankError}</Text>
+        <Button label="Retry loading cards" onPress={() => { setBankError(null); setBankRefresh((refresh) => refresh + 1); }} />
+      </> : !bank ? <Text style={styles.meta}>Loading saved cards…</Text>
+        : !bank.cards.length ? <Text style={styles.meta}>Save a card to the Question Bank to add it here.</Text> : <>
+          <TextInput style={styles.input} accessibilityLabel="Search saved cards" placeholder="Search saved cards" value={query} onChangeText={setQuery} />
+          {!available.length && <Text style={styles.meta}>No matching cards to add.</Text>}
+          {available.map(({ card, question, lessonTitle }) => <View key={card.id} style={styles.item}>
+            <Prose style={styles.body} text={question.prompt} />
+            <Text style={styles.meta}>{lessonTitle} · {question.skill.label}</Text>
+            <Button label="Add card" accessibilityLabel={`Add card: ${question.prompt}`} disabled={busy || authoring || atLimit}
+              onPress={() => add({ kind: 'bank', cardId: card.id }, question.prompt)} />
+          </View>)}
+        </>}
+    </View>
+  </>;
+}
+
+function OpenResponseComposer({ onAdd, onCancel }: { onAdd: (item: OpenResponseDraft) => void; onCancel: () => void }) {
+  const [prompt, setPrompt] = useState('');
+  const [skill, setSkill] = useState('');
+  const [publicCriteria, setPublicCriteria] = useState('');
+  const [rubric, setRubric] = useState('');
+  const skillName = skill.trim();
+  return <View style={styles.item}>
+    <Text accessibilityRole="header" style={styles.heading}>Open-response question</Text>
+    <Text style={styles.heading}>Prompt</Text>
+    <TextInput style={styles.input} accessibilityLabel="Prompt" maxLength={8000} value={prompt} onChangeText={setPrompt} multiline />
+    <Text style={styles.heading}>Skill</Text>
+    <TextInput style={styles.input} accessibilityLabel="Skill" maxLength={160} value={skill} onChangeText={setSkill} />
+    <Text style={styles.heading}>Public evaluation criteria (optional)</Text>
+    <Text style={styles.meta}>Shown in the preview and during the round.</Text>
+    <TextInput style={styles.input} accessibilityLabel="Public evaluation criteria (optional)" maxLength={8000}
+      value={publicCriteria} onChangeText={setPublicCriteria} multiline />
+    <Text style={styles.heading}>Private rubric</Text>
+    <Text style={styles.meta}>Shown in the debrief after the round.</Text>
+    <TextInput style={styles.input} accessibilityLabel="Private rubric" maxLength={8000} value={rubric} onChangeText={setRubric} multiline />
+    <View style={styles.actions}>
+      <Button label="Add question" primary disabled={!prompt.trim() || !skillName || !rubric.trim()} onPress={() => onAdd({
+        kind: 'text', prompt: prompt.trim(), skill: { id: skillName, label: skillName }, rubric: rubric.trim(),
+        ...(publicCriteria.trim() ? { publicCriteria: publicCriteria.trim() } : {}),
+      })} />
+      <Button label="Cancel question" onPress={onCancel} />
+    </View>
+  </View>;
 }
 
 function marks(answer: AssessmentAnswer): Point[] { return Array.isArray(answer) ? answer as Point[] : []; }
@@ -233,7 +382,7 @@ function Attempt({ item, attempt, deferred, review }: {
   </View>;
 }
 
-function EvaluationCriteria({ item }: { item: AssessmentItem }) {
+function EvaluationCriteria({ item }: { item: Pick<AssessmentItem, 'publicCriteria'> }) {
   if (!item.publicCriteria) return null;
   return <View style={styles.item}>
     <Text style={styles.heading}>Evaluation criteria</Text>

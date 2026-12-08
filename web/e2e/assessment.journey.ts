@@ -60,11 +60,25 @@ test("Study Plan opens the cited assessment submission and its help after reload
   const [first, revised] = run.responses[0]!.attempts;
   expect(revised?.revisionOf).toBe(first?.id);
   const cited = `${round}?attempt=${first!.id}`;
+  const later = `${round}?attempt=${revised!.id}`;
 
   await page.getByRole("link", { name: "Open study plan" }).click();
-  const link = page.getByRole("link", { name: "View assessment submission" });
+  const tested = page.locator(".study-skill").filter({ hasText: "Safe retries and idempotency" });
+  const untested = page.locator(".study-skill").filter({ hasText: "Cursor pagination" });
+  const link = tested.getByRole("link", { name: "View assessment submission" });
+  const laterLink = tested.getByRole("link", { name: "View later submission" });
+  await expect(tested).toContainText("Solved on your own");
+  await expect(tested).toContainText("Help used on later work");
+  await expect(tested.getByText(/\bHint\b/)).toBeVisible();
+  await expect(untested).toContainText("Not tested yet");
+  await expect(untested.getByRole("link")).toHaveCount(0);
   await expect(link).toHaveAttribute("href", cited);
+  await expect(laterLink).toHaveAttribute("href", later);
   const proof = process.env.LEARNT_E2E_PROOF === "1";
+  if (proof) {
+    const evidencePanel = page.locator("section").filter({ has: page.getByRole("heading", { name: "Per-skill evidence" }) });
+    await evidencePanel.screenshot({ path: testInfo.outputPath("readiness-and-later-help.png"), animations: "disabled" });
+  }
   if (proof) await page.waitForTimeout(1100);
   await link.click();
   await expect(page).toHaveURL(host.origin + "/" + cited);
@@ -87,12 +101,15 @@ test("Study Plan opens the cited assessment submission and its help after reload
     await page.waitForTimeout(1800);
   }
 
-  await page.evaluate((hash) => { location.hash = hash; }, `${round}?attempt=${revised!.id}`);
+  await page.goBack();
+  await laterLink.click();
+  await expect(page).toHaveURL(host.origin + "/" + later);
   const revision = page.getByRole("group", { name: "Submission 2 · Revision", exact: true });
   await expect(revision).toBeFocused();
   await expect(revision).toContainText(revisedAnswer);
   await expect(revision).toContainText(hint);
   await page.goBack();
+  await link.click();
   await expectCitedSubmission();
 });
 
