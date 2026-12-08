@@ -3,7 +3,7 @@ import { ActivityIndicator, NativeModules, useColorScheme, Pressable, ScrollView
 import { ANNOTATION_INKS, MAX_PROMPT_SHARE_BYTES, pruneMissingRecentLessons, TEXT_SIZES, type HostApi, type Lesson, type LessonPackManifest,
   type PackDependencyIssue, type SearchResult, type StudyGoalSummary, type StudyPlan } from '@learnt/protocol';
 import { connect, connectRestoredLibrary, type MacHostConnection, type RestoredLibraryLaunch } from './host';
-import { LessonView } from './LessonView';
+import { EmbeddedClassroom, LessonView } from './LessonView';
 import { HomeView } from './HomeView';
 import { StudyPlanView, type RescheduleRefresh } from './StudyPlanView';
 import { AssessmentView, type AssessmentTarget } from './AssessmentView';
@@ -37,6 +37,8 @@ interface Props {
 
 type Panel = 'home' | 'lesson' | 'bank' | 'search' | 'concepts' | 'plan' | 'assessment' | 'practice' | 'catalog';
 type GoalConcept = { goalId: string; conceptId: string };
+type ClassroomEvidence = { goalId: string; lessonId: string; attemptId: string };
+type Navigation = { panel: Panel; goalConcept?: GoalConcept } | { panel: 'classroom-evidence'; classroomEvidence: ClassroomEvidence };
 
 function InstalledPackRow({ pack, packageSequence, api, styles, onOpen }: {
   pack: LessonPackManifest; packageSequence: number; api: Pick<HostApi, 'installedPackDependencyIssues'>;
@@ -126,9 +128,11 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
   const [packsError, setPacksError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(lessonId ?? null);
   /** The active sidebar destination. */
-  const [{ panel, goalConcept }, setNavigation] = useState<{ panel: Panel; goalConcept?: GoalConcept }>({
+  const [navigation, setNavigation] = useState<Navigation>({
     panel: lessonId ? 'lesson' : 'home',
   });
+  const { panel } = navigation;
+  const goalConcept = 'goalConcept' in navigation ? navigation.goalConcept : undefined;
   const setPanel = (panel: Panel, goalConcept?: GoalConcept) => setNavigation({ panel, goalConcept });
   const [searchReturn, setSearchReturn] = useState<SearchReturn>();
   const openSearch = () => {
@@ -611,8 +615,25 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
                   setSelectedGoal((current) => current === planGoal ? id : current);
                   refresh();
                 }}
-                onAssessment={(target) => { setAssessmentTarget(target); setPanel('assessment'); }} />
+                onAssessment={(target) => { setAssessmentTarget(target); setPanel('assessment'); }}
+                onClassroomAttempt={(goalId, lessonId, attemptId) => {
+                  setNavigation({ panel: 'classroom-evidence', classroomEvidence: { goalId, lessonId, attemptId } });
+                }} />
               : !visiblePlan && <Text style={styles.muted}>Opening your study plan…</Text>}
+          </>
+        ) : navigation.panel === 'classroom-evidence' ? (
+          <>
+            <View style={styles.libraryBanner}>
+              <Pressable accessibilityRole="button" testID="back-to-study-goal" onPress={() => {
+                setSelectedGoal(navigation.classroomEvidence.goalId);
+                setPanel('plan');
+              }}>
+                <Text style={styles.link}>Back to study goal</Text>
+              </Pressable>
+            </View>
+            <EmbeddedClassroom style={styles.main} deviceAppearance={deviceAppearance}
+              request={{ mode: 'canvas', id: 0, draft: '', windowId, hostUrl: conn.hostUrl,
+                lessonId: navigation.classroomEvidence.lessonId, attemptId: navigation.classroomEvidence.attemptId }} />
           </>
         ) : panel === 'assessment' ? (
           <AssessmentView key={assessmentTarget?.attemptId ?? assessmentTarget?.runId ?? 'library'} conn={conn} target={assessmentTarget} onOpenLesson={openLesson} />

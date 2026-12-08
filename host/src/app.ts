@@ -322,18 +322,20 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     }
     const lessonId = url.searchParams.get("lesson") ?? "";
     store.lessonRow(lessonId);
+    const attemptId = url.searchParams.get("attempt");
     const questionId = url.searchParams.get("question");
     const version = Number(url.searchParams.get("version"));
     const messageId = url.searchParams.get("message");
     const at = url.searchParams.get("at");
     const canvasSequence = Number(at);
     const question = questionId && Number.isSafeInteger(version) && version >= 1;
-    const source = !question && messageId && at && /^\d+$/.test(at) && Number.isSafeInteger(canvasSequence);
-    const path = question
+    const source = !attemptId && !question && messageId && at && /^\d+$/.test(at) && Number.isSafeInteger(canvasSequence);
+    const lessonPath = searchLink({ kind: "lesson", lessonId });
+    const path = attemptId ? `${lessonPath}?attempt=${encodeURIComponent(attemptId)}` : question
       ? searchLink({ kind: "question", lessonId, questionId, version, messageId: null })
-      : source ? notebookSourceLink(lessonId, { messageId, canvasSequence }) : searchLink({ kind: "lesson", lessonId });
+      : source ? notebookSourceLink(lessonId, { messageId, canvasSequence }) : lessonPath;
     res.writeHead(303, {
-      location: `/?mac=1${source ? "&notebookSource=1" : ""}#${path}`,
+      location: `/?mac=1${attemptId ? "&attemptPreview=1" : source ? "&notebookSource=1" : ""}#${path}`,
       "set-cookie": `${SESSION_COOKIE}=${session}; HttpOnly; Path=/; SameSite=strict`,
       "cache-control": "no-store",
       "referrer-policy": "no-referrer",
