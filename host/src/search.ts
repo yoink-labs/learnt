@@ -498,7 +498,11 @@ export class LibrarySearch {
       SELECT c.id FROM object_revisions origin JOIN canvas_objects c ON c.id = origin.object_id
       WHERE origin.lesson_id = ? AND origin.asset_hash = ? AND origin.revision = 1 AND c.deleted = 0
         AND COALESCE(json_extract(origin.payload_json, '$.importSource.page'), 0) = ?
-      ORDER BY c.created_at, c.id LIMIT 1`, lessonId, hash, page);
+      ORDER BY (c.id IN (
+        SELECT json_extract(state_json, '$.anchorId') FROM canvas_objects
+        WHERE lesson_id = ? AND deleted = 0 AND json_type(state_json, '$.transcription') = 'object'
+          AND trim(json_extract(state_json, '$.text')) != ''
+      )) DESC, c.created_at, c.id LIMIT 1`, lessonId, hash, page, lessonId);
     if (placement) return { kind: "object", lessonId, objectId: s(placement.id) };
     const message = this.db.get(`
       SELECT m.id FROM messages m

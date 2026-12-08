@@ -292,6 +292,23 @@ describe("GET /search", () => {
 });
 
 describe("lesson asset captions", () => {
+  it("opens a caption at its transcribed placement when the same photo was placed twice", () => {
+    const l = library();
+    const lesson = l.lesson("Worksheet copies");
+    l.db.run("INSERT INTO assets (hash, mime, size, width, height, created_at) VALUES (?, 'image/png', 10, 80, 120, 'now')", HASH);
+    const photo = { kind: "image", x: 0, y: 0, width: 80, height: 120, assetHash: HASH };
+    l.create(lesson, photo, "first");
+    l.create(lesson, photo, "second");
+    const tutor = l.tutorTurn(lesson);
+    l.create(lesson, { kind: "text", x: 90, y: 0, width: 80, height: 30, text: "$$x=2$$",
+      anchorId: "second", transcription: { photoRevision: 1, line: 1 } }, "line", tutor);
+    updateLessonAsset(l.store, lesson, HASH, 0, { caption: "Algebra exercise" });
+    const location = () => l.find("Algebra exercise", "diagrams").results[0]?.location;
+    expect(location()).toEqual({ kind: "object", lessonId: lesson, objectId: "second" });
+    l.remove(lesson, "line", 1);
+    expect(location()).toEqual({ kind: "object", lessonId: lesson, objectId: "first" });
+  });
+
   it("keeps identical PDF page images distinct through placement, deletion, restoration and reindexing", () => {
     const l = library();
     const lessonId = l.lesson("Worksheet");
