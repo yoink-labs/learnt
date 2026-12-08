@@ -5,7 +5,7 @@ import WebSocket from "ws";
 import {
   activeQuestion, HttpError, isQuestionOpen, markBox, MARK_SIZE, newCommandId, openLessonFeed, questionOptions, WORLD_LIMIT,
   type CancelTurnResult, type Lesson, type LessonCommand, type LessonFeedState, type LessonQuestions, type LessonSnapshot,
-  type PracticeCardResult, type QuestionState, type ReadingState, type RecordEvidenceResult, type SubmitAnswerResult, type Turn,
+  type PracticeCardResult, type QuestionState, type ReadingState, type RecordEvidenceResult, type SaveCardResult, type SubmitAnswerResult, type Turn,
 } from "@learnt/protocol";
 import { MAX_MESSAGE } from "./protocol.ts";
 import { BANK_HELP, terminalBank } from "./terminalBank.ts";
@@ -229,6 +229,11 @@ export async function runTerminal(
       return;
     }
     pending = undefined;
+    if (command.kind === "card.save") {
+      const { created } = result as SaveCardResult;
+      write(created ? "Question saved. Use :bank to find it." : "Question already saved. Use :bank to find it.");
+      return;
+    }
     const view = current!;
     if (command.kind === "message.send") {
       view.practice = undefined;
@@ -330,6 +335,12 @@ export async function runTerminal(
     if (pending) throw new Error("Use :retry to resolve the pending command first.");
     const question = view.question?.question;
     switch (verb) {
+      case ":save": {
+        if (arg) throw new Error("Use :save on its own.");
+        if (!question) throw new Error("No question is displayed. Use :show to refresh.");
+        await dispatch(lessonId, { commandId: newCommandId(), kind: "card.save", questionId: question.id });
+        break;
+      }
       case ":stop": {
         if (arg) throw new Error("Use :stop on its own.");
         const turn = (await api.snapshot(lessonId)).turns.find(({ status }) => status === "streaming");

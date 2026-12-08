@@ -6,6 +6,80 @@ import { runTerminal } from "../src/terminal.ts";
 import { connectTerminal, listenForTerminal } from "../src/terminalLaunch.ts";
 import { cid, startHost, tempDir } from "./harness.ts";
 
+it("saves the displayed question once across a lost receipt and a second save, then revisits it", async () => {
+  const dir = tempDir();
+  const browser = await startHost(dir, { adapter: "demo", tutor: new DemoAdapter(0) });
+  const close = await listenForTerminal(dir, browser.port, browser.host.auth);
+  try {
+    const lesson = await browser.createLesson("How GPS finds you");
+    const ids = gpsIds(lesson);
+    const questionId = ids.step("ab");
+    const path = `/api/v1/lessons/${lesson}`;
+    await browser.send(lesson, "How does GPS find my position?");
+    const original = await browser.waitSettled(lesson);
+    const point = GPS_FIXTURE.receiver;
+    const mark = await browser.post(`${path}/commands`, {
+      commandId: cid(), kind: "object.create", object: { kind: "mark", ...markBox(point) },
+    });
+    expect(mark.status, mark.text).toBe(200);
+    const first = await browser.post(`${path}/commands`, {
+      commandId: cid(), kind: "question.submit", questionId, questionVersion: 1, markIds: [mark.json().result.object.id],
+    });
+    expect(first.status, first.text).toBe(200);
+    const connection = await connectTerminal(dir, browser.port);
+    const send = connection.api.command;
+    const saves: { lessonId: string; command: LessonCommand }[] = [];
+    connection.api.command = async <R>(lessonId: string, command: LessonCommand) => {
+      const receipt = await send<R>(lessonId, command);
+      if (command.kind === "card.save") {
+        saves.push({ lessonId, command });
+        if (saves.length === 1) throw new HttpError(0, "network", "Lost save receipt.");
+      }
+      return receipt;
+    };
+    async function terminal(script: string): Promise<string> {
+      let transcript = "";
+      const output = new Writable({ write(chunk, _encoding, done) { transcript += chunk.toString(); done(); } });
+      await runTerminal(connection, Readable.from([script]), output);
+      return transcript;
+    }
+
+    const saved = await terminal(":help\n:lessons\n:open 1\n:save 2\n:save\n:save\n:retry\n:save\n:bank\n:quit\n");
+    expect(saved).toContain(":save             Save the current question to the bank");
+    expect(saved).toContain("Use :save on its own.");
+    expect(saved).toContain("Lost save receipt. Use :retry to resend the same command.");
+    expect(saved).toContain("Use :retry to resolve the pending command first.");
+    expect(saved).toContain("Question saved. Use :bank to find it.");
+    expect(saved).toContain("Question already saved. Use :bank to find it.");
+    expect(saved).toContain("Saved cards\n1. How GPS finds you");
+    expect(saves).toHaveLength(3);
+    expect(saves[0]).toMatchObject({ lessonId: lesson, command: { kind: "card.save", questionId } });
+    expect(saves[1]).toEqual(saves[0]);
+    expect(saves[2]).toMatchObject({ lessonId: lesson, command: { kind: "card.save", questionId } });
+    expect(saves[2]!.command.commandId).not.toBe(saves[0]!.command.commandId);
+    const { cards } = await connection.api.bank();
+    expect(cards).toHaveLength(1);
+    expect(cards[0]!.card).toMatchObject({ questionId, savedBy: "learner" });
+
+    const ring = original.objects.find(({ id }) => id === ids.ring("a"))!;
+    const moved = await browser.post(`${path}/commands`, {
+      commandId: cid(), kind: "object.update", objectId: ring.id, expectedRevision: ring.revision,
+      patch: { text: "Moved satellite", x: ring.x + 40 },
+    });
+    expect(moved.status, moved.text).toBe(200);
+    const output = await terminal(":bank\n:revisit 1\n:quit\n");
+    expect(output.split("Revisit · How GPS finds you")[0]).toContain("Moved satellite");
+    const revisit = output.split("Revisit · How GPS finds you")[1]!;
+    expect(revisit).toContain("Mark every point where rings A and B cross");
+    expect(revisit).toContain("Original diagram (frozen at sequence ");
+    expect(revisit).toContain('Distance ring "Satellite A", center (180, 170), radius 150');
+    expect(revisit).toContain(`First answer (preserved)\n  1 mark placed: (${point.x}, ${point.y})`);
+    expect(revisit).not.toContain("Moved satellite");
+  } finally {
+    await close();
+  }
+});
+
 it("revisits the original saved exchange after canvas edits without writing an attempt", async () => {
   const dir = tempDir();
   const browser = await startHost(dir, { adapter: "demo", tutor: new DemoAdapter(0) });
