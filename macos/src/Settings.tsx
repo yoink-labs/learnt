@@ -4,17 +4,19 @@ import {
   ANNOTATION_INKS, chooseDefaultTutor, consultantChoices, DEFAULT_APPEARANCE, editableRouting, handoffLabel, HttpError, moveFallback,
   newCommandId, withConsultants, SET_BY_LABEL, TEXT_SIZES, type DeviceAppearance, type SettingsSnapshot, type SetBy, type TutorRouting, type SettingsEdit,
 } from '@learnt/protocol';
+import { DeviceSettings, NativeLibraryData } from './DataSettings';
 import { LearningSettingsView } from './LearningSettings';
 import { PromptSettings } from './PromptSettings';
 import { ProfileSettings } from './ProfileSettings';
 import { LibraryBackup } from './LibraryBackup';
+import type { SettingsConnection } from './host';
 import { ClassroomAppearance } from './ClassroomAppearance';
 import { DEFAULT_MAC_DEVICE_APPEARANCE, type MacShortcuts, type ChangeAppearance, type ShortcutCapture } from './appearance';
-import type { HostConnection } from './host';
 import type { colors } from './theme';
 
 interface Props {
-  conn: Pick<HostConnection, 'api' | 'hostUrl'> | null;
+  conn: SettingsConnection | null;
+  windowId?: string;
   appearance: DeviceAppearance;
   change: ChangeAppearance;
   macShortcuts?: MacShortcuts;
@@ -35,12 +37,14 @@ const headings = {
   appearance: 'Appearance & accessibility',
   learning: 'Learning & tutoring',
   'study-time': 'Study time',
+  devices: 'Devices and connection',
   library: 'Library and data',
 };
 
-export function Settings({ conn, appearance, change, macShortcuts, captureShortcut, colors: palette, open, backup, initialSection, choosePromptFile }: Props) {
+export function Settings({ conn, windowId, appearance, change, macShortcuts, captureShortcut, colors: palette, open, backup, initialSection, choosePromptFile }: Props) {
   const [section, setSection] = useState<keyof typeof headings>(initialSection ?? (backup?.restoredTitle ? 'library' : 'models'));
   const [search, setSearch] = useState('');
+  const [backupVersion, setBackupVersion] = useState(0);
   const [cache, setCache] = useState(() => conn ? lastSeenByHost.get(conn.hostUrl) : undefined);
   const [offline, setOffline] = useState(!conn);
   const [checkingHost, setCheckingHost] = useState(!!conn);
@@ -132,6 +136,8 @@ export function Settings({ conn, appearance, change, macShortcuts, captureShortc
   const showProfile = profileAvailable && query.split(/\s+/).every((word) =>
     'profile learner display name timezone time zone about you description weekly availability study days minutes'.includes(word));
   const showModels = 'models default tutor auto routing reasoning effort fallback triggers consultant provider background connections recent routes'.includes(query);
+  const showDevices = Platform.OS === 'macos' && 'devices and connection phone pair revoke lan tailscale relay fingerprint'.includes(query);
+  const showLibrary = 'library and data storage assets downloads personal backups save open restore export'.includes(query);
   const showPrompts = 'prompts teaching focus import export'.includes(query);
   const showLearning = query.split(/\s+/).every((word) => 'learning tutoring topic pace observation evidence coaching preferences goals focuses lessons archive restore delete'.includes(word));
   const showTime = query.split(/\s+/).every((word) => 'study time tracking idle focus targets reminders minutes correction review intervals'.includes(word));
@@ -139,11 +145,10 @@ export function Settings({ conn, appearance, change, macShortcuts, captureShortc
   const showAppearance = macShortcuts ? query.split(/\s+/).every((word) =>
     `${appearanceTerms} default chat and canvas split on-screen math shortcuts rebind reset equation editor notebook selection search library`.includes(word))
     : appearanceTerms.includes(query);
-  const showLibrary = !!backup && 'library and data personal backups save open restore'.includes(query);
 
   return <View style={styles.root}>
     {offline && <View style={styles.banner} accessibilityRole="alert">
-      <Text style={styles.warning}>{snapshot?.host ?? 'The Mac host'} is unreachable. {cache ? `Last seen ${new Date(cache.at).toLocaleString()}.` : 'No previous connection.'}</Text>
+      <Text style={styles.warning}>{section === 'devices' ? `Settings from ${snapshot?.host ?? 'the Mac host'} are unavailable.` : `${snapshot?.host ?? 'The Mac host'} is unreachable.`} {cache ? `Last seen ${new Date(cache.at).toLocaleString()}.` : 'No previous connection.'}</Text>
       {conn && <Button label="Retry" act={() => void refresh()} />}
     </View>}
     {signedOut && <Text style={styles.warning}>Open learnt from its launcher to sign in to the Mac host.</Text>}
@@ -157,12 +162,14 @@ export function Settings({ conn, appearance, change, macShortcuts, captureShortc
       {showAppearance && <Button label="Appearance" active={section === 'appearance'} act={() => { setSection('appearance'); setSearch(''); }} />}
       {showPrompts && <Button label={offline ? 'Prompts · Locked' : 'Prompts'} active={section === 'prompts'}
         act={() => { setSection('prompts'); setSearch(''); }} />}
+      {showDevices && <Button label="Devices and connection" active={section === 'devices'}
+        act={() => { setSection('devices'); setSearch(''); }} />}
       {showLearning && <Button label={offline ? 'Learning · Locked' : 'Learning'} active={section === 'learning'}
         act={() => { setSection('learning'); setSearch(''); }} />}
       {showTime && <Button label={offline ? 'Study time · Locked' : 'Study time'} active={section === 'study-time'}
         act={() => { setSection('study-time'); setSearch(''); }} />}
       {showLibrary && <Button label="Library and data" active={section === 'library'} act={() => { setSection('library'); setSearch(''); }} />}
-      {!showProfile && !showModels && !showAppearance && !showPrompts && !showLearning && !showTime && !showLibrary
+      {!showProfile && !showModels && !showAppearance && !showPrompts && !showLearning && !showTime && !showLibrary && !showDevices
         && <Text style={styles.meta}>No settings match.</Text>}
     </View>
     <ScrollView contentContainerStyle={styles.content}>
@@ -171,8 +178,12 @@ export function Settings({ conn, appearance, change, macShortcuts, captureShortc
         snapshot ? <ProfileSettings snapshot={snapshot} save={save} locked={locked || checkingHost}
           readOnly={offline || signedOut} palette={palette} scale={TEXT_SIZES[appearance.textSize]} />
         : <Text style={styles.meta}>{offline ? 'No host settings were cached.' : signedOut ? 'Sign in to view host settings.' : 'Loading settings…'}</Text>
-      ) : section === 'library' && backup ? <LibraryBackup {...backup}
-        conn={conn} locked={locked} palette={palette} scale={TEXT_SIZES[appearance.textSize]} />
+      ) : section === 'devices' && !signedOut ? <DeviceSettings key={conn?.hostUrl} conn={conn} locked={locked} palette={palette} scale={TEXT_SIZES[appearance.textSize]} />
+        : section === 'library' ? <NativeLibraryData key={conn?.hostUrl} conn={conn} locked={locked} palette={palette}
+          scale={TEXT_SIZES[appearance.textSize]} backupVersion={backupVersion} windowId={windowId}>
+          {backup && <LibraryBackup {...backup} conn={conn} locked={locked} palette={palette} scale={TEXT_SIZES[appearance.textSize]}
+            onSaved={() => setBackupVersion((version) => version + 1)} />}
+        </NativeLibraryData>
       : section === 'learning' || section === 'study-time' ? <>
         {error !== '' && <Text style={styles.error} accessibilityRole="alert">{error}</Text>}
         {snapshot ? <LearningSettingsView key={section} snapshot={snapshot} section={section} save={save} correct={correct}

@@ -2,13 +2,14 @@ import { useEffect, useState } from "react";
 import { api } from "../api.ts";
 import { ConceptIcon, BankIcon, CatalogIcon, ClassroomIcon, HomeIcon, SearchIcon, SettingsIcon, StudyIcon } from "./icons.tsx";
 
-export function AppSidebar({ active, lessons: suppliedLessons, classroomId, demo, offline, bankCount }: {
+export function AppSidebar({ active, lessons: suppliedLessons, classroomId, demo, offline, offlineLabel = "Host unreachable", bankCount }: {
   active: "home" | "settings" | "bank" | "library" | "assessments" | "concepts" | "catalog";
   bankCount?: number;
   lessons?: { id: string; label: string }[];
   classroomId?: string;
   demo?: boolean;
   offline?: boolean;
+  offlineLabel?: string;
 }) {
   const [recent, setRecent] = useState<{ id: string; label: string }[]>([]);
   useEffect(() => {
@@ -63,7 +64,7 @@ export function AppSidebar({ active, lessons: suppliedLessons, classroomId, demo
       </nav>
       <div className="sidebar__footer">
         <span className={`status-dot${offline ? " status-dot--off" : ""}`} />
-        {offline ? "Host unreachable" : "Mac host · local library"}
+        {offline ? offlineLabel : "Mac host · local library"}
         {demo && <span className="pill pill--demo">Demo</span>}
       </div>
     </aside>

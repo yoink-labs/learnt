@@ -21,6 +21,7 @@ interface Candidate {
 const unreachable = () => new HttpError(0, "network", "Can't reach the Mac over the configured routes.");
 const revoked = () => new HttpError(401, "unauthorized", "This phone's pairing was revoked on the Mac.");
 const requestTimeout = 10_000;
+const routeDisabledClose = 4403;
 
 function timeout<T>(work: Promise<T>, ms: number, close: () => void): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -42,6 +43,7 @@ export class RemoteClient {
   private preferred: RouteKind | null = null;
   private failed: Candidate | null = null;
   private stopped = false;
+  private readonly failures = new Map<RouteKind, string>();
   isRevoked = false;
 
   constructor(private readonly paired: PairedHost, private readonly platform: Platform) {
@@ -79,6 +81,10 @@ export class RemoteClient {
   get route() { return this.channel?.candidate.kind ?? null; }
   get preference() { return this.preferred; }
   get routes() { return [...new Set(this.candidates.map(({ kind }) => kind))]; }
+  get connectionIssue() {
+    if (this.channel || !this.failures.size) return null;
+    return this.routes.flatMap((route) => this.failures.get(route) ?? []).join(" ");
+  }
 
   subscribe(listener: () => void) {
     this.listeners.add(listener);
@@ -91,6 +97,7 @@ export class RemoteClient {
     if (preferred === this.preferred && (preferred === null || this.route === preferred)) return;
     this.preferred = preferred;
     this.failed = null;
+    this.failures.clear();
     this.generation++;
     this.connecting = null;
     const old = this.channel;
@@ -120,6 +127,7 @@ export class RemoteClient {
             if (this.channel !== channel) return;
             this.channel = null;
             this.failed = candidate;
+            if (code === routeDisabledClose) this.failures.set(candidate.kind, `${candidate.kind} was disabled on the Mac.`);
             if (code === SIGNED_OUT_CLOSE) {
               this.isRevoked = true;
               this.stopped = true;
@@ -132,6 +140,7 @@ export class RemoteClient {
             if (channel.closeCode === SIGNED_OUT_CLOSE) throw revoked();
             throw unreachable();
           }
+          this.failures.delete(candidate.kind);
           this.channel = channel;
           this.emit();
           return channel;
@@ -142,8 +151,14 @@ export class RemoteClient {
             this.emit();
             throw error;
           }
+          if (generation === this.generation && !this.failures.has(candidate.kind)) {
+            this.failures.set(candidate.kind, candidate.kind === "Relay"
+              ? "Relay could not reach the Mac. Check whether Relay is enabled in Mac Settings."
+              : `${candidate.kind} could not reach the Mac. Check the network and whether this route is enabled.`);
+          }
         }
       }
+      if (generation === this.generation) this.emit();
       throw unreachable();
     })();
     this.connecting = opening;
@@ -275,6 +290,8 @@ class Channel {
     if (session !== this.session || sequence !== this.incoming + 1 || !message) throw new Error("Invalid remote sequence");
     this.incoming++;
     if (message.type === "revoked") return this.close(SIGNED_OUT_CLOSE);
+    if (message.type === "route_disabled") return this.close(routeDisabledClose);
+    if (message.type === "ping") return this.send({ type: "pong", id: message.id });
     if (message.type === "response") {
       const request = this.requests.get(message.id);
       if (!request) return;

@@ -23,6 +23,8 @@ export interface RestoredLibraryLaunch {
   token: string;
 }
 
+export type SettingsConnection = Pick<HostConnection, "hostUrl" | "api" | "recentLibrary">;
+
 /** Only a loopback host is accepted: the token must never leave this Mac. */
 export function loopbackUrl(raw: string | undefined): string | null {
   const m = /^http:\/\/(127\.0\.0\.1|localhost):(\d{1,5})\/?$/.exec(raw ?? '');

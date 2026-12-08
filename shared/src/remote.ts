@@ -94,6 +94,8 @@ export class EncryptedRecords {
     }).catch(() => this.stop()).finally(() => { this.waitingToRead -= packet.length; });
   }
 
+  flush() { return this.outgoing; }
+
   close() { this.closed = true; }
 
   private stop() {
@@ -105,9 +107,12 @@ export class EncryptedRecords {
 export type Hello = { type: "hello"; nonce: string; token: string };
 export type Welcome = { type: "welcome"; nonce: string; session: string; fingerprint: string; revoked?: true };
 export type RequestMessage =
+  | { type: "pong"; id: number }
   | { type: "request"; id: number; method: string; path: string; body?: string }
   | { type: "events"; id: number; action: "open" | "close" | "send"; data?: string };
 export type ResponseMessage =
+  | { type: "route_disabled" }
+  | { type: "ping"; id: number }
   | { type: "response"; id: number; status: number; body: string; contentType?: string; encoding?: "base64" }
   | { type: "events"; id: number; action: "open" | "close" | "message"; code?: number; data?: string };
 export type Envelope<T> = { session: string; sequence: number; message: T };

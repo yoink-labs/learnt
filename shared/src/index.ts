@@ -1,3 +1,5 @@
+export * from "./deviceSettings.ts";
+export * from "./libraryData.ts";
 export * from "./notebook.ts";
 export * from "./host.ts";
 export * from "./glossary.ts";
