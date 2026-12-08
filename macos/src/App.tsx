@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, NativeModules, useColorScheme, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { ANNOTATION_INKS, MAX_PROMPT_SHARE_BYTES, pruneMissingRecentLessons, TEXT_SIZES, type Lesson, type LessonPackManifest, type SearchResult, type StudyPlan } from '@learnt/protocol';
+import { ANNOTATION_INKS, MAX_PROMPT_SHARE_BYTES, pruneMissingRecentLessons, TEXT_SIZES, type Lesson, type LessonPackManifest, type SearchResult, type StudyGoalSummary, type StudyPlan } from '@learnt/protocol';
 import { connect, connectRestoredLibrary, type MacHostConnection, type RestoredLibraryLaunch } from './host';
 import { LessonView } from './LessonView';
 import { HomeView } from './HomeView';
@@ -146,12 +146,15 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
 
   const [assessmentTarget, setAssessmentTarget] = useState<AssessmentTarget | null>(null);
   const [selectedGoal, setSelectedGoal] = useState<string | null>(null);
+  const [studyGoals, setStudyGoals] = useState<{ conn: MacHostConnection; goals: StudyGoalSummary[] }>();
   const [planView, setPlanView] = useState<{ conn: MacHostConnection; goalId: string | null; plan?: StudyPlan | null; error?: string }>();
   const [planRefresh, setPlanRefresh] = useState(0);
   // The cached plan can still be visible after leaving and reopening Study Plan.
   const [rescheduleRefresh, setRescheduleRefresh] = useState<RescheduleRefresh>();
   const planGoal = panel === 'home' ? null : selectedGoal;
   const visiblePlan = planView?.conn === conn && planView?.goalId === planGoal ? planView : undefined;
+  const activeGoals = studyGoals?.conn === conn ? studyGoals.goals : [];
+  const currentGoal = planGoal ?? visiblePlan?.plan?.id;
 
   const windowPositions = conn ? transcriptPositions.current.get(conn) ?? new Map<string, TranscriptAnchor | null>() : null;
   if (conn && windowPositions) transcriptPositions.current.set(conn, windowPositions);
@@ -260,6 +263,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
     setLessons([]);
     setSelected(null);
     setSelectedGoal(null);
+    setStudyGoals(undefined);
     setPlanView(undefined);
     setRescheduleRefresh(undefined);
     setPacks(null);
@@ -337,8 +341,16 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
     let timer: ReturnType<typeof setTimeout>;
     const load = async () => {
       let delay = 5000;
+      const library = conn.api.studyLibrary().then((data) => {
+        if (active && activeConnection.current === conn) {
+          setStudyGoals({ conn, goals: data.goals.filter((goal) => !goal.archivedAt) });
+        }
+        return data;
+      });
+      // An explicitly opened plan can still load if the goal list is unavailable.
+      const librarySettled = library.catch(() => undefined);
       try {
-        const plan = planGoal ? await conn.api.studyPlan(planGoal) : (await conn.api.studyLibrary()).active;
+        const plan = planGoal ? await conn.api.studyPlan(planGoal) : (await library).active;
         if (!active || activeConnection.current !== conn) return;
         setPlanView({ conn, goalId: planGoal, plan });
         if (plan?.research === 'working') delay = 1000;
@@ -350,6 +362,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
           error: err instanceof Error ? err.message : 'Could not open the study plan.',
         }));
       } finally {
+        await librarySettled;
         if (active && activeConnection.current === conn) timer = setTimeout(load, delay);
       }
     };
@@ -537,6 +550,19 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
               onPlan={(id) => { setSelectedGoal(id); setPanel('plan'); refresh(); }} />
           ) : panel === 'plan' ? (
           <>
+            {activeGoals.some((goal) => goal.id !== currentGoal) && <View style={styles.goalPicker}>
+              <Text style={styles.libraryLabel}>Study goals</Text>
+              <ScrollView horizontal style={styles.goalOptions} contentContainerStyle={styles.goalOptionsContent}>
+                {activeGoals.map((goal) => (
+                  <Pressable key={goal.id} testID={`study-goal-${goal.id}`} accessibilityRole="button"
+                    accessibilityState={{ selected: goal.id === currentGoal }}
+                    style={[styles.lessonRow, goal.id === currentGoal && styles.lessonRowActive]}
+                    onPress={() => { if (goal.id !== currentGoal) setSelectedGoal(goal.id); }}>
+                    <Text style={styles.lessonTitle}>{goal.title}</Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            </View>}
             {visiblePlan?.error && <>
               <Text style={styles.errorPad} accessibilityRole="alert">{visiblePlan.error}</Text>
               <Pressable onPress={refresh} accessibilityRole="button"><Text style={styles.link}>Retry loading study plan</Text></Pressable>
@@ -640,6 +666,9 @@ function makeStyles(colors: typeof import('./theme').colors, scale: number) { re
   libraryBanner: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12,
     paddingHorizontal: 14, paddingVertical: 10, backgroundColor: colors.sidebar, borderBottomWidth: 1, borderBottomColor: colors.hairline },
   libraryLabel: { color: colors.text, fontWeight: '600', fontSize: 13 * scale, flexShrink: 1 },
+  goalPicker: { paddingHorizontal: 14, paddingTop: 12, paddingBottom: 6, gap: 4, borderBottomWidth: 1, borderBottomColor: colors.hairline },
+  goalOptions: { flexGrow: 0 },
+  goalOptionsContent: { alignItems: 'center' },
   packVersion: { marginTop: 3, color: colors.secondary, fontSize: 11 },
   packActivityRow: { paddingLeft: 24 },
   main: { flex: 1 },
