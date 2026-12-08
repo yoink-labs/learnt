@@ -141,7 +141,7 @@ async function main(argv: string[]): Promise<void> {
         return { api: createHostApi({ baseUrl }), headers: { authorization: "" }, eventsUrl: `ws://127.0.0.1:${port}${API_PREFIX}/events` };
       });
       await runTerminal(connection, undefined, undefined, {
-        dataDir: settings.dataDir, reconnect: async () => (await reconnect()).api,
+        dataDir: settings.dataDir, reconnect,
       });
     } catch (err) {
       console.error("learnt: " + (err instanceof Error ? err.message : String(err)));
