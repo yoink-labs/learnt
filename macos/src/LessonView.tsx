@@ -213,7 +213,7 @@ function TurnStatus({ turn, retryable, retry, onRetry, styles }: { turn: Turn; r
 const submitOnEnter = { submitKeyEvents: [{ key: 'Enter' }] } as object;
 
 interface ClassroomRequest {
-  mode: 'canvas' | 'attach' | 'assets';
+  mode: 'chat' | 'canvas' | 'attach' | 'assets';
   objectId?: string;
   question?: QuestionVersionRef;
   id: number;
@@ -246,7 +246,7 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
   windowId: string;
   positions: Map<string, TranscriptAnchor | null>;
   onOpen: (id: string, messageId?: string) => void;
-  onStudy: () => void;
+  onStudy: (goalId?: string) => void;
   target?: SearchLocation;
   diagramPreview?: DiagramPreview;
   colors: typeof import('./theme').colors;
@@ -315,17 +315,21 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
     return kept;
   }, [notebookObjects]);
   const [notebook, setNotebook] = useState(target?.kind === 'notebook');
-  const [embedded, setEmbedded] = useState(target?.kind === 'question');
+  const question = target?.kind === 'question' ? { questionId: target.questionId, questionVersion: target.version } : undefined;
+  const diagnostic = state?.diagnostic;
+  const openDiagnostic = !!diagnostic && !target;
+  const [embeddedOverride, setEmbedded] = useState<boolean>();
+  const embedded = embeddedOverride ?? (openDiagnostic || !!question);
   const showStudyTimer = !!state && !embedded && !settingsOpen;
   const studyTimer = useStudyTimer(conn.api, lessonId, showStudyTimer);
-  const [request, setRequest] = useState<ClassroomRequest>(() => ({
-    mode: 'canvas', id: 0, draft: '',
-    ...(target?.kind === 'question' && { question: { questionId: target.questionId, questionVersion: target.version } }),
-  }));
+  const [request, setRequest] = useState<ClassroomRequest>();
+  const classroomRequest: ClassroomRequest = request ?? (openDiagnostic
+    ? { mode: 'chat', id: 1, draft: '' }
+    : { mode: 'canvas', id: 0, draft: '', ...(question && { question }) });
   const forwarded = useRef<{ draft: string; since: number; revision: number } | null>(null);
   const openClassroom = (mode: ClassroomRequest['mode'], objectId?: string) => {
     if (mode === 'attach' && draft) forwarded.current = { draft, since: Date.now(), revision: draftState.revision() };
-    setRequest((previous) => ({ mode, objectId, draft: mode === 'attach' ? draft : '', id: previous.id + 1 }));
+    setRequest((previous) => ({ mode, objectId, draft: mode === 'attach' ? draft : '', id: (previous?.id ?? classroomRequest.id) + 1 }));
     if (!objectId) setNotebook(false);
     setEmbedded(true);
   };
@@ -553,6 +557,9 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
       <View style={styles.header}>
         <Text style={styles.title} numberOfLines={1} testID="lesson-title">{state?.title ?? 'Loading…'}</Text>
         <View style={styles.headerActions}>
+          {diagnostic && <Pressable onPress={() => onStudy(diagnostic.goalId)} accessibilityRole="button" testID="diagnostic-study-plan">
+            <Text style={styles.buttonSecondaryText}>Back to study plan</Text>
+          </Pressable>}
           <Pressable onPress={() => embedded ? setEmbedded(false) : openClassroom('canvas')} accessibilityRole="button">
             <Text style={styles.buttonSecondaryText}>{embedded ? (notebook ? 'Back to notebook' : 'Back to chat') : 'Canvas'}</Text>
           </Pressable>
@@ -620,7 +627,7 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
             {origin && <Action styles={styles} label="Keep exploring" onPress={() => setHideSlot(true)} />}
             {pending.suggestedDate && <Action styles={styles} label="Accept slot" onPress={acceptSlot} disabled={exploreBusy} />}
             <Action styles={styles} label="Dismiss" onPress={() => setHideSlot(true)} />
-            <Action styles={styles} label="Study plan" onPress={onStudy} />
+            <Action styles={styles} label="Study plan" onPress={() => onStudy()} />
           </View>
         </View>
       )}
@@ -815,7 +822,7 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
       </View>
       {state && <View style={[styles.embedded, !embedded && styles.concealed]}
         accessibilityElementsHidden={!embedded} pointerEvents={embedded ? 'auto' : 'none'}>
-        <EmbeddedClassroom style={styles.content} deviceAppearance={appearance} shortcut={embeddedShortcut} request={{ ...request, lessonId, windowId, hostUrl: conn.hostUrl }} />
+        <EmbeddedClassroom style={styles.content} deviceAppearance={appearance} shortcut={embeddedShortcut} request={{ ...classroomRequest, lessonId, windowId, hostUrl: conn.hostUrl }} />
       </View>}
       </View>
     </View>

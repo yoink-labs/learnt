@@ -16,7 +16,7 @@ import type { Attempt, PhotoAnswerTarget, QuestionCommand, QuestionEvent, Questi
 import type { ObservationCommand, ObservationRecordedEvent } from "./observations.ts";
 import type { BankCommand, CardSavedEvent } from "./bank.ts";
 import type { PackLessonMaterial } from "./packages.ts";
-import type { StudyDiagnostic } from "./study.ts";
+import type { StudyChangeDecision, StudyChangeProposal, StudyDiagnostic } from "./study.ts";
 
 import type { ObjectReference, SelectionAttachment, SelectionReference } from "./discussion.ts";
 
@@ -93,6 +93,7 @@ export interface LessonSnapshot {
   coaching?: CoachingState;
   packMaterial?: PackLessonMaterial;
   diagnostic?: StudyDiagnostic;
+  studyChanges?: StudyChangeProposal[];
 }
 
 // ---------------------------------------------------------------- commands
@@ -152,7 +153,7 @@ export interface PlaceAssetCommand {
   y: number;
 }
 
-export type LessonCommand = PlaceAssetCommand | KeepReplyCommand | SendMessageCommand | CancelTurnCommand | RetryTurnCommand | ObjectCommand | HistoryCommand | QuestionCommand | ObservationCommand | BankCommand | NotebookCommand | CoachingCommand;
+export type LessonCommand = PlaceAssetCommand | KeepReplyCommand | SendMessageCommand | CancelTurnCommand | RetryTurnCommand | ObjectCommand | HistoryCommand | QuestionCommand | ObservationCommand | BankCommand | NotebookCommand | CoachingCommand | StudyChangeDecision;
 export type LessonCommandKind = LessonCommand["kind"];
 
 export interface CreateLessonRequest {
@@ -273,6 +274,7 @@ export type LessonEvent =
   | ObservationRecordedEvent
   | StudyChangedEvent
   | StudyDiagnosticFinishedEvent
+  | EventBase<"study.change_proposal", StudyChangeProposal>
   | CardSavedEvent
   | NotebookPageEvent
   | NotebookOrderEvent

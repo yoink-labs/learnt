@@ -462,6 +462,15 @@ export function strongest(a: StatusBasis, b: StatusBasis): StatusBasis {
   return STATUS_RANK[b.status] > STATUS_RANK[a.status] || (!a.attemptId && b.attemptId) ? b : a;
 }
 
+export function isQuestionOpen(
+  { question, attempts, evidence }: Pick<QuestionState, "attempts" | "evidence"> & { question: Pick<Question, "version"> },
+  advanceAfterSubmission = false,
+): boolean {
+  return !attempts.some((a) => a.questionVersion === question.version &&
+    (advanceAfterSubmission || a.result.correct || ("kind" in a.result && (a.result.kind === "open_text" || a.result.kind === "code")))) &&
+    !evidence.some((e) => e.questionVersion === question.version && e.kind === "skip");
+}
+
 /**
  * The question the learner is on: the latest open fresh exercise (S12 — the
  * tutor just offered it), else the first one asked that is neither answered
@@ -471,10 +480,7 @@ export function strongest(a: StatusBasis, b: StatusBasis): StatusBasis {
 export function activeQuestion<T extends Pick<QuestionState, "attempts" | "evidence"> & { question: Pick<Question, "version"> & Partial<Pick<Question, "target" | "practiceOf">> }>(
   states: readonly T[], advanceAfterSubmission = false,
 ): T | null {
-  const open = (q: T) =>
-    !q.attempts.some((a) => a.questionVersion === q.question.version &&
-      (advanceAfterSubmission || a.result.correct || ("kind" in a.result && (a.result.kind === "open_text" || a.result.kind === "code")))) &&
-    !q.evidence.some((e) => e.questionVersion === q.question.version && e.kind === "skip");
+  const open = (q: T) => isQuestionOpen(q, advanceAfterSubmission);
   // A fresh exercise (S12) or a practice question (S13) is the newest thing the tutor offered: it comes first while open.
   return [...states].reverse().find((q) => (q.question.target || q.question.practiceOf) && open(q)) ?? states.find(open) ?? states.at(-1) ?? null;
 }

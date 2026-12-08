@@ -7,7 +7,7 @@ await mkdir('build', { recursive: true });
 const directory = await mkdtemp('build/interaction-tests-');
 const home = process.argv.includes('--home');
 const suites = home ? ['home'] : ['notebook', 'profile-settings', 'assessment', 'lesson-draft', 'appearance', 'learning-settings', 'offline-lessons', 'math-copy', 'transcript-position', 'pdf-citations', 'offline-practice', 'library-question'];
-if (!home) suites.push('study-plan-recovery', 'study-plan-readiness');
+if (!home) suites.push('study-plan-recovery', 'study-plan-timing', 'study-plan-readiness');
 const selected = process.argv.slice(2).filter((arg) => arg !== '--home');
 if (selected.length) {
   for (const suite of selected) {
@@ -27,7 +27,7 @@ try {
     bundle: true,
     platform: 'node',
     format: 'esm',
-    external: ['react', 'react-test-renderer'],
+    external: ['react', 'react-test-renderer', '@playwright/test'],
     nodePaths: [resolve('node_modules')],
     alias: {
       'react-native': './test/notebook-native.ts',

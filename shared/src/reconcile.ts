@@ -9,7 +9,7 @@ import { isObjectEvent, type CanvasObject } from "./canvas.ts";
 import { applyNotebookPage, orderNotebookPages, type NotebookPage } from "./notebook.ts";
 import type { CoachingState } from "./coaching.ts";
 import type { PackLessonMaterial } from "./packages.ts";
-import type { StudyDiagnostic } from "./study.ts";
+import type { StudyChangeProposal, StudyDiagnostic } from "./study.ts";
 
 export interface Provisional {
   turnId: string;
@@ -34,6 +34,7 @@ export interface LessonViewState {
   coaching?: CoachingState;
   packMaterial?: PackLessonMaterial;
   diagnostic?: StudyDiagnostic;
+  studyChanges?: Record<string, StudyChangeProposal>;
   coachingDraft?: CanvasObject;
   tutorFocus?: TutorViewEvent;
   tutorHighlight?: TutorViewEvent;
@@ -54,6 +55,7 @@ export function fromSnapshot(snapshot: LessonSnapshot): LessonViewState {
     ...(snapshot.coaching && { coaching: snapshot.coaching, coachingDraft: snapshot.objects.find((o) => o.id === snapshot.coaching?.objectId) }),
     ...(snapshot.packMaterial && { packMaterial: snapshot.packMaterial }),
     ...(snapshot.diagnostic && { diagnostic: snapshot.diagnostic }),
+    ...(snapshot.studyChanges && { studyChanges: Object.fromEntries(snapshot.studyChanges.map((proposal) => [proposal.messageId, proposal])) }),
     canvasObjects: Object.fromEntries((snapshot.objects ?? []).map((object) => [object.id, object])),
     needsSnapshot: false,
   };
@@ -86,6 +88,9 @@ export function applyEvent(state: LessonViewState, event: LessonEvent): LessonVi
   switch (event.type) {
     case "study.diagnostic_finished":
       next.diagnostic = event.result;
+      break;
+    case "study.change_proposal":
+      next.studyChanges = { ...state.studyChanges, [event.result.messageId]: event.result };
       break;
     case "notebook.page_changed":
       next.notebook = applyNotebookPage(state.notebook, event.result);
