@@ -10,6 +10,7 @@ import { syncPracticeInBackground } from './practiceStorage';
 import { PracticeView } from './PracticeView';
 import { QuestionBankView } from './QuestionBankView';
 import { SearchView, type SearchReturn } from './SearchView';
+import { CatalogView } from './CatalogView';
 import { ConceptMapView } from './ConceptMapView';
 import { palette } from './theme';
 import { Settings } from './Settings';
@@ -33,7 +34,7 @@ interface Props {
   defaultPackagedLibrary?: boolean;
 }
 
-type Panel = 'home' | 'lesson' | 'bank' | 'search' | 'concepts' | 'plan' | 'assessment' | 'practice';
+type Panel = 'home' | 'lesson' | 'bank' | 'search' | 'concepts' | 'plan' | 'assessment' | 'practice' | 'catalog';
 type GoalConcept = { goalId: string; conceptId: string };
 
 export default function App({ hostUrl, windowId, lessonId, launchError, personalBackupAvailable = false, defaultPackagedLibrary = false }: Props) {
@@ -382,6 +383,12 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
           style={[styles.lessonRow, panel === 'search' && styles.lessonRowActive]}>
           <Text style={styles.lessonTitle}>Search library</Text>
         </Pressable>
+        {conn && <Pressable accessibilityRole="button" testID="open-catalog"
+          onPress={() => { setSettings(null); setPanel('catalog'); }}
+          accessibilityState={{ selected: panel === 'catalog' && !settingsOpen }}
+          style={[styles.lessonRow, panel === 'catalog' && !settingsOpen && styles.lessonRowActive]}>
+          <Text style={styles.lessonTitle}>Catalog</Text>
+        </Pressable>}
         {conn && <Pressable accessibilityRole="button" testID="open-concept-map"
           accessibilityState={{ selected: panel === 'concepts' && !settingsOpen }}
           style={[styles.lessonRow, panel === 'concepts' && !settingsOpen && styles.lessonRowActive]}
@@ -506,6 +513,8 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
           </>
         ) : panel === 'assessment' ? (
           <AssessmentView key={assessmentTarget?.attemptId ?? assessmentTarget?.runId ?? 'library'} conn={conn} target={assessmentTarget} onOpenLesson={openLesson} />
+        ) : panel === 'catalog' ? (
+          <CatalogView api={conn.api} colors={colors} scale={scale} />
         ) : panel === 'search' ? (
           <SearchView
             conn={conn}

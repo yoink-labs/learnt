@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { copyFile, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -16,12 +17,19 @@ import { createHostApi, dueStudyItems, newCommandId, notebookBlockInput, studyDa
   type ObjectCommandResult, type SaveCardCommand, type SaveCardResult, type SharedFocusBundle, type StudyCommand,
   type StudyCommandResult, type SubmitAnswerResult } from '@learnt/protocol';
 import type { HomeAttempt } from '../src/homeQuestionStorage';
+import gridPack from '../../host/src/catalog/grid-pack.json';
+import gridTool from '../../host/src/catalog/grid-tool.json';
+import { API_PREFIX } from '@learnt/protocol';
 
 const hostBundle = resolve('../host/dist/learnt.mjs');
 const WebSocket = createRequire(hostBundle)('ws');
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, WebSocket });
 
-async function startHost(library: string, times?: { before: Date; after: Date }, bundle = hostBundle) {
+async function startHost(
+  library: string,
+  times?: { before: Date; after: Date },
+  { bundle = hostBundle, catalogUrl }: { bundle?: string; catalogUrl?: string } = {},
+) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('LEARNT_')));
   const clock = times ? ['--import', `data:text/javascript,${encodeURIComponent(`
     import { mock } from 'node:test';
@@ -29,7 +37,7 @@ async function startHost(library: string, times?: { before: Date; after: Date },
     process.once('SIGUSR2', () => mock.timers.setTime(${times.after.getTime()}));
   `)}`] : [];
   const child = spawn(process.execPath, [...clock, bundle, '--packaged-host', '1'.repeat(64)], {
-    env: { ...env, LEARNT_DATA_DIR: library, LEARNT_DEMO_DELAY_MS: '0' },
+    env: { ...env, LEARNT_DATA_DIR: library, LEARNT_DEMO_DELAY_MS: '0', LEARNT_CATALOG_URL: catalogUrl },
     stdio: ['pipe', 'pipe', 'inherit'],
   });
   const closed = once(child, 'close');
@@ -91,6 +99,90 @@ function questionFile(path: string) {
     saved: async () => JSON.parse((await read()) ?? '{}') as Record<string, { text: string; attempt?: HomeAttempt }>,
   };
 }
+
+test('Mac Catalog previews an unavailable capability from a curated release feed without installing',
+  { timeout: 20_000 }, async (t) => {
+    const capability = {
+      ...gridTool, id: 'survey-grid', title: 'Survey Grid', tool: 'survey-grid', version: '2.1.0',
+      permissions: ['read_activity', 'run_engine'],
+      engine: { kind: 'npm', package: '@fixture/survey-engine', version: '1.0.0', entry: 'index.js' },
+    };
+    const pack = {
+      ...gridPack, version: '1.2.0', title: 'Surveying a Field', author: 'Field Studies Studio',
+      requires: [{ id: capability.id, minimumVersion: '2.0.0' }],
+      activities: gridPack.activities.map((activity) => ({ ...activity, title: 'Measure the field diagonal', capabilities: [capability.id] })),
+    };
+    const feed = createServer((_request, response) => {
+      response.setHeader('content-type', 'application/json');
+      response.end(JSON.stringify({ schemaVersion: 1, packages: [pack, capability] }));
+    }).listen(0, '127.0.0.1');
+    t.after(() => new Promise<void>((resolve, reject) => feed.close((err) => err ? reject(err) : resolve())));
+    await once(feed, 'listening');
+    const address = feed.address();
+    assert.ok(address && typeof address !== 'string');
+
+    const fixture = await mkdtemp(resolve('build', 'mac-catalog-'));
+    const realFetch = globalThis.fetch;
+    let host: Awaited<ReturnType<typeof startHost>> | undefined;
+    let tree: ReactTestRenderer | undefined;
+    try {
+      host = await startHost(resolve(fixture, 'library'), undefined, { catalogUrl: `http://127.0.0.1:${address.port}/index.json` });
+      const launch = { token: host.token, session: '', ...questionFile(resolve(fixture, 'home-questions.json')) };
+      Object.assign(globalThis, { learntTestLaunch: launch });
+      const catalogRequests: { path: string; method: string; body?: BodyInit | null }[] = [];
+      globalThis.fetch = (input, init) => {
+        const url = new URL(String(input));
+        if (url.origin === host?.hostUrl && url.pathname.startsWith(`${API_PREFIX}/catalog`)) {
+          catalogRequests.push({ path: url.pathname, method: init?.method ?? 'GET', body: init?.body });
+        }
+        return realFetch(input, init);
+      };
+      const { default: App } = await import(new URL('./mac-home-app.mjs?catalog', import.meta.url).href);
+      const hostUrl = host.hostUrl;
+      await act(async () => { tree = create(<App hostUrl={hostUrl} windowId={windowId} />); });
+      await until(() => launch.session, 'native bearer sign-in');
+      assert.deepEqual(catalogRequests, []);
+      const openCatalog = await until(() => tree?.root.findAllByProps({ testID: 'open-catalog' })[0], 'Catalog sidebar button');
+      await act(async () => openCatalog.props.onPress());
+      const row = await until(() => tree?.root.findAllByProps({
+        accessibilityLabel: `Preview ${pack.title}, version ${pack.version}, by ${pack.author}`,
+      })[0], 'the lesson pack from the release feed');
+      const listRequest = { path: `${API_PREFIX}/catalog`, method: 'GET', body: undefined };
+      assert.deepEqual(catalogRequests, [listRequest]);
+
+      await act(async () => row.props.onPress());
+      const previewText = () => tree?.root.findAllByProps({ testID: 'catalog-pack-preview' })[0]
+        ?.findAllByType('NativeText').map((node) => node.children.join('')) ?? [];
+      await until(() => previewText().includes('Installation blocked'), 'the unavailable capability preview');
+      const visible = previewText();
+      for (const expected of [pack.title, `By ${pack.author}`, `Lesson pack · v${pack.version}`, 'Required capabilities',
+        capability.title, 'Unavailable', 'Requires v2.0.0 or later in the same major version',
+        'Content only. This pack requests no permissions.', 'Capability permissions',
+        'Read the activity’s position and content', 'Run its declared engine on the host', 'Used by Measure the field diagonal']) {
+        assert.ok(visible.includes(expected), `Preview should show ${expected}`);
+      }
+      const back = tree!.root.findAllByType('NativePressable').find((button) =>
+        button.findAllByType('NativeText').some((label) => label.children.join('') === 'Back to lesson packs'));
+      assert.ok(back);
+      await act(async () => back.props.onPress());
+      assert.deepEqual(previewText(), []);
+      assert.deepEqual(catalogRequests, [listRequest, {
+        path: `${API_PREFIX}/catalog/preview`, method: 'POST',
+        body: JSON.stringify({ type: 'catalog', kind: 'lesson-pack', id: pack.id, version: pack.version }),
+      }], 'Browsing, previewing and returning to the catalog issue zero install requests');
+
+      const api = createHostApi({ baseUrl: hostUrl, headers: () => ({ authorization: `Bearer ${launch.session}` }) });
+      assert.deepEqual(await api.installedPackages(), { latestSequence: 0, packages: [] });
+      t.diagnostic(`${pack.title} · ${pack.author} · v${pack.version}. ${capability.title} unavailable. Both capability permissions and the affected activity are visible. Catalog requests: GET list, POST preview, 0 installs.`);
+    } finally {
+      globalThis.fetch = realFetch;
+      try { await act(async () => tree?.unmount()); }
+      finally {
+        try { await host?.stop(); }
+        finally { await rm(fixture, { recursive: true, force: true }); }
+      }
+    }
+  });
 
 test('Mac Back from a notebook passage restores the filtered search, selected row and exact scroll offset',
   { timeout: 20_000 }, async (t) => {
@@ -1702,7 +1794,7 @@ test('Mac Study Plan resumes an unanswered diagnostic question and keeps its evi
       const bundle = resolve(fixture, 'learnt.mjs');
       await copyFile(hostBundle, bundle);
       await symlink(resolve('../web/dist'), resolve(fixture, 'web'), 'dir');
-      const { hostUrl, token, stop } = await startHost(resolve(fixture, 'library'), undefined, bundle);
+      const { hostUrl, token, stop } = await startHost(resolve(fixture, 'library'), undefined, { bundle });
       cleanup.unshift(stop);
       const launch = { token, session: '' };
       Object.assign(globalThis, { learntTestLaunch: launch });
