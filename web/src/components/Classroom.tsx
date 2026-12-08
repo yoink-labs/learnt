@@ -1367,7 +1367,8 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
       questionTarget={target?.kind === "question" ? target : undefined}
       draftScope={draftScope}
       pausedCriteria={pausedQuestion?.question.criteria}
-      onPauseQuestion={mode === "ready" && !outbox.first && !outbox.working ? (question) => void pauseQuestion(question) : undefined}
+      onPauseQuestion={(question) => void pauseQuestion(question)}
+      pauseQuestionDisabled={mode !== "ready" || !!outbox.first || outbox.working}
       earlierQuestion={earlierQuestion}
       onAsk={askAbout}
       askShortcut={appearance.shortcuts.ask}

@@ -189,6 +189,7 @@ export interface CanvasPaneProps {
   draftScope?: string;
   pausedCriteria?: Question["criteria"];
   onPauseQuestion?(question: QuestionState): void;
+  pauseQuestionDisabled?: boolean;
   earlierQuestion?: QuestionState | null;
   askShortcut?: string;
   onConnect(object: CanvasObject): void;
@@ -206,7 +207,7 @@ export interface CanvasPaneProps {
 export function CanvasPane({
   lessonId, library, connection, work, notebookLinks, viewport: workViewport, selectedObjectId, searchTarget, onViewport: saveViewport, onPan, onSelect, onTranscribe, canTranscribe,
   onAsk, onConnect, askShortcut, onOpenReply, onKeptReplies, onAttemptPreview, tutorFocus, tutorHighlight, restored, questionSlot, attemptTarget, onWhy, savedCards, onSaveQuestion, savingQuestion, workDraftId,
-  questionPaused, diagnosticFinished, questionTarget, draftScope, pausedCriteria, onPauseQuestion, earlierQuestion,
+  questionPaused, diagnosticFinished, questionTarget, draftScope, pausedCriteria, onPauseQuestion, pauseQuestionDisabled, earlierQuestion,
 }: CanvasPaneProps) {
   const [follow, setFollow] = useState<TutorFollow>({ mode: "idle" });
   const handledFocus = useRef(0);
@@ -1370,6 +1371,7 @@ export function CanvasPane({
             onSave={onSaveQuestion}
             saving={savingQuestion}
             onPause={onPauseQuestion}
+            pauseDisabled={pauseQuestionDisabled}
             draftScope={`learnt:numeric-drafts:${draftScope ?? lessonId}`}
             finished={diagnosticFinished}
             indexedVersion={openedQuestion?.version}
