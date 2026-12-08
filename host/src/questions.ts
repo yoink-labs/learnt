@@ -794,7 +794,7 @@ export class QuestionStore {
       result = gradeNumericAnswer(criteria, answer, parseNumberAnswer(answer)!);
     } else if (criteria.kind === "open_text" && answer !== null) {
       result = { kind: "open_text", status: "ungraded", correct: false, feedback: "Your response was saved for tutor review." };
-    } else if (criteria.kind === "single_choice" && "choices" in upload.answer) {
+    } else if ((criteria.kind === "single_choice" || criteria.kind === "multiple_choice") && "choices" in upload.answer) {
       result = gradeChoiceAnswer(criteria, upload.answer.choices);
     } else if (criteria.kind === "ring_intersection" && "marks" in upload.answer) {
       const rings = criteria.ringIds.map((id) => objects.find((object) => object.id === id)!);

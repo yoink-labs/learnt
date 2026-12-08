@@ -111,6 +111,19 @@ class JourneyTutor extends DemoAdapter {
       sink.completed(revised ? "The dictionary question was revised." : "The dictionary question is ready.", DEMO_MODEL);
       return;
     }
+    if (params.text === "Prepare prime practice" || params.text === "Revise prime practice") {
+      const revised = params.text.startsWith("Revise");
+      const opened = sink.question!({
+        questionId: "prime-choice",
+        prompt: revised ? "Which of these numbers are composite?" : "Which of these numbers are prime?",
+        criteria: { kind: "multiple_choice", options: ["7", "9", "11", "15"], key: revised ? [1, 3] : [0, 2] },
+        solution: revised ? "9 and 15 have factors other than 1 and themselves." : "7 and 11 each have exactly two positive divisors.",
+        skill: { id: "prime-numbers", label: "Prime numbers" },
+      });
+      if (!opened.ok) throw new Error(opened.message);
+      sink.completed(revised ? "The prime question was revised." : "The prime question is ready.", DEMO_MODEL);
+      return;
+    }
     if (params.turnId.startsWith("practice_feedback_")) {
       const attempt = JSON.parse(params.text.split("\n").at(-1)!);
       if (attempt.questionId !== RETRY_EXERCISE.questionId || attempt.questionVersion !== 1
