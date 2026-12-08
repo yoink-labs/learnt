@@ -3,12 +3,13 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
+import { chromium, expect } from '@playwright/test';
 import React from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { createHostApi, dueStudyItems, newCommandId, notebookBlockInput, studyDate, type CanvasObject, type KeepReplyCommand,
@@ -19,14 +20,14 @@ const hostBundle = resolve('../host/dist/learnt.mjs');
 const WebSocket = createRequire(hostBundle)('ws');
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, WebSocket });
 
-async function startHost(library: string, times?: { before: Date; after: Date }) {
+async function startHost(library: string, times?: { before: Date; after: Date }, bundle = hostBundle) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('LEARNT_')));
   const clock = times ? ['--import', `data:text/javascript,${encodeURIComponent(`
     import { mock } from 'node:test';
     mock.timers.enable({ apis: ['Date'], now: ${times.before.getTime()} });
     process.once('SIGUSR2', () => mock.timers.setTime(${times.after.getTime()}));
   `)}`] : [];
-  const child = spawn(process.execPath, [...clock, hostBundle, '--packaged-host', '1'.repeat(64)], {
+  const child = spawn(process.execPath, [...clock, bundle, '--packaged-host', '1'.repeat(64)], {
     env: { ...env, LEARNT_DATA_DIR: library, LEARNT_DEMO_DELAY_MS: '0' },
     stdio: ['pipe', 'pipe', 'inherit'],
   });
@@ -1383,6 +1384,114 @@ test('Mac edits an unstarted duration, refits overflow and preserves a stale dra
     }
   }
 });
+
+test('Mac Study Plan resumes an unanswered diagnostic question and keeps its evidence after finishing early',
+  { timeout: 45_000 }, async () => {
+    const fixture = await mkdtemp(resolve('build', 'diagnostic-journey-'));
+    const cleanup: Array<() => Promise<void>> = [];
+    try {
+      const bundle = resolve(fixture, 'learnt.mjs');
+      await copyFile(hostBundle, bundle);
+      await symlink(resolve('../web/dist'), resolve(fixture, 'web'), 'dir');
+      const { hostUrl, token, stop } = await startHost(resolve(fixture, 'library'), undefined, bundle);
+      cleanup.unshift(stop);
+      const launch = { token, session: '' };
+      Object.assign(globalThis, { learntTestLaunch: launch });
+      const { default: App } = await import(new URL('./mac-home-app.mjs?run=diagnostic', import.meta.url).href);
+      let tree!: ReactTestRenderer;
+      await act(async () => { tree = create(<App hostUrl={hostUrl} windowId={windowId} />); });
+      cleanup.unshift(async () => { await act(async () => tree.unmount()); });
+      await until(() => launch.session, 'native bearer sign-in');
+      const headers = { authorization: `Bearer ${launch.session}` };
+      const api = createHostApi({ baseUrl: hostUrl, headers: () => headers });
+      let goalId = '';
+      await act(async () => {
+        const { result } = await api.studyCommand({ kind: 'study.create', commandId: newCommandId(), target: {
+          title: 'Backend API interview', description: 'Practice safe retries and cursor pagination.',
+          deadline: studyDate('UTC', new Date(Date.now() + 14 * 86_400_000)), timezone: 'UTC', availability: Array(7).fill(60),
+        } });
+        goalId = result.goalId;
+      });
+      await until(async () => (await api.studyPlan(goalId)).research === 'ready', 'goal ready');
+      const hasText = (pattern: RegExp) => tree.root.findAll((node) =>
+        node.type === 'NativeText' && pattern.test(node.children.join(''))).length > 0;
+      const press = async (id: string) => {
+        const button = await until(() => tree.root.findAllByProps({ testID: id }).find((node) => !node.props.disabled), id);
+        await act(async () => { button.props.onPress(); });
+      };
+
+      const browser = await chromium.launch();
+      cleanup.unshift(() => browser.close());
+      const context = await browser.newContext();
+      async function openEmbedded() {
+        const classroom = await until(() => tree.root.findAll((node) => node.type === 'LearntClassroom')[0], 'embedded classroom');
+        assert.equal(classroom.parent?.props.accessibilityElementsHidden, false);
+        const request = classroom.props.request;
+        assert.equal(request.hostUrl, hostUrl);
+        assert.equal(request.mode, 'chat');
+        // Reproduce the AppKit navigation and request for the same host and lesson.
+        const exchange = await context.request.get(`${hostUrl}/auth/embedded?${new URLSearchParams({ lesson: request.lessonId })}`,
+          { headers, maxRedirects: 0 });
+        assert.equal(exchange.status(), 303);
+        const page = await context.newPage();
+        await page.addInitScript(({ request, viewId }) => {
+          Object.assign(window, { learntMacRequest: request, learntMacViewId: viewId });
+        }, { request, viewId: `macview_${request.windowId}` });
+        await page.goto(new URL(exchange.headers().location!, hostUrl).href);
+        return { page, lessonId: String(request.lessonId) };
+      }
+
+      await press('open-study-plan');
+      await until(() => hasText(/^Start diagnostic$/), 'Start diagnostic');
+      await press('study-diagnostic');
+      const started = await openEmbedded();
+      const firstCard = started.page.getByRole('region', { name: 'Question', exact: true });
+      await expect(firstCard).toContainText('Question 1 of 2');
+      await firstCard.getByRole('textbox', { name: 'Your answer' }).fill('1');
+      await firstCard.getByRole('button', { name: 'Check my answer' }).click();
+      await expect(firstCard).toContainText('Question 2 of 2');
+      await firstCard.getByTestId('question-step').first().click();
+      await expect(firstCard.getByTestId('answer-result')).toContainText('Correct');
+      const firstAttempt = (await api.questions(started.lessonId)).questions[0]!.attempts[0]!;
+      assert.equal(firstAttempt.answer, '1');
+      await press('diagnostic-study-plan');
+      await started.page.close();
+      await until(() => hasText(/^Resume diagnostic$/), 'Resume diagnostic');
+      await press('study-diagnostic');
+      const resumed = await openEmbedded();
+      assert.equal(resumed.lessonId, started.lessonId);
+      const resumedCard = resumed.page.getByRole('region', { name: 'Question', exact: true });
+      await expect(resumedCard).toContainText('Question 2 of 2');
+      await expect(resumedCard).toContainText('An API has 53 records');
+      await expect(resumedCard.getByRole('textbox', { name: 'Your answer' })).toHaveValue('');
+      console.log('Mac Study Plan reopened the same diagnostic at unanswered question 2 of 2.');
+
+      await resumed.page.getByRole('button', { name: 'Finish early' }).click();
+      await resumed.page.getByRole('button', { name: 'Finish diagnostic' }).click();
+      await expect(resumed.page.getByRole('region', { name: 'Goal diagnostic' })).toContainText('Diagnostic finished');
+      await expect(resumedCard.getByRole('button', { name: 'Check my answer' })).toHaveCount(0);
+      await press('diagnostic-study-plan');
+      await resumed.page.close();
+      await until(() => hasText(/^Diagnostic finished$/) && hasText(/^Review diagnostic$/)
+        && hasText(/Solved on your own$/) && hasText(/^Still untested: .*Cursor pagination/), 'finished Mac Study Plan with skill evidence');
+      const plan = await api.studyPlan(goalId);
+      assert.ok(plan.diagnosticFinishedAt);
+      assert.deepEqual(plan.items.find((item) => item.id === 'retries')?.evidence,
+        { status: 'independent', lessonId: started.lessonId, attemptId: firstAttempt.id });
+      assert.equal(plan.items.find((item) => item.id === 'paging')?.evidence.status, 'unknown');
+      const { questions } = await api.questions(resumed.lessonId);
+      assert.deepEqual(questions[0]!.attempts, [firstAttempt]);
+      assert.deepEqual(questions[1]!.attempts, []);
+      console.log('Remounted Mac Study Plan showed completion. The first answer remained independent evidence and the second skill stayed untested.');
+    } finally {
+      try {
+        for (const dispose of cleanup) await dispose();
+      } finally {
+        Reflect.deleteProperty(globalThis, 'learntTestLaunch');
+        await rm(fixture, { recursive: true, force: true });
+      }
+    }
+  });
 
 test('Home questions survive two windows, slow writes and a damaged file', async () => {
   let file: string | null = null;

@@ -73,7 +73,7 @@ export function runClassroomTool(
       || call.name === "record_evidence" || call.name === "write_transcription"
       || call.name === "place_photo" || call.name === "propose_study_plan" || call.name === "ask_question" || call.name === "record_observation" || call.name === "correct_observation"
       || call.name === "save_to_bank" || call.name === "compose_notebook" || call.name === "save_questionnaire"
-      || call.name === "create_exploration";
+      || call.name === "create_exploration" || call.name === "propose_study_change";
     const actionScope = publishesEvent ? String(turn.learner_message_id) : turnId;
     const digest = payloadHash(`tool:${lessonId}:${actionScope}`, { name: call.name, args });
     const commandId = `tool_${payloadHash(attemptId, { actionId: call.actionId })}`;
@@ -193,6 +193,10 @@ export function runClassroomTool(
         value = settings.captureGuidanceIn(lessonId, learner, args);
       } else if (study && call.name === "propose_study_plan") {
         const proposed = study.proposeIn(lessonId, String(turn.learner_message_id), args, commandId);
+        value = proposed.proposal;
+        events.push(proposed.event);
+      } else if (study && call.name === "propose_study_change") {
+        const proposed = study.suggestChangeIn(lessonId, String(turn.learner_message_id), args, commandId);
         value = proposed.proposal;
         events.push(proposed.event);
       } else if (questions && call.name === "ask_question") {

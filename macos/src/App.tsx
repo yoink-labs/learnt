@@ -532,7 +532,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
             shortcut={classroomShortcut}
             settingsOpen={settingsOpen}
             onOpen={openLesson}
-            onStudy={() => { setPanel('plan'); refresh(); }}
+            onStudy={(goalId) => { if (goalId) setSelectedGoal(goalId); setPanel('plan'); refresh(); }}
             target={target && target.kind !== 'card' && target.lessonId === selected ? target : undefined}
             diagramPreview={target?.kind === 'object' && target.lessonId === selected ? searchResult?.preview : undefined}
           />

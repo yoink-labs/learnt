@@ -30,6 +30,7 @@ import type {
   Turn,
   TutorRoute,
   SettingsReceipt,
+  StudyChangeProposal,
 } from "@learnt/protocol";
 import { type Database, type Row, utcnow } from "./db.ts";
 import { registerAsset } from "./lessonAssets.ts";
@@ -183,6 +184,13 @@ export class Store {
       const packLesson = this.db.get("SELECT material_json FROM pack_lessons WHERE lesson_id = ?", lessonId);
       const diagnostic = this.diagnosticIn(lessonId);
       const messages = this.db.all("SELECT * FROM messages WHERE lesson_id = ? ORDER BY position", lessonId);
+      const studyChanges = new Map<string, StudyChangeProposal>();
+      for (const row of this.db.all(
+        "SELECT result_json FROM events WHERE lesson_id = ? AND type = 'study.change_proposal' ORDER BY sequence", lessonId,
+      )) {
+        const proposal: StudyChangeProposal = JSON.parse(s(row.result_json));
+        studyChanges.set(proposal.messageId, proposal);
+      }
       // Reply metadata lives in the same completion event used for replay and restore.
       const replyMetadata = new Map(this.db.all(
         `SELECT json_extract(result_json, '$.message.id') AS message_id,
@@ -215,6 +223,7 @@ export class Store {
         ...(coaching && { coaching: JSON.parse(s(coaching.state_json)) }),
         ...(packLesson && { packMaterial: JSON.parse(s(packLesson.material_json)) as PackLessonMaterial }),
         ...(diagnostic && { diagnostic }),
+        ...(studyChanges.size && { studyChanges: [...studyChanges.values()] }),
         objects: this.db
           .all("SELECT * FROM canvas_objects WHERE lesson_id = ? AND deleted = 0 ORDER BY created_at, id", lessonId)
           .map(toCanvasObject),

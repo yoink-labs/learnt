@@ -4,7 +4,7 @@ import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { DemoAdapter, FRACTIONS_FIXTURE, GPS_FIXTURE, type TutorAdapter, type TutorPrompt, type TurnSink } from "@learnt/bridge";
-import { commonIntersections, HttpError, studyDate, type LessonQuestions, type PracticeUpload } from "@learnt/protocol";
+import { commonIntersections, HttpError, studyDate, type LessonCommand, type LessonQuestions, type PracticeUpload } from "@learnt/protocol";
 import { describe, expect, it } from "vitest";
 import { proseBlock } from "../src/terminalView.ts";
 import { runTerminal } from "../src/terminal.ts";
@@ -15,10 +15,10 @@ import { cid, startHost, tempDir } from "./harness.ts";
 async function classroom(tutor: TutorAdapter = new DemoAdapter(0), dir = tempDir()) {
   const browser = await startHost(dir, { adapter: "demo", tutor });
   const close = await listenForTerminal(dir, browser.port, browser.host.auth);
-  async function terminal(script: string) {
+  async function terminal(script: string, connection?: Awaited<ReturnType<typeof connectTerminal>>) {
     let transcript = "";
     const output = new Writable({ write(chunk, _encoding, done) { transcript += chunk.toString(); done(); } });
-    await runTerminal(await connectTerminal(dir, browser.port), Readable.from([script]), output);
+    await runTerminal(connection ?? await connectTerminal(dir, browser.port), Readable.from([script]), output);
     return transcript;
   }
   return { browser, close, terminal };
@@ -185,10 +185,12 @@ it("checks a typed answer against the browser-created question and keeps LaTeX i
     const question = before.questions[0]!.question;
     expect(question.criteria.kind).toBe("numeric");
 
-    const transcript = await terminal(":check \\frac{12}{1}\n:quit\n");
+    const transcript = await terminal(":check \\frac{12}{1}\n:skip\n:quit\n");
     expect(transcript).toContain(FRACTIONS_FIXTURE.sum);
     expect(transcript).toContain("Answer checked");
+    expect(transcript).toContain("No question is open. Use :show to refresh.");
     const after = (await browser.get(`/api/v1/lessons/${lesson}/questions`)).json() as LessonQuestions;
+    expect(after.questions[0]?.evidence).toEqual([]);
     expect(after.questions[0]?.attempts[0]).toMatchObject({
       questionId: question.id, questionVersion: question.version, answer: "\\frac{12}{1}", result: { correct: true },
     });
@@ -240,6 +242,104 @@ it("records a terminal hint before the first attempt and preserves the attempt a
     expect(reopened).toContain(`Revealed answer\n  ${step.solution}`);
     expect(reopened).toContain(`Last check\n  ${attempt!.result.feedback}`);
     expect(await questionState()).toEqual(afterReveal);
+  } finally {
+    await close();
+  }
+});
+
+it("retries a terminal skip with the same command after a lost receipt and resumes at the next question", async () => {
+  const { browser, close, terminal } = await classroom();
+  try {
+    const lesson = await browser.createLesson("Skip fractions");
+    await browser.send(lesson, "Teach me how to add fractions");
+    await browser.waitSettled(lesson);
+    const connection = await connectTerminal(browser.host.settings.dataDir, browser.port);
+    const [first, second] = (await connection.api.questions(lesson)).questions;
+    const prompt = second!.question.prompt;
+
+    const send = connection.api.command;
+    const commands: LessonCommand[] = [];
+    connection.api.command = async <R>(lessonId: string, command: LessonCommand) => {
+      commands.push(command);
+      if (commands.length === 1) {
+        await send(lessonId, command);
+        throw new HttpError(0, "network", "Connection lost.");
+      }
+      return send<R>(lessonId, command);
+    };
+    const output = await terminal(":help\n:draft Keep my draft\n:skip\n:skip\n:retry\n:quit\n", connection);
+    expect(output).toMatch(/:skip\s+Skip the open question/);
+    expect(output).toContain("Use :retry to resend the same command.");
+    expect(output).toContain("Use :retry to resolve the pending command first.");
+    expect(output.match(/Question skipped\./g)).toHaveLength(1);
+    expect(output).toContain(prompt);
+    expect(commands).toEqual([expect.objectContaining({
+      kind: "question.record", questionId: first!.question.id, questionVersion: first!.question.version, evidence: { kind: "skip" },
+    }), commands[0]]);
+
+    const [skipped, next] = (await connection.api.questions(lesson)).questions;
+    expect(skipped).toMatchObject({
+      status: { status: "unknown", attemptId: null }, attempts: [], evidence: [{
+        kind: "skip", author: "learner", questionId: first!.question.id, questionVersion: first!.question.version,
+      }],
+    });
+    expect(next).toMatchObject({ attempts: [], evidence: [] });
+    const reopened = await terminal(":quit\n");
+    expect(reopened).toContain(prompt);
+    expect(reopened).toContain("Message draft\n  Keep my draft");
+  } finally {
+    await close();
+  }
+});
+
+it("rejects a stale terminal skip and preserves the original attempt when the refreshed question is skipped and reopened", async () => {
+  const tutor = new FakeAdapter({ auto: false });
+  const { browser, close, terminal } = await classroom(tutor);
+  try {
+    const lesson = await browser.createLesson("Updated fractions");
+    const { turnId } = (await browser.send(lesson, "Teach me how to add fractions")).json().result;
+    await expect.poll(() => tutor.sinks.has(turnId)).toBe(true);
+    expect(tutor.sinks.get(turnId)!.tool!({ name: "ask_question", actionId: cid(), args: {
+      questionId: "fractions", prompt: "What is the common denominator?",
+      criteria: { kind: "numeric", value: 12, tolerance: 0 }, hints: ["Find a multiple of both denominators."],
+    } }).ok).toBe(true);
+    tutor.release(turnId);
+    await browser.waitSettled(lesson);
+    await terminal(":hint\n:check 6\n:quit\n");
+    const connection = await connectTerminal(browser.host.settings.dataDir, browser.port);
+    const [before] = (await connection.api.questions(lesson)).questions;
+    const { question, attempts, evidence } = before!;
+    expect(attempts).toEqual([expect.objectContaining({ answer: "6", assistance: [expect.objectContaining({ kind: "hint" })] })]);
+
+    const send = connection.api.command;
+    const prompt = "Use a common denominator before adding.";
+    let updated = false;
+    connection.api.command = async (lessonId, command) => {
+      if (!updated) {
+        updated = true;
+        browser.host.questions.apply(lesson, {
+          commandId: cid(), kind: "question.open", questionId: question.id, prompt,
+          criteria: { kind: "numeric", value: 12, tolerance: 0 },
+        }, { author: "tutor", turnId });
+      }
+      return send(lessonId, command);
+    };
+    const output = await terminal(":skip\n:retry\n:show\n:skip\n:skip\n:quit\n", connection);
+    expect(output).toContain("The tutor changed this question. Read it again before continuing.");
+    expect(output).toContain("There is no interrupted tutor reply to retry.");
+    expect(output).toContain(prompt);
+    expect(output.match(/Question skipped\./g)).toHaveLength(1);
+    expect(output).toContain("No question is open. Use :show to refresh.");
+
+    const [after] = (await connection.api.questions(lesson)).questions;
+    expect(after).toMatchObject({ question: { version: question.version + 1 }, status: { status: "unknown", attemptId: null } });
+    expect(after!.attempts).toEqual(attempts);
+    expect(after!.evidence).toEqual([...evidence, expect.objectContaining({
+      kind: "skip", author: "learner", questionId: question.id, questionVersion: question.version + 1,
+    })]);
+    const reopened = await terminal(":quit\n");
+    expect(reopened).toContain(prompt);
+    expect(reopened).toContain("Question skipped.");
   } finally {
     await close();
   }
