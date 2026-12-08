@@ -1,4 +1,5 @@
 import type { AssessmentSupport } from "./assessment.ts";
+import type { ConceptNode } from "./concepts.ts";
 import type { AssistanceSeen, SkillStatus } from "./questions.ts";
 import type { SettingsSnapshot } from "./settings.ts";
 import type { RecoveryAction } from "./tutor.ts";
@@ -55,6 +56,8 @@ export interface StudyActivity {
   minutes: number;
   /** Stable skill ID shared with classroom questions and observations. */
   skillId: string;
+  /** An existing concept in the originating library. Local to a researched plan. */
+  conceptId?: string;
   /** Zero-based indexes into the proposal's sources. */
   sourceIndexes: number[];
   /** IDs of activities in this proposal that need to come first. */
@@ -82,7 +85,7 @@ export function studyPrerequisiteSummary(
 }
 
 export type StudyTurn =
-  | { kind: "research"; target: StudyTarget }
+  | { kind: "research"; target: StudyTarget; libraryConcepts: Pick<ConceptNode, "id" | "name">[] }
   | { kind: "diagnostic"; target: StudyTarget; activities: StudyActivity[] }
   | { kind: "practice"; target: StudyTarget; activity: StudyActivity }
   | { kind: "review"; target: StudyTarget; activity: StudyActivity; step: number; exercise: number; priorPrompts: string[] };
@@ -180,7 +183,7 @@ export interface SharedStudyPlan {
   format: "learnt.study-plan";
   version: 1;
   target: Omit<StudyTarget, "availability">;
-  proposal: StudyProposal;
+  proposal: Omit<StudyProposal, "activities"> & { activities: Omit<StudyActivity, "conceptId">[] };
   timeline: { kind: "flexible" } | { kind: "fixed"; dates: Record<string, string | null> };
   prompt?: { title: string; text: string };
   guidance?: string;

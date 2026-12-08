@@ -5,8 +5,9 @@ import {
 } from "@learnt/protocol";
 import { LEARNER } from "./canvas.ts";
 import { assessmentGoalEvidence } from "./assessment.ts";
+import type { ConceptStore } from "./concepts.ts";
 import { utcnow, type Row } from "./db.ts";
-import { parseSharedStudy, parseStudyProposal } from "./protocol.ts";
+import { InvalidPayload, parseSharedStudy, parseStudyProposal } from "./protocol.ts";
 import type { QuestionStore } from "./questions.ts";
 import { CommandRejected, newId, payloadHash, type Outcome, type Store } from "./store.ts";
 import type { LibrarySettings } from "./settings.ts";
@@ -81,7 +82,8 @@ function checkDeadline(timing: StudyTiming): void {
 }
 
 export class StudyStore {
-  constructor(readonly store: Store, readonly questions: QuestionStore, readonly settings: LibrarySettings) {}
+  constructor(readonly store: Store, readonly questions: QuestionStore, readonly settings: LibrarySettings,
+    private readonly concepts: ConceptStore) {}
 
   private get db() { return this.store.db; }
 
@@ -331,7 +333,7 @@ export class StudyStore {
       const { activePromptId, prompts, guidance } = this.settings.focusSharing(goalId);
       const active = prompts.find(({ id }) => id === activePromptId);
       // The legacy export keeps its original activity shape.
-      const activities = goal.proposal.activities.map(({ prerequisiteIds: _prerequisiteIds, ...activity }) => activity);
+      const activities = goal.proposal.activities.map(({ prerequisiteIds: _prerequisiteIds, conceptId: _conceptId, ...activity }) => activity);
       return {
         format: "learnt.study-plan", version: 1, target: { title, description, deadline, timezone },
         proposal: { ...goal.proposal, activities },
@@ -390,7 +392,9 @@ export class StudyStore {
     const research = this.db.get("SELECT * FROM study_goals WHERE lesson_id = ? AND deleted_at IS NULL AND research_message_id = ?", lessonId, messageId);
     if (research) {
       const goal = goalFromRow(research);
-      if (!goal.archivedAt && !goal.proposal) return { kind: "research", target: goal.target };
+      if (!goal.archivedAt && !goal.proposal) {
+        return { kind: "research", target: goal.target, libraryConcepts: this.concepts.studyCandidates() };
+      }
     }
     const review = this.db.get(
       `SELECT r.goal_id, r.skill_id, r.step, t.exercise FROM study_review_turns t
@@ -444,6 +448,13 @@ export class StudyStore {
       throw new CommandRejected("study_not_ready", "Use this tool on the goal's current research turn.", 409);
     }
     const proposal = parseStudyProposal(args);
+    const citedConcepts = proposal.activities.flatMap(({ conceptId }) => conceptId === undefined ? [] : [conceptId]);
+    if (citedConcepts.length) {
+      const knownConcepts = new Set(this.concepts.studyCandidates().map(({ id }) => id));
+      if (citedConcepts.some((id) => !knownConcepts.has(id))) {
+        throw new InvalidPayload("Use an existing library concept ID or omit conceptId for a gap.");
+      }
+    }
     const dates = this.fit(goal.id, goal.target, proposal.activities, false);
     this.db.run("UPDATE study_goals SET proposal_json = ?, dates_json = ?, revision = revision + 1 WHERE lesson_id = ?",
       JSON.stringify(proposal), JSON.stringify(dates), goal.id);

@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import {
-  assessmentReadiness, dueStudyItems, dueStudyReviews, errorText, initialStudySchedule, Intents, studyDuration, SKILL_STATUS_TEXT,
+  assessmentReadiness, conceptPath, dueStudyItems, dueStudyReviews, errorText, initialStudySchedule, Intents, studyDuration, SKILL_STATUS_TEXT,
   STUDY_ACTIVITY_MAX_MINUTES, STUDY_DAYS, STUDY_SOURCE_LABEL, studyDate, studyReviewLabel, studySourceDates,
   type StudyAttemptReference, type StudyHelpKind, type StudyCommand, type StudyCommandResult, type StudyItem, type StudyLibrary, type StudyPlan, type StudyTarget, type StudyTiming,
 } from "@learnt/protocol";
@@ -235,6 +235,10 @@ function StartPractice({ item, start, busy, archived }: {
     return <a className="btn btn--secondary btn--small" href={lessonHref(item.lessonId)}>{item.completed ? "Open lesson" : "Resume"}</a>;
   }
   return archived ? null : <button type="button" className="btn btn--secondary btn--small" disabled={busy} onClick={() => start(item)}>Practice</button>;
+}
+
+function ConceptEvidenceLink({ conceptId }: Pick<StudyItem, "conceptId">) {
+  return conceptId ? <div><a className="study-link" href={`#${conceptPath(conceptId)}`}>View concept evidence</a></div> : null;
 }
 
 function ActivityDuration({ plan, item, action, reload }: {
@@ -542,6 +546,7 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                     <div className="meta">{item.minutes} min{plan.milestoneIds?.includes(item.id) && " · Milestone"}</div>
                     <StudyPrerequisites item={item} titles={activityTitles} />
                     <StudyCitations item={item} sources={ready.sources} />
+                    <ConceptEvidenceLink conceptId={item.conceptId} />
                     <ActivityDuration key={plan.id} plan={plan} item={item} action={action} reload={reload} />
                   </div>
                   <StartPractice item={item} busy={action.busy} archived={!active} start={() => start(plan, item.id)} />
@@ -581,6 +586,7 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                       <StudyPrerequisites item={item} titles={activityTitles} />
                       <div className="study-item-description"><Prose text={item.description} /></div>
                       <StudyCitations item={item} sources={ready.sources} />
+                      <ConceptEvidenceLink conceptId={item.conceptId} />
                       {active && item.suggestedDate !== undefined && <MissedSession
                         key={JSON.stringify([plan.id, item.date, item.suggestedDate])}
                         date={item.suggestedDate} fixed={plan.sharedSchedule === "fixed"} busy={action.busy} accept={(date) => {
@@ -597,6 +603,7 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                         ? dateLabel(item.sharedWith!.date) : "Beyond capacity"}{plan.milestoneIds?.includes(item.id) && " · Milestone"}</div>
                       <strong><Prose compact text={item.title} /></strong>
                       <StudyCitations item={item} sources={ready.sources} />
+                      <ConceptEvidenceLink conceptId={item.conceptId} />
                     </div>
                     <StartPractice item={item} busy={action.busy} archived={!active} start={() => start(plan, item.id)} />
                   </div>)}

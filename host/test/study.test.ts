@@ -947,6 +947,9 @@ describe("study plans", () => {
     expect((await plan(h, goalId)).proposal).toBeNull();
 
     args.sources[0]!.url = "https://example.com/guide";
+    const unknownConcept = { ...args, activities: [{ ...activity, conceptId: "999999" }] };
+    expect(sink.tool!({ actionId: "unknown-concept", name: "propose_study_plan", args: unknownConcept }))
+      .toMatchObject({ ok: false, code: "bad_request", message: expect.stringContaining("existing library concept") });
     for (const [field, value] of [
       ["publishedOn", "2025-02-29"], ["updatedOn", "2025-03"], ["accessedOn", "2025-03-12T00:00:00Z"],
     ] as const) {
