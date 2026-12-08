@@ -889,7 +889,7 @@ const searchLocation = union("kind", {
   }),
   question: obj({ kind: lit("question"), lessonId: str(), questionId: str(), version: int({ min: 1 }), messageId: nullable(str()) }),
   object: obj({ kind: lit("object"), lessonId: str(), objectId: str(), revision: optional(revisionNo) }),
-  notebook: obj({ kind: lit("notebook"), lessonId: str(), pageId: str(), blockId: optional(str()) }),
+  notebook: obj({ kind: lit("notebook"), lessonId: str(), pageId: str(), blockId: optional(str()), passageRevision: optional(revisionNo) }),
   card: obj({ kind: lit("card"), lessonId: str(), cardId: str(), questionVersion: int({ min: 1 }) }),
 });
 

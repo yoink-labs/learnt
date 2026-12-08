@@ -35,6 +35,12 @@ function useConceptGraph(lessonId?: string) {
 function candidate(result: SearchResult): ConceptSource | null {
   const location = result.location;
   if (result.kind === "asset") return null;
+  if (location.kind === "notebook" && location.blockId && location.passageRevision !== undefined) {
+    return {
+      kind: "notebook", lessonId: location.lessonId, pageId: location.pageId,
+      blockId: location.blockId, revision: location.passageRevision,
+    };
+  }
   if (location.kind === "message") return { kind: "message", lessonId: location.lessonId, messageId: location.messageId };
   if (location.kind === "object" && location.revision !== undefined) {
     return { kind: "object", lessonId: location.lessonId, objectId: location.objectId, revision: location.revision };
@@ -105,17 +111,21 @@ function ConnectForm({ seed, onClose, onSaved }: {
 
 function Evidence({ evidence, onExplore }: { evidence: ConceptEvidence; onExplore?(): void }) {
   const { source, lessonTitle, quote, available } = evidence;
+  const label = source.kind === "object" ? `Canvas · cited at rev ${source.revision}`
+    : source.kind === "notebook" ? "Notebook passage" : "Chat passage";
+  const open = source.kind === "object" ? "Open on canvas"
+    : source.kind === "notebook" ? "Open in notebook" : "Open passage";
   return (
     <div className="concept-appearance">
       <div className="concept-appearance__head">
         <strong>{lessonTitle}</strong>
-        <span className="meta">{source.kind === "message" ? "Chat passage" : `Canvas · cited at rev ${source.revision}`}</span>
+        <span className="meta">{label}</span>
       </div>
       <blockquote className="concept-quote"><Prose text={quote} /></blockquote>
       {available ? <div className="concept-actions">
-        <a className="link-btn" href={`#${conceptSourceLink(source)}`}>{source.kind === "message" ? "Open passage" : "Open on canvas"}</a>
+        <a className="link-btn" href={`#${conceptSourceLink(source)}`}>{open}</a>
         {onExplore && <button className="link-btn" type="button" onClick={onExplore}>Explore from here</button>}
-      </div> : <span className="meta">Canvas object unavailable</span>}
+      </div> : <span className="meta">{source.kind === "notebook" ? "Notebook passage unavailable" : "Canvas object unavailable"}</span>}
     </div>
   );
 }
@@ -167,7 +177,7 @@ export function LessonConnections({ lessonId, seed, onSeed, onClose }: {
         <section>
           <h3>From this lesson</h3>
           {outgoing.length ? outgoing.map((edge) => <Connection key={edge.id} edge={edge} graph={data} open={edge.id === saved} />)
-            : <p className="meta">Select a passage or open Message actions in chat to connect it. On the canvas, use Connect.</p>}
+            : <p className="meta">Use Connect on a notebook passage or canvas object. In chat, select text or open Message actions.</p>}
         </section>
         <section>
           <h3>Backlinks</h3>
