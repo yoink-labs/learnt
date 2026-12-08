@@ -32,6 +32,8 @@ import {
   type ObjectCommandResult,
   type PackLessonMaterial,
   type QuestionVersionRef,
+  type StudyChangeDecision,
+  type StudyChangeProposal,
   type TimelineItem,
   type TranscriptAnchor,
   type CoachingNote,
@@ -43,6 +45,7 @@ import { Diagram } from './QuestionBankView';
 import { useLessonFeed } from './useLessonFeed';
 import { useTranscriptPosition } from './useTranscriptPosition';
 import { StudyTimer, useStudyTimer } from './StudyTimer';
+import { LessonConnections } from './ConceptMapView';
 import { NotebookView } from './NotebookView';
 import { EquationTools, type EquationEditorHandle } from './math/EquationTools';
 import { MathText } from './math/MathText';
@@ -88,6 +91,62 @@ function PackActivity({ material, imageSource, styles }: {
     {sources.map((source) => <Text key={source.id} style={styles.meta}>
       {[source.title, source.author, source.license].filter(Boolean).join(' · ')}
     </Text>)}
+  </View>;
+}
+
+function StudyChange({ conn, lessonId, proposal, onStudy, styles }: {
+  conn: HostConnection; lessonId: string; proposal: StudyChangeProposal;
+  onStudy: (goalId: string) => void; styles: LessonStyles;
+}) {
+  const intent = useRef(new Intents()).current;
+  const [request, setRequest] = useState<RetryState>({ busy: false, error: null });
+  const [receipt, setReceipt] = useState<StudyChangeProposal['status']>();
+  const status = proposal.status === 'pending' ? receipt ?? proposal.status : proposal.status;
+  const activity = proposal.schedule.find(({ activityId }) => activityId === proposal.activityId);
+
+  const decide = async (decision: StudyChangeDecision['decision']) => {
+    if (status !== 'pending' || intent.busy('accept') || intent.busy('dismiss')) return;
+    setRequest({ busy: true, error: null });
+    try {
+      await intent.once(decision, async (commandId) => {
+        const { result } = await conn.api.command<{ status: StudyChangeProposal['status'] }>(lessonId, {
+          kind: 'study.change_decide', commandId, proposalId: proposal.id, decision,
+        });
+        setReceipt(result.status);
+      });
+      setRequest({ busy: false, error: null });
+    } catch (error) {
+      setRequest({ busy: false, error: errorText(error) });
+    }
+  };
+
+  if (status === 'dismissed') return null;
+  if (status === 'applied' || status === 'stale') {
+    const applied = status === 'applied';
+    return <View style={styles.studyChange}>
+      <Text style={styles.statusTitle} accessibilityLiveRegion="polite">
+        {applied ? 'Plan change applied.' : 'The schedule preview is out of date.'}
+      </Text>
+      <Action styles={styles} link label={applied ? 'Open study plan' : 'Review current plan'} onPress={() => onStudy(proposal.goalId)} />
+    </View>;
+  }
+  if (!activity) return null;
+
+  return <View style={styles.studyChange} testID="study-change-proposal">
+    <Text style={styles.statusTitle} accessibilityRole="header">Proposed plan change</Text>
+    <Text style={styles.body}>{`Goal · ${proposal.goalTitle}`}</Text>
+    <Text style={styles.body}>{`${activity.title} · ${proposal.fromMinutes} min → ${proposal.toMinutes} min`}</Text>
+    <Text style={styles.statusTitle} accessibilityRole="header">Schedule impact</Text>
+    {[activity, ...proposal.schedule.filter((entry) => entry !== activity)].map(({ activityId, title, from, to }) => {
+      const dates = from === to ? to ? `Stays on ${to}` : 'Remains unscheduled'
+        : `${from ?? 'Unscheduled'} → ${to ?? 'Unscheduled'}`;
+      return <Text key={activityId} style={styles.body}>{`${title} · ${dates}`}</Text>;
+    })}
+    {request.error && <Text accessibilityRole="alert" style={styles.sendErrorText}>{request.error}</Text>}
+    <View style={styles.explorationHeading}>
+      <Action styles={styles} label="Apply change" onPress={() => void decide('accept')} disabled={request.busy} />
+      <Action styles={styles} label="Dismiss" onPress={() => void decide('dismiss')} disabled={request.busy} />
+    </View>
   </View>;
 }
 
@@ -267,13 +326,16 @@ function targetMessage(target: SearchLocation | undefined): string | null {
  * `target` (S14): a search result in this lesson. A question opens in the embedded classroom.
  * The native chat highlights the source message and previews diagrams at the revision found.
  */
-export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStudy, target, diagramPreview, colors, scale, appearance, shortcut, settingsOpen }: {
+export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStudy, onConnectionSource, connectionReturn, initialNotebook, target, diagramPreview, colors, scale, appearance, shortcut, settingsOpen }: {
   conn: HostConnection;
   lessonId: string;
   windowId: string;
   positions: Map<string, TranscriptAnchor | null>;
   onOpen: (id: string, messageId?: string) => void;
   onStudy: (goalId?: string) => void;
+  onConnectionSource?: (location: SearchLocation, notebook: boolean) => void;
+  connectionReturn?: { anchor?: TranscriptAnchor; onBack: () => void };
+  initialNotebook?: boolean;
   target?: SearchLocation;
   diagramPreview?: DiagramPreview;
   colors: typeof import('./theme').colors;
@@ -341,7 +403,8 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
     }
     return kept;
   }, [notebookObjects]);
-  const [notebook, setNotebook] = useState(target?.kind === 'notebook');
+  const [notebook, setNotebook] = useState(initialNotebook || target?.kind === 'notebook');
+  const [connectionsOpen, setConnectionsOpen] = useState(false);
   const question = target?.kind === 'question' ? { questionId: target.questionId, questionVersion: target.version } : undefined;
   const diagnostic = state?.diagnostic;
   const openDiagnostic = !!diagnostic && !target;
@@ -367,7 +430,7 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
   useEffect(() => {
     if (!shortcut || shortcut.id === lastShortcut.current) return;
     lastShortcut.current = shortcut.id;
-    if (settingsOpen || !state) return;
+    if (settingsOpen || connectionsOpen || !state) return;
     const { action, id } = shortcut;
     if (action === 'workspace') {
       if (embedded) {
@@ -580,7 +643,21 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
   }
 
   return (
-    <View style={styles.root} onTouchStart={studyTimer.activity} {...{ onKeyDown: studyTimer.activity }}>
+    <View style={styles.root}>
+    <View style={styles.root} accessibilityElementsHidden={connectionsOpen} pointerEvents={connectionsOpen ? 'none' : 'auto'}
+      onTouchStart={studyTimer.activity} {...{ onKeyDown: studyTimer.activity }}>
+      {connectionReturn && <View style={styles.connectionReturn}>
+        <Pressable accessibilityRole="button" testID="back-to-connection-lesson" onPress={() => {
+          // A citation in this lesson shares the same transcript position and save queue.
+          if (connectionReturn.anchor) {
+            transcript.note(connectionReturn.anchor);
+            transcript.flush();
+          }
+          connectionReturn.onBack();
+        }}>
+          <Text style={styles.connectionReturnText}>Back to original lesson</Text>
+        </Pressable>
+      </View>}
       <View style={styles.header}>
         <Text style={styles.title} numberOfLines={1} testID="lesson-title">{state?.title ?? 'Loading…'}</Text>
         <View style={styles.headerActions}>
@@ -599,11 +676,12 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
             }}>
               <Text style={styles.buttonSecondaryText}>Open classroom canvas in browser</Text>
             </Pressable>
-            <Pressable accessibilityRole="link" onPress={() => {
-              Linking.openURL(`${conn.hostUrl}/#/lessons/${encodeURIComponent(lessonId)}?connections=1`).catch((err) => setSendError(errorText(err)));
+            {onConnectionSource && <Pressable accessibilityRole="button" testID="open-lesson-connections" onPress={() => {
+              input.current?.blur();
+              setConnectionsOpen(true);
             }}>
-              <Text style={styles.buttonSecondaryText}>Connections in browser</Text>
-            </Pressable>
+              <Text style={styles.buttonSecondaryText}>Connections</Text>
+            </Pressable>}
             <Pressable onPress={() => setNotebook(!notebook)} accessibilityRole="button" accessibilityState={{ selected: notebook }}>
               <Text style={styles.switchView}>{notebook ? 'Chat' : 'Notebook'}</Text>
             </Pressable>
@@ -618,7 +696,7 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
       <View style={styles.content}>
       <View style={notebook && !embedded ? styles.workspace : styles.hidden} accessibilityElementsHidden={!notebook || embedded}>
         <NotebookView conn={conn} lessonId={lessonId} pages={state?.notebook} objects={notebookObjects}
-          active={notebook && !embedded} target={target?.kind === 'notebook' ? target : undefined}
+          active={notebook && !embedded && !connectionsOpen} target={target?.kind === 'notebook' ? target : undefined}
           mathKeyboard={mathKeyboard} equationEditor={notebookEditor}
           openCanvas={(id) => openClassroom('canvas', id)} />
       </View>
@@ -669,7 +747,7 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
         contentContainerStyle={styles.scrollContent}
         scrollEventThrottle={16}
         onScroll={({ nativeEvent: { contentOffset, layoutMeasurement, contentSize } }) => {
-          if (!positioned.current || embedded || notebook || settingsOpen || !layoutMeasurement.height) return;
+          if (!positioned.current || embedded || notebook || settingsOpen || connectionsOpen || !layoutMeasurement.height) return;
           const atEnd = contentSize.height - layoutMeasurement.height - contentOffset.y < 8;
           let messageId: string | null = null;
           let top = -Infinity;
@@ -740,6 +818,9 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
               ? explorations?.suggestions[state?.turns[message.turnId]?.learnerMessageId ?? ''] : undefined} />;
           if (!message) return row;
           const focused = message.id === focusMessage;
+          // The proposal identifies the learner message that prompted this tutor reply.
+          const replyTo = message.author === 'tutor' ? turn?.learnerMessageId : undefined;
+          const proposal = replyTo ? state?.studyChanges?.[replyTo] : undefined;
           return (
             <View key={message.id} collapsable={false}
               style={focused ? styles.targetMessage : undefined}
@@ -754,6 +835,8 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
                 }
               }}>
               {row}
+              {proposal && <StudyChange key={proposal.id} conn={conn} lessonId={lessonId} proposal={proposal}
+                onStudy={onStudy} styles={styles} />}
             </View>
           );
 
@@ -854,6 +937,14 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
       </View>}
       </View>
     </View>
+    {connectionsOpen && onConnectionSource && <View style={styles.connections}>
+      <LessonConnections conn={conn} lessonId={lessonId} colors={colors} scale={scale}
+        onClose={() => setConnectionsOpen(false)} onOpen={(location) => {
+          transcript.flush();
+          onConnectionSource(location, notebook);
+        }} />
+    </View>}
+    </View>
   );
 }
 
@@ -929,6 +1020,10 @@ function WatchNote({ conn, lessonId, note, connected, replying, styles }: {
 
 function makeStyles(colors: typeof import('./theme').colors, scale: number) { return StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.canvas },
+  connections: { ...StyleSheet.absoluteFill, backgroundColor: colors.canvas },
+  connectionReturn: { paddingHorizontal: 14, paddingVertical: 10, backgroundColor: colors.sidebar,
+    borderBottomWidth: 1, borderBottomColor: colors.hairline },
+  connectionReturnText: { fontSize: 12 * scale, color: colors.secondary },
   content: { flex: 1 },
   nativeChat: { flex: 1 },
   embedded: { ...StyleSheet.absoluteFillObject },
@@ -962,6 +1057,7 @@ function makeStyles(colors: typeof import('./theme').colors, scale: number) { re
   scroll: { flex: 1 },
   returnToLatest: { position: 'absolute', right: 20, bottom: 12, height: 44 },
   exploration: { marginHorizontal: 20, marginTop: 8, padding: 8, gap: 4, backgroundColor: colors.subtle, borderRadius: 6 },
+  studyChange: { marginTop: 4, padding: 12, gap: 6, backgroundColor: colors.subtle, borderRadius: 6 },
   explorationHeading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
   explorationList: { maxHeight: 138 },
   action: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center', paddingHorizontal: 4, borderRadius: 6 },

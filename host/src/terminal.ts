@@ -12,7 +12,7 @@ import { BANK_HELP, terminalBank } from "./terminalBank.ts";
 import type { connectTerminal } from "./terminalLaunch.ts";
 import { PRACTICE_HELP, terminalPractice } from "./terminalPractice.ts";
 import { STUDY_HELP, terminalStudy } from "./terminalStudy.ts";
-import { diagramDescription, proseBlock, questionDescription, terminalText, textBlock, transcriptLine } from "./terminalView.ts";
+import { answerHistory, diagramDescription, proseBlock, questionDescription, terminalText, textBlock, transcriptLine } from "./terminalView.ts";
 
 const CLIENT_ID = "terminal";
 const HELP = `Terminal classroom
@@ -132,6 +132,10 @@ export async function runTerminal(
     if (last && last.status !== "completed") write(turnLine(last, true));
     write("\n" + questionDescription(question));
     for (const row of view.questions) {
+      if (row !== question && row.attempts.length) {
+        write("\n" + proseBlock(`Question (version ${row.question.version})`, row.question.prompt));
+        write(answerHistory(row));
+      }
       for (const attempt of row.attempts) {
         if (!attempt.offline?.feedback) continue;
         const version = `Version ${attempt.questionVersion} · Attempt ${attempt.number}`;
