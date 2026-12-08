@@ -458,7 +458,7 @@ export class TurnService {
         const study = learnerMessageId === undefined ? undefined : this.study?.turnContext(live.lessonId, learnerMessageId);
         const coachingReply = learnerMessageId === undefined ? undefined : this.coaching?.replyContext(live.lessonId, learnerMessageId);
         const concepts = this.concepts && message?.text.trim() && !message.purpose && !study && !coachingReply
-          && this.store.hasEarlierTutorReply(message) ? this.concepts.tutorCandidates(message.text) : [];
+          && this.store.hasEarlierTutorReply(message) ? this.concepts.tutorCandidates(live.lessonId, message.text) : [];
         if (message?.attachments?.some(({ page }) => page !== undefined)) {
           sink.tool = capturePdfCitations(sink.tool!, message.attachments, pdfSources, valid);
         }

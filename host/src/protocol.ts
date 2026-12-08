@@ -237,6 +237,7 @@ export function parseGlossaryTerm(value: unknown): GlossaryTerm {
   return parse(glossaryTerm, value, "glossary term");
 }
 
+/** Stable object IDs: host-made `obj_…`, or a client/tutor choice like `ring-a`. */
 export const objectIdCheck = pattern(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/, "an object ID (letters, digits, _ . : -; up to 128)");
 
 export const conceptSource = union("kind", {
@@ -284,8 +285,6 @@ export const CLIENT_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 export const clientId: Check = (v, p) => (typeof v === "string" && CLIENT_ID.test(v) ? null : `${p}: expected a client ID (letters, digits, _ -; up to 128)`);
 
 export const MAX_MESSAGE = 20_000;
-/** Stable object IDs: host-made `obj_…`, or a client/tutor choice like `ring-a`. */
-
 const sendMessageShape = obj({
   commandId,
   kind: lit("message.send"),

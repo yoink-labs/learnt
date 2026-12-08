@@ -77,7 +77,7 @@ export class ConceptStore {
   }
 
   /** Give a follow-up a small set of saved appearances for concepts named in the question. */
-  tutorCandidates(question: string): ConceptCitation[] {
+  tutorCandidates(lessonId: string, question: string): ConceptCitation[] {
     const questionWords = ` ${words(question)} `;
     const candidates: ConceptCitation[] = [];
     for (const concept of this.db.all("SELECT id, name FROM concepts ORDER BY length(name) DESC, id")) {
@@ -85,12 +85,12 @@ export class ConceptStore {
       if (!containsConcept(questionWords, name)) continue;
       const id = Number(concept.id);
       const appearances = this.db.all(
-        `SELECT source_json AS address, source_quote AS quote, title, e.rowid AS saved
+        `SELECT source_json AS address, source_quote AS quote, title, e.rowid AS saved, source_lesson = ? AS current_lesson
            FROM concept_connections e JOIN lessons ON lessons.id = e.source_lesson WHERE from_concept = ?
          UNION ALL
-         SELECT target_json, target_quote, title, e.rowid
+         SELECT target_json, target_quote, title, e.rowid, target_lesson = ?
            FROM concept_connections e JOIN lessons ON lessons.id = e.target_lesson WHERE to_concept = ?
-         ORDER BY saved DESC`, id, id,
+         ORDER BY current_lesson, saved DESC`, lessonId, id, lessonId, id,
       );
       for (const appearance of appearances) {
         const source = JSON.parse(String(appearance.address)) as ConceptSource;
