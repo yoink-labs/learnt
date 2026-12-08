@@ -1,26 +1,17 @@
 import {
   CONCEPT_RELATIONS, conceptSourceKey,
   type ConceptComparison, type ConceptConnection, type ConceptEvidence, type ConceptGraph,
-  type ConceptInference, type ConceptSource, type ConnectConcepts,
+  type ConceptCitation, type ConceptInference, type ConceptSource, type ConnectConcepts,
 } from "@learnt/protocol";
 import { resolveSelection } from "./canvas.ts";
 import type { Row } from "./db.ts";
 import { notebookPageAt } from "./notebook.ts";
-import { int, InvalidPayload, lit, obj, objectIdCheck, optional, parse, str, union } from "./protocol.ts";
+import { conceptSource, InvalidPayload, lit, obj, objectIdCheck, optional, parse, str } from "./protocol.ts";
 import { CommandRejected, newId, payloadHash, type Receipt, type Store } from "./store.ts";
 import type { TurnService } from "./turns.ts";
 
-const sourceCheck = union("kind", {
-  message: obj({ kind: lit("message"), lessonId: objectIdCheck, messageId: objectIdCheck,
-    range: optional(obj({ start: int({ min: 0 }), end: int({ min: 1 }) })) }),
-  object: obj({ kind: lit("object"), lessonId: objectIdCheck, objectId: objectIdCheck, revision: int({ min: 1 }) }),
-  notebook: obj({ kind: lit("notebook"), lessonId: objectIdCheck, pageId: objectIdCheck,
-    blockId: objectIdCheck, revision: int({ min: 1 }) }),
-  photo: obj({ kind: lit("photo"), lessonId: objectIdCheck, objectId: objectIdCheck }),
-});
-
 export const parseConnectConcepts = (value: unknown) => parse<ConnectConcepts>(obj({
-  commandId: str({ min: 1, max: 128 }), source: sourceCheck, target: sourceCheck, fromConceptId: optional(objectIdCheck),
+  commandId: str({ min: 1, max: 128 }), source: conceptSource, target: conceptSource, fromConceptId: optional(objectIdCheck),
 }), value, "body");
 
 const conceptName = str({ max: 64, nonBlank: "Name a concept" });
@@ -32,6 +23,15 @@ const inferenceCheck = obj({
 });
 
 const normalized = (name: string) => name.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();
+
+const words = (text: string) => normalized(text).match(/[\p{L}\p{M}\p{N}]+/gu)?.join(" ") ?? "";
+
+function containsConcept(textWords: string, name: string): boolean {
+  const phrase = words(name);
+  return !!phrase && textWords.includes(` ${phrase} `);
+}
+
+export const mentionsConcept = (text: string, name: string) => containsConcept(` ${words(text)} `, name);
 
 function inference(text: string, pair: ConceptComparison): ConceptInference | null {
   try {
@@ -76,9 +76,36 @@ export class ConceptStore {
     ).map(({ id, name }) => ({ id: String(id), name: String(name) }));
   }
 
+  /** Give a follow-up a small set of saved appearances for concepts named in the question. */
+  tutorCandidates(question: string): ConceptCitation[] {
+    const questionWords = ` ${words(question)} `;
+    const candidates: ConceptCitation[] = [];
+    for (const concept of this.db.all("SELECT id, name FROM concepts ORDER BY length(name) DESC, id")) {
+      const name = String(concept.name);
+      if (!containsConcept(questionWords, name)) continue;
+      const id = Number(concept.id);
+      const appearances = this.db.all(
+        `SELECT source_json AS address, source_quote AS quote, title, e.rowid AS saved
+           FROM concept_connections e JOIN lessons ON lessons.id = e.source_lesson WHERE from_concept = ?
+         UNION ALL
+         SELECT target_json, target_quote, title, e.rowid
+           FROM concept_connections e JOIN lessons ON lessons.id = e.target_lesson WHERE to_concept = ?
+         ORDER BY saved DESC`, id, id,
+      );
+      for (const appearance of appearances) {
+        const source = JSON.parse(String(appearance.address)) as ConceptSource;
+        if (!this.store.conceptSourceAvailable(source)) continue;
+        candidates.push({ source, name, lessonTitle: String(appearance.title), quote: String(appearance.quote) });
+        break;
+      }
+      if (candidates.length === 3) break;
+    }
+    return candidates;
+  }
+
   private resolve(source: ConceptSource): ResolvedSource {
     if (source.kind === "photo") {
-      if (!this.photoAvailable(source.lessonId, source.objectId)) {
+      if (!this.store.conceptSourceAvailable(source)) {
         throw new CommandRejected("not_found", "The photo is no longer available in that lesson.", 404);
       }
       const lines = this.db.all(
@@ -93,7 +120,7 @@ export class ConceptStore {
       return { source, text, offset: 0 };
     }
     if (source.kind === "object") {
-      if (!this.objectAvailable(source.lessonId, source.objectId)) {
+      if (!this.store.conceptSourceAvailable(source)) {
         throw new CommandRejected("not_found", "The canvas object is no longer available.", 404);
       }
       const { selectedObject } = resolveSelection(this.store, source.lessonId, source);
@@ -122,25 +149,6 @@ export class ConceptStore {
   private notebookPassage({ lessonId, pageId, blockId }: Extract<ConceptSource, { kind: "notebook" }>, revision?: number) {
     const block = notebookPageAt(this.db, lessonId, pageId, revision)?.blocks.find((entry) => entry.id === blockId);
     return block?.kind === "passage" ? block : undefined;
-  }
-
-  private objectAvailable(lessonId: string, objectId: string): boolean {
-    return !!this.db.get(
-      `SELECT 1 FROM canvas_objects o
-        LEFT JOIN canvas_objects a ON a.id = json_extract(o.state_json, '$.anchorId')
-        WHERE o.id = ? AND o.lesson_id = ? AND o.deleted = 0
-          AND (json_extract(o.state_json, '$.anchorId') IS NULL OR a.deleted = 0)`,
-      objectId, lessonId,
-    );
-  }
-
-  private photoAvailable(lessonId: string, objectId: string): boolean {
-    return !!this.db.get(
-      `SELECT 1 FROM canvas_objects
-        WHERE lesson_id = ? AND id = ? AND kind = 'image' AND deleted = 0
-          AND json_type(state_json, '$.assetHash') = 'text'`,
-      lessonId, objectId,
-    );
   }
 
   graph(lessonId: string | null): ConceptGraph {
@@ -184,9 +192,7 @@ export class ConceptStore {
 
   private evidence(row: Row, side: "source" | "target"): ConceptEvidence {
     const source = JSON.parse(String(row[`${side}_json`])) as ConceptSource;
-    const available = source.kind === "notebook" ? !!this.notebookPassage(source)
-      : source.kind === "photo" ? this.photoAvailable(source.lessonId, source.objectId)
-      : source.kind === "message" || this.objectAvailable(source.lessonId, source.objectId);
+    const available = this.store.conceptSourceAvailable(source);
     return { source, quote: String(row[`${side}_quote`]), lessonTitle: String(row[`${side}_title`]), available };
   }
 

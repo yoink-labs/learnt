@@ -8,6 +8,7 @@
 
 import type { Exploration } from "./exploration.ts";
 import type { GlossaryTerm } from "./glossary.ts";
+import type { ConceptCitation } from "./concepts.ts";
 import type { CoachingChangedEvent, CoachingCommand, CoachingState } from "./coaching.ts";
 import type { Attachment, PdfCitation } from "./assets.ts";
 import type { BridgeErrorBody, TutorRoute } from "./tutor.ts";
@@ -75,6 +76,7 @@ export interface Message {
   selection?: SelectionAttachment;
   attachments?: Attachment[];
   relatedLesson?: RelatedLesson;
+  conceptCitation?: ConceptCitation;
   pdfCitations?: PdfCitation[];
   createdAt: string;
 }

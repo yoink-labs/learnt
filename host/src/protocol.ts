@@ -237,12 +237,24 @@ export function parseGlossaryTerm(value: unknown): GlossaryTerm {
   return parse(glossaryTerm, value, "glossary term");
 }
 
+export const objectIdCheck = pattern(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/, "an object ID (letters, digits, _ . : -; up to 128)");
+
+export const conceptSource = union("kind", {
+  message: obj({ kind: lit("message"), lessonId: objectIdCheck, messageId: objectIdCheck,
+    range: optional(obj({ start: int({ min: 0 }), end: int({ min: 1 }) })) }),
+  object: obj({ kind: lit("object"), lessonId: objectIdCheck, objectId: objectIdCheck, revision: int({ min: 1 }) }),
+  notebook: obj({ kind: lit("notebook"), lessonId: objectIdCheck, pageId: objectIdCheck,
+    blockId: objectIdCheck, revision: int({ min: 1 }) }),
+  photo: obj({ kind: lit("photo"), lessonId: objectIdCheck, objectId: objectIdCheck }),
+});
+
 const message = obj({
   id: str(), lessonId: str(), turnId: str(), author, text: str(), attachments: optional(attachmentList),
   purpose: optional(lit("math_answer")), createdAt: str(), selection: optional((v, p) => selectionAttachment(v, p)),
   glossary: optional(arr(glossaryTerm, { max: GLOSSARY_TERMS_PER_REPLY })),
   freeformQuestion: optional(questionVersionRef),
   relatedLesson: optional(obj({ lessonId: str(), lessonTitle: str(), messageId: str() })),
+  conceptCitation: optional(obj({ name: str(), lessonTitle: str(), quote: str(), source: conceptSource })),
   pdfCitations: optional(arr(obj({
     name: attachmentSource.name,
     hash: pattern(/^[a-f0-9]{64}$/, "a SHA-256 hash"),
@@ -273,7 +285,6 @@ export const clientId: Check = (v, p) => (typeof v === "string" && CLIENT_ID.tes
 
 export const MAX_MESSAGE = 20_000;
 /** Stable object IDs: host-made `obj_…`, or a client/tutor choice like `ring-a`. */
-export const objectIdCheck = pattern(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/, "an object ID (letters, digits, _ . : -; up to 128)");
 
 const sendMessageShape = obj({
   commandId,

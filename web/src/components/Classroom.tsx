@@ -3,7 +3,7 @@ import { StudyTimer } from "./StudyTimer.tsx";
 import { StudyChange } from "./StudyChange.tsx";
 import { Explorations, useExplorations } from "./Explorations.tsx";
 import { GlossaryDialog } from "./Glossary.tsx";
-import { glossaryExchanges } from "@learnt/protocol";
+import { conceptSourceLink, glossaryExchanges } from "@learnt/protocol";
 import { navigate, type LessonTarget } from "../router.ts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import type { DraftSelection } from "@learnt/protocol";
@@ -200,6 +200,11 @@ function Item({ item, model, onAsk, onKeep, onConnect, citation, onPlace, kept, 
         {cited}
         <div className="msg__text" ref={replyText}><Prose text={m.text} copy selectableSource /></div>
         {!!m.pdfCitations?.length && <PdfCitations citations={m.pdfCitations} />}
+        {m.conceptCitation && <div className="msg__related-lesson">
+          <a className="link-btn" href={`#${conceptSourceLink(m.conceptCitation.source)}`}>
+            {m.conceptCitation.name} · {m.conceptCitation.lessonTitle}
+          </a>
+        </div>}
         {m.relatedLesson && <div className="msg__related-lesson">
           <a className="link-btn" href={`#${searchLink({ kind: "message", ...m.relatedLesson })}`} target={embeddedMac ? undefined : "_blank"} rel="noopener">
             Earlier material · {m.relatedLesson.lessonTitle}

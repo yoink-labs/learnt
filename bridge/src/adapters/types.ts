@@ -4,6 +4,7 @@ import type {
   CatalogModel,
   CoachingReply,
   CoachingReview,
+  ConceptCitation,
   ConceptComparison,
   HistoryEntry,
   InstructionPart,
@@ -73,6 +74,8 @@ export interface TutorPrompt {
     | { kind: "collaboration"; prompt: string; options?: string[]; history: { text: string; reply?: string }[] };
   instructions?: InstructionPart[];
   conceptComparison?: ConceptComparison;
+  /** Saved material this follow-up can cite by its 1-based position. */
+  conceptCandidates?: Omit<ConceptCitation, "source">[];
   effort?: string | null;
   advice?: string;
   /** Successful actions and results already committed before handoff. */

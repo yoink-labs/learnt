@@ -230,6 +230,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   const coaching = new CoachingService(canvas, questions, observations, bus, adapter, opts.workClock);
   const turns = new TurnService(store, bus, adapter, opts.openTimeoutMs, opts.idleTimeoutMs);
   const concepts = new ConceptStore(store, turns);
+  turns.concepts = concepts;
   turns.canvas = canvas;
   turns.assets = assets;
   turns.questions = questions;
