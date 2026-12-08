@@ -37,6 +37,8 @@ describe("parseRoute", () => {
 
 it("opens concept-map and precise concept passage links", () => {
   expect(parseRoute("#/concepts")).toEqual({ name: "concepts" });
+  expect(parseRoute("#/concepts/concept%2F1")).toEqual({ name: "concepts", conceptId: "concept/1" });
+  expect(parseRoute("#/concepts/%")).toEqual({ name: "home" });
   expect(parseRoute("#/lessons/lsn_1?message=msg_1&start=3&end=25&connections=1")).toEqual({
     name: "lesson", lessonId: "lsn_1", target: { kind: "message", id: "msg_1", range: { start: 3, end: 25 } }, connections: true,
   });

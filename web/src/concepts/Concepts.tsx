@@ -277,9 +277,9 @@ function ConceptDiagram({ graph, selected, onSelect }: { graph: ConceptGraph; se
   );
 }
 
-export function ConceptPage({ demo }: { demo: boolean }) {
+export function ConceptPage({ demo, conceptId }: { demo: boolean; conceptId?: string }) {
   const { data, error, refresh } = useConceptGraph();
-  const [selected, select] = useState<string>();
+  const [selected, select] = useState(conceptId);
   const [seed, setSeed] = useState<ConnectionSeed>();
   const [saved, setSaved] = useState<string>();
   const node = data?.concepts.find((concept) => concept.id === selected);
@@ -299,6 +299,7 @@ export function ConceptPage({ demo }: { demo: boolean }) {
         <header className="topbar"><h1>Concept map</h1></header>
         {error && <p className="form-error" role="alert">{error} <button className="link-btn" onClick={refresh}>Retry</button></p>}
         {!data && !error && <p className="concept-empty" role="status">Loading concepts…</p>}
+        {data && selected && !node && <p className="concept-empty" role="status">This concept is no longer available.</p>}
         {data && (data.concepts.length === 0
           ? <p className="concept-empty">Connect two passages in a lesson to start your concept map.</p>
           : <div className="concept-workspace">

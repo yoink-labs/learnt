@@ -100,7 +100,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
 
   const [assessmentTarget, setAssessmentTarget] = useState<AssessmentTarget | null>(null);
   const [selectedGoal, setSelectedGoal] = useState<string | null>(null);
-  const [planView, setPlanView] = useState<{ conn: MacHostConnection; goalId: string | null; plan: StudyPlan | null; error?: string }>();
+  const [planView, setPlanView] = useState<{ conn: MacHostConnection; goalId: string | null; plan?: StudyPlan | null; error?: string }>();
   const [planRefresh, setPlanRefresh] = useState(0);
   const planGoal = panel === 'home' ? null : selectedGoal;
   const visiblePlan = planView?.conn === conn && planView?.goalId === planGoal ? planView : undefined;
@@ -291,7 +291,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
         if (!active || activeConnection.current !== conn) return;
         setPlanView((previous) => ({
           conn, goalId: planGoal,
-          plan: previous?.conn === conn && previous.goalId === planGoal ? previous.plan : null,
+          plan: previous?.conn === conn && previous.goalId === planGoal ? previous.plan : undefined,
           error: err instanceof Error ? err.message : 'Could not open the study plan.',
         }));
       } finally {
@@ -472,10 +472,14 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
               <Text style={styles.errorPad} accessibilityRole="alert">{visiblePlan.error}</Text>
               <Pressable onPress={refresh} accessibilityRole="button"><Text style={styles.link}>Retry loading study plan</Text></Pressable>
             </>}
-            {visiblePlan && (visiblePlan.plan || !visiblePlan.error)
+            {visiblePlan?.plan !== undefined
               ? <StudyPlanView key={visiblePlan.plan?.id} conn={conn} plan={visiblePlan.plan} refresh={refresh} colors={colors} scale={scale}
                 visible={!settingsOpen} onSettings={() => setSettings('models')} onOpen={(id) => { openLesson(id); refresh(); }}
-                onImport={(id) => { setSelectedGoal(id); refresh(); }}
+                onImport={(id) => {
+                  if (activeConnection.current !== conn) return;
+                  setSelectedGoal((current) => current === planGoal ? id : current);
+                  refresh();
+                }}
                 onAssessment={(target) => { setAssessmentTarget(target); setPanel('assessment'); }} />
               : !visiblePlan && <Text style={styles.muted}>Opening your study plan…</Text>}
           </>
