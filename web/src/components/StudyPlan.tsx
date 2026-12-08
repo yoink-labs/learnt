@@ -37,6 +37,28 @@ function StudyPrerequisites({ item, titles }: { item: StudyItem; titles: Readonl
   return null;
 }
 
+function MissedSession({ date, fixed, busy, accept }: {
+  date: string | null;
+  fixed: boolean;
+  busy: boolean;
+  accept(date: string): void;
+}) {
+  const [dismissed, setDismissed] = useState(false);
+  return <div className="study-missed">
+    <p className="meta">This session is still pending and counts toward the work left before your target.</p>
+    {date ? dismissed
+      ? <button className="link-btn" onClick={() => setDismissed(false)}>Review new date</button>
+      : <>
+        <p>Proposed date <strong>{dateLabel(date)}</strong></p>
+        <div className="study-actions">
+          <button className="btn btn--primary btn--small" disabled={busy} onClick={() => accept(date)}>Accept new date</button>
+          <button className="btn btn--secondary btn--small" disabled={busy} onClick={() => setDismissed(true)}>Dismiss</button>
+        </div>
+      </>
+      : <p>{fixed ? "The shared calendar fixes this session’s date." : "No slot fits this session before the target date."}</p>}
+  </div>;
+}
+
 function useStudy(goalId?: string) {
   const [library, setLibrary] = useState<StudyLibrary | null>(null);
   const [selected, setSelected] = useState<StudyPlan | null>(null);
@@ -420,7 +442,6 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                   <meter min={0} max={Math.max(1, remaining, plan.availableMinutes)} value={Math.min(remaining, plan.availableMinutes)}
                     aria-label="Planned minutes against available minutes" />
                   <p className="meta">{readiness?.missing.length ? `Still untested: ${readiness.missing.join(", ")}` : "Every target skill has been sampled"}</p>
-                  {dueStudyItems(plan).some((item) => item.date! < plan.today) && <p className="meta">Overdue sessions keep their date until you refit the plan.</p>}
                   </>}
                   <dl><div><dt>Active study (min:sec)</dt><dd>{studyDuration(plan.activeStudyMs)}</dd></div></dl>
                 </div>
@@ -479,6 +500,12 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                       <StudyPrerequisites item={item} titles={activityTitles} />
                       <div className="study-item-description"><Prose text={item.description} /></div>
                       <StudyCitations item={item} sources={ready.sources} />
+                      {active && item.suggestedDate !== undefined && <MissedSession
+                        key={JSON.stringify([plan.id, item.date, item.suggestedDate])}
+                        date={item.suggestedDate} fixed={plan.sharedSchedule === "fixed"} busy={action.busy} accept={(date) => {
+                          void action.run({ kind: "study.reschedule", goalId: plan.id, expectedRevision: plan.revision,
+                            activityId: item.id, date }).then(reload);
+                        }} />}
                     </div>
                     <StartPractice item={item} busy={action.busy} archived={!active} start={() => start(plan, item.id)} />
                   </div>)}
