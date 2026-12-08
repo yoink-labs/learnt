@@ -1,7 +1,8 @@
 import { firstAnswerText, questionOptions, type BankEntry, type CardRevisit, type HostApi } from "@learnt/protocol";
 import { diagramDescription, proseBlock, terminalText, textBlock, transcriptLine } from "./terminalView.ts";
 
-export const BANK_HELP = `  :bank             List saved cards across lessons
+export const BANK_HELP = `  :save             Save the current question to the bank
+  :bank             List saved cards across lessons
   :revisit <number> Open a saved card from the list
   :bank-practice <number>  Start fresh online practice for a saved card`;
 
