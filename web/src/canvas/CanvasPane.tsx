@@ -44,10 +44,11 @@ import {
   type QuestionState,
   type Question,
 } from "@learnt/protocol";
-import { api, assetUrl, HttpError, newCommandId } from "../api.ts";
+import { api, assetUrl, newCommandId } from "../api.ts";
 import { AttachButton, type AttachPicker } from "../attachments/AttachButton.tsx";
 import type { PickedFile } from "../attachments/files.ts";
-import { hasFileDrop, pastedPhotos, photoBox } from "./photoImport.ts";
+import { hasFileDrop, pastedPhotos } from "./photoImport.ts";
+import { useCanvasPhotoOutbox } from "./useCanvasPhotoOutbox.ts";
 import { followTutor, pauseFollowing, returnPosition, type TutorFollow } from "./follow.ts";
 import { useCanvas } from "./useCanvas.ts";
 import { KeyboardDrag, nudgeFor } from "./keyboardDrag.ts";
@@ -160,6 +161,7 @@ function describe(o: CanvasObject, markName?: string): string {
 
 export interface CanvasPaneProps {
   lessonId: string;
+  library?: string;
   work: ReturnType<typeof useCanvas>;
   notebookLinks?: ReactNode;
   viewport: Viewport;
@@ -202,7 +204,7 @@ export interface CanvasPaneProps {
 }
 
 export function CanvasPane({
-  lessonId, connection, work, notebookLinks, viewport: workViewport, selectedObjectId, searchTarget, onViewport: saveViewport, onPan, onSelect, onTranscribe, canTranscribe,
+  lessonId, library, connection, work, notebookLinks, viewport: workViewport, selectedObjectId, searchTarget, onViewport: saveViewport, onPan, onSelect, onTranscribe, canTranscribe,
   onAsk, onConnect, askShortcut, onOpenReply, onKeptReplies, onAttemptPreview, tutorFocus, tutorHighlight, restored, questionSlot, attemptTarget, onWhy, savedCards, onSaveQuestion, savingQuestion, workDraftId,
   questionPaused, diagnosticFinished, questionTarget, draftScope, pausedCriteria, onPauseQuestion, earlierQuestion,
 }: CanvasPaneProps) {
@@ -237,12 +239,14 @@ export function CanvasPane({
   const svg = useRef<SVGSVGElement>(null);
   const photoPicker = useRef<AttachPicker>(null);
   const dropPoint = useRef<Point>();
-  const importing = useRef(false);
   const [chessSetup, setChessSetup] = useState<{ busy: boolean; error: string } | null>(null);
-  const [photoStatus, setPhotoStatus] = useState<{ busy: boolean; error?: string } | null>(null);
-  const pendingImport = useRef<{ file: PickedFile; point: Point; commandId: string }[]>([]);
   const [size, setSize] = useState({ width: 800, height: 600 });
   const [tool, setTool] = useState<Tool>("select");
+  const photos = useCanvasPhotoOutbox(lessonId, library, connection === "live" && !readOnly, (objectId) => {
+    setTool("select");
+    onSelect(objectId);
+    svg.current?.focus();
+  });
   const [drag, setDrag] = useState<Drag | null>(null);
   const [offsets, setOffsets] = useState<Record<string, Point>>({});
   const [editing, setEditing] = useState<Editing | null>(null);
@@ -434,33 +438,6 @@ export function CanvasPane({
     return { x: e.clientX - rect.left, y: e.clientY - rect.top };
   };
 
-  const flushPhotos = async () => {
-    if (readOnly || importing.current || !pendingImport.current.length) return;
-    importing.current = true;
-    setPhotoStatus({ busy: true });
-    try {
-      while (pendingImport.current.length) {
-        const next = pendingImport.current[0]!;
-        const { file, ...importSource } = next.file;
-        const asset = await api.uploadImage(file);
-        const receipt = await api.command<ObjectCommandResult>(lessonId, {
-          commandId: next.commandId, kind: "object.create", importSource,
-          object: { kind: "image", ...photoBox(asset, next.point), assetHash: asset.hash },
-        });
-        pendingImport.current.shift();
-        setTool("select");
-        onSelect(receipt.result.objectId);
-      }
-      svg.current?.focus();
-      setPhotoStatus(null);
-    } catch (error) {
-      if (!(error instanceof HttpError) || error.status !== 0) pendingImport.current = [];
-      setPhotoStatus({ busy: false, error: error instanceof Error ? error.message : "Could not import the photo." });
-    } finally {
-      importing.current = false;
-    }
-  };
-
   const addChess = async (chessSource: ChessSource) => {
     setChessSetup({ busy: true, error: "" });
     const { x, y } = screenToWorld(viewport, { x: 18, y: 104 });
@@ -482,15 +459,10 @@ export function CanvasPane({
   const importPhotos = (files: PickedFile[]) => {
     const origin = dropPoint.current ?? screenToWorld(viewport, { x: 36, y: 112 });
     dropPoint.current = undefined;
-    pendingImport.current.push(...files.map((file, index) => ({
+    void photos.queue(files.map((file, index) => ({
       file, commandId: newCommandId(), point: { x: origin.x + index * 34, y: origin.y + index * 34 },
     })));
-    void flushPhotos();
   };
-
-  const retryPhotos = useRef(flushPhotos);
-  retryPhotos.current = flushPhotos;
-  useEffect(() => { if (connection === "live") void retryPhotos.current(); }, [connection]);
 
   /** The topmost object under a client point (pointer capture hides it from e.target). */
   const objectAt = (e: { clientX: number; clientY: number }): PlacedObject | undefined => {
@@ -1035,12 +1007,12 @@ export function CanvasPane({
       onDragOver={(event) => {
         if (!hasFileDrop(event.dataTransfer)) return;
         event.preventDefault();
-        event.dataTransfer.dropEffect = readOnly || importing.current ? "none" : "copy";
+        event.dataTransfer.dropEffect = readOnly || photos.busy ? "none" : "copy";
       }}
       onDrop={(event) => {
         if (!hasFileDrop(event.dataTransfer) && !event.dataTransfer.files.length) return;
         event.preventDefault();
-        if (!readOnly) {
+        if (!readOnly && !photos.busy) {
           dropPoint.current = screenToWorld(viewport, local(event));
           photoPicker.current?.select(Array.from(event.dataTransfer.files));
         }
@@ -1203,7 +1175,7 @@ export function CanvasPane({
         <div className="canvas__photo-tools">
           <button type="button" className="btn btn--secondary btn--small" aria-expanded={chessSetup !== null}
             onClick={() => setChessSetup({ busy: false, error: "" })}>Add chessboard</button>
-          <AttachButton ref={photoPicker} label="Attach to canvas" disabled={!!photoStatus?.busy}
+          <AttachButton ref={photoPicker} label="Attach to canvas" disabled={!!photos.busy}
             onOpen={() => { dropPoint.current = undefined; }} onPick={importPhotos} />
         </div>
       )}
@@ -1297,10 +1269,15 @@ export function CanvasPane({
       )}
 
       <div className="canvas__notices">
-        {photoStatus?.error && <div className="canvas-notice canvas-notice--error" role="alert">
-          {photoStatus.error}
-          {pendingImport.current.length > 0 && <button type="button" className="link-btn" onClick={() => void flushPhotos()}>Retry</button>}
+        {photos.pending && !photos.error && <div className="canvas-notice" role="status">
+          {connection !== "live" ? "Photo queued. It will send when you reconnect." : photos.sending ? "Sending photo…" : "Photo queued. Waiting to send."}
         </div>}
+        {photos.error && <div className="canvas-notice canvas-notice--error" role="alert">
+          {photos.error}
+          <button type="button" className="link-btn" disabled={photos.busy} onClick={photos.retry}>Retry</button>
+          {photos.failedId && <button type="button" className="link-btn" disabled={photos.busy} onClick={() => void photos.discard()}>Remove from queue</button>}
+        </div>}
+        {photos.storageError && <div className="canvas-notice canvas-notice--error" role="alert">{photos.storageError}</div>}
         {!preview?.attempt && conflicts.map((c) => (
           <ConflictNotice
             key={c.objectId}
