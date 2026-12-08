@@ -6,6 +6,7 @@ import {
   practiceRemaining, questionOptions, REVEAL_ORDER_LABEL, type HostApi, type Point, type PracticeChoice, type PracticeQuestion, type SavedPractice, type StudyGoalSummary,
 } from '@learnt/protocol';
 import { practiceShelf as shelf } from './practiceStorage';
+import { EquationEditor } from './math/EquationTools';
 import { colors as defaultColors } from './theme';
 
 type Theme = typeof defaultColors;
@@ -178,6 +179,7 @@ function Question({ pack, question, busy, perform, onFinished, styles }: {
   perform: (task: () => Promise<unknown>) => Promise<void>;
 }) {
   const [text, setText] = useState('');
+  const [editingEquation, setEditingEquation] = useState(false);
   const [choice, setChoice] = useState<number>();
   const [marks, setMarks] = useState<Point[]>([]);
   const [coordinate, setCoordinate] = useState({ x: '', y: '' });
@@ -190,6 +192,7 @@ function Question({ pack, question, busy, perform, onFinished, styles }: {
   const [showDiagram, setShowDiagram] = useState(false);
   const progress = pack.progress[question.cardId];
   const saved = progress?.upload?.answer;
+  const canEditEquation = isMac && question.kind === 'numeric' && !saved;
   const shownChoice = saved && 'choices' in saved ? saved.choices[0] : choice;
   const shownMarks = saved && 'marks' in saved ? saved.marks : marks;
   const id = pack.download.id;
@@ -233,8 +236,15 @@ function Question({ pack, question, busy, perform, onFinished, styles }: {
       })}
     </View> : question.kind !== 'diagram_selection' ? <>
       <Text style={styles.muted}>Your answer{question.unit && ` (${question.unit})`}</Text>
-      <TextInput accessibilityLabel="Your answer" editable={!saved && !busy} style={styles.input} multiline={question.kind === 'open_text'}
+      <TextInput accessibilityLabel="Your answer" editable={!saved && !busy && !editingEquation} style={styles.input} multiline={question.kind === 'open_text'}
         maxLength={MAX_PRACTICE_ANSWER} value={saved && 'text' in saved ? saved.text : text} onChangeText={setText} />
+      {canEditEquation && (editingEquation
+        ? <EquationEditor latex={text} display={false} numericAnswer limit={MAX_PRACTICE_ANSWER} disabled={busy}
+          onCancel={() => setEditingEquation(false)} onSave={(equation) => {
+            setText(equation);
+            setEditingEquation(false);
+          }} />
+        : <Button styles={styles} label="Equation editor" disabled={busy} action={() => setEditingEquation(true)} />)}
     </> : <>
       <Text style={styles.muted}>{shownMarks.length} candidate {shownMarks.length === 1 ? 'mark' : 'marks'}{!saved && ' · Select positions on the diagram.'}</Text>
       {!saved && <View style={styles.actions}>
@@ -255,7 +265,7 @@ function Question({ pack, question, busy, perform, onFinished, styles }: {
       {!progress?.revealed && question.explanation !== null && <Button styles={styles} label="Reveal explanation" disabled={busy} action={() => void perform(() => shelf.reveal(id, question.cardId))} />}
       {saved ? <Button styles={styles} label={practiceRemaining(pack).length > 1 ? 'Next question' : 'Finish practice'} primary disabled={busy}
         action={() => void perform(async () => { await shelf.finish(id, question.cardId); onFinished(); })} />
-        : <Button styles={styles} label="Save answer" primary disabled={busy || (question.kind === 'single_choice' && choice === undefined)}
+        : <Button styles={styles} label="Save answer" primary disabled={busy || editingEquation || (question.kind === 'single_choice' && choice === undefined)}
           action={() => void perform(() => shelf.answer(id, question, newCommandId(),
             question.kind === 'diagram_selection' ? { marks }
               : question.kind === 'single_choice' ? { choices: choice === undefined ? [] : [choice] } : { text }))} />}
