@@ -12,20 +12,27 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 test('Mac study time follows the focused lesson window and preserves a manual pause', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval', 'setTimeout'], now: Date.UTC(2026, 11, 8) });
   const lessons = ['first', 'second'].map(() => ({
-    activeMs: 0, manualPaused: false, recordedAt: null as number | null,
+    activeMs: 0, manualPaused: false,
   }));
+  // The host grants a single recording slot across the library.
+  let lease: { client: string; at: number } | null = null;
   const api = createHostApi({ baseUrl: 'http://127.0.0.1:8000', fetch: async (url, init) => {
     const route = /^\/api\/v1\/lessons\/(first|second)\/study-time$/.exec(new URL(String(url)).pathname);
     assert.ok(route);
     assert.equal(init?.method, 'PUT');
     const lesson = lessons[route[1] === 'first' ? 0 : 1]!;
-    const { kind } = JSON.parse(String(init?.body)) as StudyTimeUpdate;
+    const { kind, client } = JSON.parse(String(init?.body)) as StudyTimeUpdate;
     const now = Date.now();
-    if (lesson.recordedAt !== null) lesson.activeMs += now - lesson.recordedAt;
+    if (lease?.client === client) {
+      lesson.activeMs += now - lease.at;
+      lease = kind === 'stop' || kind === 'pause' ? null : { client, at: now };
+    }
     if (kind === 'pause' || kind === 'resume') lesson.manualPaused = kind === 'pause';
-    lesson.recordedAt = kind !== 'stop' && !lesson.manualPaused ? now : null;
+    if (!lease && (kind === 'resume' || (kind === 'pulse' && !lesson.manualPaused))) {
+      lease = { client, at: now };
+    }
     return Response.json({
-      activeMs: lesson.activeMs, manualPaused: lesson.manualPaused, recording: lesson.recordedAt !== null,
+      activeMs: lesson.activeMs, manualPaused: lesson.manualPaused, recording: lease?.client === client,
       focusLossSeconds: 3, revision: 0, goalId: null,
     });
   } });
@@ -74,7 +81,7 @@ test('Mac study time follows the focused lesson window and preserves a manual pa
   assert.deepEqual(totals(), [8_000, 0]);
   await tick(2_000);
   await tick(5_000);
-  assert.deepEqual(totals(), [8_000, 10_000]);
+  assert.deepEqual(totals(), [8_000, 5_000]);
   assert.ok(readout(first).includes('Out of focus'));
   assert.ok(readout(second).includes('Active study'));
 
@@ -82,7 +89,7 @@ test('Mac study time follows the focused lesson window and preserves a manual pa
   await tick(3_000);
   await tick(2_000);
   await tick(5_000);
-  assert.deepEqual(totals(), [18_000, 13_000]);
+  assert.deepEqual(totals(), [13_000, 8_000]);
   assert.ok(readout(first).includes('Active study'));
 
   await press(first, 'Pause timer');
@@ -90,16 +97,16 @@ test('Mac study time follows the focused lesson window and preserves a manual pa
   await tick(3_000);
   await tick(2_000);
   await tick(5_000);
-  assert.deepEqual(totals(), [18_000, 23_000]);
+  assert.deepEqual(totals(), [13_000, 18_000]);
   await switchTo('second', 'first');
   await tick(3_000);
   await tick(2_000);
   await tick(5_000);
-  assert.deepEqual(totals(), [18_000, 26_000]);
+  assert.deepEqual(totals(), [13_000, 21_000]);
   assert.ok(readout(first).includes('Manually paused'));
 
   await press(first, 'Resume timer');
   await tick(5_000);
-  assert.deepEqual(totals(), [23_000, 26_000]);
+  assert.deepEqual(totals(), [18_000, 21_000]);
   assert.ok(readout(first).includes('Active study'));
 });
