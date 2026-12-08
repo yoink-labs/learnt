@@ -1,20 +1,24 @@
+import type { UninstallCapabilityCommand } from "@learnt/protocol";
 import { useEffect, useRef, useState } from "react";
 import {
   API_PREFIX,
   MAX_PACK_FILE_BYTES,
   type CapabilityManifest,
+  type CatalogManifest,
   type LessonPackManifest,
   type PackageManifest,
   type PackagePermission,
   type PackagePreview,
   type PackageSource,
   type PackageSummary,
+  type PromptCollectionManifest,
 } from "@learnt/protocol";
 import { api, HttpError, newCommandId } from "../api.ts";
 import { CatalogIcon, HomeIcon, NotebookIcon } from "../components/icons.tsx";
+import { downloadJson } from "../downloadJson.ts";
 import { navigate } from "../router.ts";
 import { PackExport } from "./PackExport.tsx";
-import { ActivityContent, SourceCredits } from "./PackMaterial.tsx";
+import { ActivityContent, PackFiles, SourceCredits } from "./PackMaterial.tsx";
 import "./catalog.css";
 
 const permissionNames: Record<PackagePermission, string> = {
@@ -23,7 +27,11 @@ const permissionNames: Record<PackagePermission, string> = {
 };
 
 const packageKey = (pkg: PackageSummary) => `${pkg.kind}/${pkg.id}/${pkg.version}`;
-const packageType = (pkg: PackageSummary) => pkg.kind === "lesson-pack" ? "Lesson pack" : "Executable capability";
+const packageTypes: Record<PackageSummary["kind"], string> = {
+  "lesson-pack": "Lesson pack",
+  capability: "Executable capability",
+  "prompt-collection": "Prompt collection",
+};
 const errorText = (error: unknown) => error instanceof Error ? error.message : "The host could not complete the request.";
 
 function ToolPermissions({ tool }: { tool: CapabilityManifest }) {
@@ -38,7 +46,12 @@ function ToolPermissions({ tool }: { tool: CapabilityManifest }) {
   );
 }
 
-function PackMaterials({ pack, openActivity, busy }: { pack: LessonPackManifest; openActivity?: (id: string) => void; busy: boolean }) {
+function PackMaterials({ pack, openActivity, busy, verified }: {
+  pack: LessonPackManifest;
+  openActivity?: (id: string) => void;
+  busy: boolean;
+  verified: boolean;
+}) {
   return (
     <section className="catalog-section" aria-label="Pack materials">
       <h3>Activities</h3>
@@ -47,6 +60,8 @@ function PackMaterials({ pack, openActivity, busy }: { pack: LessonPackManifest;
           <summary>{activity.title}</summary>
           <ActivityContent activity={activity} />
           <p className="catalog-meta">Sources · {activity.sourceIds.map((id) => pack.sources.find((credit) => credit.id === id)?.title).join(", ")}</p>
+          <PackFiles files={(pack.assets ?? []).filter(({ id }) => activity.assetIds?.includes(id))}
+            sources={pack.sources} activity={activity} display={openActivity ? "library" : verified ? "inline" : undefined} />
         </details>
         {openActivity && <button className="btn btn--secondary btn--small" type="button" disabled={busy}
           aria-label={`Open lesson: ${activity.title}`} onClick={() => openActivity(activity.id)}>Open lesson</button>}
@@ -57,8 +72,49 @@ function PackMaterials({ pack, openActivity, busy }: { pack: LessonPackManifest;
   );
 }
 
+function CollectionPreview({ collection, issues, busy }: { collection: PromptCollectionManifest; issues: string[]; busy: boolean }) {
+  return (
+    <>
+      <section className="catalog-section">
+        <h3>Teaching prompts</h3>
+        {collection.prompts.map(({ title, text }, index) => (
+          <details className="catalog-activity" key={index}>
+            <summary>{title}</summary>
+            <p className="catalog-prompt-text">{text}</p>
+          </details>
+        ))}
+      </section>
+      {Boolean(collection.suggestedActivities?.length) && <section className="catalog-section">
+        <h3>Suggested activities</h3>
+        <ul className="catalog-credits">{collection.suggestedActivities?.map((activity, index) => <li key={index}>{activity}</li>)}</ul>
+      </section>}
+      {Boolean(collection.requiresPacks?.length) && <section className="catalog-section">
+        <h3>Lesson packs used by the suggested activities</h3>
+        <ul className="catalog-credits">{collection.requiresPacks?.map((pack) => (
+          <li key={pack.id}>{pack.title} · v{pack.minimumVersion} or later</li>
+        ))}</ul>
+      </section>}
+      <footer className="catalog-actions">
+        {issues.length > 0 ? <div className="catalog-notice catalog-notice--warning" role="alert">
+          <strong>Download is blocked</strong>
+          {issues.map((issue) => <p key={issue}>{issue}</p>)}
+        </div> : <>
+          <p className="catalog-meta">Download the JSON file, then choose Import in the prompt library.</p>
+          <div className="catalog-actions__row">
+            <a className="catalog-download" href="#/settings/prompts">Open prompt library</a>
+            <button className="btn btn--primary" type="button" disabled={busy}
+              onClick={() => downloadJson(`${collection.id}-${collection.version}.json`, { prompts: collection.prompts }, 0)}>
+              Download prompts
+            </button>
+          </div>
+        </>}
+      </footer>
+    </>
+  );
+}
+
 export function PackagePreviewCard({ manifest, preview, busy, failure, install, download, openActivity }: {
-  manifest: PackageManifest;
+  manifest: CatalogManifest;
   preview?: PackagePreview;
   busy: boolean;
   failure: { message: string; uncertain: boolean } | null;
@@ -72,7 +128,7 @@ export function PackagePreviewCard({ manifest, preview, busy, failure, install, 
   return (
     <article className="catalog-card" aria-label={`${manifest.title} preview`}>
       <header className="catalog-card__header">
-        <p className="catalog-meta">{packageType(manifest)} · v{manifest.version}</p>
+        <p className="catalog-meta">{packageTypes[manifest.kind]} · v{manifest.version}</p>
         <h2>{manifest.title}</h2>
         <p className="catalog-meta">By {manifest.author}</p>
         <p>{manifest.description}</p>
@@ -80,8 +136,11 @@ export function PackagePreviewCard({ manifest, preview, busy, failure, install, 
       <section className="catalog-section">
         <h3>Permissions</h3>
         {manifest.kind === "capability" ? <ToolPermissions tool={manifest} />
-          : <p>Content only. This pack requests no permissions.</p>}
+          : <p>{manifest.kind === "prompt-collection"
+            ? "Content only. Imported prompts use the host’s existing permissions."
+            : "Content only. This pack requests no permissions."}</p>}
       </section>
+      {manifest.kind === "prompt-collection" && preview && <CollectionPreview collection={manifest} issues={preview.issues} busy={busy} />}
 
       {preview && manifest.kind === "lesson-pack" && (
         <section className="catalog-section">
@@ -105,7 +164,7 @@ export function PackagePreviewCard({ manifest, preview, busy, failure, install, 
       )}
       {manifest.kind === "capability" && !manifest.engine && <section className="catalog-section"><h3>Engine dependency</h3><p>No external engine required.</p></section>}
 
-      {install && (
+      {install && manifest.kind !== "prompt-collection" && (
         <footer className="catalog-actions">
           {failure ? (
             <div className="catalog-notice catalog-notice--error" role="alert">
@@ -133,7 +192,8 @@ export function PackagePreviewCard({ manifest, preview, busy, failure, install, 
           </div>
         </footer>
       )}
-      {manifest.kind === "lesson-pack" && <PackMaterials pack={manifest} busy={busy} openActivity={openActivity} />}
+      {manifest.kind === "lesson-pack" && <PackMaterials pack={manifest} busy={busy} openActivity={openActivity}
+        verified={preview?.issues.length === 0} />}
       {manifest.kind === "lesson-pack" && openActivity && <PackExport key={packageKey(manifest)} pack={manifest} />}
     </article>
   );
@@ -148,11 +208,17 @@ export function Catalog({ installed }: { installed: boolean }) {
   const [failure, setFailure] = useState<{ message: string; uncertain: boolean } | null>(null);
   const [pending, setPending] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [removal, setRemoval] = useState<UninstallCapabilityCommand | null>(null);
+  const [notice, setNotice] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
+  const installedSequence = useRef(0);
 
   useEffect(() => {
     let active = true;
-    const list = installed ? api.installedPackages().then((data) => data.packages.map(({ manifest }) => ({ summary: manifest, manifest })))
+    const list = installed ? api.installedPackages().then((data) => {
+      installedSequence.current = data.latestSequence;
+      return data.packages.map(({ manifest }) => ({ summary: manifest, manifest }));
+    })
       : api.catalog().then((data) => data.packages.map((summary) => ({ summary })));
     void list.then((packages) => {
       if (active) setItems(packages);
@@ -192,9 +258,10 @@ export function Catalog({ installed }: { installed: boolean }) {
 
   async function install() {
     if (!selection || busy || pending) return;
+    const { commandId, source, preview } = selection;
+    if (source.type === "catalog" && source.kind === "prompt-collection") return;
     setBusy(true);
     setFailure(null);
-    const { commandId, source, preview } = selection;
     try {
       await api.installPackage({ kind: "package.install", commandId, source, previewToken: preview.token });
       setSelection({ ...selection, preview: {
@@ -233,6 +300,23 @@ export function Catalog({ installed }: { installed: boolean }) {
     }
   }
 
+  async function uninstall() {
+    if (!removal || !opened || busy) return;
+    setBusy(true);
+    setPreviewError(null);
+    try {
+      await api.uninstallCapability(removal);
+      setItems((current) => current?.filter(({ summary }) => packageKey(summary) !== packageKey(opened)) ?? null);
+      setNotice(`${opened.title} was uninstalled. Your saved work is still in your library.`);
+      setRemoval(null);
+      setOpened(null);
+    } catch (error) {
+      setPreviewError(errorText(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const manifest = installed ? opened : selection?.preview.manifest;
   const download = manifest?.kind === "lesson-pack" && selection?.source.type === "catalog"
     ? `${API_PREFIX}/catalog/packs/${encodeURIComponent(manifest.id)}/${encodeURIComponent(manifest.version)}/download`
@@ -263,7 +347,7 @@ export function Catalog({ installed }: { installed: boolean }) {
             <div className="catalog-page__header">
               <div>
                 <h1>{title}</h1>
-                <p>{installed ? "Shared lesson packs and tools saved to this library." : "Preview lesson packs and the tools they need before installing."}</p>
+                <p>{installed ? "Shared lesson packs and tools saved to this library." : "Discover lesson packs, tools, and teaching prompts."}</p>
               </div>
               {!installed && (
                 <>
@@ -287,19 +371,22 @@ export function Catalog({ installed }: { installed: boolean }) {
                     disabled={busy || pending} onClick={() => {
                       if (saved) {
                         setOpened(saved);
-                        void openPreview(() => saved.kind === "lesson-pack"
-                          ? { type: "file", manifest: saved }
-                          : { type: "catalog", kind: saved.kind, id: saved.id, version: saved.version });
+                        setRemoval(null);
+                        setNotice("");
+                        setSelection(null);
+                        setPreviewError(null);
+                        if (saved.kind === "lesson-pack") void openPreview(() => ({ type: "file", manifest: saved }));
                       }
                       else void openPreview(() => ({ type: "catalog", kind: item.kind, id: item.id, version: item.version }));
                     }}>
-                    <span className="catalog-meta">{packageType(item)}</span>
+                    <span className="catalog-meta">{packageTypes[item.kind]}</span>
                     <strong>{item.title}</strong>
                     <span className="catalog-meta">{item.author} · v{item.version}</span>
                   </button>
                 ))}
               </div>
               <div className="catalog-detail" aria-busy={pending}>
+                {notice && <p className="catalog-notice" role="status">{notice}</p>}
                 {previewError && <div className="catalog-notice catalog-notice--error" role="alert"><p>{previewError}</p></div>}
                 {manifest ? (
                   <PackagePreviewCard manifest={manifest} preview={selection && packageKey(selection.preview.manifest) === packageKey(manifest) ? selection.preview : undefined}
@@ -308,6 +395,25 @@ export function Catalog({ installed }: { installed: boolean }) {
                     install={installed || pending ? undefined : () => { void install(); }} />
                 ) : (
                   <p className="catalog-empty">{pending ? "Loading preview…" : installed ? "Select an installed package to view its contents." : "Select a package to preview."}</p>
+                )}
+                {installed && opened?.kind === "capability" && (
+                  <section className="catalog-card catalog-section" aria-label="Manage installed tool">
+                    {removal ? <>
+                      <h3>Uninstall {opened.title}?</h3>
+                      <p>Saved positions, attempts, and previews stay in your library. Reinstall a compatible release to use the tool again.</p>
+                      <div className="catalog-uninstall-actions">
+                        <button className="btn btn--secondary" type="button" disabled={busy} onClick={() => {
+                          setRemoval(null);
+                          setPreviewError(null);
+                        }}>Cancel</button>
+                        <button className="btn btn--primary" type="button" disabled={busy} onClick={() => void uninstall()}>
+                          {busy ? "Uninstalling…" : "Confirm uninstall"}
+                        </button>
+                      </div>
+                    </> : <button className="btn btn--secondary" type="button" onClick={() => setRemoval({
+                      kind: "capability.uninstall", commandId: newCommandId(), id: opened.id, version: opened.version, after: installedSequence.current,
+                    })}>Uninstall tool</button>}
+                  </section>
                 )}
               </div>
             </div>

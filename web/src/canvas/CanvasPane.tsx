@@ -1,14 +1,14 @@
 import { plainProse } from "@learnt/protocol/markdown";
 import { Prose } from "../markdown/Prose.tsx";
-import { useShortcut } from "../settings/appearance.ts";
+import { useClassroomShortcut } from "../settings/appearance.ts";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   centerOn,
-  delimit,
   equationAt,
   STATUS_TEXT,
   conflictFor,
+  diagramBounds,
   edgePoint,
   LABEL_MAX,
   ZOOM_MIN,
@@ -41,11 +41,14 @@ import {
   type Viewport,
   type SelectionAttachment,
   type TutorViewEvent,
+  type QuestionState,
+  type Question,
 } from "@learnt/protocol";
-import { api, assetUrl, HttpError, newCommandId } from "../api.ts";
+import { api, assetUrl, newCommandId } from "../api.ts";
 import { AttachButton, type AttachPicker } from "../attachments/AttachButton.tsx";
 import type { PickedFile } from "../attachments/files.ts";
-import { hasFileDrop, pastedPhotos, photoBox } from "./photoImport.ts";
+import { hasFileDrop, pastedPhotos } from "./photoImport.ts";
+import { useCanvasPhotoOutbox } from "./useCanvasPhotoOutbox.ts";
 import { followTutor, pauseFollowing, returnPosition, type TutorFollow } from "./follow.ts";
 import { useCanvas } from "./useCanvas.ts";
 import { KeyboardDrag, nudgeFor } from "./keyboardDrag.ts";
@@ -53,6 +56,7 @@ import { QuestionCard } from "./QuestionCard.tsx";
 import type { HistoryStore, HistoryView } from "./historyStore.ts";
 import { EquationEditor } from "../math/EquationEditor.tsx";
 import { MathText } from "../math/MathText.tsx";
+import { replaceEquation, type EquationTarget } from "../math/equationEdit.ts";
 import { jumpNotice } from "../search/jump.ts";
 import { ChessBoard, ChessSetup } from "../chess/ChessBoard.tsx";
 import "./canvas.css";
@@ -157,6 +161,7 @@ function describe(o: CanvasObject, markName?: string): string {
 
 export interface CanvasPaneProps {
   lessonId: string;
+  library?: string;
   work: ReturnType<typeof useCanvas>;
   notebookLinks?: ReactNode;
   viewport: Viewport;
@@ -174,9 +179,18 @@ export interface CanvasPaneProps {
   onSaveQuestion?(questionId: string): void;
   savingQuestion?: string | null;
   onViewport(v: Viewport): void;
+  onPan(phase: "start" | "end" | "step"): void;
   onSelect(id: string | null): void;
   /** Where the question card renders (above the composer in the chat column); inside the canvas when absent. */
   questionSlot?: HTMLElement | null;
+  questionPaused?: boolean;
+  diagnosticFinished?: boolean;
+  questionTarget?: { id: string; version: number };
+  draftScope?: string;
+  pausedCriteria?: Question["criteria"];
+  onPauseQuestion?(question: QuestionState): void;
+  pauseQuestionDisabled?: boolean;
+  earlierQuestion?: QuestionState | null;
   askShortcut?: string;
   onConnect(object: CanvasObject): void;
   onAsk(attachment: SelectionAttachment): void;
@@ -191,8 +205,9 @@ export interface CanvasPaneProps {
 }
 
 export function CanvasPane({
-  lessonId, connection, work, notebookLinks, viewport: workViewport, selectedObjectId, searchTarget, onViewport: saveViewport, onSelect, onTranscribe, canTranscribe,
+  lessonId, library, connection, work, notebookLinks, viewport: workViewport, selectedObjectId, searchTarget, onViewport: saveViewport, onPan, onSelect, onTranscribe, canTranscribe,
   onAsk, onConnect, askShortcut, onOpenReply, onKeptReplies, onAttemptPreview, tutorFocus, tutorHighlight, restored, questionSlot, attemptTarget, onWhy, savedCards, onSaveQuestion, savingQuestion, workDraftId,
+  questionPaused, diagnosticFinished, questionTarget, draftScope, pausedCriteria, onPauseQuestion, pauseQuestionDisabled, earlierQuestion,
 }: CanvasPaneProps) {
   const [follow, setFollow] = useState<TutorFollow>({ mode: "idle" });
   const handledFocus = useRef(0);
@@ -202,12 +217,14 @@ export function CanvasPane({
     if (attemptTarget) void answers.open(attemptTarget.attempt);
   }, [attemptTarget, answers]);
   const preview = historyView.preview;
-  const tutorUndo = historyView.tutorUndo;
-  const undoAffected = tutorUndo ? tutorUndo.changes.length + tutorUndo.affectedAttachments.length : 0;
-  const [showProposedUndo, setShowProposedUndo] = useState(true);
-  const tutorUndoHeading = useRef<HTMLElement>(null);
-  useEffect(() => { tutorUndoHeading.current?.focus(); }, [tutorUndo]);
-  const readOnly = preview !== null;
+  const undoReview = historyView.undoReview;
+  const undoPlan = undoReview?.plan;
+  const undoAffected = undoPlan ? undoPlan.changes.length + undoPlan.affectedAttachments.length : 0;
+  const [currentUndoPlan, setCurrentUndoPlan] = useState<typeof undoPlan>();
+  const showProposedUndo = currentUndoPlan !== undoPlan;
+  const undoHeading = useRef<HTMLElement>(null);
+  useEffect(() => { undoHeading.current?.focus(); }, [undoPlan]);
+  const readOnly = preview !== null || !!undoPlan;
   const attemptPreview = !!preview?.attempt;
   const [citationView, setCitationView] = useState<{ sequence: number; viewport?: Viewport } | null>(null);
   const citationPreview = !!searchTarget?.citation && !!preview && !preview.attempt && preview.sequence === citationView?.sequence;
@@ -223,17 +240,26 @@ export function CanvasPane({
   const svg = useRef<SVGSVGElement>(null);
   const photoPicker = useRef<AttachPicker>(null);
   const dropPoint = useRef<Point>();
-  const importing = useRef(false);
   const [chessSetup, setChessSetup] = useState<{ busy: boolean; error: string } | null>(null);
-  const [photoStatus, setPhotoStatus] = useState<{ busy: boolean; error?: string } | null>(null);
-  const pendingImport = useRef<{ file: PickedFile; point: Point; commandId: string }[]>([]);
   const [size, setSize] = useState({ width: 800, height: 600 });
   const [tool, setTool] = useState<Tool>("select");
+  const photos = useCanvasPhotoOutbox(lessonId, library, connection === "live" && !readOnly, (objectId) => {
+    setTool("select");
+    onSelect(objectId);
+    svg.current?.focus();
+  });
   const [drag, setDrag] = useState<Drag | null>(null);
   const [offsets, setOffsets] = useState<Record<string, Point>>({});
   const [editing, setEditing] = useState<Editing | null>(null);
   const textField = useRef<HTMLTextAreaElement>(null);
-  const [equation, setEquation] = useState<ReturnType<typeof equationAt> | null>(null);
+  const [equation, setEquation] = useState<EquationTarget | null>(null);
+  const [noteEquation, setNoteEquation] = useState<{ note: Editing; target: EquationTarget; trigger: HTMLButtonElement } | null>(null);
+  const noteEquationFocus = useRef<HTMLButtonElement | null>(null);
+  useLayoutEffect(() => {
+    if (noteEquation) return;
+    noteEquationFocus.current?.focus({ preventScroll: true });
+    noteEquationFocus.current = null;
+  }, [noteEquation]);
   const focusedResult = useRef<typeof searchTarget>(null);
   const [jumped, setJumped] = useState<string | null>(null);
   useEffect(() => {
@@ -272,9 +298,9 @@ export function CanvasPane({
 
   const live = visibleObjects(state);
   let displayed = preview ? (preview.objects ?? []) : live;
-  if (tutorUndo) {
+  if (undoPlan) {
     const undoObjects = new Map(live.map((object) => [object.id, object]));
-    for (const { current, proposed } of tutorUndo.changes) {
+    for (const { current, proposed } of undoPlan.changes) {
       const object = showProposedUndo ? proposed : current;
       if (object.deleted) undoObjects.delete(object.id);
       else undoObjects.set(object.id, object);
@@ -286,8 +312,13 @@ export function CanvasPane({
   const placed = layoutObjects(
     readOnly ? source : source.map((o) => (offsets[o.id] ? { ...o, x: o.x + offsets[o.id]!.x, y: o.y + offsets[o.id]!.y } : o)),
   );
-  // Labels draw over what they label.
-  const ordered = [...placed.filter((o) => !o.anchorId), ...placed.filter((o) => o.anchorId)];
+  // Labels draw over their anchors. Read each photo's lines in transcription order.
+  const ordered = [
+    ...placed.filter((o) => !o.anchorId),
+    ...placed.filter((o) => o.anchorId && !o.transcription),
+    ...placed.filter((o) => o.transcription).sort((a, b) =>
+      (a.anchorId ?? "").localeCompare(b.anchorId ?? "") || a.transcription!.line - b.transcription!.line),
+  ];
   const byId = new Map(placed.map((o) => [o.id, o]));
   useEffect(() => {
     if (!citationPreview || citationView.viewport || !searchTarget || !size.width || !svg.current?.clientWidth) return;
@@ -296,20 +327,25 @@ export function CanvasPane({
       setCitationView({ sequence: preview.sequence, viewport: centerOn(workViewport, placedBounds(cited), size) });
     }
   });
-  const selected = selectedObjectId && !readOnly ? (byId.get(selectedObjectId) ?? null) : null;
+  const diagramPaused = pausedCriteria?.kind === "ring_intersection";
+  const protectsDraft = (id: string) => !!diagramPaused
+    && (state.objects[id]?.kind === "mark" || pausedCriteria.ringIds.includes(id));
+  const undoLocked = !!historyView.history?.undo?.objectIds.some(protectsDraft);
+  const redoLocked = !!historyView.history?.redo?.objectIds.some(protectsDraft);
+  const selected = selectedObjectId && !readOnly && !protectsDraft(selectedObjectId) ? (byId.get(selectedObjectId) ?? null) : null;
   const askSelected = () => {
     if (selected && selected.revision > 0) {
       onAsk({ kind: "object", objectId: selected.id, revision: selected.revision, preview: objectPreview(selected) });
     }
   };
-  useShortcut(selected && selected.revision > 0 ? askShortcut : undefined, askSelected);
+  useClassroomShortcut("ask", selected && selected.revision > 0 ? askShortcut : undefined, askSelected);
   // GPS rings: crossings recomputed from the drawn (possibly mid-drag) centers and radii.
   const rings = placed.filter((o) => o.kind === "ring");
   const marks = placed.filter((o) => o.kind === "mark");
   const markNames = new Map(marks.map((m, i) => [m.id, `P${i + 1}`]));
   const crossings = useMemo(() => ringCrossings(rings), [rings.map((r) => `${r.id}:${r.x}:${r.y}:${r.width}`).join("|")]); // eslint-disable-line react-hooks/exhaustive-deps
   const ringIndex = new Map(rings.map((r, i) => [r.id, i]));
-  const conflicts = Object.values(state.conflicts);
+  const conflicts = Object.values(state.conflicts).filter(({ objectId }) => !protectsDraft(objectId));
   const deleted = sync.lastDeleted ? state.objects[sync.lastDeleted] : undefined;
 
   useLayoutEffect(() => {
@@ -369,10 +405,9 @@ export function CanvasPane({
     setJumped(jumpNotice(searchTarget.revision, object.revision));
     onSelect(object.id);
     const photo = object.transcription && object.anchorId ? byId.get(object.anchorId) : undefined;
-    if (photo && size.width >= 540) {
-      const bounds = { x: Math.min(photo.x, object.x), y: Math.min(photo.y, object.y),
-        width: Math.max(photo.x + photo.width, object.x + object.width) - Math.min(photo.x, object.x),
-        height: Math.max(photo.y + photo.height, object.y + object.height) - Math.min(photo.y, object.y) };
+    const lines = object.kind === "image" ? placed.filter((line) => line.anchorId === object.id && line.transcription) : [];
+    if (lines.length || (photo && size.width >= 540)) {
+      const bounds = diagramBounds(photo ? [photo, object] : [object, ...lines]);
       const zoom = Math.max(ZOOM_MIN, Math.min(1, (size.width - 44) / bounds.width, (size.height - 130) / bounds.height));
       onViewport(centerOn({ ...viewport, zoom }, bounds, size));
     } else {
@@ -389,6 +424,7 @@ export function CanvasPane({
       const target = e.target as Element;
       if (!e.ctrlKey && !e.metaKey && (scrollableMath(target) || target.closest("[data-kept-content]"))) return;
       e.preventDefault();
+      onPan("step");
       const rect = el.getBoundingClientRect();
       const at = { x: e.clientX - rect.left, y: e.clientY - rect.top };
       if (e.ctrlKey || e.metaKey) onViewport(zoomAt(vp.current, Math.exp(-e.deltaY * 0.01), at));
@@ -396,38 +432,11 @@ export function CanvasPane({
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
-  }, [onViewport]);
+  }, [onViewport, onPan]);
 
   const local = (e: { clientX: number; clientY: number }): Point => {
     const rect = svg.current!.getBoundingClientRect();
     return { x: e.clientX - rect.left, y: e.clientY - rect.top };
-  };
-
-  const flushPhotos = async () => {
-    if (readOnly || importing.current || !pendingImport.current.length) return;
-    importing.current = true;
-    setPhotoStatus({ busy: true });
-    try {
-      while (pendingImport.current.length) {
-        const next = pendingImport.current[0]!;
-        const { file, ...importSource } = next.file;
-        const asset = await api.uploadImage(file);
-        const receipt = await api.command<ObjectCommandResult>(lessonId, {
-          commandId: next.commandId, kind: "object.create", importSource,
-          object: { kind: "image", ...photoBox(asset, next.point), assetHash: asset.hash },
-        });
-        pendingImport.current.shift();
-        setTool("select");
-        onSelect(receipt.result.objectId);
-      }
-      svg.current?.focus();
-      setPhotoStatus(null);
-    } catch (error) {
-      if (!(error instanceof HttpError) || error.status !== 0) pendingImport.current = [];
-      setPhotoStatus({ busy: false, error: error instanceof Error ? error.message : "Could not import the photo." });
-    } finally {
-      importing.current = false;
-    }
   };
 
   const addChess = async (chessSource: ChessSource) => {
@@ -451,15 +460,10 @@ export function CanvasPane({
   const importPhotos = (files: PickedFile[]) => {
     const origin = dropPoint.current ?? screenToWorld(viewport, { x: 36, y: 112 });
     dropPoint.current = undefined;
-    pendingImport.current.push(...files.map((file, index) => ({
+    void photos.queue(files.map((file, index) => ({
       file, commandId: newCommandId(), point: { x: origin.x + index * 34, y: origin.y + index * 34 },
     })));
-    void flushPhotos();
   };
-
-  const retryPhotos = useRef(flushPhotos);
-  retryPhotos.current = flushPhotos;
-  useEffect(() => { if (connection === "live") void retryPhotos.current(); }, [connection]);
 
   /** The topmost object under a client point (pointer capture hides it from e.target). */
   const objectAt = (e: { clientX: number; clientY: number }): PlacedObject | undefined => {
@@ -495,13 +499,16 @@ export function CanvasPane({
 
   useEffect(() => flushNudge, [flushNudge]);
 
-  // Scrubbing is read-only: drop in-progress gestures when a preview opens.
+  // History scrubbing drops in-progress gestures. Live undo review keeps text drafts.
   useEffect(() => {
     if (!readOnly) return;
     flushNudge();
     setDrag(null);
+    if (!preview) return;
     setEditing(null);
-  }, [readOnly, flushNudge]);
+    setEquation(null);
+    setNoteEquation(null);
+  }, [readOnly, preview, flushNudge]);
 
   const addShape = (kind: "rect" | "ellipse") => {
     flushNudge();
@@ -531,10 +538,19 @@ export function CanvasPane({
     setEditing({ id: null, kind: "text", text: "", original: "", base: 0, box, anchorId: selected.id, stored: { x: box.x - selected.x, y: box.y - selected.y } });
   };
 
+  const editObject = (o: PlacedObject): Editing => ({
+    id: o.id, kind: o.kind, text: o.text, original: o.text, base: sync.baseRevision(o.id), box: placedBounds(o),
+  });
+
   const startEditing = (o: PlacedObject) => {
-    if (readOnly || o.kind === "arrow" || o.kind === "pen" || o.kind === "mark") return;
+    if (readOnly || protectsDraft(o.id) || o.kind === "arrow" || o.kind === "pen" || o.kind === "mark") return;
     flushNudge();
-    setEditing({ id: o.id, kind: o.kind, text: o.text, original: o.text, base: sync.baseRevision(o.id), box: placedBounds(o) });
+    setEditing(editObject(o));
+  };
+
+  const saveLabel = (ed: Editing) => {
+    // A label edit is based on the revision that was showing when editing began.
+    if (ed.id && ed.text !== ed.original) sync.update(ed.id, { text: ed.text }, { baseRevision: ed.base, gestureId: gesture() });
   };
 
   /** One completed text edit = one history step. */
@@ -545,7 +561,7 @@ export function CanvasPane({
     setEditing(null);
     let id = ed.id;
     const line = id ? rawById.get(id)?.transcription : undefined;
-    if (line) {
+    if (line && line.format !== "text") {
       const value = ed.text.trim();
       const tokens = tokenizeMath(value);
       const token = tokens.length === 1 && tokens[0]?.kind === "math" ? tokens[0] : null;
@@ -557,15 +573,13 @@ export function CanvasPane({
         onSelect(id);
         setTool("select");
       }
-    } else if (ed.text !== ed.original) {
-      // A label edit is based on the revision that was showing when editing began.
-      sync.update(id, { text: ed.text }, { baseRevision: ed.base, gestureId: gesture() });
-    }
+    } else saveLabel(ed);
     if (returnFocus && id) requestAnimationFrame(() => svg.current?.querySelector<SVGGElement>(`[data-object-id="${CSS.escape(id!)}"]`)?.focus());
     else if (returnFocus) svg.current?.focus();
   };
 
   const remove = (id: string) => {
+    if (protectsDraft(id)) return;
     flushNudge();
     setEditing(null);
     sync.delete(id, { gestureId: gesture() });
@@ -575,6 +589,7 @@ export function CanvasPane({
 
   /** A candidate mark at a world point: one gesture. */
   const placeMark = (p: Point) => {
+    if (diagramPaused) return;
     flushNudge();
     history.returnToLive();
     sync.create("mark", markBox({ x: r1(p.x), y: r1(p.y) }), "", {}, gesture());
@@ -599,7 +614,7 @@ export function CanvasPane({
 
   /** Keyboard: Enter on a crossing marks it, or removes the mark that is there. */
   const toggleCrossing = (p: Point) => {
-    if (readOnly) return;
+    if (readOnly || diagramPaused) return;
     const there = markAt(p);
     if (there) {
       flushNudge();
@@ -612,7 +627,7 @@ export function CanvasPane({
   /** Check my answer: commit any pending edit, then submit the marks on the canvas. */
   const checkAnswer = () => {
     const q = answers.current;
-    if (!q) return;
+    if (!q || questionPaused || diagnosticFinished || earlierQuestion) return;
     if (editingRef.current) commitEditing();
     flushNudge();
     void answers.submit(q.question.id, q.question.version, () =>
@@ -624,7 +639,7 @@ export function CanvasPane({
   };
 
   const chooseTool = (t: Tool) => {
-    if (preview?.attempt) return;
+    if (preview?.attempt || (diagramPaused && t === "mark")) return;
     if (readOnly) history.returnToLive();
     commitEditing();
     flushNudge();
@@ -634,7 +649,7 @@ export function CanvasPane({
   // ------------------------------------------------------------ pointer
 
   const onPointerDown = (e: PointerEvent<SVGSVGElement>) => {
-    if (e.button !== 0 || drag || (e.target as Element).closest("[data-reply-link], [data-chess-interactive], .prose a")) return;
+    if (e.button !== 0 || drag || (e.target as Element).closest("[data-reply-link], [data-chess-interactive], .prose a, .equation__edit, .equation__copy")) return;
     if (scrollableMath(e.target as Element)) return;
     if (editing) commitEditing();
     flushNudge();
@@ -646,7 +661,7 @@ export function CanvasPane({
       startNewText(w, o);
       return;
     }
-    if (!readOnly && tool === "mark") {
+    if (!readOnly && !diagramPaused && tool === "mark") {
       // Click a mark to remove it; anywhere else places one (snapped to a nearby crossing).
       // Keep keyboard focus on the canvas so shortcuts (V, Esc, ⌘Z) still work.
       e.currentTarget.focus({ preventScroll: true });
@@ -666,13 +681,14 @@ export function CanvasPane({
       return;
     }
     const raw = o ? rawById.get(o.id) : undefined;
-    if (o && raw && !readOnly) {
+    if (o && raw && !readOnly && !protectsDraft(o.id)) {
       onSelect(o.id);
       target!.focus({ preventScroll: true });
       setDrag({ kind: "move", id: o.id, start: w, origin: { x: raw.x, y: raw.y }, base: sync.baseRevision(o.id), moved: false, pointerId: e.pointerId });
     } else {
       if (!readOnly) onSelect(null);
       e.currentTarget.focus({ preventScroll: true });
+      onPan("start");
       setDrag({ kind: "pan", last: local(e), pointerId: e.pointerId });
     }
   };
@@ -705,11 +721,12 @@ export function CanvasPane({
 
   const onPointerUp = (e: PointerEvent<SVGSVGElement>) => {
     if (!drag || e.pointerId !== drag.pointerId) return;
-    const cancelled = e.type === "pointercancel";
+    if (drag.kind === "pan") onPan("end");
+    const cancelled = e.type !== "pointerup";
     if (drag.kind === "move" && drag.moved) {
       const off = offsets[drag.id];
       // One drag = one gesture = one history step.
-      if (!cancelled && off && (off.x || off.y)) {
+      if (!cancelled && !protectsDraft(drag.id) && off && (off.x || off.y)) {
         sync.update(drag.id, { x: drag.origin.x + off.x, y: drag.origin.y + off.y }, { gestureId: gesture(), baseRevision: drag.base });
       }
       setOffsets(({ [drag.id]: _done, ...rest }) => rest);
@@ -735,12 +752,13 @@ export function CanvasPane({
 
   /** Shortcuts for the whole pane (tools, undo); typing in the label editor keeps its own. */
   const onPaneKeyDown = (e: KeyboardEvent<HTMLElement>) => {
-    if ((e.target as Element).closest(".canvas__edit-form, .equation__typeset, [data-chess-interactive]")) return;
+    if ((e.target as Element).closest(".canvas__edit-form, .equation-dialog, .equation__typeset, .equation__edit, .equation__copy, [data-chess-interactive]")) return;
     const typing = (e.target as HTMLElement).closest("textarea, input");
     const mod = e.metaKey || e.ctrlKey;
     if (typing && !(e.target as HTMLElement).matches("input[type=range]")) return;
     if (mod && (e.key === "z" || e.key === "Z")) {
       e.preventDefault();
+      if (e.shiftKey ? redoLocked : undoLocked) return;
       if (editing) commitEditing();
       flushNudge();
       void (e.shiftKey ? history.redo() : history.undo());
@@ -748,6 +766,7 @@ export function CanvasPane({
     }
     if (mod && (e.key === "y" || e.key === "Y")) {
       e.preventDefault();
+      if (redoLocked) return;
       flushNudge();
       void history.redo();
       return;
@@ -760,11 +779,12 @@ export function CanvasPane({
   };
 
   const onKeyDown = (e: KeyboardEvent<SVGSVGElement>) => {
-    if (editing || e.metaKey || e.ctrlKey || (e.target as Element).closest(".equation__typeset, [data-chess-interactive]")) return;
+    if (editing || e.metaKey || e.ctrlKey || (e.target as Element).closest(".equation__typeset, .equation__edit, .equation__copy, [data-chess-interactive]")) return;
     const step = nudgeFor(e);
     if (step) {
       e.preventDefault();
       if (!selected) {
+        onPan("step");
         onViewport(panBy(viewport, -Math.sign(step.x) * 60, -Math.sign(step.y) * 60));
         return;
       }
@@ -806,6 +826,7 @@ export function CanvasPane({
 
   const z = viewport.zoom;
   const editingObject = editing?.id ? byId.get(editing.id) : undefined;
+  const editingProseLine = editingObject?.transcription?.format === "text";
   const editorWorld = editingObject ? placedBounds(editingObject) : (editing?.box ?? null);
   const editorBox = editorWorld ? worldToScreen(viewport, editorWorld) : null;
   const changeText = (text: string) => {
@@ -823,6 +844,10 @@ export function CanvasPane({
     setEquation(null);
     requestAnimationFrame(() => textField.current?.focus());
   };
+  const closeNoteEquation = () => {
+    noteEquationFocus.current = noteEquation?.trigger ?? null;
+    setNoteEquation(null);
+  };
   const steps = history.steps;
   const graded = preview?.attempt ? gradedMarks(preview.attempt) : null;
 
@@ -831,6 +856,12 @@ export function CanvasPane({
     const highlighted = !readOnly && tutorHighlight && tutorHighlight.sequence > blockedHighlight.current
       && tutorHighlight.result.objectId === o.id && tutorHighlight.result.revision === o.revision;
     const tutor = o.createdBy === "tutor" || o.author === "tutor";
+    const note = o.kind === "text" && !o.transcription && !o.chess;
+    const onEditEquation = note && !readOnly && !editing ? (target: EquationTarget, trigger: HTMLButtonElement) => {
+      flushNudge();
+      onSelect(o.id);
+      setNoteEquation({ note: editObject(o), target, trigger });
+    } : undefined;
     const cls = [
       "cobj",
       `cobj--${o.kind}`,
@@ -851,8 +882,9 @@ export function CanvasPane({
         data-object-id={o.id}
         data-author={o.author}
         tabIndex={readOnly ? -1 : 0}
-        role={readOnly ? "img" : o.chess ? "group" : "button"}
-        aria-pressed={readOnly || o.chess ? undefined : isSelected}
+        role={readOnly ? "img" : o.chess || note ? "group" : "button"}
+        aria-pressed={readOnly || o.chess || note ? undefined : isSelected}
+        aria-current={!readOnly && note && isSelected ? "true" : undefined}
         aria-label={describe(o, markNames.get(o.id)) + (graded?.has(o.id) ? (graded.get(o.id) ? ". Graded: on every ring" : ". Graded: not on every ring") : "")}
         onFocus={() => {
           if (!readOnly && selectedObjectId !== o.id) {
@@ -884,12 +916,14 @@ export function CanvasPane({
             {tutor && <line x1={o.x + 1.5} y1={o.y + 4} x2={o.x + 1.5} y2={o.y + o.height - 4} className="cobj__margin" />}
           </>
         )}
-        {o.transcription && editing?.id !== o.id && (
+        {o.transcription && (readOnly || editing?.id !== o.id) && (
           <foreignObject x={o.x} y={o.y} width={o.width} height={o.height} pointerEvents="none">
             <div className="cobj__transcription">
               <span className="cobj__line-number">{o.transcription.line}</span>
               <div className="cobj__line-content">
-                <MathText text={o.text} />
+                {o.transcription.format === "text"
+                  ? <div className="cobj__line-text">{o.text}</div>
+                  : <MathText text={o.text} />}
                 {o.transcription.uncertainty && <span className="cobj__uncertain">Check this reading</span>}
               </div>
             </div>
@@ -913,11 +947,13 @@ export function CanvasPane({
             />
           </>
         )}
-        {!o.transcription && (o.kind === "text" || o.kind === "rect" || o.kind === "ellipse") && editing?.id !== o.id && (
+        {!o.transcription && (o.kind === "text" || o.kind === "rect" || o.kind === "ellipse") && (readOnly || editing?.id !== o.id) && (
           <foreignObject x={o.x} y={o.y} width={o.width} height={o.sourceMessageId ? Math.max(1, o.height - 34) : o.height} pointerEvents={o.sourceMessageId || tutor ? "auto" : "none"}>
             <div data-kept-content={o.sourceMessageId ? "" : undefined} className={`cobj__label cobj__label--${o.kind}${o.anchorId ? " cobj__label--attached" : ""}`}>
               {tutor && <span className="badge badge--tutor cobj__badge">Tutor</span>}
-              {o.text ? <div className="cobj__text">{tutor || o.sourceMessageId ? <Prose text={o.text} /> : <MathText text={o.text} />}</div> : <span className="cobj__placeholder">{o.kind === "text" ? "Empty note" : ""}</span>}
+              {o.text ? <div className="cobj__text">{tutor || o.sourceMessageId
+                ? <Prose text={o.text} copy={note && !readOnly} onEditEquation={onEditEquation} />
+                : <MathText text={o.text} copy={note && !readOnly} onEditEquation={onEditEquation} />}</div> : <span className="cobj__placeholder">{o.kind === "text" ? "Empty note" : ""}</span>}
             </div>
           </foreignObject>
         )}
@@ -972,12 +1008,12 @@ export function CanvasPane({
       onDragOver={(event) => {
         if (!hasFileDrop(event.dataTransfer)) return;
         event.preventDefault();
-        event.dataTransfer.dropEffect = readOnly || importing.current ? "none" : "copy";
+        event.dataTransfer.dropEffect = readOnly || photos.busy ? "none" : "copy";
       }}
       onDrop={(event) => {
         if (!hasFileDrop(event.dataTransfer) && !event.dataTransfer.files.length) return;
         event.preventDefault();
-        if (!readOnly) {
+        if (!readOnly && !photos.busy) {
           dropPoint.current = screenToWorld(viewport, local(event));
           photoPicker.current?.select(Array.from(event.dataTransfer.files));
         }
@@ -998,9 +1034,10 @@ export function CanvasPane({
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
+        onLostPointerCapture={onPointerUp}
         onKeyDown={onKeyDown}
         onDoubleClick={(e) => {
-          if (tool !== "select") return;
+          if (tool !== "select" || (e.target as Element).closest(".equation__edit, .equation__copy")) return;
           const target = (e.target as Element).closest<SVGGElement>("[data-object-id]");
           const o = target ? byId.get(target.dataset.objectId!) : undefined;
           if (o) startEditing(o);
@@ -1027,7 +1064,7 @@ export function CanvasPane({
               crossings={crossings}
               names={rings.map((r) => r.text.trim() || "a ring")}
               marked={(p) => !!markAt(p)}
-              interactive={!readOnly}
+              interactive={!readOnly && !diagramPaused}
               onToggle={toggleCrossing}
               onFocus={() => {
                 flushNudge();
@@ -1045,7 +1082,7 @@ export function CanvasPane({
         </g>
       </svg>
 
-      {editing && editorBox && editorWorld && (
+      {!readOnly && editing && editorBox && editorWorld && (
         <div
           className="canvas__edit-form"
           style={{
@@ -1054,13 +1091,15 @@ export function CanvasPane({
             width: Math.max(120, editorWorld.width * z),
           }}
           onBlur={(e) => {
+            // History controls operate on committed revisions. Keep the open draft through review.
+            if (e.relatedTarget instanceof Element && e.relatedTarget.closest("[data-canvas-history-action]")) return;
             if (!equation && !e.currentTarget.contains(e.relatedTarget)) commitEditing();
           }}
         >
           <textarea
             ref={textField}
             className={`canvas__editor canvas__editor--${editing.kind}`}
-            aria-label={editing.id && rawById.get(editing.id)?.transcription ? "Transcription LaTeX" : editing.id ? `Label for ${KIND_NAME[editing.kind].toLowerCase()}` : editing.anchorId ? "New label" : "New note"}
+            aria-label={editingProseLine ? "Transcription text" : editingObject?.transcription ? "Transcription LaTeX" : editing.id ? `Label for ${KIND_NAME[editing.kind].toLowerCase()}` : editing.anchorId ? "New label" : "New note"}
             placeholder={editing.id ? "" : editing.anchorId ? "Label…" : "Type a note…"}
             maxLength={LABEL_MAX}
             autoFocus
@@ -1068,7 +1107,7 @@ export function CanvasPane({
             style={{ height: Math.max(32, editorWorld.height * z), fontSize: `${14 * z}px` }}
             onChange={(e) => changeText(e.target.value)}
             onKeyDown={(e) => {
-              if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "e") {
+              if (!editingProseLine && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "e") {
                 e.preventDefault();
                 openEquation();
               } else if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -1082,33 +1121,41 @@ export function CanvasPane({
               }
             }}
           />
-          <div className="canvas__equation-entry">
+          {!editingProseLine && <div className="canvas__equation-entry">
             <button type="button" className="btn btn--secondary btn--small" onClick={openEquation}>Equation</button>
             {tokenizeMath(editing.text, true).some((token) => token.kind === "math") &&
-              <div className="math-preview">{editingObject?.createdBy === "tutor" && !editingObject.transcription
-                ? <Prose text={editing.text} provisional /> : <MathText text={editing.text} provisional />}</div>}
-          </div>
+              <div className="math-preview">{editingObject && (editingObject.createdBy === "tutor" || editingObject.author === "tutor" || editingObject.sourceMessageId) && !editingObject.transcription
+                ? <Prose text={editing.text} provisional onEditEquation={editing.kind === "text" ? setEquation : undefined} />
+                : <MathText text={editing.text} provisional onEditEquation={editing.kind === "text" && !editingObject?.transcription ? setEquation : undefined} />}</div>}
+          </div>}
           {equation && <EquationEditor latex={equation.latex} display={equation.display}
+            quotePrefixes={equation.quotePrefixes}
             maxLength={LABEL_MAX - editing.text.length + equation.end - equation.start}
             onClose={closeEquation}
             onSave={(latex, block) => {
-              const replacement = delimit(latex, block);
-              const next = editing.text.slice(0, equation.start) + replacement + editing.text.slice(equation.end);
-              changeText(next);
+              const edit = replaceEquation(editing.text, equation, latex, block);
+              changeText(edit.text);
               closeEquation();
-              requestAnimationFrame(() => {
-                const cursor = equation.start + replacement.length;
-                textField.current?.setSelectionRange(cursor, cursor);
-              });
+              requestAnimationFrame(() => textField.current?.setSelectionRange(edit.start, edit.end));
             }} />}
         </div>
       )}
+      {!readOnly && noteEquation && <EquationEditor latex={noteEquation.target.latex} display={noteEquation.target.display}
+        quotePrefixes={noteEquation.target.quotePrefixes}
+        maxLength={LABEL_MAX - noteEquation.note.text.length + noteEquation.target.end - noteEquation.target.start}
+        onClose={closeNoteEquation}
+        onSave={(latex, display) => {
+          const { note, target } = noteEquation;
+          const { text } = replaceEquation(note.text, target, latex, display);
+          saveLabel({ ...note, text });
+          closeNoteEquation();
+        }} />}
 
       <div className="canvas__chip chip">
         <strong>Canvas</strong>
         <span className="meta">
           {readOnly
-            ? ` · ${tutorUndo ? "undo preview" : "earlier version"}, ${placed.length} object${placed.length === 1 ? "" : "s"}`
+            ? ` · ${undoPlan ? "undo preview" : "earlier version"}, ${placed.length} object${placed.length === 1 ? "" : "s"}`
             : ` · ${live.length === 0 ? "empty" : `${live.length} object${live.length === 1 ? "" : "s"}`}`}
           {selected && ` · ${nameOf(selected)} rev ${selected.revision || "…"}`}
         </span>
@@ -1129,7 +1176,7 @@ export function CanvasPane({
         <div className="canvas__photo-tools">
           <button type="button" className="btn btn--secondary btn--small" aria-expanded={chessSetup !== null}
             onClick={() => setChessSetup({ busy: false, error: "" })}>Add chessboard</button>
-          <AttachButton ref={photoPicker} label="Attach to canvas" disabled={!!photoStatus?.busy}
+          <AttachButton ref={photoPicker} label="Attach to canvas" disabled={!!photos.busy}
             onOpen={() => { dropPoint.current = undefined; }} onPick={importPhotos} />
         </div>
       )}
@@ -1168,24 +1215,24 @@ export function CanvasPane({
         </div>
       )}
 
-      {tutorUndo && (
-        <div className="canvas__preview-banner canvas__undo-review" role="region" aria-label="Review tutor undo">
-          <strong ref={tutorUndoHeading} tabIndex={-1}>{showProposedUndo ? "Canvas after undo" : "Current canvas"}</strong>
+      {undoPlan && (
+        <div className="canvas__preview-banner canvas__undo-review" role="region" aria-label={undoReview?.author === "learner" ? "Review your undo" : "Review tutor undo"}>
+          <strong ref={undoHeading} tabIndex={-1}>{showProposedUndo ? "Canvas after undo" : "Current canvas"}</strong>
           <div role="status">
             {undoAffected} {undoAffected === 1 ? "object" : "objects"} affected.
-            {tutorUndo.changes.some(({ overlaps }) => overlaps.length > 0) && " Undo will overwrite later changes to the affected parts."}
+            {undoPlan.changes.some(({ overlaps }) => overlaps.length > 0) && " Undo will overwrite later changes to the affected parts."}
           </div>
           <ul className="canvas__undo-changes">
-            {tutorUndo.changes.map(({ current, proposed, overlaps }) => (
+            {undoPlan.changes.map(({ current, proposed, overlaps }) => (
               <li key={current.id}>
-                {current.text ? `“${current.text.slice(0, 60)}”` : current.kind === "text" ? "Note" : current.kind}
+                {current.text ? `“${current.text}”` : current.kind === "text" ? "Note" : current.kind}
                 {current.deleted !== proposed.deleted
                   ? proposed.deleted ? " will be removed" : " will be restored"
-                  : current.text !== proposed.text ? ` → “${proposed.text.slice(0, 60)}”` : " will change"}
+                  : current.text !== proposed.text ? ` → “${proposed.text}”` : " will change"}
                 {overlaps.length > 0 && " · overlaps later edits"}
               </li>
             ))}
-            {tutorUndo.affectedAttachments.map(({ objectId, text, effect }) => (
+            {undoPlan.affectedAttachments.map(({ objectId, text, effect }) => (
               <li key={objectId}>
                 {text ? `“${text.slice(0, 60)}”` : effect === "arrow_changed" ? "Attached arrow" : "Attached label"}
                 {{ label_hidden: " will be hidden with its anchor", label_shown: " will be shown with its anchor",
@@ -1194,22 +1241,24 @@ export function CanvasPane({
             ))}
           </ul>
           <div className="canvas__undo-actions">
-            <button type="button" className="btn btn--secondary btn--small" onClick={() => setShowProposedUndo(!showProposedUndo)}>
+            <button type="button" className="btn btn--secondary btn--small" onClick={() => setCurrentUndoPlan(showProposedUndo ? undoPlan : undefined)}>
               {showProposedUndo ? "Show current" : "Show after undo"}
             </button>
-            <button type="button" className="btn btn--secondary btn--small" disabled={historyView.busy} onClick={() => history.cancelTutorUndo()}>
+            <button type="button" className="btn btn--secondary btn--small" disabled={historyView.busy} onClick={() => history.cancelUndoReview()}>
               Cancel
             </button>
-            <button type="button" className="btn btn--primary btn--small" disabled={historyView.busy} onClick={() => void history.confirmTutorUndo()}>
+            <button type="button" className="btn btn--primary btn--small"
+              disabled={historyView.busy || undoPlan.changes.some(({ current }) => protectsDraft(current.id))}
+              onClick={() => void history.confirmUndoReview()}>
               Confirm undo
             </button>
           </div>
         </div>
       )}
-      {preview && !tutorUndo && <PreviewBanner citation={citationPreview ? searchTarget.revision : undefined} view={historyView}
+      {preview && !undoPlan && <PreviewBanner citation={citationPreview ? searchTarget.revision : undefined} view={historyView}
         onReviewUndo={preview.step?.author === "tutor" && preview.step.action === "edit" && !citationPreview
           && !steps.some((step) => step.action === "undo" && step.targetGestureId === preview.step?.gestureId)
-          ? () => { flushNudge(); setShowProposedUndo(true); void history.reviewTutorUndo(); }
+          ? () => { flushNudge(); void history.reviewTutorUndo(); }
           : undefined}
         total={steps.length} onOpenReply={onOpenReply} onReturn={() => { setCitationView(null); history.returnToLive(); }} />}
 
@@ -1221,10 +1270,15 @@ export function CanvasPane({
       )}
 
       <div className="canvas__notices">
-        {photoStatus?.error && <div className="canvas-notice canvas-notice--error" role="alert">
-          {photoStatus.error}
-          {pendingImport.current.length > 0 && <button type="button" className="link-btn" onClick={() => void flushPhotos()}>Retry</button>}
+        {photos.pending && !photos.error && <div className="canvas-notice" role="status">
+          {connection !== "live" ? "Photo queued. It will send when you reconnect." : photos.sending ? "Sending photo…" : "Photo queued. Waiting to send."}
         </div>}
+        {photos.error && <div className="canvas-notice canvas-notice--error" role="alert">
+          {photos.error}
+          <button type="button" className="link-btn" disabled={photos.busy} onClick={photos.retry}>Retry</button>
+          {photos.failedId && <button type="button" className="link-btn" disabled={photos.busy} onClick={() => void photos.discard()}>Remove from queue</button>}
+        </div>}
+        {photos.storageError && <div className="canvas-notice canvas-notice--error" role="alert">{photos.storageError}</div>}
         {!preview?.attempt && conflicts.map((c) => (
           <ConflictNotice
             key={c.objectId}
@@ -1251,7 +1305,7 @@ export function CanvasPane({
               Deleted {nameOf(deleted).toLowerCase()}
               {deleted.text ? ` “${deleted.text}”` : ""}.
             </span>
-            <button type="button" className="link-btn" onClick={() => void history.undo()}>
+            <button type="button" className="link-btn" data-canvas-history-action onMouseDown={(e) => e.currentTarget.focus()} disabled={undoLocked} onClick={() => void history.undo()}>
               Undo
             </button>
           </div>
@@ -1274,9 +1328,9 @@ export function CanvasPane({
           <button
             key={t.id}
             type="button"
-            className={`tool${tool === t.id && !readOnly ? " tool--active" : ""}`}
-            aria-pressed={tool === t.id && !readOnly}
-            disabled={!!preview?.attempt}
+            className={`tool${tool === t.id && !readOnly && !(diagramPaused && t.id === "mark") ? " tool--active" : ""}`}
+            aria-pressed={tool === t.id && !readOnly && !(diagramPaused && t.id === "mark")}
+            disabled={!!preview?.attempt || (diagramPaused && t.id === "mark")}
             aria-keyshortcuts={t.key}
             title={`${t.label} (${t.key}) — ${t.hint}`}
             onClick={() => chooseTool(t.id)}
@@ -1295,15 +1349,16 @@ export function CanvasPane({
           <span aria-hidden="true">◯</span>
         </button>
         <span className="tool-sep" aria-hidden="true" />
-        <UndoButtons history={history} view={historyView} flushNudge={flushNudge} />
+        <UndoButtons history={history} view={historyView} flushNudge={flushNudge} undoLocked={undoLocked} redoLocked={redoLocked} />
       </div>
 
       <HistoryScrubber history={history} view={historyView} />
 
       {(() => {
+        const openedQuestion = !preview && questionTarget?.id === answers.current?.question.id ? questionTarget : undefined;
         const card = (
           <QuestionCard
-            view={answerView}
+            view={earlierQuestion && !attemptPreview ? { ...answerView, questions: [earlierQuestion], selected: earlierQuestion.question.id } : answerView}
             answers={answers}
             markCount={source.filter((o) => o.kind === "mark").length}
             marking={tool === "mark" && !readOnly}
@@ -1315,6 +1370,13 @@ export function CanvasPane({
             savedCards={savedCards}
             onSave={onSaveQuestion}
             saving={savingQuestion}
+            onPause={onPauseQuestion}
+            pauseDisabled={pauseQuestionDisabled}
+            draftScope={`learnt:numeric-drafts:${draftScope ?? lessonId}`}
+            finished={diagnosticFinished}
+            indexedVersion={openedQuestion?.version}
+            hidden={questionPaused && !attemptPreview && !openedQuestion}
+            readOnly={!attemptPreview && (!!earlierQuestion || !!(questionPaused && openedQuestion))}
           />
         );
         return questionSlot ? createPortal(card, questionSlot) : <div className="canvas__question">{card}</div>;
@@ -1347,7 +1409,9 @@ function Tether({ label, anchor }: { label: PlacedObject; anchor: PlacedObject }
   return <line x1={b.x} y1={b.y} x2={a.x} y2={a.y} className="cobj__tether" />;
 }
 
-function UndoButtons({ history, view, flushNudge }: { history: HistoryStore; view: HistoryView; flushNudge(): void }) {
+function UndoButtons({ history, view, flushNudge, undoLocked, redoLocked }: {
+  history: HistoryStore; view: HistoryView; flushNudge(): void; undoLocked: boolean; redoLocked: boolean;
+}) {
   const undo = view.history?.undo;
   const redo = view.history?.redo;
   return (
@@ -1355,7 +1419,9 @@ function UndoButtons({ history, view, flushNudge }: { history: HistoryStore; vie
       <button
         type="button"
         className="tool"
-        disabled={!undo || view.busy || !!view.preview?.attempt || !!view.tutorUndo}
+        data-canvas-history-action
+        onMouseDown={(e) => e.currentTarget.focus()}
+        disabled={undoLocked || !undo || view.busy || !!view.preview?.attempt || !!view.undoReview}
         aria-keyshortcuts="Meta+Z Control+Z"
         title={undo ? `Undo: ${undo.summary} (⌘Z)` : "Nothing to undo"}
         onClick={() => { flushNudge(); void history.undo(); }}
@@ -1369,7 +1435,9 @@ function UndoButtons({ history, view, flushNudge }: { history: HistoryStore; vie
       <button
         type="button"
         className="tool"
-        disabled={!redo || view.busy || !!view.preview?.attempt || !!view.tutorUndo}
+        data-canvas-history-action
+        onMouseDown={(e) => e.currentTarget.focus()}
+        disabled={redoLocked || !redo || view.busy || !!view.preview?.attempt || !!view.undoReview}
         aria-keyshortcuts="Meta+Shift+Z Control+Y"
         title={redo ? `Redo: ${redo.summary} (⇧⌘Z)` : "Nothing to redo"}
         onClick={() => { flushNudge(); void history.redo(); }}

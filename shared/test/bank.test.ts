@@ -82,6 +82,7 @@ describe("bank display helpers", () => {
       ...entry,
       card: { ...entry.card, id: "card_02", reason: null },
       lessonTitle: "Adding fractions",
+      goalTitles: ["Workshop preparation", "Entrance exam"],
       question: { ...entry.question, id: "q2", prompt: "What is 1/4 + 2/3?", topic: "fractions", skill: { id: "fractions.add", label: "Adding" } },
     };
     const cards = [entry, fractions];
@@ -92,6 +93,10 @@ describe("bank display helpers", () => {
     expect(filterBank(cards, "rings", "fractions")).toEqual([]);
     expect(filterBank(cards, "", "gps").map((c) => c.card.id)).toEqual(["card_01"]);
     expect(filterBank(cards, "another look").map((c) => c.card.id)).toEqual(["card_01"]);
+    expect(filterBank(cards, "WORKSHOP preparation")).toEqual([fractions]);
+    expect(filterBank(cards, "entrance exam")).toEqual([fractions]);
+    expect(filterBank(cards, "workshop fractions", "fractions")).toEqual([fractions]);
+    expect(filterBank(cards, "workshop", "gps")).toEqual([]);
   });
 
   it("the practice request reaches the tutor's notes, and an open practice question is the active one", () => {

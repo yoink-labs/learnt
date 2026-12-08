@@ -1,13 +1,17 @@
 import { Prose } from "../markdown/Prose.tsx";
 import { StudyTimer } from "./StudyTimer.tsx";
+import { StudyChange } from "./StudyChange.tsx";
 import { Explorations, useExplorations } from "./Explorations.tsx";
-import { navigate, type LessonTarget } from "../router.ts";
+import { GlossaryDialog } from "./Glossary.tsx";
+import { conceptSourceLink, glossaryExchanges } from "@learnt/protocol";
+import { assessmentRunPath, navigate, type LessonTarget } from "../router.ts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { MAX_ATTACHMENT_PAGES, WORLD_LIMIT, screenToWorld, type AssetReference, activeTurn, delimit, equationAt, handoffLabel, mathAnswer, retryableTurn, timeline, tokenizeMath, type TimelineItem, type Turn, type SelectionAttachment, type ObjectCommandResult, type Viewport, type Attempt, type LessonObservations, type EffectiveInstructions, type Message, type PhotoAnswerTarget, type SkillStatus, type SaveCardResult, visibleObjects } from "@learnt/protocol";
-import { api, assetUrl, newCommandId, type HttpError, type TutorInfo } from "../api.ts";
+import type { DraftSelection } from "@learnt/protocol";
+import { MAX_ATTACHMENT_PAGES, WORLD_LIMIT, screenToWorld, type AssetReference, activeTurn, delimit, equationAt, handoffLabel, mathAnswer, retryableTurn, searchLink, timeline, tokenizeMath, type TimelineItem, type Turn, type SelectionAttachment, type ObjectCommandResult, type Viewport, type Attempt, type LessonObservations, type EffectiveInstructions, type Message, type PhotoAnswerTarget, type SkillStatus, type SaveCardResult, visibleObjects } from "@learnt/protocol";
+import { api, assetUrl, libraryApi, newCommandId, type HttpError, type TutorInfo } from "../api.ts";
 import { composerHint, composerMode, errorText, Intents, isSendKey, turnNotice, tutorLabel } from "../chat.ts";
 import { useLesson } from "../useLesson.ts";
-import { anchorScrollTop, captureAnchor, type MessageTop } from "../resume.ts";
+import { anchorScrollTop, atEnd, captureAnchor, type MessageTop } from "../resume.ts";
 import { CLIENT_ID, useResume } from "../useResume.ts";
 import { BankIcon, ClassroomIcon, HomeIcon, MoreIcon, NotebookIcon, SettingsIcon, StudyIcon } from "./icons.tsx";
 import { useActionDisclosure } from "./useActionDisclosure.ts";
@@ -16,8 +20,10 @@ import { CanvasPane } from "../canvas/CanvasPane.tsx";
 import { hasFileDrop, pastedPhotos } from "../canvas/photoImport.ts";
 import { AttachButton, type AttachPicker } from "../attachments/AttachButton.tsx";
 import { AssetsPanel, attachmentTitle } from "../attachments/AssetsPanel.tsx";
+import { PdfCitations } from "../attachments/PdfCitations.tsx";
 import type { PickedFile } from "../attachments/files.ts";
 import { useAttachmentOutbox } from "../attachments/useAttachmentOutbox.ts";
+import { pausedComposer } from "../attachments/outbox.ts";
 import "../attachments/attachments.css";
 import { exchangeTop, keepReplyCommand, quotedPassage, replySelectionRange, selectionReference } from "../discussion.ts";
 import { useCanvas } from "../canvas/useCanvas.ts";
@@ -33,13 +39,22 @@ import { WorkPane } from "../coaching/WorkPane.tsx";
 import { EvidencePanel } from "../evidence/EvidencePanel.tsx";
 import { LessonConnections, type ConnectionSeed } from "../concepts/Concepts.tsx";
 import { ModelRouting, RouteNotice } from "./ModelRouting.tsx";
-import { useShortcut, type Appearance } from "../settings/appearance.ts";
+import { embeddedMac, useClassroomShortcut, useShortcut, type Appearance } from "../settings/appearance.ts";
 import { whyByTurn } from "../evidence/whyText.ts";
+import type { PausedAnswerDraft, QuestionState, QuestionVersionRef } from "@learnt/protocol";
 
 const MESSAGE_LIMIT = 20_000;
-type MacRequest = { mode: "attach" | "canvas" | "assets"; draft: string; id: number };
-const embeddedMac = new URLSearchParams(location.search).get("mac") === "1";
-const macWindow = window as Window & { learntMacRequest?: MacRequest };
+type PausedQuestion = QuestionState & {
+  pendingDraft?: boolean;
+  draftBaseAt?: string;
+  precedingDraftWrite?: string;
+  pendingAnswer?: PausedAnswerDraft;
+  composerId?: string;
+  pausedAt?: number;
+};
+export type PracticeComposerDrafts = { files: PickedFile[]; text: string; selection: DraftSelection | null; attachment: SelectionAttachment | null };
+type MacRequest = { mode: "chat" | "attach" | "canvas" | "assets"; draft: string; id: number; objectId?: string };
+const macWindow = window as Window & { learntMacRequest?: MacRequest; learntMacViewId?: string };
 
 function time(iso: string) {
   return new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -168,7 +183,7 @@ function Item({ item, model, onAsk, onKeep, onConnect, citation, onPlace, kept, 
           {m.selection && <div className="msg__reference">{m.selection.preview}</div>}
           {m.text && <div ref={replyText}><MathText text={m.text} copy selectableSource /></div>}
           {m.attachments?.map((file, index) => <figure className="chat-attachment" key={file.hash + ":" + index}>
-            <a href={assetUrl(file.hash)} target="_blank" rel="noreferrer">
+            <a href={assetUrl(file.hash)} target="_blank" rel="noreferrer" data-attachment={`${file.hash}:${file.page ?? 0}`}>
               <img src={assetUrl(file.hash, true)} alt={attachmentTitle(file)} loading="lazy" />
             </a>
             <figcaption>
@@ -184,6 +199,20 @@ function Item({ item, model, onAsk, onKeep, onConnect, citation, onPlace, kept, 
         {header}
         {cited}
         <div className="msg__text" ref={replyText}><Prose text={m.text} copy selectableSource /></div>
+        {!!m.pdfCitations?.length && <PdfCitations citations={m.pdfCitations} />}
+        {m.conceptCitation && <div className="msg__related-lesson">
+          <a className="link-btn" href={`#${conceptSourceLink(m.conceptCitation.source)}`}>
+            {m.conceptCitation.name} · {m.conceptCitation.lessonTitle}
+          </a>
+        </div>}
+        {m.relatedLesson && <div className="msg__related-lesson">
+          <a className="link-btn" href={`#${searchLink({ kind: "message", ...m.relatedLesson })}`} target={embeddedMac ? undefined : "_blank"} rel="noopener">
+            Earlier material · {m.relatedLesson.lessonTitle}
+          </a>
+          <a className="btn btn--secondary btn--small" href={`#${searchLink({ kind: "lesson", lessonId: m.relatedLesson.lessonId })}`}>
+            Resume lesson
+          </a>
+        </div>}
         {suggestion && <div className="meta">Suggested exploration · <Prose compact text={suggestion} /></div>}
         {selection}
       </div>
@@ -206,19 +235,71 @@ function Item({ item, model, onAsk, onKeep, onConnect, citation, onPlace, kept, 
   return null; // status items render through TurnStatus
 }
 
-export function Classroom({ lessonId, demo, target, connections, files, setFiles, appearance }: {
+// A duplicate tab may inherit sessionStorage, but it never inherits this writer ID.
+const viewClient = (embeddedMac ? macWindow.learntMacViewId : undefined) ?? `${CLIENT_ID.slice(0, 80)}_${newCommandId()}`;
+// Mac evidence views can read the window's saved position without replacing it.
+const launchQuery = new URLSearchParams(window.location.search);
+const persistPosition = !embeddedMac || (launchQuery.get("notebookSource") !== "1" && launchQuery.get("attemptPreview") !== "1");
+
+export function Classroom({ lessonId, library, demo, target, connections, files, setFiles, appearance, practiceDrafts }: {
   lessonId: string;
+  library?: string;
   demo: boolean;
   target?: LessonTarget;
   files: PickedFile[];
   appearance: Appearance;
   setFiles: (update: (current: PickedFile[]) => PickedFile[]) => void;
   connections?: true;
+  practiceDrafts?: Map<string, PracticeComposerDrafts>;
 }) {
-  const { state, error, connection } = useLesson(lessonId);
-  const view = useViewState(lessonId);
-  const work = useCanvas(lessonId);
-  const [photoAnswer, setPhotoAnswer] = useState<PhotoAnswerTarget>();
+  const { state, error, connection } = useLesson(lessonId, library);
+  const diagnostic = state?.diagnostic;
+  const [finishedLessonId, setFinishedLessonId] = useState<string>();
+  const diagnosticFinished = !!diagnostic?.finishedAt || finishedLessonId === lessonId;
+  const [confirmFinish, setConfirmFinish] = useState(false);
+  const [finishing, setFinishing] = useState(false);
+  const [finishError, setFinishError] = useState("");
+  const view = useViewState(lessonId, viewClient, library, persistPosition);
+  const work = useCanvas(lessonId, library, {
+    questionId: view.view.selectedQuestionId, save: view.setSelectedQuestion,
+  }, !!diagnostic);
+  const draftScope = `${library ?? "legacy"}:${lessonId}`;
+  const activeClassroom = useRef<object | null>(null);
+  useLayoutEffect(() => {
+    activeClassroom.current = {};
+    return () => { activeClassroom.current = null; };
+  }, [draftScope]);
+  const pauseKey = `learnt:freeform:${draftScope}`;
+  const [savedPause, setPausedQuestion] = useState<PausedQuestion | null>(() => {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(pauseKey) ?? "null") as PausedQuestion | null;
+      const question = saved?.question;
+      return question?.lessonId === lessonId && typeof question.id === "string" && Number.isInteger(question.version)
+        && typeof question.prompt === "string" && question.criteria && question.skill && saved?.status
+        && Array.isArray(saved.attempts) && Array.isArray(saved.evidence) ? saved : null;
+    } catch { return null; }
+  });
+  const pausedQuestion = diagnosticFinished ? null : savedPause;
+  const [resumedQuestion, setResumedQuestion] = useState<QuestionState | null>(null);
+  const [practiceTransition, setPracticeTransition] = useState(false);
+  const openRevisionButton = useRef<HTMLButtonElement>(null);
+  const freeformQuestion = pausedQuestion ? {
+    questionId: pausedQuestion.question.id, questionVersion: pausedQuestion.question.version,
+  } : undefined;
+  const earlierQuestion = !diagnosticFinished && resumedQuestion && work.answerView.selected === resumedQuestion.question.id
+    && work.answerView.questions.some(({ question }) => question.id === resumedQuestion.question.id && question.version !== resumedQuestion.question.version)
+    ? resumedQuestion : null;
+  const canvasInteraction = useRef({ panning: false, lastStep: -Infinity });
+  const noteCanvasInteraction = useCallback((phase: "start" | "end" | "step") => {
+    if (phase === "step") canvasInteraction.current.lastStep = performance.now();
+    else canvasInteraction.current.panning = phase === "start";
+  }, []);
+  const isCanvasInteracting = useCallback(() =>
+    canvasInteraction.current.panning || performance.now() - canvasInteraction.current.lastStep < 200, []);
+  const [photoTarget, setPhotoAnswer] = useState<PhotoAnswerTarget>();
+  const localPracticeDrafts = useRef(new Map<string, PracticeComposerDrafts>());
+  const composerDrafts = practiceDrafts ?? localPracticeDrafts.current;
+  const photoAnswer = pausedQuestion || diagnosticFinished ? undefined : photoTarget;
   const workspaceKey = `learnt:workspace:${lessonId}`;
   const [notebook, setNotebook] = useState(() => localStorage.getItem(workspaceKey) === "notebook");
   const [notebookTarget, setNotebookTarget] = useState<NotebookTarget | null>(null);
@@ -241,7 +322,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
   const [workVisited, setWorkVisited] = useState(false);
   const [editor, setEditor] = useState<ReturnType<typeof equationAt> | null>(null);
   const [searching, setSearching] = useState(false);
-  useShortcut(appearance.shortcuts.search, () => setSearching(true));
+  useShortcut(embeddedMac ? undefined : appearance.shortcuts.search, () => setSearching(true));
   const [canvasTarget, setCanvasTarget] = useState<{ id: string; sequence?: number; citation?: true; revision?: number } | null>(null);
   const [assetsOpen, setAssetsOpen] = useState(false);
   const composerPicker = useRef<AttachPicker>(null);
@@ -263,15 +344,17 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
     const target = connectionsOrigin.current;
     (target?.isConnected ? target : connectionsButton.current)?.focus({ preventScroll: true });
   };
-  const [messageTarget, setMessageTarget] = useState<string | null>(null);
-  const [answer, setAnswer] = useState(false);
+  const [messageTarget, setMessageTarget] = useState<Extract<LessonTarget, { kind: "message" }> | null>(null);
+  const [glossaryOpen, setGlossaryOpen] = useState(false);
+  const [mathMode, setAnswer] = useState(false);
+  const answer = !pausedQuestion && !diagnosticFinished && mathMode;
   // The canvas renders its pending question card here, above the composer (as in the classroom mockup).
   const [attemptPreview, setAttemptPreview] = useState(false);
   const [questionSlot, setQuestionSlot] = useState<HTMLDivElement | null>(null);
   const [sending, setSending] = useState(false);
   /** Text whose send failed on the network: Retry resends it with the same command ID. */
-  const [unsent, setUnsent] = useState<{ text: string; answer: boolean; attachment: SelectionAttachment | null; key: string } | null>(null);
-  const attachmentKey = `learnt:selection:${lessonId}`;
+  const [unsent, setUnsent] = useState<{ text: string; answer: boolean; attachment: SelectionAttachment | null; freeformQuestion?: QuestionVersionRef; key: string } | null>(null);
+  const attachmentKey = `learnt:selection:${library ?? "legacy"}:${lessonId}`;
   const [attachment, setAttachment] = useState<SelectionAttachment | null>(() => {
     try { return JSON.parse(localStorage.getItem(attachmentKey) ?? "null"); } catch { return null; }
   });
@@ -290,8 +373,27 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
   const [attemptTarget, setAttemptTarget] = useState<{ attempt: Attempt } | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
+  const focusPracticeComposer = useRef<object | null>(null);
+  const [placement, setPlacement] = useState<{ text: string; selection: DraftSelection | null }>();
+  const placeDraft = (text: string, selection: DraftSelection | null) => {
+    setDraft(text);
+    setPlacement({ text, selection });
+  };
+  useLayoutEffect(() => {
+    const el = input.current;
+    if (!placement || !el || el.value !== placement.text) return;
+    const { start, end } = placement.selection ?? { start: el.value.length, end: el.value.length };
+    el.setSelectionRange(start, end);
+  }, [placement]);
   const pinned = useRef(true);
-  const { restored, keeper, noteAnchor } = useResume(lessonId);
+  const [hasUnseenActivity, setHasUnseenActivity] = useState(false);
+  const { restored, keeper, noteAnchor, flushAnchor } = useResume(lessonId, viewClient, library, persistPosition);
+  useLayoutEffect(() => {
+    if (!focusPracticeComposer.current || focusPracticeComposer.current !== activeClassroom.current
+      || !pausedQuestion || practiceTransition || !restored) return;
+    focusPracticeComposer.current = null;
+    input.current?.focus();
+  }, [pausedQuestion, practiceTransition, restored]);
   /** The saved reading position has been applied; from now on scrolling is recorded. */
   const placed = useRef(false);
   const sendVersions = useRef(new Map<string, number>());
@@ -299,21 +401,25 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
     const sync = (event: StorageEvent) => {
       if (event.key !== keeper.key) return;
       const shared = keeper.sharedDraft();
-      if (shared !== undefined) setDraft(shared);
+      if (shared !== undefined) placeDraft(shared, keeper.selection);
     };
     window.addEventListener("storage", sync);
     return () => window.removeEventListener("storage", sync);
   }, [keeper]);
   useEffect(() => {
-    if (connection === "live") void keeper.flush();
-  }, [connection, keeper]);
+    if (connection === "live") {
+      void keeper.flush();
+      flushAnchor(false);
+    }
+  }, [connection, keeper, flushAnchor]);
 
   const typed = useRef(false);
 
-  const updateDraft = (text: string) => {
+  const updateDraft = (text: string, selection = { start: text.length, end: text.length }, place = true) => {
     typed.current = true;
-    setDraft(text);
-    keeper.change(text);
+    if (place) placeDraft(text, selection);
+    else setDraft(text);
+    keeper.change(text, selection);
   };
 
   const [attachRequest, setAttachRequest] = useState(0);
@@ -327,6 +433,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
       setWorkOpen(false);
       setAssetsOpen(request.mode === "assets");
       setPane(request.mode === "canvas" ? "canvas" : "chat");
+      if (request.mode === "canvas" && request.objectId) openCanvasObject(request.objectId);
       if (request.mode === "attach") {
         if (request.draft && !draft && !files.length) updateDraft(request.draft);
         setAttachRequest(request.id);
@@ -339,7 +446,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
 
   // Recover the saved draft, unless the learner already started typing in this view.
   useEffect(() => {
-    if (restored && !typed.current) setDraft(restored.draft);
+    if (restored && !typed.current) placeDraft(restored.draft, restored.selection);
   }, [restored]);
 
   const messageTops = (): MessageTop[] => {
@@ -353,32 +460,56 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
   };
 
   const sequence = state?.sequence ?? 0;
-  const explorations = useExplorations(lessonId, sequence);
+  const explorations = useExplorations(lessonId, sequence, viewClient, library);
   const items = state ? timeline(state) : [];
   const streaming = state ? activeTurn(state) : null;
   const retryable = state ? retryableTurn(state) : null;
-  const mode = composerMode({ sending, streaming: streaming !== null });
+  const mode = composerMode({ sending: sending || practiceTransition, streaming: streaming !== null });
   const lastItem = items.at(-1);
-  const scrollKey = `${items.length}:${lastItem?.kind === "provisional" ? lastItem.text.length : 0}:${lastItem?.kind}`;
+  const scrollKey = `${items.length}:${state?.messages.at(-1)?.id}:${lastItem?.kind}:${lastItem?.kind === "provisional" ? lastItem.text.length : 0}`;
+  const previousScrollKey = useRef(scrollKey);
+
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    const changed = previousScrollKey.current !== scrollKey;
+    previousScrollKey.current = scrollKey;
+    if (!el || !placed.current) return;
+    if (pinned.current) el.scrollTop = el.scrollHeight;
+    else if (changed && (!el.clientHeight || !atEnd(el))) setHasUnseenActivity(true);
+  }, [scrollKey]);
 
   // Reopen at the saved reading position once the lesson, its saved position and the saved
   // pane split (which sets the chat width, and so where each message sits) are all here.
   useLayoutEffect(() => {
     const el = scroller.current;
     if (placed.current || !el || !state || !restored || !view.restored || !explorations.loaded) return;
-    if (target?.kind === "message") {
-      pinned.current = false;
-    } else {
-      el.scrollTop = anchorScrollTop(restored.anchor, el, messageTops());
-      pinned.current = !restored.anchor || restored.anchor.atEnd;
-    }
-    placed.current = true;
+    const place = () => {
+      // A narrow classroom can reopen on Canvas, with Chat hidden until selected.
+      if (placed.current || !el.clientHeight) return;
+      if (target?.kind === "message") {
+        pinned.current = false;
+      } else {
+        el.scrollTop = anchorScrollTop(restored.anchor, el, messageTops());
+        pinned.current = !restored.anchor || restored.anchor.atEnd;
+      }
+      placed.current = true;
+    };
+    place();
+    if (placed.current) return;
+    const resize = new ResizeObserver(() => {
+      place();
+      if (placed.current) resize.disconnect();
+    });
+    resize.observe(el);
+    return () => resize.disconnect();
   }, [state !== null, restored, view.restored, target?.kind, explorations.loaded]);
 
-  useLayoutEffect(() => {
+  const followLatest = () => {
+    pinned.current = true;
+    setHasUnseenActivity(false);
     const el = scroller.current;
-    if (el && placed.current && pinned.current) el.scrollTop = el.scrollHeight;
-  }, [scrollKey]);
+    if (el) el.scrollTop = el.scrollHeight;
+  };
 
   useLayoutEffect(() => {
     const el = scroller.current;
@@ -450,6 +581,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
     requestAnimationFrame(() => {
       const el = scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(message.id)}"]`);
       if (!el) return;
+      placed.current = true;
       pinned.current = false;
       el.scrollIntoView({ block: "center" });
       el.focus({ preventScroll: true });
@@ -534,13 +666,20 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
     requestAnimationFrame(() => input.current?.focus());
   };
 
+  const discussRun = (value: SelectionAttachment) => {
+    setAnswer(false);
+    setPhotoAnswer(undefined);
+    askAbout(value);
+  };
+
   const transcribe = async (photo: SelectionAttachment) => {
     if (mode !== "ready" || notReady) return;
     setSending(true);
     setSendError(null);
     try {
-      await once("transcribe:" + JSON.stringify(selectionReference(photo)), (commandId) => api.command(lessonId, {
-        commandId, kind: "message.send", text: "Transcribe this handwritten work.", selection: selectionReference(photo),
+      const selection = selectionReference(photo);
+      await once(`transcribe:${JSON.stringify([selection, freeformQuestion])}`, (commandId) => libraryApi(library).command(lessonId, {
+        commandId, kind: "message.send", text: "Transcribe this handwritten work.", selection, freeformQuestion,
       }));
     } catch (error) {
       setSendError(errorText(error));
@@ -579,31 +718,33 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
       if (!el) return;
       const top = exchangeTop(messageTops(), messageId);
       if (top === undefined) return;
+      placed.current = true;
+      pinned.current = false;
       el.scrollTop = top;
       el.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`)?.focus({ preventScroll: true });
     });
   };
 
-  const send = async (text: string, isAnswer: boolean, attached: SelectionAttachment | null) => {
+  const send = async (text: string, isAnswer: boolean, attached: SelectionAttachment | null, practice?: QuestionVersionRef) => {
     const selection = selectionReference(attached);
-    const key = `send:${JSON.stringify([text, isAnswer, selection])}`;
+    const key = `send:${JSON.stringify([text, isAnswer, selection, practice])}`;
     if (intents.current.busy(key)) return;
     setSending(true);
     setSendError(null);
     const draftAt = sendVersions.current.get(key) ?? keeper.revision;
     sendVersions.current.set(key, draftAt);
     try {
-      const ran = await once(key, (commandId) => api.command(lessonId, { commandId, kind: "message.send", text, ...(isAnswer ? { purpose: "math_answer" } : {}), clientId: CLIENT_ID, draftAt, selection }));
+      const ran = await once(key, (commandId) => libraryApi(library).command(lessonId, { commandId, kind: "message.send", text, ...(isAnswer ? { purpose: "math_answer" } : {}), freeformQuestion: practice, clientId: CLIENT_ID, draftAt, selection }));
       if (!ran) return;
       setUnsent(null);
       sendVersions.current.delete(key);
-      setDraft(keeper.sent(draftAt));
+      placeDraft(keeper.sent(draftAt), keeper.selection);
       if (isAnswer) setAnswer(false);
       if (currentAttachment.current === attached) attach(null);
     } catch (err) {
       if ((err as HttpError).status !== 0) sendVersions.current.delete(key);
       setSendError(errorText(err));
-      setUnsent((err as HttpError).status === 0 ? { text, answer: isAnswer, attachment: attached, key } : null);
+      setUnsent((err as HttpError).status === 0 ? { text, answer: isAnswer, attachment: attached, freeformQuestion: practice, key } : null);
     } finally {
       if (unsent && unsent.key !== key) {
         intents.current.ids.forget(unsent.key);
@@ -613,12 +754,35 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
     }
   };
 
+  const queueingDraftAt = useRef<number>();
   const outbox = useAttachmentOutbox(lessonId, connection === "live" && !streaming, ({ command }) => {
-    if (command.draftAt !== undefined) setDraft(keeper.sent(command.draftAt));
+    if (command.draftAt !== undefined) placeDraft(keeper.sent(command.draftAt), keeper.selection);
     if (command.purpose === "math_answer") setAnswer(false);
     if (JSON.stringify(selectionReference(currentAttachment.current)) === JSON.stringify(command.selection)) attach(null);
     setSendError(null);
-  });
+  }, library);
+
+  const finishDisabled = finishing || mode !== "ready" || !work.answerView.questions.length
+    || !!work.answerView.submitting || !!work.answerView.recording || outbox.working || !!outbox.first;
+  async function finishDiagnostic() {
+    if (!diagnostic || finishDisabled) return;
+    setFinishing(true);
+    setFinishError("");
+    try {
+      await once(`finish-diagnostic:${lessonId}`, async (commandId) => {
+        const { result } = await libraryApi(library).studyCommand({
+          kind: "study.finish_diagnostic", goalId: diagnostic.goalId, lessonId, commandId,
+        });
+        if (result.diagnosticFinishedAt) setFinishedLessonId(lessonId);
+      });
+      setConfirmFinish(false);
+    } catch (failure) {
+      setFinishError(errorText(failure));
+    } finally {
+      setFinishing(false);
+    }
+  }
+
   const placeAsset = (hash: string, page?: number) => {
     if (attemptPreview) return;
     const clamp = (n: number) => Math.max(-WORLD_LIMIT, Math.min(WORLD_LIMIT, n));
@@ -650,6 +814,8 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
         setKeepError(errorText(err));
         setPane("chat");
       }
+    } else if (reference.kind === "assessment") {
+      navigate(assessmentRunPath(reference.runId, reference.id));
     } else if (reference.kind === "history") {
       setPane("canvas");
       setCanvasTarget({ id: reference.id, sequence: reference.sequence });
@@ -683,16 +849,16 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
       return;
     }
     // Asking something means following the conversation again, even from a restored earlier position.
-    pinned.current = true;
-    const el = scroller.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    followLatest();
     if (files.length) {
       const command = {
         commandId: newCommandId(), kind: "message.send" as const, text,
         ...(answer ? { purpose: "math_answer" as const } : {}),
         ...(!answer && photoAnswer ? { photoAnswer } : {}),
+        freeformQuestion,
         clientId: CLIENT_ID, draftAt: keeper.revision, selection: selectionReference(attachment),
       };
+      queueingDraftAt.current = command.draftAt;
       void outbox.queue({ lessonId, command, files }).then((queued) => {
         if (queued) {
           setFiles((current) => current.filter((file) => !files.includes(file)));
@@ -700,8 +866,104 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
           setSendError(null);
           setPhotoAnswer(undefined);
         }
-      }).catch(() => setSendError("Could not save the attachment draft on this device."));
-    } else void send(text, answer, attachment);
+      }).catch(() => setSendError("Could not save the attachment draft on this device."))
+        .finally(() => { queueingDraftAt.current = undefined; });
+    } else void send(text, answer, attachment, freeformQuestion);
+  };
+
+  const pauseQuestion = async (question: QuestionState) => {
+    if (practiceTransition) return;
+    const classroom = activeClassroom.current;
+    const keepComposer = (mathMode && (draft.trim() || files.length)) || (photoTarget && files.length);
+    let composerId: string | undefined;
+    if (keepComposer) {
+      setPracticeTransition(true);
+      try {
+        composerId = await pausedComposer.save(draftScope, { files, text: draft, selection: keeper.selection, attachment,
+          mathAnswer: mathMode, photoTarget });
+      } catch {
+        if (activeClassroom.current !== classroom) return;
+        setSendError("Could not save the question’s attachments or math answer on this device.");
+        setPracticeTransition(false);
+        return;
+      }
+      if (activeClassroom.current !== classroom) return;
+      const practice = composerDrafts.get(draftScope);
+      setFiles(() => practice?.files ?? []);
+      setPhotoAnswer(undefined);
+      setAnswer(false);
+      updateDraft(practice?.text ?? "", practice?.selection ?? undefined);
+      attach(practice?.attachment ?? null);
+    }
+    const paused = { ...question, composerId, pendingDraft: work.answers.hasPendingDraft(question.question.id),
+      pendingAnswer: work.answers.captureAnswerDraft(question.question.id),
+      draftBaseAt: work.answers.savedDraftAt(question.question.id),
+      precedingDraftWrite: work.answers.draftBeingSaved(question.question.id), pausedAt: Date.now() };
+    try { sessionStorage.setItem(pauseKey, JSON.stringify(paused)); } catch { /* Keep the pause in this view. */ }
+    focusPracticeComposer.current = classroom;
+    setPausedQuestion(paused);
+    setResumedQuestion(null);
+    setPracticeTransition(false);
+    setSendError(null);
+    void work.answers.flushDraft(question.question.id);
+  };
+
+  const resumeQuestion = async () => {
+    if (!pausedQuestion || practiceTransition) return;
+    const classroom = activeClassroom.current;
+    setPracticeTransition(true);
+    const { composerId } = pausedQuestion;
+    const composer = composerId ? await pausedComposer.load(composerId).catch(() => undefined) : undefined;
+    await work.answers.refresh();
+    if (activeClassroom.current !== classroom) return;
+    const latest = work.answers.state.questions.find(({ question }) => question.id === pausedQuestion.question.id);
+    const sameVersion = latest?.question.version === pausedQuestion.question.version;
+    let snapshot = JSON.stringify(pausedQuestion);
+    const clearPauseCache = () => {
+      try {
+        if (sessionStorage.getItem(pauseKey) === snapshot) sessionStorage.removeItem(pauseKey);
+      } catch { /* Keep the new mode in this view. */ }
+    };
+    const draftBaseAt = pausedQuestion.draftBaseAt ?? pausedQuestion.draft?.updatedAt ?? "";
+    // The request preceding the paused edit may have reached the host before its acknowledgement reached this tab.
+    const savedDraftIsNewer = !!latest?.draft && latest.draft.updatedAt > draftBaseAt
+      && latest.draft.text !== pausedQuestion.precedingDraftWrite;
+    if (sameVersion && pausedQuestion.pendingDraft && !savedDraftIsNewer && latest?.draft?.text !== pausedQuestion.draft?.text) {
+      work.answers.editDraft(pausedQuestion.question.id, pausedQuestion.draft?.text ?? "");
+    }
+    if (sameVersion && pausedQuestion.pendingAnswer) {
+      work.answers.restoreAnswerDraft(pausedQuestion.question.id, pausedQuestion.pendingAnswer);
+    }
+    // A local draft can already be visible even while its host write is pending.
+    void work.answers.flushDraft(pausedQuestion.question.id).then((saved) => { if (saved || !sameVersion) clearPauseCache(); });
+    work.answers.select(pausedQuestion.question.id);
+    work.history.returnToLive();
+    setResumedQuestion(latest && !sameVersion ? pausedQuestion : null);
+    setPausedQuestion(null);
+    if (composerId) {
+      try {
+        if (sessionStorage.getItem(pauseKey) === snapshot) {
+          const restored = JSON.stringify({ ...pausedQuestion, composerId: undefined });
+          sessionStorage.setItem(pauseKey, restored);
+          snapshot = restored;
+        }
+      } catch { /* Keep the new mode in this view. */ }
+    }
+    if (composer) {
+      composerDrafts.set(draftScope, { files, text: draft, selection: keeper.selection, attachment });
+      setFiles(() => composer.files);
+      setPhotoAnswer(composer.photoTarget);
+      setAnswer(composer.mathAnswer);
+      updateDraft(composer.text, composer.selection ?? undefined);
+      attach(composer.attachment);
+      if (composerId) void pausedComposer.release(composerId).catch(() => {});
+    }
+    setPracticeTransition(false);
+    setSendError(composerId && !composer ? "The parked composer draft is unavailable on this device." : null);
+    requestAnimationFrame(() => {
+      const target = openRevisionButton.current ?? questionSlot?.querySelector<HTMLButtonElement>('[data-testid="practice-freeform"]');
+      target?.focus({ preventScroll: true });
+    });
   };
 
   const onStop = () => {
@@ -715,7 +977,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
     const key = `retry:${turn.id}`;
     if (intents.current.busy(key)) return;
     setRetry({ busy: true, error: null });
-    once(key, (commandId) => api.command(lessonId, { commandId, kind: "turn.retry", turnId: turn.id }))
+    once(key, (commandId) => libraryApi(library).command(lessonId, { commandId, kind: "turn.retry", turnId: turn.id }))
       .then((ran) => {
         if (ran) setRetry({ busy: false, error: null });
       })
@@ -743,7 +1005,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
     if (el) setEditor(equationAt(draft, el.selectionStart, el.selectionEnd));
   }
 
-  useShortcut(restored && !editor ? appearance.shortcuts.equation : undefined, openEditor);
+  useClassroomShortcut("equation", restored && !editor ? appearance.shortcuts.equation : undefined, openEditor);
 
   function showMatch(match: LessonTarget) {
     setSearching(false);
@@ -752,7 +1014,15 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
       return;
     }
     setNotebook(false);
-    if (match.kind === "attempt") {
+    if (match.kind === "question") {
+      setWorkOpen(false);
+      setPane("chat");
+      setCanvasTarget(null);
+      setAttemptTarget(null);
+      setResumedQuestion(null);
+      work.history.returnToLive();
+      work.answers.select(match.id);
+    } else if (match.kind === "attempt") {
       setWorkOpen(false);
       void api.attempt(lessonId, match.id).then(({ attempt }) => {
         setPane("canvas");
@@ -777,16 +1047,21 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
       }
       pinned.current = false;
       placed.current = true;
-      setMessageTarget(match.id);
+      setMessageTarget(match);
     }
   }
 
   useLayoutEffect(() => {
     if (!messageTarget || !view.restored) return;
     if (pane !== "chat" && !scroller.current?.clientWidth) return;
-    const message = scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageTarget)}"]`);
-    message?.scrollIntoView({ block: "center" });
-    message?.focus({ preventScroll: true });
+    const message = scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageTarget.id)}"]`);
+    const { attachment } = messageTarget;
+    const link = attachment && message?.querySelector<HTMLAnchorElement>(
+      `[data-attachment="${CSS.escape(`${attachment.hash}:${attachment.page}`)}"]`,
+    );
+    const destination = link || message;
+    destination?.scrollIntoView({ block: "center" });
+    destination?.focus({ preventScroll: true });
     setMessageTarget(null);
   }, [messageTarget, pane, view.restored]);
 
@@ -808,6 +1083,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
 
   const previewText = answer && draft.trim() ? (mathAnswer(draft) || draft) : draft;
   const showPreview = tokenizeMath(previewText, true).some((token) => token.kind === "math");
+  const glossary = glossaryExchanges(state?.messages ?? []);
   const chat = (
     <section className="chat" aria-label="Conversation">
       {connection === "reconnecting" && (
@@ -816,14 +1092,23 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
         </div>
       )}
       <Explorations explorations={explorations} />
+      {glossary.length > 0 && <div className="glossary-toolbar">
+        <button type="button" className="btn btn--secondary btn--small" aria-haspopup="dialog"
+          onClick={() => setGlossaryOpen(true)}>Glossary</button>
+      </div>}
       <div
         className="chat__scroll"
         ref={scroller}
+        role="region"
+        aria-label="Transcript"
         aria-live="polite"
+        tabIndex={-1}
         onScroll={(e) => {
           const el = e.currentTarget;
-          pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-          if (placed.current) noteAnchor(captureAnchor(el, messageTops()));
+          if (!placed.current || !el.clientHeight) return;
+          pinned.current = atEnd(el);
+          if (pinned.current) setHasUnseenActivity(false);
+          noteAnchor(captureAnchor(el, messageTops()));
         }}
       >
         {error && <div className="turn-status turn-status--failed">{error}</div>}
@@ -848,8 +1133,10 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
         )}
         {keepError && <div className="turn-status turn-status--failed" role="alert">{keepError}</div>}
         {state?.packMaterial && <PackLesson material={state.packMaterial} />}
-        {items.map((item) =>
-          item.kind === "status" ? (
+        {items.map((item) => {
+          const replyTo = item.kind === "message" && item.message.author === "tutor" ? state?.turns[item.message.turnId]?.learnerMessageId : undefined;
+          const studyChange = replyTo ? state?.studyChanges?.[replyTo] : undefined;
+          return item.kind === "status" ? (
             <TurnStatus
               key={`status-${item.turn.id}`}
               turn={item.turn}
@@ -863,15 +1150,30 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
               <Item item={item} model={modelOf}
                 citation={item.kind === "message" && target?.kind === "message" && target.id === item.message.id ? target.range : undefined}
                 onKeep={keepReply} onConnect={openConnections} onPlace={placeAsset} onAsk={askAbout} attemptPreview={attemptPreview} kept={item.kind === "message" && kept.has(item.message.id)} why={whyFor}
-                onExplore={explore} exploreDisabled={!restored || !view.restored || explorations.busy} suggestion={item.kind === "message" && item.message.author === "tutor"
-                  ? explorations.data?.suggestions[state?.turns[item.message.turnId]?.learnerMessageId ?? ""] : undefined} />
+                onExplore={explore} exploreDisabled={!restored || !view.restored || explorations.busy} suggestion={replyTo ? explorations.data?.suggestions[replyTo] : undefined} />
+              {studyChange && <StudyChange lessonId={lessonId} proposal={studyChange} />}
               {item.kind === "message" && item.message.author === "learner" && noticeByMessage.has(item.message.id)
                 && <RouteNotice route={noticeByMessage.get(item.message.id)!} />}
             </div>
-          ),
-        )}
+          );
+        })}
       </div>
+      {hasUnseenActivity && <div className="chat__latest">
+        <button type="button" className="btn btn--primary btn--small action-target" onClick={() => {
+          followLatest();
+          scroller.current?.focus({ preventScroll: true });
+        }}>Return to latest</button>
+      </div>}
       <div className="question-slot" ref={setQuestionSlot} />
+      {pausedQuestion && <div className="chat__banner freeform-practice">
+        <span role="status"><strong>Freeform practice</strong> · Question paused</span>
+        <button type="button" className="btn btn--secondary btn--small" disabled={!work.answerView.questions.length || outbox.working || sending || practiceTransition}
+          onClick={() => void resumeQuestion()}>Return to question</button>
+      </div>}
+      {!pausedQuestion && earlierQuestion && <div className="chat__banner freeform-practice">
+        <span>The tutor revised this question in another turn.</span>
+        <button ref={openRevisionButton} type="button" className="btn btn--secondary btn--small" onClick={() => setResumedQuestion(null)}>Open revised question</button>
+      </div>}
       <div className="composer-wrap">
         <form className={`composer composer--${mode}`} onSubmit={onSend} data-testid="composer" data-mode={mode}
           onPaste={(event) => {
@@ -894,7 +1196,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
                 }}>×</button>}
             </li>)}
           </ul>}
-          {!outbox.first && !!files.length && !answer && !!work.answerView.questions.length && (
+          {!pausedQuestion && !diagnosticFinished && !outbox.first && !!files.length && !answer && attachment?.kind !== "code_run" && !!work.answerView.questions.length && (
             <label className="composer__selection composer-photo-target">
               <span>Send photos to</span>
               <select value={photoAnswer?.questionId ?? ""} onChange={(event) => {
@@ -918,11 +1220,13 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
           </div>}
           {attachment && (
             <div className="composer__selection">
-              <div><strong>Ask about this</strong><div className="composer__preview">{attachment.preview}</div></div>
+              <div><strong>{attachment.kind === "code_run" ? "Discuss this run" : "Ask about this"}</strong>
+                <div className="composer__preview">{attachment.preview}</div>
+              </div>
               <button type="button" className="link-btn" aria-label="Remove selection" onClick={() => attach(null)}>×</button>
             </div>
           )}
-          {guidanceOpen && !answer && !attachment && <section className="composer-guidance" aria-label="Teaching guidance">
+          {guidanceOpen && !pausedQuestion && !answer && !attachment && <section className="composer-guidance" aria-label="Teaching guidance">
             {guidanceError ? <p role="alert">{guidanceError}</p> : guidance ? guidance.parts
               .filter((part) => part.source === "library prompt" || part.source === "focus override" || part.source === "exercise override")
               .map((part) => <div key={part.source}><strong>{part.title}</strong><div>{part.text}</div></div>)
@@ -935,27 +1239,33 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
           <textarea
             ref={input}
             className="composer__input"
-            disabled={!restored}
+            disabled={!restored || practiceTransition}
             rows={2}
             maxLength={MESSAGE_LIMIT}
             value={draft}
             placeholder={answer ? "Enter LaTeX or use the equation editor…" : items.length ? "Ask a follow-up…" : "Ask anything to begin…"}
             aria-label={answer ? "Math answer" : "Message"}
-            onChange={(e) => updateDraft(e.target.value)}
+            onChange={({ currentTarget: el }) => updateDraft(el.value, { start: el.selectionStart, end: el.selectionEnd }, false)}
+            onSelect={({ currentTarget: el }) => {
+              // A selection-only change must not move the draft past a pending send's cutoff.
+              if (!restored || queueingDraftAt.current === keeper.revision || outbox.first?.command.draftAt === keeper.revision ||
+                [...sendVersions.current.values()].includes(keeper.revision)) return;
+              keeper.select(el.value, { start: el.selectionStart, end: el.selectionEnd });
+            }}
             onKeyDown={(e) => {
               if (isSendKey({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode })) onSend(e);
             }}
           />
           {showPreview && <div className="math-preview"><span className="math-preview__label">Preview</span><MathText text={previewText} provisional /></div>}
           <div className="composer__bar">
-            <AttachButton ref={composerPicker} label="Add photo" showLabel onPick={addFiles} disabled={!!outbox.first || outbox.working || !outbox.loaded}
+            <AttachButton ref={composerPicker} label="Add photo" showLabel onPick={addFiles} disabled={!!outbox.first || outbox.working || !outbox.loaded || practiceTransition}
               openRequest={attachRequest} />
             <span className="composer__hint" role={sendError ? "alert" : undefined}>
               {sendError ? (
                 <span className="composer__error">
                   {sendError}
                   {unsent && mode === "ready" && (
-                    <button type="button" className="link-btn" onClick={() => void send(unsent.text, unsent.answer, unsent.attachment)}>
+                    <button type="button" className="link-btn" onClick={() => void send(unsent.text, unsent.answer, unsent.attachment, unsent.freeformQuestion)}>
                       Retry
                     </button>
                   )}
@@ -965,11 +1275,12 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
               )}
             </span>
             <div className="math-composer__actions">
-              {!answer && !attachment && <button className="btn btn--secondary btn--small" type="button"
+              {!pausedQuestion && !answer && !attachment && <button className="btn btn--secondary btn--small" type="button"
                 aria-expanded={guidanceOpen} onClick={() => setGuidanceOpen(!guidanceOpen)}>Guidance</button>}
               <button className="btn btn--secondary btn--small" type="button" disabled={!restored} title="Edit the equation at the cursor" onClick={openEditor}>Equation</button>
-              <button className="btn btn--secondary btn--small" type="button" disabled={!restored || sending} aria-pressed={answer}
-                onClick={() => { setAnswer(!answer); input.current?.focus(); }}>{answer ? "Use message" : "Math answer"}</button>
+              {!pausedQuestion && !diagnosticFinished && attachment?.kind !== "code_run" && <button className="btn btn--secondary btn--small" type="button"
+                disabled={!restored || sending} aria-pressed={answer}
+                onClick={() => { setAnswer(!answer); input.current?.focus(); }}>{answer ? "Use message" : "Math answer"}</button>}
               {streaming ? (
                 <button type="button" className="btn btn--secondary btn--small" onClick={onStop} data-testid="stop">
                   <span className="stop-square" aria-hidden="true" /> Stop
@@ -986,6 +1297,16 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
     </section>
   );
 
+  const showCanvas = () => {
+    setNotebook(false);
+    setWorkOpen(false);
+    setPane("canvas");
+  };
+  const showNotebook = () => {
+    setNotebook(true);
+    setWorkOpen(false);
+    setPane("canvas");
+  };
   const showWork = () => {
     setNotebook(false);
     setWorkVisited(true);
@@ -994,7 +1315,8 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
   };
   const handledTarget = useRef<LessonTarget>();
   useEffect(() => {
-    if (state && placed.current && handledTarget.current !== target) {
+    if (state && restored && view.restored && explorations.loaded && handledTarget.current !== target) {
+      if (target?.kind === "question" && !work.answerView.questions.some(({ question }) => question.id === target.id)) return;
       const previous = handledTarget.current;
       handledTarget.current = target;
       if (!connections) setConnectionsOpen(false);
@@ -1006,7 +1328,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
         showMatch(target);
       }
     }
-  }, [target, connections, state, restored, view.restored, explorations.loaded]);
+  }, [target, connections, state, restored, view.restored, explorations.loaded, work.answerView.questions]);
 
   const onAttemptPreview = useCallback((active: boolean) => {
     setAttemptPreview(active);
@@ -1020,6 +1342,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
   const canvas = (
     <CanvasPane
       lessonId={lessonId}
+      library={library}
       work={work}
       notebookLinks={view.view.selectedObjectId && pageForObject(pages ?? [], view.view.selectedObjectId).map((page) => (
         <button key={page.id} type="button" className="btn btn--secondary btn--small"
@@ -1029,6 +1352,7 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
       viewport={view.view.viewport}
       selectedObjectId={view.view.selectedObjectId}
       onViewport={view.setViewport}
+      onPan={noteCanvasInteraction}
       onSelect={view.setSelected}
       searchTarget={canvasTarget}
       attemptTarget={attemptTarget}
@@ -1038,6 +1362,14 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
       onSaveQuestion={saveQuestion}
       savingQuestion={savingQuestion}
       questionSlot={questionSlot}
+      questionPaused={!!pausedQuestion}
+      diagnosticFinished={diagnosticFinished}
+      questionTarget={target?.kind === "question" ? target : undefined}
+      draftScope={draftScope}
+      pausedCriteria={pausedQuestion?.question.criteria}
+      onPauseQuestion={(question) => void pauseQuestion(question)}
+      pauseQuestionDisabled={mode !== "ready" || !!outbox.first || outbox.working}
+      earlierQuestion={earlierQuestion}
       onAsk={askAbout}
       askShortcut={appearance.shortcuts.ask}
       onConnect={(object) => openConnections({
@@ -1067,13 +1399,13 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
         {!notebook && notebookError && <div className="notebook-canvas-notice turn-status turn-status--failed" role="alert">{notebookError}</div>}
       </div>
       <div className="classroom__surface" hidden={!notebook}>
-        <NotebookPane active={notebook} lessonId={lessonId} pages={pages} objects={objects} target={notebookTarget}
-          busy={notebookBusy} mathKeyboard={appearance.mathKeyboard} error={notebookError} run={notebookCommand} openCanvas={openCanvasObject}
+        <NotebookPane active={notebook} lessonId={lessonId} lessonTitle={state?.title ?? ""} pages={pages} objects={objects} target={notebookTarget}
+          busy={notebookBusy} mathKeyboard={appearance.mathKeyboard} error={notebookError} run={notebookCommand} openCanvas={openCanvasObject} connect={openConnections}
           label={(objectId, expectedRevision, text) => notebookCommand({ kind: "object.label", objectId, expectedRevision, text })} />
       </div>
       {workVisited && <div className="classroom__work-slot" hidden={!workOpen}>
         <WorkPane lessonId={lessonId} coaching={state?.coaching} draft={state?.coachingDraft}
-          connected={connection === "live"} replying={!!streaming} />
+          connected={connection === "live"} replying={!!streaming} onDiscuss={discussRun} />
       </div>}
     </div>
   );
@@ -1110,9 +1442,9 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
           <div className="segmented" role="tablist" aria-label="Lesson view">
             <button type="button" className={`segmented__item${notebook || workOpen ? "" : " segmented__item--active"}`}
               role="tab" aria-selected={!notebook && !workOpen}
-              onClick={() => { setNotebook(false); setWorkOpen(false); setPane("canvas"); }}>Canvas</button>
+              onClick={showCanvas}>Canvas</button>
             <button type="button" className={`segmented__item${notebook ? " segmented__item--active" : ""}`}
-              role="tab" aria-selected={notebook} onClick={() => { setNotebook(true); setWorkOpen(false); }}>
+              role="tab" aria-selected={notebook} onClick={showNotebook}>
               <NotebookIcon /> Notebook
               {tutorEdit && <span className="notebook-tab__dot" title="Tutor edit available" aria-hidden="true" />}
             </button>
@@ -1122,17 +1454,19 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
               Independent work{state?.coaching?.note && <span className="work__dot" aria-hidden="true" />}
             </button>
           </div>
+          <div className="classroom__mobile-views" role="group" aria-label="Lesson view">
+            <button type="button" className="btn btn--secondary btn--small" aria-pressed={pane === "chat"}
+              onClick={() => setPane("chat")}>Chat</button>
+            <button type="button" className="btn btn--secondary btn--small" aria-pressed={pane === "canvas" && !notebook && !workOpen}
+              onClick={showCanvas}>Canvas</button>
+            <button type="button" className="btn btn--secondary btn--small" aria-pressed={pane === "canvas" && notebook}
+              onClick={showNotebook}>Notebook{tutorEdit && <span className="notebook-tab__dot" title="Tutor edit available" aria-hidden="true" />}</button>
+            <button type="button" className="btn btn--secondary btn--small" aria-pressed={pane === "canvas" && workOpen}
+              aria-label={state?.coaching?.note ? "Independent work, tutor comment" : "Independent work"}
+              onClick={showWork}>Work{state?.coaching?.note && <span className="work__dot" aria-hidden="true" />}</button>
+          </div>
           <button type="button" className="btn btn--secondary btn--small classroom__assets" onClick={() => setAssetsOpen(true)}>Assets</button>
-          <button type="button" className="btn btn--secondary btn--small classroom__mobile-work"
-            aria-label={state?.coaching?.note ? "Independent work, tutor comment" : "Independent work"}
-            aria-pressed={workOpen && pane === "canvas"}
-            onClick={() => {
-              if (workOpen && pane === "canvas") setWorkOpen(false);
-              else showWork();
-            }}>{workOpen && pane === "canvas" ? "Canvas" : "Work"}{state?.coaching?.note && <span className="work__dot" aria-hidden="true" />}</button>
-          <button type="button" className="classroom__pane-switch btn btn--secondary btn--small"
-            onClick={() => setPane(pane === "chat" ? "canvas" : "chat")}>{pane === "chat" ? workOpen ? "Work" : notebook ? "Notebook" : "Canvas" : "Chat"}</button>
-          <button type="button" className="btn btn--secondary btn--small classroom__find"
+          <button type="button" className="btn btn--secondary btn--small"
             onClick={() => setSearching(true)}>Find equation</button>
           <a className="btn btn--secondary btn--small" href="#/bank" data-testid="open-bank" title="Saved cards: Revisit and Practice">
             Question bank{savedCards.size ? ` · ${savedCards.size}` : ""}
@@ -1154,9 +1488,23 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
             {lastSwitch && <span className="model-chip__reason">{handoffLabel(lastSwitch.reason)}</span>}
           </button>
         </header>
+        {diagnostic && <section className="classroom-diagnostic" aria-label="Goal diagnostic">
+          {diagnosticFinished ? <strong role="status">Diagnostic finished</strong> : confirmFinish ? <>
+            <span>Submitted answers stay in Study Plan. Unanswered skills stay untested in this diagnostic.</span>
+            <button type="button" className="btn btn--primary btn--small" disabled={finishDisabled}
+              onClick={() => void finishDiagnostic()}>{finishing ? "Finishing…" : "Finish diagnostic"}</button>
+            <button type="button" className="btn btn--secondary btn--small" disabled={finishing} onClick={() => { setConfirmFinish(false); setFinishError(""); }}>Cancel</button>
+          </> : <button type="button" className="btn btn--secondary btn--small" disabled={finishDisabled} onClick={() => setConfirmFinish(true)}>Finish early</button>}
+          {finishError && !diagnosticFinished && <span role="alert">{finishError}</span>}
+          {!embeddedMac && <a className="link-btn" href={`#/study/${encodeURIComponent(diagnostic.goalId)}`}>Back to study plan</a>}
+        </section>}
         {state && <StudyTimer lessonId={lessonId} />}
         {saveError && <p className="form-error" role="alert">Couldn’t confirm the save. {saveError}</p>}
-        <SplitPane storageKey={`learnt:split:${lessonId}`} initial={appearance.split / 100} left={chat} right={workspace} compactChat={notebook} value={view.view.split} onChange={view.setSplit} />
+        <SplitPane initial={appearance.split / 100} left={chat} right={workspace}
+          compactChat={notebook} value={view.view.split} onChange={view.setSplit}
+          widerCanvasRequest={state?.widerCanvasRequest}
+          canvasActive={!notebook && !workOpen && !work.historyView.preview && !work.historyView.undoReview}
+          isCanvasInteracting={isCanvasInteracting} />
       </main>
       {modelRoutingOpen && tutor && <ModelRouting tutor={tutor} onClose={() => setModelRoutingOpen(false)}
         onSave={async (routing) => {
@@ -1165,18 +1513,19 @@ export function Classroom({ lessonId, demo, target, connections, files, setFiles
         }} />}
       {assetsOpen && <AssetsPanel lessonId={lessonId} title={state?.title ?? ""} sequence={sequence}
         onClose={() => setAssetsOpen(false)} onReference={(ref) => void openAssetReference(ref)} onPlace={placeAsset} />}
+      {glossaryOpen && <GlossaryDialog exchanges={glossary} onClose={() => setGlossaryOpen(false)} onSource={(messageId) => {
+        setGlossaryOpen(false);
+        openReply(messageId);
+      }} />}
       {editor && <EquationEditor latex={editor.latex} display={editor.display} mathKeyboard={appearance.mathKeyboard}
         maxLength={MESSAGE_LIMIT - draft.length + editor.end - editor.start}
         onClose={() => setEditor(null)}
         onSave={(latex, display) => {
           const replacement = delimit(latex, display);
-          updateDraft(draft.slice(0, editor.start) + replacement + draft.slice(editor.end));
+          const caret = editor.start + replacement.length;
+          updateDraft(draft.slice(0, editor.start) + replacement + draft.slice(editor.end), { start: caret, end: caret });
           setEditor(null);
-          requestAnimationFrame(() => {
-            input.current?.focus();
-            const caret = editor.start + replacement.length;
-            input.current?.setSelectionRange(caret, caret);
-          });
+          requestAnimationFrame(() => input.current?.focus());
         }}
       />}
       {why && (

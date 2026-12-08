@@ -26,6 +26,13 @@ import librarySearch0018 from "./migrations/0018_library_search.sql";
 import conceptConnections0028 from "./migrations/0028_concept_connections.sql";
 import notebookSearch0029 from "./migrations/0029_notebook_search.sql";
 import codeRuns0034 from "./migrations/0034_code_runs.sql";
+import classroomAnswerFormats0048 from "./migrations/0048_classroom_answer_formats.sql";
+import studyObjectives0036 from "./migrations/0036_study_objectives.sql";
+import chessAnalysis0043 from "./migrations/0043_chess_analysis.sql";
+import learningLifecycle0045 from "./migrations/0045_learning_lifecycle.sql";
+import draftSelection0046 from "./migrations/0046_draft_selection.sql";
+import lessonGlossary0047 from "./migrations/0047_lesson_glossary.sql";
+import freeformPractice0051 from "./migrations/0051_freeform_practice.sql";
 import codeRunPrediction0035 from "./migrations/0035_code_run_prediction.sql";
 import { rebuildSearchIndex } from "./search.ts";
 import sharedFocus0023 from "./migrations/0023_shared_focus.sql";
@@ -34,7 +41,11 @@ import coaching0020 from "./migrations/0020_coaching.sql";
 import chess0022 from "./migrations/0022_chess.sql";
 import packages0021 from "./migrations/0021_packages.sql";
 import packLessons0026 from "./migrations/0026_pack_lessons.sql";
-import remoteDevices0027 from "./migrations/0027_remote_devices.sql";
+import packageUninstall0053 from "./migrations/0053_package_uninstall.sql";
+import selectedQuestion0058 from "./migrations/0058_selected_question.sql";
+import assetCaptions0059 from "./migrations/0059_asset_captions.sql";
+import bankObjectiveLesson0060 from "./migrations/0060_bank_objective_lesson.sql";
+import remoteDevices0061 from "./migrations/0061_remote_devices.sql";
 import offlinePractice0032 from "./migrations/0032_offline_practice.sql";
 import devices0024 from "./migrations/0024_devices.sql";
 
@@ -68,7 +79,7 @@ export const MIGRATIONS: ReadonlyArray<Migration> = [
   ["0015_question_bank.sql", questionBank0015],
   ["0016_notebook.sql", notebook0016],
   ["0017_lesson_assets.sql", lessonAssets0017],
-  ["0018_library_search.sql", librarySearch0018, (db) => rebuildSearchIndex(db, { includeNotebook: false })],
+  ["0018_library_search.sql", librarySearch0018, (db) => rebuildSearchIndex(db, { includeNotebook: false, includeAssetCaptions: false })],
   ["0019_settings.sql", settings0019],
   ["0020_coaching.sql", coaching0020],
   ["0021_packages.sql", packages0021],
@@ -77,14 +88,25 @@ export const MIGRATIONS: ReadonlyArray<Migration> = [
   ["0024_devices.sql", devices0024],
   ["0025_assessments.sql", assessments0025],
   ["0026_pack_lessons.sql", packLessons0026],
-  ["0027_remote_devices.sql", remoteDevices0027],
   ["0028_concept_connections.sql", conceptConnections0028],
-  ["0029_notebook_search.sql", notebookSearch0029, rebuildSearchIndex],
+  ["0029_notebook_search.sql", notebookSearch0029, (db) => rebuildSearchIndex(db, { includeAssetCaptions: false })],
   ["0030_study_tracking.sql", studyTracking0030],
   ["0032_offline_practice.sql", offlinePractice0032],
   ["0033_learning_settings.sql", learningSettings0033],
   ["0034_code_runs.sql", codeRuns0034],
   ["0035_code_run_prediction.sql", codeRunPrediction0035],
+  ["0036_study_objectives.sql", studyObjectives0036],
+  ["0043_chess_analysis.sql", chessAnalysis0043],
+  ["0045_learning_lifecycle.sql", learningLifecycle0045],
+  ["0046_draft_selection.sql", draftSelection0046],
+  ["0047_lesson_glossary.sql", lessonGlossary0047],
+  ["0048_classroom_answer_formats.sql", classroomAnswerFormats0048],
+  ["0051_freeform_practice.sql", freeformPractice0051],
+  ["0053_package_uninstall.sql", packageUninstall0053],
+  ["0058_selected_question.sql", selectedQuestion0058],
+  ["0059_asset_captions.sql", assetCaptions0059],
+  ["0060_bank_objective_lesson.sql", bankObjectiveLesson0060],
+  ["0061_remote_devices.sql", remoteDevices0061],
 ];
 
 /**
@@ -160,6 +182,16 @@ export class Database {
 
   close(): void {
     if (this.conn.isOpen) this.conn.close();
+  }
+
+  /** Read the library file without using the writer's page cache or waiting for locks. */
+  checkReadability(): void {
+    const reader = new DatabaseSync(this.path, { readOnly: true, timeout: 0 });
+    try {
+      reader.prepare("SELECT 1 FROM main.lessons NOT INDEXED LIMIT 1").get();
+    } finally {
+      reader.close();
+    }
   }
 
   get(sql: string, ...params: Params): Row | undefined {

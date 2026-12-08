@@ -3,7 +3,7 @@
  *
  * Indexed: lesson titles, messages, question prompts, saved cards, and
  * notebook passages and placed captions, and canvas objects (their text, the labels attached to them, photo
- * transcriptions and plain words for each shape). Equations are indexed by
+ * transcriptions and plain words for each shape), plus lesson asset captions. Equations are indexed by
  * their LaTeX source with whitespace removed. See migration 0018.
  *
  * `indexEvent` runs inside `Store.appendEvent`, so the index changes in the
@@ -36,6 +36,7 @@ import {
 } from "@learnt/protocol";
 import type { Database, Row } from "./db.ts";
 import { toCanvasObject } from "./canvas.ts";
+import { notebookPageAt } from "./notebook.ts";
 import { CommandRejected } from "./store.ts";
 
 const s = (v: unknown) => v as string;
@@ -78,6 +79,7 @@ interface Entry {
   title: string;
   body: string;
   context: string;
+  literalBody?: boolean;
 }
 
 const clip = (text: string, max = 80) => {
@@ -101,7 +103,7 @@ function put(db: Database, entry: Entry): void {
   )!;
   const id = Number(row.id);
   db.run("INSERT INTO search_text (rowid, title, body, context) VALUES (?, ?, ?, ?)", id, entry.title, entry.body, entry.context);
-  const latex = equationsOf(entry.body);
+  const latex = entry.literalBody ? "" : equationsOf(entry.body);
   if (latex) db.run("INSERT INTO search_latex (rowid, latex) VALUES (?, ?)", id, latex);
 }
 
@@ -145,6 +147,28 @@ function indexCard(db: Database, cardId: string): void {
   });
 }
 
+function assetRef(lessonId: string, hash: string, page: number): string {
+  return `${lessonId}/${hash}/${page}`;
+}
+
+function putAssetCaption(db: Database, lessonId: string, hash: string, page: number, name: string, caption: string): void {
+  put(db, {
+    kind: "asset", refId: assetRef(lessonId, hash, page), lessonId, revision: 0,
+    label: page ? `${name} · page ${page}` : name, title: "", body: caption, context: "",
+  });
+}
+
+/** Asset metadata changes outside the lesson event stream, in its own write transaction. */
+export function indexAssetCaption(db: Database, lessonId: string, hash: string, page: number): void {
+  const asset = db.get(`
+    SELECT name, caption FROM lesson_assets
+    WHERE lesson_id = ? AND asset_hash = ? AND page = ? AND removed_at IS NULL AND caption <> ''`,
+    lessonId, hash, page,
+  );
+  if (!asset) return drop(db, "asset", assetRef(lessonId, hash, page));
+  putAssetCaption(db, lessonId, hash, page, s(asset.name), s(asset.caption));
+}
+
 /** One canvas object: its text, plus the labels and transcriptions attached to it and words for its shape. */
 function indexObject(db: Database, objectId: string): void {
   const row = db.get("SELECT * FROM canvas_objects WHERE id = ?", objectId);
@@ -166,6 +190,7 @@ function indexObject(db: Database, objectId: string): void {
     kind: "diagram", refId: o.id, lessonId: o.lessonId, revision: o.revision,
     label: named ? `${SHAPE_NAME[o.kind]} · ${clip(named, 60)}` : SHAPE_NAME[o.kind],
     title: "", body: o.text, context: [...labels.map((l) => l.text!), ...words].join("\n"),
+    literalBody: o.transcription?.format === "text",
   });
 }
 
@@ -194,10 +219,12 @@ function placedObjects(db: Database, lessonId: string, objectIds: string[]): Can
 
 function indexNotebookBlock(db: Database, lessonId: string, page: NotebookPage, block: NotebookBlock): void {
   const refId = notebookRef(lessonId, page.id, block.id);
+  const objects = block.kind === "diagram" ? placedObjects(db, lessonId, block.objectIds).filter((object) => object.text) : [];
   const body = block.kind === "passage" ? block.text
-    : placedObjects(db, lessonId, block.objectIds).map((object) => object.text).filter(Boolean).join("\n");
-  if (!body.trim()) return drop(db, "notebook", refId);
-  put(db, { kind: "notebook", refId, lessonId, revision: page.revision, label: page.title, title: "", body, context: "" });
+    : objects.filter((object) => object.transcription?.format !== "text").map((object) => object.text).join("\n");
+  const context = objects.filter((object) => object.transcription?.format === "text").map((object) => object.text).join("\n");
+  if (!body.trim() && !context.trim()) return drop(db, "notebook", refId);
+  put(db, { kind: "notebook", refId, lessonId, revision: page.revision, label: page.title, title: "", body, context });
 }
 
 const CURRENT_NOTEBOOK_PAGES = `FROM notebook_pages p JOIN notebook_revisions r
@@ -266,7 +293,7 @@ export function indexEvent(db: Database, event: LessonEvent): void {
 }
 
 /** Derive the whole index from the library tables (migration 0018, and tests). */
-export function rebuildSearchIndex(db: Database, { includeNotebook = true } = {}): void {
+export function rebuildSearchIndex(db: Database, { includeNotebook = true, includeAssetCaptions = true } = {}): void {
   db.run("DELETE FROM search_entries");
   db.run("DELETE FROM search_text");
   db.run("DELETE FROM search_latex");
@@ -288,6 +315,11 @@ export function rebuildSearchIndex(db: Database, { includeNotebook = true } = {}
       indexNotebookPage(db, s(row.lesson_id), s(row.id), JSON.parse(s(row.page_json)) as NotebookPage);
     }
   }
+  if (includeAssetCaptions) {
+    for (const asset of db.all("SELECT lesson_id, asset_hash, page, name, caption FROM lesson_assets WHERE removed_at IS NULL AND caption <> ''")) {
+      putAssetCaption(db, s(asset.lesson_id), s(asset.asset_hash), Number(asset.page), s(asset.name), s(asset.caption));
+    }
+  }
 }
 
 // ---------------------------------------------------------------- queries
@@ -299,7 +331,7 @@ const STOP_WORDS = new Set(
 const KINDS_FOR: Record<SearchFilter, SearchHitKind[]> = {
   all: Object.keys(FILTER_OF) as SearchHitKind[],
   lessons: (Object.keys(FILTER_OF) as SearchHitKind[]).filter((k) => FILTER_OF[k] === "lessons"),
-  diagrams: ["diagram"],
+  diagrams: (Object.keys(FILTER_OF) as SearchHitKind[]).filter((k) => FILTER_OF[k] === "diagrams"),
   cards: ["card"],
 };
 
@@ -422,14 +454,21 @@ export class LibrarySearch {
         location = { kind: "object", lessonId, objectId: refId, revision };
         preview = this.preview(lessonId, refId);
         break;
+      case "asset": {
+        const [, hash, page] = refId.split("/");
+        location = this.assetLocation(lessonId, hash!, Number(page));
+        if (location.kind === "object") preview = this.preview(lessonId, location.objectId);
+        break;
+      }
       case "notebook": {
         const [, pageId, blockId] = refId.split("/");
         location = { kind: "notebook", lessonId, pageId: pageId!, ...(blockId ? { blockId } : {}) };
         if (blockId) {
-          const row = this.db.get("SELECT page_json FROM notebook_revisions WHERE lesson_id = ? AND page_id = ? AND revision = ?", lessonId, pageId!, revision);
-          const page = row ? JSON.parse(s(row.page_json)) as NotebookPage : null;
+          const page = notebookPageAt(this.db, lessonId, pageId!, revision);
           const block = page?.blocks.find((item) => item.id === blockId);
-          if (block?.kind === "diagram") {
+          if (block?.kind === "passage") {
+            location.passageRevision = revision;
+          } else if (block?.kind === "diagram") {
             const objects = placedObjects(this.db, lessonId, block.objectIds);
             if (objects[0]) preview = { focusId: objects[0].id, objects };
           }
@@ -453,6 +492,28 @@ export class LibrarySearch {
     };
   }
 
+  /** Resolve current placements so moving, deleting or restoring a photo needs no caption reindex. */
+  private assetLocation(lessonId: string, hash: string, page: number): SearchLocation {
+    const placement = this.db.get(`
+      SELECT c.id FROM object_revisions origin JOIN canvas_objects c ON c.id = origin.object_id
+      WHERE origin.lesson_id = ? AND origin.asset_hash = ? AND origin.revision = 1 AND c.deleted = 0
+        AND COALESCE(json_extract(origin.payload_json, '$.importSource.page'), 0) = ?
+      ORDER BY (c.id IN (
+        SELECT json_extract(state_json, '$.anchorId') FROM canvas_objects
+        WHERE lesson_id = ? AND deleted = 0 AND json_type(state_json, '$.transcription') = 'object'
+          AND trim(json_extract(state_json, '$.text')) != ''
+      )) DESC, c.created_at, c.id LIMIT 1`, lessonId, hash, page, lessonId);
+    if (placement) return { kind: "object", lessonId, objectId: s(placement.id) };
+    const message = this.db.get(`
+      SELECT m.id FROM messages m
+      WHERE m.lesson_id = ? AND EXISTS (
+        SELECT 1 FROM json_each(m.attachments_json) a
+        WHERE json_extract(a.value, '$.hash') = ? AND COALESCE(json_extract(a.value, '$.page'), 0) = ?
+      )
+      ORDER BY m.position LIMIT 1`, lessonId, hash, page);
+    return message ? { kind: "message", lessonId, messageId: s(message.id), attachment: { hash, page } } : { kind: "lesson", lessonId };
+  }
+
   /** The object, what is attached to it, and whatever is drawn near it: enough to recognise the diagram. */
   private preview(lessonId: string, objectId: string): SearchResult["preview"] {
     const objects = this.db
@@ -470,6 +531,17 @@ export class LibrarySearch {
     };
     const near = placed.filter((o) => o.x < box.right && o.x + o.width > box.x && o.y < box.bottom && o.y + o.height > box.y);
     const ids = new Set([objectId, ...near.slice(0, 40).map((o) => o.id)]);
+    // Keep the label used for the title even when the surrounding diagram is crowded.
+    const focusedObject = objects.find((o) => o.id === objectId);
+    if (!focusedObject?.text.trim()) {
+      const label = objects.find((o) => o.anchorId === objectId && o.text.trim());
+      if (label) ids.add(label.id);
+    }
+    // The photo picker needs a linked transcription even on a crowded canvas.
+    if (focusedObject?.kind === "image") {
+      const line = objects.find((o) => o.anchorId === objectId && o.transcription && o.text.trim());
+      if (line) ids.add(line.id);
+    }
     // A label is drawn relative to its object: keep the object with it.
     for (const o of objects) if (ids.has(o.id) && o.anchorId) ids.add(o.anchorId);
     return { focusId: objectId, objects: objects.filter((o) => ids.has(o.id)) };

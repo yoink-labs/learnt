@@ -1,16 +1,19 @@
 import { Prose } from "./markdown/Prose";
 import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
-  HttpError, MAX_PRACTICE_ANSWER, MAX_PRACTICE_CARDS, MAX_PRACTICE_MARKS, WORLD_LIMIT, newCommandId, practicePending, practicePoint,
-  practiceRemaining, REVEAL_ORDER_LABEL, type HostApi, type Point, type PracticeChoice, type PracticeQuestion, type SavedPractice, type StudyGoalSummary,
+  HttpError, MAX_PRACTICE_ANSWER, MAX_PRACTICE_CARDS, MAX_PRACTICE_MARKS, OPEN_TEXT_PRACTICE_V1, WORLD_LIMIT, newCommandId, practicePending, practicePoint,
+  practiceRemaining, questionOptions, REVEAL_ORDER_LABEL, type HostApi, type Point, type PracticeChoice, type PracticeQuestion, type SavedPractice, type StudyGoalSummary,
 } from '@learnt/protocol';
 import { practiceShelf as shelf } from './practiceStorage';
+import { EquationEditor } from './math/EquationTools';
 import { colors as defaultColors } from './theme';
 
 type Theme = typeof defaultColors;
 type ThemeStyles = ReturnType<typeof stylesFor>;
 const message = (error: unknown) => error instanceof Error ? error.message : 'Could not save offline practice.';
+const isMac = Platform.OS === 'macos';
+const macCapability = isMac ? OPEN_TEXT_PRACTICE_V1 : undefined;
 
 export function PracticeView({ api, fingerprint, colors = defaultColors, onClose, onPair }: {
   api?: HostApi; fingerprint?: string; colors?: Theme; onClose: () => void; onPair?: () => void;
@@ -90,10 +93,30 @@ export function PracticeView({ api, fingerprint, colors = defaultColors, onClose
       {question ? <Question key={question.cardId} {...{ pack, question, busy, perform, styles }} onFinished={() => { void reconnect(); }} />
         : <View style={styles.card}>
           <Text style={styles.copy}>Practice complete. {practicePending(pack) ? 'Answers are waiting to sync.' : 'All answers synced.'}</Text>
-          {pack.download.questions.map((q) => <View key={q.cardId}>
-            <Prose style={styles.copy} text={q.prompt} />
-            <Text style={styles.muted}>{REVEAL_ORDER_LABEL[pack.progress[q.cardId]!.upload!.revealOrder]}</Text>
-          </View>)}
+          {pack.download.questions.map((q) => {
+            const progress = pack.progress[q.cardId]!;
+            const upload = progress.upload!;
+            const savedOption = q.kind === 'single_choice' && 'choices' in upload.answer
+              ? questionOptions(q.criteria)?.[upload.answer.choices[0]!] : undefined;
+            return <View key={q.cardId} style={savedOption !== undefined || (macCapability && q.kind === 'open_text') ? styles.review : undefined}>
+              <Prose style={styles.copy} text={q.prompt} copy={Platform.OS === 'macos'} />
+              <Text style={styles.muted}>{REVEAL_ORDER_LABEL[upload.revealOrder]}</Text>
+              {savedOption !== undefined && <Prose style={styles.copy} text={savedOption} />}
+              {macCapability && q.kind === 'open_text' && 'text' in upload.answer && <>
+                <Text selectable style={styles.copy}>{upload.answer.text}</Text>
+                {progress.feedback ? <View style={styles.explanation}>
+                  <Text accessibilityRole="header" style={styles.subheading}>Tutor feedback</Text>
+                  <Prose style={styles.copy} text={progress.feedback} copy />
+                </View> : progress.synced && api && <Button styles={styles} label="Get tutor feedback" disabled={busy || !sync.online}
+                  action={() => void perform(() => shelf.requestFeedback(pack, q.cardId, async (downloadId, attemptId) => {
+                    if ((await api.session()).fingerprint !== pack.download.fingerprint) {
+                      throw new Error('Reconnect to the Mac for this download to get feedback.');
+                    }
+                    return api.practiceFeedback(downloadId, attemptId);
+                  }))} />}
+              </>}
+            </View>;
+          })}
         </View>}
     </> : <>
       <Text style={styles.subheading}>On this device</Text>
@@ -118,7 +141,7 @@ export function PracticeView({ api, fingerprint, colors = defaultColors, onClose
         placeholder="Enter a practice goal" placeholderTextColor={colors.tertiary} maxLength={200} style={styles.input} />}
       <Button styles={styles} label="Prepare questions" primary disabled={busy || !api || !sync.online || !(goalId || goal.trim())}
         action={() => void perform(async () => {
-          const result = await api!.practiceChoices(goal, goalId || undefined);
+          const result = await api!.practiceChoices(goal, goalId || undefined, macCapability, isMac);
           setChoices(result);
           setSelected(result.cards.filter((card) => card.suggested).map((card) => card.cardId));
         })} />
@@ -141,7 +164,7 @@ export function PracticeView({ api, fingerprint, colors = defaultColors, onClose
         <Button styles={styles} label="Download selected questions" primary disabled={!sync.online || busy || !selected.length}
           action={() => void perform(async () => {
             const cards = choices.cards.filter((c) => selected.includes(c.cardId)).map(({ cardId, version }) => ({ cardId, version }));
-            const download = await api!.practiceDownload(choices.goal, cards);
+            const download = await api!.practiceDownload(choices.goal, cards, macCapability, isMac);
             await shelf.add(download);
             setChoices(null);
             setOpen(download.id);
@@ -156,6 +179,8 @@ function Question({ pack, question, busy, perform, onFinished, styles }: {
   perform: (task: () => Promise<unknown>) => Promise<void>;
 }) {
   const [text, setText] = useState('');
+  const [editingEquation, setEditingEquation] = useState(false);
+  const [choice, setChoice] = useState<number>();
   const [marks, setMarks] = useState<Point[]>([]);
   const [coordinate, setCoordinate] = useState({ x: '', y: '' });
   const point = { x: Number(coordinate.x), y: Number(coordinate.y) };
@@ -167,13 +192,15 @@ function Question({ pack, question, busy, perform, onFinished, styles }: {
   const [showDiagram, setShowDiagram] = useState(false);
   const progress = pack.progress[question.cardId];
   const saved = progress?.upload?.answer;
+  const canEditEquation = isMac && question.kind === 'numeric' && !saved;
+  const shownChoice = saved && 'choices' in saved ? saved.choices[0] : choice;
   const shownMarks = saved && 'marks' in saved ? saved.marks : marks;
   const id = pack.download.id;
   const picture = question.diagram;
   return <View style={styles.card}>
     <Text style={styles.muted}>{pack.download.questions.length - practiceRemaining(pack).length + 1} of {pack.download.questions.length} · {question.skill}</Text>
-    <Prose style={styles.copy} text={question.prompt} />
-    {picture && question.kind === 'numeric' && <Button styles={styles} label={showDiagram ? 'Hide saved diagram' : 'View the saved diagram'} action={() => setShowDiagram((shown) => !shown)} />}
+    <Prose style={styles.copy} text={question.prompt} copy={Platform.OS === 'macos'} />
+    {picture && question.kind !== 'diagram_selection' && <Button styles={styles} label={showDiagram ? 'Hide saved diagram' : 'View the saved diagram'} action={() => setShowDiagram((shown) => !shown)} />}
     {picture && (question.kind === 'diagram_selection' || showDiagram) && <Pressable style={styles.diagram} accessibilityLabel="Frozen diagram for this question" accessibilityRole="image"
       onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
       disabled={!!saved || busy || width === 0 || question.kind !== 'diagram_selection'}
@@ -196,10 +223,28 @@ function Question({ pack, question, busy, perform, onFinished, styles }: {
         <Text style={styles.muted}>{asset.name}</Text>
       </View>)}
     </>}
-    {question.kind === 'numeric' ? <>
+    {question.kind === 'single_choice' ? <View accessibilityRole="radiogroup" accessibilityLabel="Your answer" style={styles.options}>
+      <Text style={styles.muted}>Your answer</Text>
+      {questionOptions(question.criteria)?.map((option, index) => {
+        const checked = shownChoice === index;
+        const disabled = !!saved || busy;
+        return <Pressable key={index} accessibilityRole="radio" accessibilityState={{ checked, disabled }}
+          disabled={disabled} onPress={() => setChoice(index)} style={[styles.card, styles.choicePrompt, checked && styles.checkedOption]}>
+          <Text style={styles.copy} aria-hidden>{checked ? '◉' : '○'}</Text>
+          <Prose style={styles.copy} text={option} />
+        </Pressable>;
+      })}
+    </View> : question.kind !== 'diagram_selection' ? <>
       <Text style={styles.muted}>Your answer{question.unit && ` (${question.unit})`}</Text>
-      <TextInput accessibilityLabel="Your answer" editable={!saved && !busy} style={styles.input}
+      <TextInput accessibilityLabel="Your answer" editable={!saved && !busy && !editingEquation} style={styles.input} multiline={question.kind === 'open_text'}
         maxLength={MAX_PRACTICE_ANSWER} value={saved && 'text' in saved ? saved.text : text} onChangeText={setText} />
+      {canEditEquation && (editingEquation
+        ? <EquationEditor latex={text} display={false} numericAnswer limit={MAX_PRACTICE_ANSWER} disabled={busy}
+          onCancel={() => setEditingEquation(false)} onSave={(equation) => {
+            setText(equation);
+            setEditingEquation(false);
+          }} />
+        : <Button styles={styles} label="Equation editor" disabled={busy} action={() => setEditingEquation(true)} />)}
     </> : <>
       <Text style={styles.muted}>{shownMarks.length} candidate {shownMarks.length === 1 ? 'mark' : 'marks'}{!saved && ' · Select positions on the diagram.'}</Text>
       {!saved && <View style={styles.actions}>
@@ -212,16 +257,18 @@ function Question({ pack, question, busy, perform, onFinished, styles }: {
         <Button styles={styles} label="Undo mark" disabled={!marks.length || busy} action={() => setMarks((p) => p.slice(0, -1))} />
       </View>}
     </>}
-    {progress?.revealed && <View style={styles.explanation}>
-      <Text style={styles.subheading}>Explanation</Text><Prose style={styles.copy} text={question.explanation} />
+    {progress?.revealed && question.explanation !== null && <View style={styles.explanation}>
+      <Text style={styles.subheading}>Explanation</Text><Prose style={styles.copy} text={question.explanation} copy={Platform.OS === 'macos'} />
     </View>}
     {progress?.upload && <Text accessibilityLiveRegion="polite" style={styles.muted}>Answer saved on this device. {REVEAL_ORDER_LABEL[progress.upload.revealOrder]}.</Text>}
     <View style={styles.actions}>
-      {!progress?.revealed && <Button styles={styles} label="Reveal explanation" disabled={busy} action={() => void perform(() => shelf.reveal(id, question.cardId))} />}
+      {!progress?.revealed && question.explanation !== null && <Button styles={styles} label="Reveal explanation" disabled={busy} action={() => void perform(() => shelf.reveal(id, question.cardId))} />}
       {saved ? <Button styles={styles} label={practiceRemaining(pack).length > 1 ? 'Next question' : 'Finish practice'} primary disabled={busy}
         action={() => void perform(async () => { await shelf.finish(id, question.cardId); onFinished(); })} />
-        : <Button styles={styles} label="Save answer" primary disabled={busy} action={() => void perform(() =>
-          shelf.answer(id, question, newCommandId(), question.kind === 'numeric' ? { text } : { marks }))} />}
+        : <Button styles={styles} label="Save answer" primary disabled={busy || editingEquation || (question.kind === 'single_choice' && choice === undefined)}
+          action={() => void perform(() => shelf.answer(id, question, newCommandId(),
+            question.kind === 'diagram_selection' ? { marks }
+              : question.kind === 'single_choice' ? { choices: choice === undefined ? [] : [choice] } : { text }))} />}
     </View>
   </View>;
 }
@@ -243,7 +290,10 @@ const stylesFor = (colors: Theme) => StyleSheet.create({
   muted: { fontSize: 14, color: colors.secondary },
   error: { color: colors.errorText },
   card: { borderWidth: 1, borderRadius: 12, borderColor: colors.border, padding: 14, gap: 10 },
+  review: { gap: 6 },
+  options: { gap: 8 },
   choicePrompt: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
+  checkedOption: { borderColor: colors.primary, backgroundColor: colors.subtle },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   input: { borderWidth: 1, borderColor: colors.border, borderRadius: 8, padding: 10, color: colors.text, fontSize: 16 },
   coordinate: { width: 70 },

@@ -1,17 +1,21 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Equation } from "./MathText.tsx";
 import { insertAt, readDerivation, structures, writeDerivation } from "@learnt/protocol";
+import { formatEquation } from "./equationEdit.ts";
 
-export function EquationEditor({ latex, display, maxLength, onSave, onClose, mathKeyboard = true }: {
+export function EquationEditor({ latex, display, maxLength, onSave, onClose, mathKeyboard = true, numericAnswer = false, quotePrefixes, saving = false }: {
   latex: string;
   display: boolean;
   mathKeyboard?: boolean;
+  numericAnswer?: boolean;
   maxLength: number;
+  quotePrefixes?: string[];
+  saving?: boolean;
   onSave: (latex: string, display: boolean) => void;
   onClose: () => void;
 }) {
-  const [original] = useState(() => readDerivation(latex));
-  const [lines, setLines] = useState(original.lines);
+  const [original] = useState(() => readDerivation(numericAnswer ? "" : latex));
+  const [lines, setLines] = useState(numericAnswer ? [latex] : original.lines);
   const [active, setActive] = useState(0);
   const field = useRef<HTMLTextAreaElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -21,7 +25,8 @@ export function EquationEditor({ latex, display, maxLength, onSave, onClose, mat
   const multiline = lines.length > 1 || !!original.prefix;
   // Inline dollar delimiters require non-whitespace edges and a single line.
   const requiresBlock = multiline || /^\s|\s$|\n/.test(source);
-  const tooLong = source.length + (block || requiresBlock ? 4 : 2) > maxLength;
+  const stored = numericAnswer ? source : formatEquation(source, block || requiresBlock, quotePrefixes);
+  const tooLong = stored.length > maxLength;
   const [systemKeyboard, setSystemKeyboard] = useState(() => !matchMedia("(pointer: coarse)").matches);
 
   useEffect(() => {
@@ -31,7 +36,8 @@ export function EquationEditor({ latex, display, maxLength, onSave, onClose, mat
     return () => modal.close();
   }, []);
 
-  const change = (text: string) => setLines((previous) => previous.map((line, i) => i === active ? text : line));
+  const change = (text: string) => setLines((previous) => previous.map((line, i) =>
+    i === active ? (numericAnswer ? text.replace(/\r?\n/g, " ") : text) : line));
   const moveCursor = (direction: -1 | 1) => {
     const el = field.current!;
     const { selectionStart, selectionEnd, value } = el;
@@ -52,10 +58,13 @@ export function EquationEditor({ latex, display, maxLength, onSave, onClose, mat
   };
 
   return (
-    <dialog ref={dialog} className="equation-dialog" aria-labelledby={title} onCancel={onClose}>
+    <dialog ref={dialog} className="equation-dialog" aria-labelledby={title} onCancel={(event) => {
+      if (saving) event.preventDefault();
+      else onClose();
+    }}>
       <div className="equation-dialog__header">
         <h2 id={title}>Equation editor</h2>
-        <button type="button" className="btn btn--secondary btn--small" onClick={onClose}>Cancel</button>
+        <button type="button" className="btn btn--secondary btn--small" disabled={saving} onClick={onClose}>Cancel</button>
       </div>
       <div className="equation-dialog__preview" aria-label="Equation preview">
         {lines.some((line) => line.trim()) ? <Equation latex={source} display={block || requiresBlock} /> : "Preview"}
@@ -115,16 +124,21 @@ export function EquationEditor({ latex, display, maxLength, onSave, onClose, mat
           onClick={() => { setSystemKeyboard(!systemKeyboard); field.current?.focus(); }}>ABC</button>
       </div>}
       <div className="equation-dialog__actions">
-        <button type="button" className="btn btn--secondary btn--small" onClick={() => {
-          setLines([...lines, ""]);
-          setActive(lines.length);
-          field.current?.focus();
-        }}>Add line</button>
-        <label className="equation-dialog__display">
-          <input type="checkbox" checked={block || requiresBlock} disabled={requiresBlock} onChange={(e) => setBlock(e.target.checked)} /> Block
-        </label>
-        <button type="button" className="btn btn--primary btn--small" disabled={tooLong || !lines.some((line) => line.trim())}
-          onClick={() => onSave(source, block || requiresBlock)}>{latex ? "Save equation" : "Insert equation"}</button>
+        {!numericAnswer && (
+          <>
+            <button type="button" className="btn btn--secondary btn--small" onClick={() => {
+              const next = active + 1;
+              setLines((previous) => [...previous.slice(0, next), "", ...previous.slice(next)]);
+              setActive(next);
+              field.current?.focus();
+            }}>{multiline ? `Insert after line ${active + 1}` : "Add line"}</button>
+            <label className="equation-dialog__display">
+              <input type="checkbox" checked={block || requiresBlock} disabled={requiresBlock} onChange={(e) => setBlock(e.target.checked)} /> Block
+            </label>
+          </>
+        )}
+        <button type="button" className="btn btn--primary btn--small" disabled={saving || tooLong || !lines.some((line) => line.trim())}
+          onClick={() => onSave(source, block || requiresBlock)}>{numericAnswer ? "Use equation" : latex ? "Save equation" : "Insert equation"}</button>
       </div>
     </dialog>
   );

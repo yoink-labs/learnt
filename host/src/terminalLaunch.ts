@@ -134,3 +134,5 @@ export async function connectTerminal(dataDir: string, port: number) {
   const headers = { authorization: `Bearer ${token}` };
   return { api: createHostApi({ baseUrl, headers: () => headers, fetch: request }), headers, eventsUrl: `ws://127.0.0.1:${port}${API_PREFIX}/events` };
 }
+
+export type TerminalConnection = Awaited<ReturnType<typeof connectTerminal>>;

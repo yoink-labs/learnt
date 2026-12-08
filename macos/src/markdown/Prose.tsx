@@ -4,12 +4,16 @@ import { parseProse, type ProseNode } from '@learnt/protocol/markdown';
 import { colors } from '../theme';
 import { Expression } from './Equation';
 
-export const Prose = memo(function Prose({ text, style, provisional, copy, numberOfLines }: {
+export type ProseEquation = Extract<ProseNode, { type: 'equation' }>;
+
+export const Prose = memo(function Prose({ text, style, provisional, copy, numberOfLines, onEditEquation, equationEditDisabled }: {
   text: string;
   style?: StyleProp<TextStyle>;
   provisional?: boolean;
   copy?: boolean;
   numberOfLines?: number;
+  onEditEquation?: (node: ProseEquation, restoreFocus: () => void) => void;
+  equationEditDisabled?: boolean;
 }) {
   const doc = useMemo(() => parseProse(text), [text]);
   const appearance = StyleSheet.flatten(style);
@@ -37,7 +41,9 @@ export const Prose = memo(function Prose({ text, style, provisional, copy, numbe
         const font = StyleSheet.flatten([style, format]);
         return <View key={key} style={node.display && styles.lineBreak}>
           <Expression latex={node.latex} display={node.display} unfinished={node.unclosed} provisional={provisional}
-            size={font?.fontSize ?? 16} ink={typeof font?.color === 'string' ? font.color : colors.text} copy={copy && !provisional} />
+            size={font?.fontSize ?? 16} ink={typeof font?.color === 'string' ? font.color : colors.text} copy={copy && !provisional}
+            onEdit={onEditEquation && !node.unclosed ? (restoreFocus) => onEditEquation(node, restoreFocus) : undefined}
+            editDisabled={equationEditDisabled} />
         </View>;
       }
       default: return children(format);

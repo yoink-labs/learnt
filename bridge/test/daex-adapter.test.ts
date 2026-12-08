@@ -1,4 +1,6 @@
 import { homedir } from "node:os";
+import { readFile, readdir, mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { DaexAdapter } from "../src/adapters/daex/index.ts";
 import { Recorder, type Recorded } from "./recorder.ts";
@@ -7,11 +9,12 @@ import { FakeClient } from "./fake-daex.ts";
 const MODEL = "anthropic/claude-haiku-5-5";
 
 /** The DAEX adapter called in-process as the host calls it, with the fake SDK underneath. */
-function harness(opts: { defaultModel?: string | null; connect?: () => Promise<FakeClient> } = {}) {
+function harness(opts: { defaultModel?: string | null; connect?: () => Promise<FakeClient>; cwd?: string; log?: (line: string) => void } = {}) {
   const client = new FakeClient();
   const adapter = new DaexAdapter({
     connect: opts.connect ?? (async () => client),
-    cwd: "/tmp/learnt-test-work",
+    cwd: opts.cwd ?? "/tmp/learnt-test-work",
+    log: opts.log,
     defaultModel: opts.defaultModel ?? null,
     cancelGraceMs: 30,
     doneGraceMs: 10,
@@ -41,6 +44,48 @@ function harness(opts: { defaultModel?: string | null; connect?: () => Promise<F
 }
 
 describe("daex adapter in-process", () => {
+  it("delivers the PNG as typed vision input alongside saved-run context", async () => {
+    const cwd = await mkdtemp(join(process.cwd(), "canvas-attachment-test-"));
+    const log = vi.fn();
+    const h = harness({ cwd, log });
+    try {
+      const { threadId } = await h.open();
+      const sdk = h.client.threadsByKey.get(threadId)!;
+      const originalSend = sdk.send.bind(sdk);
+      const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jKFYAAAAASUVORK5CYII=", "base64");
+      const send = vi.spyOn(sdk, "send").mockImplementation(async (text, options) => {
+        const attachment = options?.attachments?.[0];
+        expect(attachment).toMatchObject({ type: "image", mimeType: "image/png", bytes: png.byteLength });
+        expect(attachment?.path.startsWith(cwd)).toBe(true);
+        expect(await readFile(attachment!.path)).toEqual(png);
+        return originalSend(text, options);
+      });
+      const codeRun = {
+        id: "run", revision: { objectId: "draft", revision: 2 }, status: "failed",
+        source: "const sum = -1;", tests: "", prediction: null, updates: [],
+        startedAt: "2026-01-01T00:00:00Z", finishedAt: "2026-01-01T00:00:01Z",
+      };
+      await h.call("thread.send", {
+        threadId, turnId: "visual", text: "Where does the saved run fail in this diagram?",
+        context: {
+          selection: { kind: "code_run", runId: codeRun.id, preview: "Failed run" },
+          selectedObject: null, changes: [], codeRun, visualRegionPng: png,
+          visualRegion: { id: "crop", bounds: { x: 0, y: 0, width: 20, height: 20 }, objects: [] },
+        },
+      });
+      expect(await h.terminal("visual")).toMatchObject({ type: "turn.completed" });
+      expect(send.mock.calls[0]?.[0]).toContain("Use the attached canvas crop");
+      expect(send.mock.calls[0]?.[0]).toContain("Ground your answer in its recorded code revision");
+      expect(send.mock.calls[0]?.[0]).toContain(`"codeRun":${JSON.stringify(codeRun)}`);
+      expect(send.mock.calls[0]?.[0]).not.toContain("visualRegionPng");
+      expect(log).toHaveBeenCalledWith(`Canvas turn input: objects=0 imageBytes=${png.byteLength}`);
+      await vi.waitFor(async () => expect(await readdir(cwd)).toEqual([]));
+    } finally {
+      await h.adapter.dispose();
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
   it("reports readiness and only available models in the protocol shape", async () => {
     const h = harness();
     const ready = await h.call("readiness", {});
@@ -120,6 +165,40 @@ describe("daex adapter in-process", () => {
       expect(thread.efforts).toEqual(["low"]);
       expect(thread.sent[0]).toContain("Use sixths");
       expect(thread.sent[0]).toContain('"tool":"create_object"');
+    } finally {
+      await h.adapter.dispose();
+    }
+  });
+
+  it("sends interview rules and the current requirements through a transient thread without classroom tools", async () => {
+    const h = harness();
+    try {
+      const { threadId, classroom } = await h.adapter.openThread({
+        lessonId: "interview-1", model: MODEL, history: [], role: "consultant", purpose: "interview", transient: true,
+      });
+      expect(classroom).toBe(false);
+      expect(h.client.openCalls[0]?.opts).toMatchObject({
+        instructions: { text: expect.stringContaining("the interviewer") },
+        mcpServers: {}, loadUserMcpServers: false,
+      });
+      const text = "Do network timeouts count?";
+      const requirements = ["Consider only network timeouts."];
+      const thread = h.client.threadsByKey.get(threadId)!;
+      const send = vi.spyOn(thread, "send");
+      await new Promise<void>((resolve, reject) => {
+        h.adapter.send({
+          threadId, turnId: "interview-1", text, interview: { kind: "clarification", requirements, history: [] },
+          context: { selection: null, selectedObject: null, changes: [], visualRegionPng: new Uint8Array([1]),
+            visualRegion: { id: "classroom-crop", bounds: { x: 0, y: 0, width: 20, height: 20 }, objects: [] } },
+        }, { delta() {}, completed: () => resolve(), error: reject, cancelled: () => reject(new Error("Cancelled")) });
+      });
+      const prompt = thread.sent[0];
+      expect(prompt).toContain('Return "defer" for requests for guidance');
+      expect(prompt).toContain(JSON.stringify({ kind: "clarification", requirements, history: [], request: text }));
+      expect(prompt).not.toContain("Lesson canvas context");
+      expect(send.mock.calls[0]?.[1]?.attachments).toBeUndefined();
+      await h.adapter.releaseThread(threadId);
+      expect(h.client.threadsByKey.has(threadId)).toBe(false);
     } finally {
       await h.adapter.dispose();
     }
@@ -240,21 +319,27 @@ describe("daex adapter in-process", () => {
         ? { ok: true as const, value: "Selected photo", image: Promise.resolve({ mimeType: "image/png", data: "cGhvdG8=" }) }
         : { ok: true as const, value: { id: "box", revision: 2 } });
       const completed = new Promise<void>((resolve, reject) => {
-        h.adapter.send({ threadId, turnId: "t1", text: "Label this", context: {
+        h.adapter.send({ threadId, turnId: "t1", text: "Label this", conceptCandidates: [{
+          name: "Clock drift", lessonTitle: "Clock lab", quote: "Physical clocks drift over time.",
+        }], context: {
           selection: { kind: "object", objectId: "box", revision: 1, preview: "Box · rev 1" },
-          selectedObject: null, changes: [],
+          selectedObject: null, changes: [], attachments: [{ name: "Worksheet.pdf", page: 4 }],
         } }, { tool, delta() {}, completed: () => resolve(), cancelled: () => reject(new Error("Cancelled")), error: reject });
       });
       await vi.waitFor(() => expect(thread.sent).toHaveLength(1));
       expect(thread.sent[0]).toContain('"objectId":"box","revision":1');
+      expect(thread.sent[0]).toContain("call cite_pdf_page after reading it with read_photo");
+      expect(thread.sent[0]).toContain("save_glossary_term");
+      expect(thread.sent[0]).toContain("call cite_past_concept once");
+      expect(thread.sent[0]).toContain('"appearance":1,"name":"Clock drift","lessonTitle":"Clock lab","quote":"Physical clocks drift over time."');
       const config = thread.mcpServers!.classroom!;
       if (config.type !== "http") throw new Error("Expected Streamable HTTP");
       const rpc = (method: string, params?: object, headers: Record<string, string> = config.headers ?? {}) =>
         fetch(config.url, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: 3, method, params }) });
       const listed = await (await rpc("tools/list")).json() as { result: { tools: { name: string }[] } };
       expect(listed.result.tools.map((entry) => entry.name)).toEqual([
-        "suggest_exploration", "read_notebook", "compose_notebook", "read_photo", "place_photo", "write_transcription", "read_selection", "read_current_objects", "create_object", "update_object", "add_label", "highlight", "move_view",
-        "set_teaching_guidance", "propose_study_plan", "read_questions", "read_skills", "record_evidence", "ask_question", "read_learner_context", "record_observation", "correct_observation", "list_saved_questions", "save_questionnaire", "save_to_bank",
+        "save_glossary_term", "create_exploration", "read_notebook", "compose_notebook", "read_photo", "cite_pdf_page", "cite_past_concept", "place_photo", "write_transcription", "read_selection", "read_current_objects", "create_object", "update_object", "add_label", "highlight", "move_view",
+        "set_teaching_guidance", "propose_study_plan", "propose_study_change", "read_questions", "read_skills", "record_evidence", "ask_question", "read_learner_context", "record_observation", "correct_observation", "list_saved_questions", "save_questionnaire", "save_to_bank",
       ]);
       expect(listed.result.tools.find((entry) => entry.name === "create_object")).toMatchObject({
         inputSchema: { properties: { object: { properties: { kind: { enum: expect.arrayContaining(["ring", "mark"]) } } } } },
@@ -270,6 +355,10 @@ describe("daex adapter in-process", () => {
       expect(await (await rpc("tools/call", { name: "read_photo" })).json()).toMatchObject({
         result: { content: [{ type: "text", text: "Selected photo" }, { type: "image", mimeType: "image/png", data: "cGhvdG8=" }] },
       });
+      await rpc("tools/call", { name: "cite_pdf_page", arguments: { attachment: 1 } });
+      expect(tool).toHaveBeenLastCalledWith({ name: "cite_pdf_page", actionId: "3", args: { attachment: 1 } });
+      await rpc("tools/call", { name: "cite_past_concept", arguments: { appearance: 1 } });
+      expect(tool).toHaveBeenLastCalledWith({ name: "cite_past_concept", actionId: "3", args: { appearance: 1 } });
       thread.emit({ type: "done", status: "completed", turnId: "turn-1" });
       await completed;
       expect((await rpc("tools/call", params)).status).toBe(401);
@@ -331,18 +420,27 @@ describe("daex adapter in-process", () => {
   });
 
   it("can stop and reuse a thread whose SDK send acknowledgement never arrives", async () => {
-    const h = harness();
-    const { threadId } = await h.open();
-    const thread = h.client.threadsByKey.get(threadId)!;
-    const send = thread.send.bind(thread);
-    thread.send = () => new Promise(() => {});
-    await h.call("thread.send", { threadId, turnId: "stalled", text: "hello" });
-    await h.call("thread.cancel", { threadId, turnId: "stalled" });
-    expect(await h.terminal("stalled")).toMatchObject({ type: "turn.cancelled" });
-    expect(thread.interrupts).toBe(1);
-    thread.send = send;
-    await h.call("thread.send", { threadId, turnId: "retry", text: "again" });
-    expect(await h.terminal("retry")).toMatchObject({ type: "turn.completed" });
+    const cwd = await mkdtemp(join(process.cwd(), "canvas-attachment-test-"));
+    const h = harness({ cwd });
+    try {
+      const { threadId } = await h.open();
+      const thread = h.client.threadsByKey.get(threadId)!;
+      const send = thread.send.bind(thread);
+      const stalled = vi.spyOn(thread, "send").mockImplementation(() => new Promise(() => {}));
+      await h.call("thread.send", { threadId, turnId: "stalled", text: "hello",
+        context: { changes: [], selection: null, selectedObject: null, visualRegionPng: Buffer.from([1]) } });
+      await vi.waitFor(() => expect(stalled).toHaveBeenCalled());
+      await h.call("thread.cancel", { threadId, turnId: "stalled" });
+      expect(await h.terminal("stalled")).toMatchObject({ type: "turn.cancelled" });
+      expect(thread.interrupts).toBe(1);
+      await vi.waitFor(async () => expect(await readdir(cwd)).toEqual([]));
+      thread.send = send;
+      await h.call("thread.send", { threadId, turnId: "retry", text: "again" });
+      expect(await h.terminal("retry")).toMatchObject({ type: "turn.completed" });
+    } finally {
+      await h.adapter.dispose();
+      await rm(cwd, { recursive: true, force: true });
+    }
   });
 
   it("releases the thread when the provider refuses the host's stop", async () => {

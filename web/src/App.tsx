@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
-import type { SessionInfo } from "@learnt/protocol";
-import { api, HttpError } from "./api.ts";
+import { useEffect, useRef, useState } from "react";
+import { pruneMissingRecentLessons, type SessionInfo } from "@learnt/protocol";
+import { api, HttpError, libraryApi } from "./api.ts";
 import { ConceptPage } from "./concepts/Concepts.tsx";
-import { Classroom } from "./components/Classroom.tsx";
+import { Classroom, type PracticeComposerDrafts } from "./components/Classroom.tsx";
 import { StudyPage } from "./components/StudyPlan.tsx";
 import { AssessmentsPage } from "./assessment/AssessmentsPage.tsx";
 import { practiceShelf, syncPracticeIfPending } from "./practice/storage.ts";
@@ -12,23 +12,26 @@ import { QuestionBank } from "./bank/QuestionBank.tsx";
 import type { PickedFile } from "./attachments/files.ts";
 import { Catalog } from "./catalog/Catalog.tsx";
 import { LibraryPage } from "./search/LibraryPage.tsx";
-import { APPEARANCE_KEY, applyAppearance, readAppearance, useShortcut, type Appearance } from "./settings/appearance.ts";
+import { APPEARANCE_KEY, applyAppearance, embeddedMac, useAppearance, useShortcut } from "./settings/appearance.ts";
 import { Settings } from "./settings/Settings.tsx";
 import { SECTIONS } from "./settings/sections.ts";
+import { OfflineLessons } from "./offline/OfflineLessons.tsx";
+import { browserBindingRevision, onRecentLessonsChanged, recentLessons, WEB_LIBRARY } from "./offline/storage.ts";
 import { navigate, useRoute } from "./router.ts";
 
-type SessionState = { kind: "loading" } | { kind: "ok"; session: SessionInfo } | { kind: "signed-out" } | { kind: "offline"; message: string };
+type SessionState = { kind: "loading" } | { kind: "ok"; session: SessionInfo } | { kind: "signed-out" } | { kind: "offline" } | { kind: "unavailable"; message: string };
 
 export function App() {
   const { route, navigation } = useRoute();
-  const [appearance, setAppearance] = useState(() => readAppearance(localStorage));
-  const updateAppearance = (patch: Partial<Appearance>) => setAppearance((value) => ({ ...value, ...patch }));
-  useShortcut(appearance.shortcuts.settings, () => { if (route.name !== "settings") navigate("/settings"); });
+  const [appearance, updateAppearance] = useAppearance();
+  useShortcut(embeddedMac ? undefined : appearance.shortcuts.settings, () => { if (route.name !== "settings") navigate("/settings"); });
   useEffect(() => {
     const media = matchMedia("(prefers-color-scheme: dark)");
     const apply = () => applyAppearance(appearance, document.documentElement, media.matches);
     apply();
-    try { localStorage.setItem(APPEARANCE_KEY, JSON.stringify(appearance)); } catch { /* Storage may be unavailable. */ }
+    if (!embeddedMac) {
+      try { localStorage.setItem(APPEARANCE_KEY, JSON.stringify(appearance)); } catch { /* Storage may be unavailable. */ }
+    }
     media.addEventListener("change", apply);
     return () => media.removeEventListener("change", apply);
   }, [appearance]);
@@ -39,22 +42,93 @@ export function App() {
     if (route.name === "settings") document.title = `${SECTIONS[route.section].label} · Settings · learnt`;
   }, [route]);
   const [session, setSession] = useState<SessionState>({ kind: "loading" });
+  const [openClassroom, setOpenClassroom] = useState<{ lessonId: string; navigation: number; session: SessionInfo }>();
   const [stagedFiles, setStagedFiles] = useState(() => new Map<string, PickedFile[]>());
+  const practiceDrafts = useRef(new Map<string, PracticeComposerDrafts>());
 
-  const viewingSettings = route.name === "settings";
+  const lessonRoute = route.name === "lesson" ? route.lessonId : null;
+  const [retry, setRetry] = useState(0);
+  const denied = useRef(false);
+  const checkedLibrary = useRef<string | undefined | null>(null);
+  const previousLibrary = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (viewingSettings) return;
+    return onRecentLessonsChanged(({ data }) => {
+      if (data?.removedLesson) {
+        setOpenClassroom((visit) => visit?.lessonId === data.removedLesson ? undefined : visit);
+      }
+      if (!data?.rebound) return;
+      setOpenClassroom(undefined);
+      checkedLibrary.current = null;
+      setStagedFiles(new Map());
+      practiceDrafts.current.clear();
+      denied.current = true;
+      setSession({ kind: "signed-out" });
+      setRetry((value) => value + 1);
+    });
+  }, []);
+  useEffect(() => {
     let active = true;
-    api
-      .session()
-      .then((s) => { if (active) setSession({ kind: "ok", session: s }); })
-      .catch((e: HttpError) =>
-        active && setSession(e.status === 401 ? { kind: "signed-out" } : { kind: "offline", message: e.message }),
-      );
-    return () => { active = false; };
-  }, [viewingSettings]);
+    let timer: ReturnType<typeof setTimeout>;
+    let request: AbortController;
+    const refresh = async () => {
+      request = new AbortController();
+      const timeout = setTimeout(() => request.abort(), 4000);
+      const revision = await browserBindingRevision().catch(() => undefined);
+      try {
+        const current = await api.session(request.signal);
+        if (!active) return;
+        denied.current = false;
+        if (previousLibrary.current && previousLibrary.current !== current.fingerprint) {
+          setStagedFiles(new Map());
+          practiceDrafts.current.clear();
+        }
+        previousLibrary.current = current.fingerprint;
+        if (checkedLibrary.current !== current.fingerprint) {
+          if (!await recentLessons.bind(WEB_LIBRARY, current.fingerprint, revision).catch(() => true)) return;
+          if (!active) return;
+          if (current.fingerprint) {
+            await pruneMissingRecentLessons(recentLessons, WEB_LIBRARY, current.fingerprint, libraryApi(current.fingerprint), request.signal).catch(() => {});
+          }
+          if (!active) return;
+          checkedLibrary.current = current.fingerprint;
+        }
+        if (active) setSession((previous) => previous.kind === "ok" &&
+          previous.session.fingerprint === current.fingerprint && previous.session.demo === current.demo
+          ? previous : { kind: "ok", session: current });
+      } catch (error) {
+        if (!active) return;
+        const e = error as HttpError;
+        checkedLibrary.current = null;
+        if (e.status === 401 || e.status === 403) {
+          denied.current = true;
+          setStagedFiles(new Map());
+          practiceDrafts.current.clear();
+          if (!await recentLessons.bind(WEB_LIBRARY, undefined, revision).catch(() => true)) return;
+          if (active) setSession({ kind: "signed-out" });
+        } else if ([0, 502, 503, 504].includes(e.status)) {
+          if (!denied.current) setSession({ kind: "offline" });
+        } else {
+          setSession({ kind: "unavailable", message: e.message });
+        }
+      } finally {
+        clearTimeout(timeout);
+        if (active) timer = setTimeout(refresh, 3000);
+      }
+    };
+    void refresh();
+    return () => { active = false; request?.abort(); clearTimeout(timer); };
+  }, [lessonRoute, retry]);
 
   const signedIn = session.kind === "ok";
+  // The open classroom owns in-flight commands, drafts and its event cursor.
+  // A fresh visit during an outage uses the saved copy instead.
+  useEffect(() => {
+    if (session.kind === "ok" && lessonRoute) {
+      setOpenClassroom({ lessonId: lessonRoute, navigation, session: session.session });
+    } else if (session.kind !== "offline") {
+      setOpenClassroom(undefined);
+    }
+  }, [session, lessonRoute, navigation]);
   const viewingPractice = route.name === "practice";
   useEffect(() => {
     if (!signedIn || viewingPractice) return;
@@ -74,7 +148,15 @@ export function App() {
 
   if (route.name === "practice") return <PracticePage key={route.goalId ?? "practice"} initialGoalId={route.goalId} />;
   if (route.name === "settings") return <Settings section={route.section} appearance={appearance} changeAppearance={updateAppearance}
-    signOut={() => setSession({ kind: "signed-out" })} />;
+    signOut={() => {
+      denied.current = true;
+      setRetry((value) => value + 1);
+      setStagedFiles(new Map());
+      practiceDrafts.current.clear();
+      checkedLibrary.current = null;
+      void recentLessons.bind(WEB_LIBRARY, undefined).catch(() => {});
+      setSession({ kind: "signed-out" });
+    }} />;
   if (session.kind === "loading") return <div className="center-note">Opening learnt…</div>;
   if (session.kind === "signed-out")
     return (
@@ -84,37 +166,43 @@ export function App() {
         <a className="btn btn--secondary" href="#/practice">Offline practice</a>
       </div>
     );
-  if (session.kind === "offline")
-    return (
-      <div className="center-note">
-        <h1>Can't reach the learnt host</h1>
-        <p>{session.message}</p>
-        <a className="btn btn--secondary" href="#/practice">Offline practice</a>
-        <a className="btn btn--secondary" href="#/settings">Settings</a>
-        <button className="btn btn--secondary" onClick={() => location.reload()}>
-          Retry
-        </button>
-      </div>
-    );
+  if (session.kind === "unavailable") return <div className="center-note">
+    <h1>Can't open learnt</h1>
+    <p>{session.message}</p>
+    <a className="btn btn--secondary" href="#/practice">Offline practice</a>
+    <button className="btn btn--secondary" onClick={() => setRetry((value) => value + 1)}>Retry</button>
+  </div>;
+
+  const offline = session.kind === "offline";
+  const offlineView = offline && <OfflineLessons lessonId={lessonRoute} target={route.name === "lesson" ? route.target : undefined}
+    retry={() => setRetry((value) => value + 1)} />;
+  if (route.name === "lesson") {
+    const { lessonId, target } = route;
+    const classroomSession = session.kind === "ok" ? session.session
+      : openClassroom?.lessonId === lessonId && openClassroom.navigation === navigation ? openClassroom.session : undefined;
+    if (!classroomSession) return offlineView;
+    const draftScope = `${classroomSession.fingerprint ?? "legacy"}:${lessonId}`;
+    return <Classroom key={draftScope} lessonId={lessonId} target={target}
+          library={classroomSession.fingerprint} connections={route.connections} demo={classroomSession.demo} appearance={appearance}
+          practiceDrafts={practiceDrafts.current}
+          files={stagedFiles.get(draftScope) ?? []}
+          setFiles={(update) => setStagedFiles((current) => {
+            const files = update(current.get(draftScope) ?? []);
+            const next = new Map(current);
+            if (files.length) next.set(draftScope, files);
+            else next.delete(draftScope);
+            return next;
+          })} />;
+  }
+  if (offline) return offlineView;
 
   const demo = session.session.demo;
-  if (route.name === "concepts") return <ConceptPage demo={demo} />;
-  if (route.name === "assessments") return <AssessmentsPage key={route.runId ?? "library"} runId={route.runId} demo={demo} />;
+  if (route.name === "concepts") return <ConceptPage key={route.conceptId} demo={demo} conceptId={route.conceptId} />;
+  if (route.name === "assessments") return <AssessmentsPage key={route.runId ?? "library"} runId={route.runId}
+    attemptId={route.attemptId} demo={demo} />;
   if (route.name === "catalog") return <Catalog key={String(route.installed)} installed={route.installed} />;
   if (route.name === "bank") return <QuestionBank cardId={route.cardId} demo={demo} />;
   if (route.name === "library") return <LibraryPage key={navigation} query={route.query} filter={route.filter} demo={demo} />;
-  if (route.name === "lesson") {
-    const { lessonId, target } = route;
-    return <Classroom key={lessonId} lessonId={lessonId} target={target} connections={route.connections} demo={demo} appearance={appearance}
-      files={stagedFiles.get(lessonId) ?? []}
-      setFiles={(update) => setStagedFiles((current) => {
-        const files = update(current.get(lessonId) ?? []);
-        const next = new Map(current);
-        if (files.length) next.set(lessonId, files);
-        else next.delete(lessonId);
-        return next;
-      })} />;
-  }
   if (route.name === "study") return <StudyPage key={route.goalId ?? (route.creating ? "new" : "active")} {...route} demo={demo} />;
-  return <Home demo={demo} searchShortcut={appearance.shortcuts.search} />;
+  return <Home key={session.session.fingerprint} library={session.session.fingerprint} demo={demo} searchShortcut={appearance.shortcuts.search} />;
 }

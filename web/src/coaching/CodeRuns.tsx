@@ -1,16 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { CODE_PREDICTION_MAX, CODE_TESTS_MAX, CODE_TIMEOUT_MS, type CanvasObject, type CodeRun, type CodeRunHistory } from "@learnt/protocol";
+import {
+  CODE_PREDICTION_MAX, CODE_TESTS_MAX, CODE_TIMEOUT_MS, codeRunPreview, codeRunStatusText,
+  type CanvasObject, type CodeRun, type CodeRunHistory, type SelectionAttachment,
+} from "@learnt/protocol";
 import { api } from "../api.ts";
 import { errorText, Intents } from "../chat.ts";
-
-const statusText: Record<CodeRun["status"], string> = {
-  running: "Running",
-  passed: "Passed",
-  failed: "Failed",
-  timed_out: "Timed out",
-  cancelled: "Cancelled",
-  interrupted: "Interrupted",
-};
 
 interface Props {
   lessonId: string;
@@ -19,9 +13,10 @@ interface Props {
   connected: boolean;
   ready: boolean;
   requiresPrediction: boolean;
+  onDiscuss(attachment: SelectionAttachment): void;
 }
 
-export function CodeRuns({ lessonId, draft, display, connected, ready, requiresPrediction }: Props) {
+export function CodeRuns({ lessonId, draft, display, connected, ready, requiresPrediction, onDiscuss }: Props) {
   const testKey = `learnt:tests:${lessonId}:${draft.id}`;
   const [tests, setTests] = useState<string | null>(() => {
     try { return sessionStorage.getItem(testKey); } catch { return null; }
@@ -154,10 +149,10 @@ export function CodeRuns({ lessonId, draft, display, connected, ready, requiresP
       {showing && (
         <div className="work__paper" aria-label="Code run history">
           <div className="work__paper-head">
-            <span role="status">{statusText[showing.status]} · Revision {showing.revision.revision}</span>
+            <span role="status">{codeRunStatusText[showing.status]} · Revision {showing.revision.revision}</span>
             <select aria-label="Saved code attempt" value={showing.id} onChange={(event) => setSelected(event.target.value)}>
               {runs.map((run) => <option key={run.id} value={run.id}>
-                {new Date(run.startedAt).toLocaleTimeString()} · Rev {run.revision.revision} · {statusText[run.status]}
+                {new Date(run.startedAt).toLocaleTimeString()} · Rev {run.revision.revision} · {codeRunStatusText[run.status]}
               </option>)}
             </select>
           </div>
@@ -185,7 +180,13 @@ export function CodeRuns({ lessonId, draft, display, connected, ready, requiresP
                 </div>
               </div>
             </div>
-            {before && <button type="button" className="link-btn" disabled={!connected || !!action} onClick={() => void loadOlder()}>Load older attempts</button>}
+            {(showing.status !== "running" || before) && <div className="work__actions">
+              {showing.status !== "running" && <button type="button" className="btn btn--secondary btn--small"
+                onClick={() => onDiscuss({ kind: "code_run", runId: showing.id, preview: codeRunPreview(showing) })}>
+                Discuss this run
+              </button>}
+              {before && <button type="button" className="link-btn" disabled={!connected || !!action} onClick={() => void loadOlder()}>Load older attempts</button>}
+            </div>}
           </div>
         </div>
       )}

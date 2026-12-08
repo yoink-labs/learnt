@@ -71,6 +71,19 @@ describe("search results", () => {
     expect(html).toContain("Preview of Ring · Satellite A in How GPS finds you");
   });
 
+  it("preserves literal transcription markup in search titles and frozen previews", () => {
+    const text = "Write **these** $$symbols$$";
+    const photo = { ...ring("photo", 0, ""), kind: "image" as const };
+    const line: CanvasObject = { ...ring("line", 210, text), kind: "text", anchorId: photo.id,
+      transcription: { format: "text", photoRevision: 1, line: 1 } };
+    for (const focusId of [line.id, photo.id]) {
+      const html = render({ response: response([{ ...diagram, title: text, preview: { focusId, objects: [photo, line] } }]) });
+      expect(html).toContain(`class="search-hit__title">${text}<`);
+      expect(html).toContain(`class="cobj__line-text">${text}<`);
+      expect(html).not.toContain("katex");
+    }
+  });
+
   it("previews the selected result in place, with Open going to its stable location", () => {
     const html = render({ selected: "diagram:ring_a" });
     expect(html).toContain('data-testid="search-preview"');
@@ -121,8 +134,19 @@ describe("search results", () => {
 describe("locations and routes", () => {
   it("links each location to the web route that opens it", () => {
     expect(searchLink(lesson.location)).toBe("/lessons/lsn_1");
-    expect(searchLink({ kind: "question", lessonId: "l", questionId: "q", version: 1, messageId: null })).toBe("/lessons/l");
-    expect(searchLink({ kind: "question", lessonId: "l", questionId: "q", version: 1, messageId: "m" })).toBe("/lessons/l?message=m");
+  });
+
+  it("opens each question in the same exchange by its own ID and indexed version", () => {
+    const first = searchLink({ kind: "question", lessonId: "l", questionId: "q/1", version: 1, messageId: "m" });
+    const second = searchLink({ kind: "question", lessonId: "l", questionId: "q+2", version: 2, messageId: "m" });
+    const noExchange = searchLink({ kind: "question", lessonId: "l", questionId: "q/1", version: 1, messageId: null });
+    expect(first).toBe("/lessons/l?question=q%2F1&version=1&message=m");
+    expect(second).toBe("/lessons/l?question=q%2B2&version=2&message=m");
+    expect(noExchange).toBe("/lessons/l?question=q%2F1&version=1");
+    expect(parseRoute(`#${first}`)).toMatchObject({ target: { kind: "question", id: "q/1", version: 1 } });
+    expect(parseRoute(`#${second}`)).toMatchObject({ target: { kind: "question", id: "q+2", version: 2 } });
+    expect(parseRoute(`#${noExchange}`)).toMatchObject({ target: { kind: "question", id: "q/1", version: 1 } });
+    expect(parseRoute("#/lessons/l?question=q&version=-1&message=m")).toMatchObject({ target: { kind: "message", id: "m" } });
   });
 
   it("parses the Library route with its query and filter, and a canvas target with its revision", () => {

@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
-import { openLessonFeed, type LessonFeedState } from "@learnt/protocol";
-import { api, eventsUrl } from "./api.ts";
+import { captureRecentLesson, openLessonFeed, type LessonFeedState } from "@learnt/protocol";
+import { libraryApi, assetUrl, eventsUrl } from "./api.ts";
+
+import { recentLessons, WEB_LIBRARY } from "./offline/storage.ts";
+import { CLIENT_ID } from "./useResume.ts";
 
 export type { Connection } from "@learnt/protocol";
 
@@ -9,18 +12,42 @@ export type { Connection } from "@learnt/protocol";
  * socket it reconnects with backoff and resubscribes from the last applied sequence; on a gap or
  * reset it reloads the snapshot first.
  */
-export function useLesson(lessonId: string): LessonFeedState {
+export function useLesson(lessonId: string, fingerprint?: string): LessonFeedState {
   const [feed, setFeed] = useState<LessonFeedState>({ state: null, error: null, connection: "connecting" });
 
   useEffect(() => {
     setFeed({ state: null, error: null, connection: "connecting" });
-    return openLessonFeed({
+    const api = libraryApi(fingerprint);
+    let capture: ReturnType<typeof captureRecentLesson> | undefined;
+    let sequence: number | undefined;
+    let wasLive = false;
+    if (fingerprint) {
+      capture = captureRecentLesson({
+        cache: recentLessons, slot: WEB_LIBRARY, library: fingerprint, api, client: CLIENT_ID, lessonId,
+        asset: (hash, signal) => fetch(assetUrl(hash), { cache: "no-store", signal, headers: { "x-learnt-library": fingerprint } }),
+        newFileReader: () => new FileReader(),
+      });
+      capture.refresh();
+    }
+    const timer = setInterval(() => capture?.refresh(), 10_000);
+    const stop = openLessonFeed({
       lessonId,
       loadSnapshot: (id) => api.snapshot(id),
       openSocket: () => new WebSocket(eventsUrl()),
-      onChange: setFeed,
+      onChange: (next) => {
+        setFeed(next);
+        const live = next.connection === "live";
+        if ((live && !wasLive) || next.state?.sequence !== sequence || next.error) capture?.refresh(live && !wasLive);
+        sequence = next.state?.sequence;
+        wasLive = live;
+      },
     });
-  }, [lessonId]);
+    return () => {
+      clearInterval(timer);
+      capture?.stop();
+      stop();
+    };
+  }, [lessonId, fingerprint]);
 
   return feed;
 }

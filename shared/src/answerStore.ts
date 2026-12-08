@@ -17,6 +17,7 @@
 import {
   activeQuestion,
   questionStatus,
+  type AnswerInput,
   type Attempt,
   type Evidence,
   type EvidenceInput,
@@ -43,12 +44,14 @@ export interface AnswerTransport {
   submit(lessonId: string, command: SubmitAnswerCommand): Promise<CommandReceipt<SubmitAnswerResult>>;
   record?(lessonId: string, command: RecordEvidenceCommand): Promise<CommandReceipt<RecordEvidenceResult>>;
   saveDraft?(lessonId: string, questionId: string, text: string): Promise<{ draft: QuestionDraft | null }>;
+  saveAnswerDraft?(lessonId: string, questionId: string, version: number, lastAttempt: number, input: AnswerInput): Promise<void>;
   newId(): string;
   sleep?(ms: number): Promise<void>;
 }
 
 export interface AnswerView {
   questions: QuestionState[];
+  advanceAfterSubmission?: boolean;
   /** The question being submitted, while its request is in flight. */
   submitting: string | null;
   error: string | null;
@@ -62,11 +65,23 @@ export interface AnswerView {
 
 const RETRY_DELAYS = [250, 1000];
 
+export interface PausedAnswerDraft {
+  input: AnswerInput;
+  version: number;
+  lastAttempt: number;
+  saved?: AnswerInput;
+  writing?: AnswerInput;
+}
+
 export class AnswerStore {
   private view: AnswerView = { questions: [], submitting: null, error: null, last: null, selected: null, recording: null };
   private draftTimers = new Map<string, ReturnType<typeof setTimeout>>();
-  private draftWrites = new Map<string, Promise<void>>();
+  private draftWrites = new Map<string, { text: string; finished: Promise<void> }>();
   private dirtyDrafts = new Map<string, string>();
+  private savedDraftTimes = new Map<string, string>();
+  private answerDrafts = new Map<string, { input: AnswerInput; version: number; lastAttempt: number; timer: ReturnType<typeof setTimeout> }>();
+  private answerDraftWrites = new Map<string, { input: AnswerInput; finished: Promise<void> }>();
+  private savedAnswers = new Map<string, AnswerInput | undefined>();
   private listeners = new Set<(v: AnswerView) => void>();
   private loading: Promise<void> | null = null;
   private again = false;
@@ -79,6 +94,7 @@ export class AnswerStore {
     /** Wait for this client's queued canvas edits and pending keyboard moves. */
     private readonly settled: () => Promise<void> = async () => {},
     private readonly history: AnswerHistory | null = null,
+    private readonly saveSelection?: (questionId: string | null) => void,
   ) {
     this.commands = new CommandIds(() => transport.newId());
   }
@@ -105,6 +121,16 @@ export class AnswerStore {
   /** Pick a question (a step) on the card. */
   select(questionId: string | null): void {
     this.set({ selected: questionId, error: null });
+    this.saveSelection?.(questionId);
+  }
+
+  /** Apply a saved view without publishing a new selection. */
+  restoreSelection(questionId: string | null): void {
+    if (this.view.selected !== questionId) this.set({ selected: questionId });
+  }
+
+  setAdvanceAfterSubmission(advance: boolean): void {
+    if (advance !== !!this.view.advanceAfterSubmission) this.set({ advanceAfterSubmission: advance });
   }
 
   refresh(): Promise<void> {
@@ -117,9 +143,16 @@ export class AnswerStore {
         this.again = false;
         try {
           const { questions } = await this.transport.questions(this.lessonId);
+          for (const { question, draft } of questions) this.noteSavedDraft(question.id, draft);
           // Text still waiting to be saved is newer than the host's copy.
           const local = new Map(this.view.questions.map((q) => [q.question.id, q.draft]));
-          this.set({ questions: questions.map((q) => (this.dirtyDrafts.has(q.question.id) ? { ...q, draft: local.get(q.question.id) ?? null } : q)) });
+          this.set({ questions: questions.map((q) => {
+            const { id, version } = q.question;
+            this.savedAnswers.set(`${id}:${version}`, q.answerDraft);
+            const pending = this.answerDrafts.get(id);
+            return { ...q, ...(this.dirtyDrafts.has(id) && { draft: local.get(id) ?? null }),
+              ...(pending && pending.version === version && pending.lastAttempt === this.lastAttempt(q) && { answerDraft: pending.input }) };
+          }) });
         } catch {
           /* keep the last list; the next sequence change retries */
         }
@@ -152,10 +185,72 @@ export class AnswerStore {
     return this.check(questionId, questionVersion, () => ({ answer }), false);
   }
 
+  submitChoices(questionId: string, questionVersion: number, choices: number[]): Promise<Attempt | null> {
+    return this.check(questionId, questionVersion, () => ({ choices }), false);
+  }
+
+  private lastAttempt(state: QuestionState): number {
+    return state.attempts.filter((attempt) => attempt.questionVersion === state.question.version).at(-1)?.number ?? 0;
+  }
+
+  editAnswerDraft(questionId: string, input: AnswerInput): void {
+    const state = this.view.questions.find((q) => q.question.id === questionId);
+    if (!state) return;
+    const version = state.question.version;
+    const lastAttempt = this.lastAttempt(state);
+    this.set({ questions: this.view.questions.map((q) => q === state ? { ...q, answerDraft: input } : q) });
+    if (!this.transport.saveAnswerDraft) return;
+    const previous = this.answerDrafts.get(questionId);
+    if (previous) clearTimeout(previous.timer);
+    const timer = setTimeout(() => void this.savePendingAnswerDraft(questionId), 350);
+    this.answerDrafts.set(questionId, { input, version, lastAttempt, timer });
+  }
+
+  captureAnswerDraft(questionId: string): PausedAnswerDraft | undefined {
+    const pending = this.answerDrafts.get(questionId);
+    if (!pending) return;
+    const { input, version, lastAttempt } = pending;
+    return { input, version, lastAttempt, saved: this.savedAnswers.get(`${questionId}:${version}`),
+      writing: this.answerDraftWrites.get(questionId)?.input };
+  }
+
+  restoreAnswerDraft(questionId: string, paused: PausedAnswerDraft): void {
+    const state = this.view.questions.find((q) => q.question.id === questionId);
+    if (this.answerDrafts.has(questionId) || !state || state.question.version !== paused.version
+      || this.lastAttempt(state) !== paused.lastAttempt) return;
+    const latest = JSON.stringify(state.answerDraft);
+    if (latest !== JSON.stringify(paused.input) &&
+      (latest === JSON.stringify(paused.saved) || (paused.writing && latest === JSON.stringify(paused.writing)))) {
+      this.editAnswerDraft(questionId, paused.input);
+    }
+  }
+
+  private async savePendingAnswerDraft(questionId: string): Promise<void> {
+    while (this.answerDraftWrites.has(questionId)) await this.answerDraftWrites.get(questionId)?.finished;
+    const pending = this.answerDrafts.get(questionId);
+    if (!pending || !this.transport.saveAnswerDraft) return;
+    const { input, version, lastAttempt } = pending;
+    const finish = () => {
+      if (this.answerDrafts.get(questionId) === pending) this.answerDrafts.delete(questionId);
+    };
+    const write = this.transport.saveAnswerDraft(this.lessonId, questionId, version, lastAttempt, input)
+      .then(() => {
+        this.savedAnswers.set(`${questionId}:${version}`, input);
+        finish();
+      }).catch((error) => {
+        if (error instanceof HttpError && error.status >= 400 && error.status < 500) {
+          finish();
+          void this.refresh();
+        }
+      }).finally(() => this.answerDraftWrites.delete(questionId));
+    this.answerDraftWrites.set(questionId, { input, finished: write });
+    await write;
+  }
+
   private async check(
     questionId: string,
     questionVersion: number,
-    body: () => Pick<SubmitAnswerCommand, "markIds" | "answer" | "expectedRevisions">,
+    body: () => Pick<SubmitAnswerCommand, "markIds" | "answer" | "choices" | "expectedRevisions">,
     waitForCanvas = true,
   ): Promise<Attempt | null> {
     if (this.view.submitting || this.history?.state.preview?.attempt) return null;
@@ -164,6 +259,7 @@ export class AnswerStore {
     let intent: string | undefined;
     try {
       if (waitForCanvas) await this.settled();
+      await this.answerDraftWrites.get(questionId)?.finished;
       const payload = { questionId, questionVersion, ...body() };
       intent = `submit:${JSON.stringify(payload)}`;
       const command: SubmitAnswerCommand = { commandId: this.commands.for(intent), kind: "question.submit", ...payload };
@@ -172,12 +268,18 @@ export class AnswerStore {
           const receipt = await this.transport.submit(this.lessonId, command);
           this.commands.forget(intent);
           const a = receipt.result.attempt;
+          const draft = this.answerDrafts.get(questionId);
+          if (draft?.version === questionVersion && draft.lastAttempt < a.number) {
+            clearTimeout(draft.timer);
+            this.answerDrafts.delete(questionId);
+          }
           this.set({
             last: a,
             questions: this.view.questions.map((q) => {
               if (q.question.id !== questionId) return q;
               const attempts = merge(q.attempts, a);
-              return { ...q, attempts, status: questionStatus(attempts, q.evidence, q.question.version) };
+              return { ...q, attempts, status: questionStatus(attempts, q.evidence, q.question.version),
+                ...(q.question.version === a.questionVersion && { answerDraft: undefined }) };
             }),
           });
           void this.refresh();
@@ -277,16 +379,43 @@ export class AnswerStore {
     }, delayMs));
   }
 
+  hasPendingDraft(questionId: string): boolean {
+    return this.dirtyDrafts.has(questionId);
+  }
+
+  savedDraftAt(questionId: string): string {
+    return this.savedDraftTimes.get(questionId) ?? "";
+  }
+
+  draftBeingSaved(questionId: string): string | undefined {
+    return this.draftWrites.get(questionId)?.text;
+  }
+
+  private noteSavedDraft(questionId: string, draft: QuestionDraft | null): void {
+    if (draft && draft.updatedAt > this.savedDraftAt(questionId)) {
+      this.savedDraftTimes.set(questionId, draft.updatedAt);
+    }
+  }
+
+  async flushDraft(questionId: string): Promise<boolean> {
+    this.cancelDraft(questionId);
+    const answer = this.answerDrafts.get(questionId);
+    if (answer) clearTimeout(answer.timer);
+    await Promise.all([this.savePendingDraft(questionId), this.savePendingAnswerDraft(questionId)]);
+    return !this.hasPendingDraft(questionId) && !this.answerDrafts.has(questionId);
+  }
+
   private async savePendingDraft(questionId: string): Promise<void> {
-    while (this.draftWrites.has(questionId)) await this.draftWrites.get(questionId);
+    while (this.draftWrites.has(questionId)) await this.draftWrites.get(questionId)?.finished;
     const text = this.dirtyDrafts.get(questionId);
     if (text === undefined || !this.transport.saveDraft) return;
-    const write = this.transport.saveDraft(this.lessonId, questionId, text).then(() => {
+    const write = this.transport.saveDraft(this.lessonId, questionId, text).then(({ draft }) => {
+      this.noteSavedDraft(questionId, draft);
       if (this.dirtyDrafts.get(questionId) === text) this.dirtyDrafts.delete(questionId);
     }).catch(() => {
       // Preserve unsaved text across refreshes. The next edit or submission retries.
     }).finally(() => this.draftWrites.delete(questionId));
-    this.draftWrites.set(questionId, write);
+    this.draftWrites.set(questionId, { text, finished: write });
     await write;
   }
 
@@ -307,8 +436,8 @@ export class AnswerStore {
 }
 
 /** The card's question: the picked one if it still exists, else the active one. */
-export function currentQuestion(view: Pick<AnswerView, "questions" | "selected">): QuestionState | null {
-  return view.questions.find((q) => q.question.id === view.selected) ?? activeQuestion(view.questions);
+export function currentQuestion(view: Pick<AnswerView, "questions" | "selected" | "advanceAfterSubmission">): QuestionState | null {
+  return view.questions.find((q) => q.question.id === view.selected) ?? activeQuestion(view.questions, view.advanceAfterSubmission);
 }
 
 function merge(list: Attempt[], a: Attempt): Attempt[] {

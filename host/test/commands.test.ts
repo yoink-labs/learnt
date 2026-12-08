@@ -212,6 +212,48 @@ describe("commands", () => {
     }
   });
 
+  const chessMigration = "0043_chess_analysis.sql";
+  const lifecycleMigration = "0045_learning_lifecycle.sql";
+  const draftMigration = "0046_draft_selection.sql";
+  const laterMigrations = MIGRATIONS.filter(([name]) => name > draftMigration).map(([name]) => name);
+  it.each([
+    { prior: "0036", alreadyApplied: [], expected: [chessMigration, lifecycleMigration, draftMigration] },
+    { prior: "0043", alreadyApplied: [chessMigration], expected: [lifecycleMigration, draftMigration] },
+    { prior: "0045 with 0043", alreadyApplied: [chessMigration, lifecycleMigration], expected: [draftMigration] },
+    { prior: "0046 without 0043 or 0045", alreadyApplied: [draftMigration], expected: [chessMigration, lifecycleMigration] },
+    { prior: "0046 with 0043", alreadyApplied: [chessMigration, draftMigration], expected: [lifecycleMigration] },
+  ])("upgrades a library from $prior while preserving a board revision and draft", ({ alreadyApplied, expected }) => {
+    const db = new Database(join(tempDir(), "upgrade.sqlite3"));
+    try {
+      db.migrate(MIGRATIONS.filter(([name]) => name < chessMigration || alreadyApplied.includes(name)));
+      db.run("INSERT INTO lessons (id, title, created_at, updated_at) VALUES ('lesson', 'Lesson', 'then', 'then')");
+      db.run("INSERT INTO reading_state (client_id, lesson_id, draft, draft_at, updated_at) VALUES ('web', 'lesson', 'follow-up', 42, 'now')");
+      const selection = alreadyApplied.includes(draftMigration) ? '{"start":0,"end":6}' : null;
+      const archivedAt = alreadyApplied.includes(lifecycleMigration) ? "2026-01-01T00:00:00.000Z" : null;
+      if (selection) db.run("UPDATE reading_state SET draft_selection_json = ?", selection);
+      if (archivedAt) db.run("UPDATE lessons SET archived_at = ?", archivedAt);
+      db.run(`INSERT INTO canvas_objects (id, lesson_id, kind, state_json, revision, author, created_by, created_at, updated_at)
+              VALUES ('board', 'lesson', 'chess', '{}', 1, 'learner', 'learner', 'then', 'then')`);
+      db.run(`INSERT INTO object_revisions (object_id, revision, lesson_id, op, author, gesture_key, sequence, payload_json, state_json, created_at)
+              VALUES ('board', 1, 'lesson', 'create', 'learner', 'board-create', 2, '{}', '{}', 'then')`);
+      const saveAnalysis = () => db.run("INSERT INTO chess_analyses VALUES ('board', 1, '{}')");
+      if (alreadyApplied.includes(chessMigration)) saveAnalysis();
+
+      expect(db.migrate()).toEqual([...expected, ...laterMigrations]);
+      expect(db.schemaVersion()).toBe(Number(MIGRATIONS.at(-1)![0].slice(0, 4)));
+      expect(db.migrate()).toEqual([]);
+      if (!alreadyApplied.includes(chessMigration)) saveAnalysis();
+      expect(db.get("SELECT archived_at FROM lessons WHERE id = 'lesson'")).toEqual({ archived_at: archivedAt });
+      expect(db.get("SELECT draft, draft_at, draft_selection_json FROM reading_state"))
+        .toMatchObject({ draft: "follow-up", draft_at: 42, draft_selection_json: selection });
+      expect(db.get("SELECT lesson_id, search_json FROM chess_analyses JOIN object_revisions USING (object_id, revision)"))
+        .toMatchObject({ lesson_id: "lesson", search_json: "{}" });
+      expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+
   it("enforces foreign keys and applies migrations once", () => {
     const db = new Database(join(tempDir(), "x.sqlite3"));
     try {
@@ -228,6 +270,24 @@ describe("commands", () => {
       ).toThrow(/FOREIGN KEY/);
       expect(() => db.migrate([["0002_gap.sql", "SELECT 1"]])).toThrow(/start at 0001/);
       expect(() => db.migrate([MIGRATIONS[0]!, ["0001_duplicate.sql", "SELECT 1"]])).toThrow(/unique numbers/);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("upgrades a populated library for freeform practice without changing earlier messages", () => {
+    const db = new Database(join(tempDir(), "freeform-upgrade.sqlite3"));
+    try {
+      db.migrate(MIGRATIONS.filter(([name]) => !name.startsWith("0051_")));
+      db.run("INSERT INTO lessons (id, title, created_at, updated_at) VALUES ('lesson', 'Lesson', 'then', 'then')");
+      db.run("INSERT INTO turns (id, lesson_id, status, learner_message_id, adapter, created_at) VALUES ('turn', 'lesson', 'completed', 'learner', 'demo', 'then')");
+      db.run("INSERT INTO messages (id, lesson_id, turn_id, author, text, created_at, position, purpose) VALUES ('learner', 'lesson', 'turn', 'learner', '$3/4$', 'then', 0, 'math_answer')");
+      db.run("INSERT INTO messages (id, lesson_id, turn_id, author, text, created_at, position) VALUES ('tutor', 'lesson', 'turn', 'tutor', 'Correct.', 'then', 1)");
+      expect(db.migrate()).toEqual(["0051_freeform_practice.sql"]);
+      expect(db.all("SELECT text, purpose, freeform_question_json FROM messages ORDER BY position")).toEqual([
+        { text: "$3/4$", purpose: "math_answer", freeform_question_json: null },
+        { text: "Correct.", purpose: null, freeform_question_json: null },
+      ]);
     } finally {
       db.close();
     }

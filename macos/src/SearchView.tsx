@@ -12,6 +12,7 @@ import {
   HIT_LABEL,
   newCommandId,
   noMatchText,
+  literalDiagramTitle,
   SEARCH_FILTERS,
   SEARCH_QUERY_MAX,
   snippetParts,
@@ -23,6 +24,7 @@ import type { HostConnection } from './host';
 import { Diagram } from './QuestionBankView';
 import { colors } from './theme';
 import { MathText } from './math/MathText';
+import { startLesson } from './startLesson';
 
 const FILTER_LABEL: Record<SearchFilter, string> = { all: 'All', lessons: 'Lessons', diagrams: 'Diagrams', cards: 'Cards' };
 
@@ -32,30 +34,44 @@ const plain = (text: string) => text.replace(/\$\$?/g, '');
 function Snippet({ text }: { text: string }) {
   return (
     <Text style={styles.snippet} numberOfLines={2}>
-      {snippetParts(plain(text)).map((p, i) => (
+      {snippetParts(text).map((p, i) => (
         <Text key={i} style={p.hit ? styles.hit : undefined}>{p.text}</Text>
       ))}
     </Text>
   );
 }
 
-export function SearchView({ conn, onOpen, onAsked }: {
+export interface SearchReturn {
+  query: string;
+  response: SearchResponse;
+  selectedKey: string;
+  scrollTop: number;
+}
+
+export function SearchView({ conn, initialResults, onOpen, onAsked }: {
   conn: HostConnection;
+  initialResults?: SearchReturn;
   /** Go to the result's stable location. */
-  onOpen(result: SearchResult): void;
+  onOpen(result: SearchResult, search: SearchReturn): void;
   /** A lesson started from an unmatched query. */
   onAsked(lessonId: string): void;
 }) {
-  const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState<SearchFilter>('all');
-  const [response, setResponse] = useState<SearchResponse | null>(null);
+  const [query, setQuery] = useState(initialResults?.query ?? '');
+  const [filter, setFilter] = useState<SearchFilter>(initialResults?.response.filter ?? 'all');
+  const [response, setResponse] = useState<SearchResponse | null>(initialResults?.response ?? null);
+  const [selectedKey, setSelectedKey] = useState(initialResults?.selectedKey);
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const latest = useRef(0);
+  const scroller = useRef<ScrollView>(null);
+  const scrollTop = useRef(initialResults?.scrollTop ?? 0);
+  const pendingScroll = useRef(initialResults?.scrollTop ?? 0);
   /** Stable IDs while asking one query, so a retried Ask starts one lesson. */
   const askIds = useRef<{ text: string; lesson: string; message: string } | null>(null);
 
   useEffect(() => {
+    // Keep the returned list in the same order until the learner edits the search.
+    if (selectedKey !== undefined) return;
     const text = query.trim();
     const ticket = ++latest.current;
     setError(null);
@@ -73,7 +89,7 @@ export function SearchView({ conn, onOpen, onAsked }: {
       clearTimeout(timer);
       latest.current++;
     };
-  }, [conn, query, filter]);
+  }, [conn, query, filter, selectedKey]);
 
   const ask = async (text: string) => {
     if (asking) return;
@@ -82,10 +98,9 @@ export function SearchView({ conn, onOpen, onAsked }: {
     setAsking(true);
     setError(null);
     try {
-      const created = await conn.api.createLesson(text.length > 80 ? `${text.slice(0, 79)}…` : text, ids.lesson);
-      await conn.api.command(created.lessonId, { commandId: ids.message, kind: 'message.send', text });
+      const lessonId = await startLesson(conn.api, text, ids);
       askIds.current = null;
-      onAsked(created.lessonId);
+      onAsked(lessonId);
     } catch (err) {
       setError(`${(err as Error).message} Your search is still here — try again.`);
     } finally {
@@ -94,7 +109,6 @@ export function SearchView({ conn, onOpen, onAsked }: {
   };
 
   const current = response?.query === query.trim() && response.filter === filter ? response : null;
-  const results = current?.results ?? [];
   return (
     <View style={styles.root}>
       <View style={styles.head}>
@@ -102,25 +116,40 @@ export function SearchView({ conn, onOpen, onAsked }: {
         <TextInput
           style={styles.input}
           value={query}
-          onChangeText={setQuery}
+          onChangeText={(text) => {
+            if (text !== query) setSelectedKey(undefined);
+            setQuery(text);
+          }}
           maxLength={SEARCH_QUERY_MAX}
-          autoFocus
+          autoFocus={!initialResults}
           placeholder="Search lessons, diagrams, or “two overlapping circles”…"
           accessibilityLabel="Search library"
           testID="search-input"
         />
         <View style={styles.chips} accessibilityRole="radiogroup">
           {SEARCH_FILTERS.map((f) => (
-            <Pressable key={f} onPress={() => setFilter(f)} style={[styles.chip, filter === f && styles.chipActive]} accessibilityRole="button" accessibilityState={{ selected: filter === f }} testID={`search-filter-${f}`}>
+            <Pressable key={f} onPress={() => {
+              if (f !== filter) setSelectedKey(undefined);
+              setFilter(f);
+            }} style={[styles.chip, filter === f && styles.chipActive]} accessibilityRole="button" accessibilityState={{ selected: filter === f }} testID={`search-filter-${f}`}>
               <Text style={[styles.chipText, filter === f && styles.chipTextActive]}>{FILTER_LABEL[f]}</Text>
             </Pressable>
           ))}
         </View>
       </View>
-      <ScrollView contentContainerStyle={styles.results}>
+      <ScrollView ref={scroller} contentContainerStyle={styles.results} testID="search-results"
+        scrollEventThrottle={16}
+        onScroll={(event) => {
+          if (!pendingScroll.current) scrollTop.current = Math.max(0, event.nativeEvent.contentOffset.y);
+        }}
+        onContentSizeChange={(_width, height) => {
+          if (!pendingScroll.current || height <= 0 || !scroller.current) return;
+          scroller.current.scrollTo({ y: pendingScroll.current, animated: false });
+          pendingScroll.current = 0;
+        }}>
         {error && <Text style={styles.error}>{error}</Text>}
         {!query.trim() && <Text style={styles.muted}>Search lesson titles, chat, captions on diagrams, question cards and equations such as $x^2$.</Text>}
-        {current && results.length === 0 && (
+        {current && current.results.length === 0 && (
           <View style={styles.empty} testID="search-no-match">
             <Text style={styles.body}>{noMatchText(current.query)}</Text>
             <Pressable style={styles.primary} disabled={asking} onPress={() => void ask(current.query)} accessibilityRole="button" testID="search-ask">
@@ -128,10 +157,14 @@ export function SearchView({ conn, onOpen, onAsked }: {
             </Pressable>
           </View>
         )}
-        {results.map((r) => (
-          <Pressable key={r.key} onPress={() => onOpen(r)} style={styles.hitRow} accessibilityRole="button" accessibilityLabel={`${HIT_LABEL[r.kind]}: ${r.title}, in ${r.lessonTitle}`} testID="search-hit">
+        {current?.results.map((r) => (
+          <Pressable key={r.key}
+            onPress={() => onOpen(r, { query, response: current, selectedKey: r.key, scrollTop: scrollTop.current })}
+            style={[styles.hitRow, selectedKey === r.key && styles.hitRowSelected]}
+            accessibilityRole="button" accessibilityState={{ selected: selectedKey === r.key }}
+            accessibilityLabel={`${HIT_LABEL[r.kind]}: ${r.title}, in ${r.lessonTitle}`} testID="search-hit">
             <View style={styles.hitTop}>
-              <Text style={styles.title} numberOfLines={1}>{plain(r.title)}</Text>
+              <Text style={styles.title} numberOfLines={1}>{literalDiagramTitle(r) ? r.title : plain(r.title)}</Text>
               <Text style={styles.badge}>{HIT_LABEL[r.kind]}</Text>
             </View>
             {r.equation
@@ -158,6 +191,7 @@ const styles = StyleSheet.create({
   chipTextActive: { color: colors.onPrimary },
   results: { padding: 16, gap: 8 },
   hitRow: { borderWidth: 1, borderColor: colors.hairline, borderRadius: 10, padding: 10, gap: 4, backgroundColor: colors.canvas },
+  hitRowSelected: { borderColor: colors.primary, backgroundColor: colors.active },
   hitTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   title: { flex: 1, fontSize: 13, fontWeight: '500', color: colors.text },
   badge: { fontSize: 11, color: colors.secondary, borderWidth: 1, borderColor: colors.hairline, borderRadius: 4, paddingHorizontal: 6 },

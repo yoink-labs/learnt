@@ -2,6 +2,7 @@ import type { CanvasObject } from "./canvas.ts";
 import type { QuestionSkill, SkillStatus } from "./questions.ts";
 import type { Point } from "./viewport.ts";
 import type { StudyPlan } from "./study.ts";
+import type { GlossaryExchange } from "./glossary.ts";
 
 export const ASSESSMENT_FORMATS = {
   independent: { label: "Independent round", rules: "Clarify requirements during the round. Feedback, hints and solutions are held for the debrief." },
@@ -19,7 +20,7 @@ export type AuthoredQuestion =
       solution?: string;
     } & (
       | { kind: "single" | "multiple"; options: string[]; key: number[] }
-      | { kind: "text" | "code"; rubric: string }
+      | { kind: "text" | "code"; publicCriteria?: string; rubric: string }
     ));
 
 export interface AssessmentDraft {
@@ -34,6 +35,7 @@ export interface AssessmentItem {
   kind: "numeric" | "diagram" | "single" | "multiple" | "text" | "code";
   prompt: string;
   skill: QuestionSkill;
+  publicCriteria?: string;
   options?: string[];
   unit?: string;
   diagram?: { objects: CanvasObject[]; sequence: number };
@@ -53,6 +55,8 @@ export type AssessmentSupportKind = "clarification" | "collaboration" | "hint" |
 export interface AssessmentSupport {
   kind: AssessmentSupportKind | "feedback";
   text: string;
+  /** Interviewer reply to text. Older entries may contain only a learner note. */
+  reply?: string;
 }
 
 export interface AssessmentAttempt {
@@ -64,14 +68,28 @@ export interface AssessmentAttempt {
   grade?: { correct: boolean; feedback: string };
 }
 
+export const ASSESSMENT_OUTCOMES = ["independent", "with_help", "difficulty"] as const;
+export type AssessmentOutcome = (typeof ASSESSMENT_OUTCOMES)[number];
+
 export type AssessmentNote =
-  | { kind: "note" | "feedback"; text: string }
+  | { kind: "note"; text: string }
+  | { kind: "feedback"; text: string; outcome?: AssessmentOutcome }
   | { kind: "vocabulary"; term: string; text: string; example: string };
 
 export interface AssessmentExchange {
   id: string;
   attemptId: string | null;
   note: AssessmentNote;
+}
+
+/** Feedback without an outcome doesn't replace the latest recorded outcome. */
+export function assessmentReview(notes: AssessmentExchange[], attemptId: string) {
+  for (let index = notes.length - 1; index >= 0; index--) {
+    const entry = notes[index]!;
+    if (entry.attemptId === attemptId && entry.note.kind === "feedback" && entry.note.outcome) {
+      return { text: entry.note.text, outcome: entry.note.outcome };
+    }
+  }
 }
 
 export interface AssessmentResponse {
@@ -81,6 +99,7 @@ export interface AssessmentResponse {
   support: AssessmentSupport[];
   notes: AssessmentExchange[];
   rubric?: string;
+  glossary?: GlossaryExchange;
 }
 
 export interface AssessmentRunSummary {
@@ -119,8 +138,10 @@ export interface AssessmentReadiness {
 
 export function assessmentReadiness(plan: StudyPlan): AssessmentReadiness {
   const missing = [...new Set(plan.items.filter((item) => item.evidence.status === "unknown").map((item) => item.title))];
-  const remainingMinutes = plan.items.filter((item) => !item.completed).reduce((sum, item) => sum + item.minutes, 0);
-  const judgment = remainingMinutes > plan.availableMinutes || plan.items.some((item) => !item.completed && !item.date)
+  const pending = plan.items.filter((item) => !item.completed && !item.sharedWith);
+  const remainingMinutes = pending.reduce((sum, item) => sum + item.minutes, 0);
+  const missingSlot = plan.items.some((item) => !item.completed && !(item.sharedWith ? item.sharedWith.date : item.date));
+  const judgment = remainingMinutes > plan.availableMinutes || missingSlot
     ? "Beyond capacity"
     : !plan.items.some((item) => item.evidence.status !== "unknown")
       ? "Too little evidence"
@@ -135,7 +156,7 @@ export interface AssessmentLibrary {
 
 export type AssessmentAction =
   | { kind: "draft" | "submit"; answer: AssessmentAnswer }
-  | { kind: "clarification" | "collaboration"; text: string }
+  | { kind: "clarification" | "collaboration"; text: string; index?: number }
   | { kind: "reveal" | "hint"; index: number }
   | { kind: "note"; index: number; attemptId: string | null; note: AssessmentNote }
   | { kind: "advance" | "skip" | "revise" | "pause" | "resume" | "finish" };

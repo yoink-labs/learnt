@@ -7,14 +7,17 @@
  */
 
 import type { Exploration } from "./exploration.ts";
+import type { GlossaryTerm } from "./glossary.ts";
+import type { ConceptCitation } from "./concepts.ts";
 import type { CoachingChangedEvent, CoachingCommand, CoachingState } from "./coaching.ts";
-import type { Attachment } from "./assets.ts";
+import type { Attachment, PdfCitation } from "./assets.ts";
 import type { BridgeErrorBody, TutorRoute } from "./tutor.ts";
-import type { CanvasObject, HistoryCommand, ObjectCommand, ObjectEvent } from "./canvas.ts";
-import type { Attempt, PhotoAnswerTarget, QuestionCommand, QuestionEvent } from "./questions.ts";
+import type { CanvasObject, HistoryCommand, ObjectCommand, ObjectEvent, UndoPreview } from "./canvas.ts";
+import type { Attempt, PhotoAnswerTarget, QuestionCommand, QuestionEvent, QuestionVersionRef } from "./questions.ts";
 import type { ObservationCommand, ObservationRecordedEvent } from "./observations.ts";
 import type { BankCommand, CardSavedEvent } from "./bank.ts";
 import type { PackLessonMaterial } from "./packages.ts";
+import type { StudyChangeDecision, StudyChangeProposal, StudyDiagnostic } from "./study.ts";
 
 import type { ObjectReference, SelectionAttachment, SelectionReference } from "./discussion.ts";
 
@@ -54,15 +57,27 @@ export interface Turn {
   route?: TutorRoute;
 }
 
+/** An earlier exchange and the lesson the learner can resume from its saved position. */
+export interface RelatedLesson {
+  lessonId: string;
+  lessonTitle: string;
+  messageId: string;
+}
+
 export interface Message {
   id: string;
   lessonId: string;
   turnId: string;
   author: MessageAuthor;
   text: string;
+  glossary?: GlossaryTerm[];
   purpose?: "math_answer";
+  freeformQuestion?: QuestionVersionRef;
   selection?: SelectionAttachment;
   attachments?: Attachment[];
+  relatedLesson?: RelatedLesson;
+  conceptCitation?: ConceptCitation;
+  pdfCitations?: PdfCitation[];
   createdAt: string;
 }
 
@@ -79,6 +94,8 @@ export interface LessonSnapshot {
   notebook?: NotebookPage[];
   coaching?: CoachingState;
   packMaterial?: PackLessonMaterial;
+  diagnostic?: StudyDiagnostic;
+  studyChanges?: StudyChangeProposal[];
 }
 
 // ---------------------------------------------------------------- commands
@@ -96,6 +113,8 @@ export interface SendMessageCommand {
   attachments?: Attachment[];
   /** Submit these attachments as the answer to a specific version of a question. */
   photoAnswer?: PhotoAnswerTarget;
+  /** Practice conversationally while this structured question is paused. */
+  freeformQuestion?: QuestionVersionRef;
   /** A reply to an anchored Watch along intervention. */
   coachingNoteId?: string;
 }
@@ -123,6 +142,8 @@ export interface KeepReplyCommand {
   messageId: string;
   x: number;
   y: number;
+  /** The transcript's Keep action can open a live note already linked to this reply. */
+  reuseExisting?: true;
 }
 
 export interface PlaceAssetCommand {
@@ -134,7 +155,7 @@ export interface PlaceAssetCommand {
   y: number;
 }
 
-export type LessonCommand = PlaceAssetCommand | KeepReplyCommand | SendMessageCommand | CancelTurnCommand | RetryTurnCommand | ObjectCommand | HistoryCommand | QuestionCommand | ObservationCommand | BankCommand | NotebookCommand | CoachingCommand;
+export type LessonCommand = PlaceAssetCommand | KeepReplyCommand | SendMessageCommand | CancelTurnCommand | RetryTurnCommand | ObjectCommand | HistoryCommand | QuestionCommand | ObservationCommand | BankCommand | NotebookCommand | CoachingCommand | StudyChangeDecision;
 export type LessonCommandKind = LessonCommand["kind"];
 
 export interface CreateLessonRequest {
@@ -209,7 +230,7 @@ export type ApiErrorCode =
 
 export interface ApiError {
   /** `current` is set for stale_revision / object_deleted / object_not_deleted conflicts. */
-  error: { code: ApiErrorCode; message: string; current?: CanvasObject };
+  error: { code: ApiErrorCode; message: string; current?: CanvasObject; undoPreview?: UndoPreview };
 }
 
 // ---------------------------------------------------------------- events
@@ -236,7 +257,8 @@ export type TurnFailedEvent = EventBase<
 
 export type TutorViewEvent = EventBase<"canvas.focus" | "canvas.highlight", ObjectReference & { turnId: string }>;
 
-export type StudyChangedEvent = EventBase<"study.changed", { revision: number; change: "created" | "research" | "proposed" | "edited" | "archived" | "started" | "rescheduled" }>;
+export type StudyChangedEvent = EventBase<"study.changed", { revision: number; change: "created" | "research" | "proposed" | "edited" | "archived" | "started" | "rescheduled" | "diagnostic_finished" }>;
+export type StudyDiagnosticFinishedEvent = EventBase<"study.diagnostic_finished", { goalId: string; finishedAt: string }>;
 export type NotebookPageEvent = EventBase<"notebook.page_changed", NotebookPageResult>;
 export type NotebookOrderEvent = EventBase<"notebook.reordered", NotebookOrderResult>;
 
@@ -253,6 +275,8 @@ export type LessonEvent =
   | QuestionEvent
   | ObservationRecordedEvent
   | StudyChangedEvent
+  | StudyDiagnosticFinishedEvent
+  | EventBase<"study.change_proposal", StudyChangeProposal>
   | CardSavedEvent
   | NotebookPageEvent
   | NotebookOrderEvent

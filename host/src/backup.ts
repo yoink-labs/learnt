@@ -6,6 +6,9 @@ import { dbPath, type Settings } from "./config.ts";
 
 const { DatabaseSync, backup } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 
+export const packAssetHashes = `SELECT json_extract(file.value, '$.hash') AS asset_hash
+  FROM installed_packages p, json_each(p.manifest_json, '$.assets') file WHERE p.kind = 'lesson-pack'`;
+
 /** Snapshot the live SQLite library, then resolve asset references from that
  * snapshot. An image file is immutable and retained by every referencing
  * revision, so later host commits cannot change the bytes being copied. */
@@ -28,9 +31,11 @@ export async function backupLibrary(settings: Pick<Settings, "dataDir">, destina
       const column = snapshot.prepare("SELECT 1 FROM pragma_table_xinfo('object_revisions') WHERE name = 'asset_hash'").get();
       if (!column) return;
       const membership = snapshot.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'lesson_assets'").get();
+      const packs = snapshot.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'installed_packages'").get();
       const hashes = "SELECT asset_hash FROM object_revisions WHERE asset_hash IS NOT NULL"
-        + (membership ? " UNION SELECT asset_hash FROM lesson_assets" : "");
-      const assets = snapshot.prepare(`SELECT hash, size FROM assets WHERE hash IN (${hashes})`).all();
+        + (membership ? " UNION SELECT asset_hash FROM lesson_assets" : "")
+        + (packs ? ` UNION ${packAssetHashes}` : "");
+      const assets = snapshot.prepare(`SELECT asset_hash AS hash, size FROM (${hashes}) LEFT JOIN assets ON hash = asset_hash`).all();
       snapshot.exec(`DELETE FROM assets WHERE hash NOT IN (${hashes})`);
       if (!assets.length) return;
       const directory = join(destination, "assets");

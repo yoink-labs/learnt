@@ -306,8 +306,8 @@ export function demoFreshExercise(lessonId: string, ctx: TutorLearnerContext | n
     return [`Your fresh example for “${step}” is already on the question card — give it a go, then Check my answer.`, FOOTER].join("\n\n");
   }
   const n = (lesson?.questions.filter((q) => q.question.target).length ?? 0) + 1;
-  const freshFor = lesson?.questions.find((q) => q.question.skill.id === target.skill.id && !q.question.target)?.question.id;
-  const link = { observationId: target.id, step, ...(freshFor && { freshFor }) };
+  const source = target.refs.find((ref) => ref.kind === "attempt" || ref.kind === "evidence");
+  const link = source ? { followUpTo: source } : { target: { observationId: target.id, step } };
   let opened = false;
   if (target.topic === "gps") {
     const ids = gpsFreshIds(lessonId, n);
@@ -341,7 +341,7 @@ export function demoFreshExercise(lessonId: string, ctx: TutorLearnerContext | n
       skill: { ...target.skill },
       hints: touching ? ["Look along the line between the two centres."] : twoRings ? [GPS_FRESH.hints[0]] : [...GPS_FRESH.hints],
       topic: "gps",
-      target: link,
+      ...link,
     });
     opened = out.ok;
   } else if (target.topic === "fractions") {
@@ -360,7 +360,7 @@ export function demoFreshExercise(lessonId: string, ctx: TutorLearnerContext | n
         `$\\frac{${(a * lcd) / b}}{${lcd}} + \\frac{${(c * lcd) / d}}{${lcd}}$: add the numerators and keep ${lcd}.`,
       ],
       topic: "fractions",
-      target: link,
+      ...link,
     });
     opened = out.ok;
   } else {
@@ -389,11 +389,16 @@ function lcm(a: number, b: number): number {
 /** A first turn on a topic already studied in another lesson: say what carries over. */
 export function recall(ctx: TutorLearnerContext | null): string | null {
   const earlier = (ctx?.observations ?? []).filter((o) => !o.local);
+  if (ctx?.priorAttempt && ctx.relatedLesson && !earlier.length) {
+    return `From your earlier lesson “${ctx.relatedLesson.lessonTitle}”: ${ctx.priorAttempt.summary}.`;
+  }
   if (!earlier.length) return null;
   const done = earlier.filter((o) => o.status === "independent").map((o) => `“${o.skill.label}”`);
   const open = earlier.filter((o) => o.unresolvedStep).map((o) => `“${o.unresolvedStep}”`);
   return [
-    `From your earlier lesson “${earlier[0]!.lessonTitle}”:`,
+    earlier.every((o) => o.lessonId === (ctx?.relatedLesson?.lessonId ?? earlier[0]!.lessonId))
+      ? `From your earlier lesson “${ctx?.relatedLesson?.lessonTitle ?? earlier[0]!.lessonTitle}”:`
+      : "From your earlier work:",
     done.length ? `you showed ${done.join(" and ")} on your own` : "",
     done.length && open.length ? "and" : "",
     open.length ? `${open.join(" and ")} was still open, so that's where we'll focus.` : ".",

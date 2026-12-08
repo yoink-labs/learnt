@@ -1,7 +1,7 @@
 import { Prose } from "../markdown/Prose.tsx";
 import { useEffect, useState } from "react";
 import {
-  ASSESSMENT_FORMATS, type AssessmentDraft, type AssessmentFormat, type AssessmentItem,
+  ASSESSMENT_FORMATS, QUESTION_KIND_LABEL, type AssessmentDraft, type AssessmentFormat, type AssessmentItem,
   type AssessmentVersion, type AuthoredQuestion, type BankEntry, type StudyGoalSummary, type StudyItem,
 } from "@learnt/protocol";
 import { api } from "../api.ts";
@@ -117,13 +117,15 @@ function Preview({ entry: { item, question }, cards }: { entry: Entry; cards: Ba
   if (item.kind === "bank") {
     const saved = cards.find(({ card }) => card.id === item.cardId);
     if (!saved) return null;
+    const kindLabels = { ...QUESTION_KIND_LABEL, numeric: "Number or fraction", diagram_selection: "Diagram selection" };
     return <div className="assessment-preview">
-      <p>{saved.question.skill.label} · {saved.question.kind === "numeric" ? "Number or fraction" : "Diagram selection"} · Question revision {saved.question.version}</p>
+      <p>{saved.question.skill.label} · {kindLabels[saved.question.kind]} · Question revision {saved.question.version}</p>
       <a className="study-link" href={`#/bank/${encodeURIComponent(saved.card.id)}`} target="_blank" rel="noreferrer">Preview source card and correction ↗</a>
     </div>;
   }
   if (question) return <div className="assessment-preview">
     <p>{question.skill.label} · {question.kind}</p>
+    {question.publicCriteria && <div><strong>Public evaluation criteria</strong><Prose text={question.publicCriteria} /></div>}
     {question.options && <ul>{question.options.map((option, index) => <li key={index}><Prose text={option} /></li>)}</ul>}
     {question.diagram && <><p>Canvas revision {question.diagram.sequence}</p>
       <FrozenDiagram objects={question.diagram.objects} attempt={null} label="Frozen assessment diagram" /></>}
@@ -132,7 +134,10 @@ function Preview({ entry: { item, question }, cards }: { entry: Entry; cards: Ba
   return <div className="assessment-preview">
     <p>{item.skill.label} · {kinds.find(([kind]) => kind === item.kind)?.[1]}</p>
     {"options" in item && <ul>{item.options.map((option, i) => <li key={i}><Prose compact text={option} />{item.key.includes(i) ? " (correct)" : ""}</li>)}</ul>}
-    {"rubric" in item && <div><strong>Evaluation criteria</strong><Prose text={item.rubric} /></div>}
+    {"rubric" in item && <>
+      {item.publicCriteria && <div><strong>Public evaluation criteria</strong><Prose text={item.publicCriteria} /></div>}
+      <div><strong>Private rubric</strong><Prose text={item.rubric} /></div>
+    </>}
     {item.hint && <div><strong>Hint</strong><Prose text={item.hint} /></div>}
     {item.solution && <div><strong>Solution</strong><Prose text={item.solution} /></div>}
   </div>;
@@ -149,6 +154,7 @@ function AuthorQuestion({ targetSkills, onAdd, onCancel }: {
   const linked = targetSkills.find((item) => item.skillId === skillId);
   const [options, setOptions] = useState("");
   const [key, setKey] = useState<number[]>([]);
+  const [publicCriteria, setPublicCriteria] = useState("");
   const [rubric, setRubric] = useState("");
   const [hint, setHint] = useState("");
   const [solution, setSolution] = useState("");
@@ -157,7 +163,9 @@ function AuthorQuestion({ targetSkills, onAdd, onCancel }: {
   return <form className="assessment-form assessment-preview" onSubmit={(event) => {
     event.preventDefault();
     const common = { prompt, skill: { id: linked?.skillId ?? skill.trim(), label: linked?.title ?? skill.trim() }, ...(hint.trim() ? { hint } : {}), ...(solution.trim() ? { solution } : {}) };
-    onAdd(choice ? { kind, ...common, options: choices, key } : { kind, ...common, rubric });
+    onAdd(choice ? { kind, ...common, options: choices, key } : {
+      kind, ...common, rubric, ...(publicCriteria.trim() ? { publicCriteria } : {}),
+    });
   }}>
     <div className="assessment-fields">
       <label>Answer format<select value={kind} onChange={(event) => { setKind(event.target.value as typeof kind); setKey([]); }}>
@@ -177,7 +185,10 @@ function AuthorQuestion({ targetSkills, onAdd, onCancel }: {
           onChange={() => setKey(kind === "single" ? [index] : key.includes(index) ? key.filter((i) => i !== index) : [...key, index])} />
         {option}
       </label>)}</fieldset>}
-    </> : <label>Evaluation criteria<textarea required value={rubric} onChange={(event) => setRubric(event.target.value)} /></label>}
+    </> : <>
+      <label>Public evaluation criteria (optional)<textarea maxLength={8000} value={publicCriteria} onChange={(event) => setPublicCriteria(event.target.value)} /></label>
+      <label>Private rubric<textarea required maxLength={8000} value={rubric} onChange={(event) => setRubric(event.target.value)} /></label>
+    </>}
     <label>Hint (optional)<input value={hint} onChange={(event) => setHint(event.target.value)} /></label>
     <label>Solution (optional)<textarea value={solution} onChange={(event) => setSolution(event.target.value)} /></label>
     <div className="assessment-actions">

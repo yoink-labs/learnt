@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 
 // Exercise the app's real consumer without starting AppKit or contacting a host.
 let fm = FileManager.default
@@ -24,3 +25,32 @@ precondition(take() == nil && fm.fileExists(atPath: alias.path))
 try fm.removeItem(at: file)
 precondition(mkfifo(file.path, 0o600) == 0)
 precondition(take() == nil)
+
+
+// Exercise the same write to the scene binding used when a window appears.
+var firstID = ""
+initializeWindowID(Binding(get: { firstID }, set: { firstID = $0 }))
+precondition(UUID(uuidString: firstID) != nil)
+var restoredID = firstID
+initializeWindowID(Binding(get: { restoredID }, set: { _ in preconditionFailure("A restored scene must retain its ID") }))
+precondition(restoredID == firstID)
+var secondID = ""
+initializeWindowID(Binding(get: { secondID }, set: { secondID = $0 }))
+precondition(UUID(uuidString: secondID) != nil && secondID != firstID)
+
+// A pending copy can finish after the closed window's React root is still retained.
+final class TestWindow {}
+final class TestRoot {
+  let window: TestWindow
+  init(_ window: TestWindow) { self.window = window }
+}
+let roots = LessonWindowRoots<TestRoot, TestWindow>(window: { $0.window })
+let owner = TestRoot(TestWindow())
+let sibling = TestRoot(TestWindow())
+roots.register(owner, id: firstID)
+roots.register(sibling, id: secondID)
+let canStartAfterCopy = { roots.isOpen(firstID) }
+precondition(canStartAfterCopy())
+precondition(roots.close(owner.window) == firstID)
+precondition(roots.id(for: owner.window) == nil && !canStartAfterCopy())
+precondition(roots.id(for: sibling.window) == secondID && roots.isOpen(secondID))

@@ -26,6 +26,9 @@ jobs:
         with:
           node-version: 26
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            macos/package-lock.json
 
       - name: Install
         run: npm ci
@@ -39,16 +42,24 @@ jobs:
       - name: Tests (Vitest and Chromium learner journeys)
         run: npm test
 
-      - name: Upload learner journey screenshots on failure
+      - name: Upload learner journey artifacts on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: learner-journey-failures
-          path: test-results/**/test-failed-*.png
+          path: |
+            test-results/**/test-failed-*.png
+            test-results/**/trace.zip
           if-no-files-found: ignore
 
       - name: Build (host bundle + web)
         run: npm run build
+
+      - name: Install Mac client test dependencies
+        run: npm ci --prefix macos
+
+      - name: Test Mac Home against the built host
+        run: npm run test:home --prefix macos
 
   macos-paths:
     if: github.event_name == 'pull_request'
@@ -105,10 +116,14 @@ jobs:
         if: runner.os == 'macOS'
         run: cd macos && npx tsc -p tsconfig.json
 
+      - name: Test Mac notebook interactions
+        if: runner.os == 'macOS'
+        run: npm test --prefix macos
+
       - name: Test native launch file consumption
         if: runner.os == 'macOS'
         run: |
-          swiftc macos/macos/LearntMac-macOS/LaunchFile.swift macos/test/main.swift -o "$RUNNER_TEMP/test-launch"
+          swiftc macos/macos/LearntMac-macOS/{LaunchFile,LessonWindow}.swift macos/test/main.swift -o "$RUNNER_TEMP/test-launch"
           "$RUNNER_TEMP/test-launch"
 
       # Ruby and every gem (CocoaPods 1.17.0, json, …) come from macos/.ruby-version and

@@ -15,12 +15,13 @@ interface Props {
   session: Session;
   onOpen: (lessonId: string) => void;
   onSettings: () => void;
+  onStudy: () => void;
   onRevoked: () => void;
   onUnpair: (message: string | null) => void;
   onRelay: (paired: PairedHost) => Promise<void>;
 }
 
-export function HomeScreen({ session, onOpen, onSettings, onRevoked, onUnpair, onRelay }: Props) {
+export function HomeScreen({ session, onOpen, onSettings, onStudy, onRevoked, onUnpair, onRelay }: Props) {
   const { conn, clientId, demo, tutor } = session;
   const [lessons, setLessons] = useState<Lesson[] | null>(null);
   const [resume, setResume] = useState<ContinueCard | null>(null);
@@ -95,6 +96,9 @@ export function HomeScreen({ session, onOpen, onSettings, onRevoked, onUnpair, o
       }>
       <View style={styles.top}>
         <Text style={styles.brand} accessibilityRole="header">learnt</Text>
+        <Pressable accessibilityRole="button" onPress={onStudy}>
+          <Text style={styles.pairedLabel}>Study plans</Text>
+        </Pressable>
         <Pressable accessibilityRole="button" onPress={onSettings}>
           <Text style={styles.pairedLabel}>Settings</Text>
         </Pressable>

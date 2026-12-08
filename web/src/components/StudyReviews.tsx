@@ -45,6 +45,9 @@ export function StudyReviews({ plan, busy, open, save }: {
       <div>
         <div className="meta">{studyReviewLabel(review)} · <time dateTime={review.due}>{review.due}</time></div>
         <strong><Prose compact text={review.title} /></strong>
+        {review.reservation && <div className="meta">{review.reservation.date
+          ? <>{review.reservation.minutes} min reserved on <time dateTime={review.reservation.date}>{review.reservation.date}</time></>
+          : "No review time reserved"}</div>}
         {review.needsFresh && <div className="meta">Try a fresh problem for independent evidence.</div>}
       </div>
       <div className="study-actions">

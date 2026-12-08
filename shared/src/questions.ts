@@ -36,10 +36,37 @@ export interface NumericCriteria {
   unit?: string;
 }
 
-export type AnswerCriteria = RingIntersectionCriteria | NumericCriteria;
+export type ChoiceKind = "true_false" | "single_choice" | "multiple_choice";
+export type WrittenKind = "open_text" | "code";
+export type ChoiceCriteria =
+  | { kind: "true_false"; key: boolean }
+  | { kind: "single_choice" | "multiple_choice"; options: string[]; key: number[] };
 
-/** diagram_selection: mark positions on the canvas. numeric: type a number or fraction (S12). */
-export type QuestionKind = "diagram_selection" | "numeric";
+export type WrittenCriteria = { kind: WrittenKind; rubric: string };
+export type AnswerCriteria = RingIntersectionCriteria | NumericCriteria | ChoiceCriteria | WrittenCriteria;
+export type QuestionKind = "diagram_selection" | "numeric" | ChoiceKind | WrittenKind;
+
+/** Only the details needed to answer, with grading criteria held by the host. */
+export type QuestionPresentation =
+  | RingIntersectionCriteria
+  | Omit<NumericCriteria, "value">
+  | { kind: "true_false" | WrittenKind }
+  | { kind: "single_choice" | "multiple_choice"; options: string[] };
+
+export const QUESTION_KIND_LABEL: Record<QuestionKind, string> = {
+  diagram_selection: "Diagram",
+  numeric: "Typed answer",
+  true_false: "True or false",
+  single_choice: "Single choice",
+  multiple_choice: "Multiple choice",
+  open_text: "Open response",
+  code: "Code response",
+};
+
+export function questionOptions(criteria: QuestionPresentation): readonly string[] | undefined {
+  if (criteria.kind === "true_false") return ["True", "False"];
+  if ("options" in criteria) return criteria.options;
+}
 
 /**
  * A fresh exercise (S12): a new question aimed at the step an observation
@@ -68,7 +95,9 @@ export interface Question {
   version: number;
   kind: QuestionKind;
   prompt: string;
-  criteria: AnswerCriteria;
+  criteria: QuestionPresentation;
+  /** Absent on older cards, whose reveal was always available. */
+  canReveal?: boolean;
   author: "learner" | "tutor";
   /** The tutor turn that asked it. */
   turnId: string | null;
@@ -107,12 +136,31 @@ export interface PhotoAnswerResult {
   attachments: Attachment[];
 }
 
-export interface PhotoAnswerTarget {
+export interface QuestionVersionRef {
   questionId: string;
   questionVersion: number;
 }
 
-export type AnswerResult = RingAnswerResult | NumericAnswerResult | PhotoAnswerResult;
+export type PhotoAnswerTarget = QuestionVersionRef;
+
+export interface ChoiceAnswerResult {
+  kind: "choice";
+  status: "correct" | "incorrect";
+  correct: boolean;
+  /** Zero-based indices and display labels from the exact submitted version. */
+  choices: number[];
+  labels: string[];
+  feedback: string;
+}
+
+export interface WrittenAnswerResult {
+  kind: WrittenKind;
+  status: "ungraded";
+  correct: false;
+  feedback: string;
+}
+
+export type AnswerResult = RingAnswerResult | NumericAnswerResult | PhotoAnswerResult | ChoiceAnswerResult | WrittenAnswerResult;
 
 export function isNumericResult(r: AnswerResult): r is NumericAnswerResult {
   return (r as NumericAnswerResult).kind === "numeric";
@@ -148,10 +196,10 @@ export interface Attempt {
   objectRevisions: Record<string, number>;
   assistance: AssistanceSeen[];
   result: AnswerResult;
-  /** The typed answer (numeric questions); null for a diagram selection. */
+  /** The typed answer, with original whitespace for open responses and code. */
   answer: string | null;
   submittedAt: string;
-  offline?: { downloadId: string; revealOrder: RevealOrder };
+  offline?: { downloadId: string; revealOrder: RevealOrder; feedback?: string };
   /** A revision: the attempt this one follows (the earlier attempt is kept as it was). Null for the first answer. */
   revisionOf: string | null;
   /** Lesson event sequence of the submission (orders attempts among the other evidence). */
@@ -230,6 +278,8 @@ export interface QuestionDraft {
   updatedAt: string;
 }
 
+export type AnswerInput = { answer: string } | { choices: number[] };
+
 /** Why a status is what it is: the attempt it rests on and the correction applied to it, if any. */
 export interface StatusBasis {
   status: SkillStatus;
@@ -265,6 +315,7 @@ export interface QuestionState {
   /** This question's own status (before combining by skill). */
   status: StatusBasis;
   draft: QuestionDraft | null;
+  answerDraft?: AnswerInput;
 }
 
 export interface LessonQuestions {
@@ -294,6 +345,8 @@ export interface OpenQuestionCommand {
   topic?: string;
   /** A fresh exercise: the unresolved step it targets. The host checks the observation is one this lesson can see. */
   target?: { observationId: string; step: string; freshFor?: string };
+  /** Exact supporting record for an adaptive exercise when target is omitted. */
+  followUpTo?: { kind: "attempt" | "evidence"; id: string };
   /**
    * Practice for a saved card (S13): a new question ID testing the same idea.
    * Skill and topic default to the card's question.
@@ -309,8 +362,10 @@ export interface SubmitAnswerCommand {
   questionVersion: number;
   /** Diagram questions: the mark objects the learner is submitting (each must be a live mark in this lesson). */
   markIds?: string[];
-  /** Numeric questions: the typed answer. */
+  /** The typed answer for numeric, open text or code. */
   answer?: string;
+  /** Zero-based indices into this version's options (true = 0, false = 1). */
+  choices?: number[];
   /** Reject if any live object differs from the canvas the learner reviewed. */
   expectedRevisions?: Record<string, number>;
 }
@@ -360,11 +415,12 @@ interface QuestionEventBase<T extends string, R> {
 
 export type QuestionOpenedEvent = QuestionEventBase<"question.opened", { question: Question }>;
 export type AttemptSubmittedEvent = QuestionEventBase<"attempt.submitted", { attempt: Attempt }>;
+export type AttemptFeedbackEvent = QuestionEventBase<"attempt.feedback", { attemptId: string; feedback: string }>;
 export type EvidenceRecordedEvent = QuestionEventBase<"evidence.recorded", { evidence: Evidence }>;
-export type QuestionEvent = QuestionOpenedEvent | AttemptSubmittedEvent | EvidenceRecordedEvent;
+export type QuestionEvent = QuestionOpenedEvent | AttemptSubmittedEvent | AttemptFeedbackEvent | EvidenceRecordedEvent;
 
 export function isQuestionEvent(event: { type: string }): event is QuestionEvent {
-  return event.type === "question.opened" || event.type === "attempt.submitted" || event.type === "evidence.recorded";
+  return event.type === "question.opened" || event.type === "attempt.submitted" || event.type === "attempt.feedback" || event.type === "evidence.recorded";
 }
 
 /** Plain-language status names for the card and the tutor. */
@@ -406,6 +462,15 @@ export function strongest(a: StatusBasis, b: StatusBasis): StatusBasis {
   return STATUS_RANK[b.status] > STATUS_RANK[a.status] || (!a.attemptId && b.attemptId) ? b : a;
 }
 
+export function isQuestionOpen(
+  { question, attempts, evidence }: Pick<QuestionState, "attempts" | "evidence"> & { question: Pick<Question, "version"> },
+  advanceAfterSubmission = false,
+): boolean {
+  return !attempts.some((a) => a.questionVersion === question.version &&
+    (advanceAfterSubmission || a.result.correct || ("kind" in a.result && (a.result.kind === "open_text" || a.result.kind === "code")))) &&
+    !evidence.some((e) => e.questionVersion === question.version && e.kind === "skip");
+}
+
 /**
  * The question the learner is on: the latest open fresh exercise (S12 — the
  * tutor just offered it), else the first one asked that is neither answered
@@ -413,11 +478,9 @@ export function strongest(a: StatusBasis, b: StatusBasis): StatusBasis {
  * on it, and a hint asked for in chat applies to it.
  */
 export function activeQuestion<T extends Pick<QuestionState, "attempts" | "evidence"> & { question: Pick<Question, "version"> & Partial<Pick<Question, "target" | "practiceOf">> }>(
-  states: readonly T[],
+  states: readonly T[], advanceAfterSubmission = false,
 ): T | null {
-  const open = (q: T) =>
-    !q.attempts.some((a) => a.questionVersion === q.question.version && a.result.correct) &&
-    !q.evidence.some((e) => e.questionVersion === q.question.version && e.kind === "skip");
+  const open = (q: T) => isQuestionOpen(q, advanceAfterSubmission);
   // A fresh exercise (S12) or a practice question (S13) is the newest thing the tutor offered: it comes first while open.
   return [...states].reverse().find((q) => (q.question.target || q.question.practiceOf) && open(q)) ?? states.find(open) ?? states.at(-1) ?? null;
 }
@@ -450,7 +513,7 @@ export function gradeNumericAnswer(criteria: NumericCriteria, given: string, val
     kind: "numeric",
     status: correct ? "correct" : "incorrect",
     correct,
-    given: given.trim(),
+    given,
     value,
     feedback: correct ? `Right — ${given.trim()} is correct.` : `Not yet — ${given.trim()} isn't it. Check each step and try again.`,
   };

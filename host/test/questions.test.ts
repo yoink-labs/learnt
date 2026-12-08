@@ -336,6 +336,7 @@ describe("rings, marks and question rules", () => {
     const actor = { author: "tutor" as const, turnId };
     const qs = host.host.questions;
     const step = GPS_FIXTURE.steps[1];
+    if (q.criteria.kind !== "ring_intersection") throw new Error("Expected a diagram question");
     const same = qs.apply(
       lesson,
       { commandId: cid(), kind: "question.open", questionId: q.id, prompt: q.prompt, criteria: q.criteria, skill: q.skill, hints: [...step.hints], solution: step.solution },

@@ -8,7 +8,7 @@ import { hasTerminalPractice } from "./terminalPractice.ts";
 import { backupLibrary } from "./backup.ts";
 import { createHost } from "./app.ts";
 import { macLaunchCommand } from "./launchFile.ts";
-import { defaultDataDir, makeSettings } from "./config.ts";
+import { defaultDataDir, makeSettings, PackagedTutorConfigError } from "./config.ts";
 import { configureRelay } from "./relaySetup.ts";
 import { runTerminal } from "./terminal.ts";
 import { connectTerminal, listenForTerminal } from "./terminalLaunch.ts";
@@ -30,6 +30,7 @@ Run the learnt host on 127.0.0.1 (and, with --lan, for paired phones on the LAN)
   --terminal          Join a host started with --terminal-access, using its port and library folder
   --dev               Also accept the Vite dev server origin (127.0.0.1:${DEV_WEB_PORT}) and point the sign-in link at it
   --web-dist <dir>    Built web UI folder (default web/dist)
+  LEARNT_CATALOG_URL  Optional trusted HTTPS catalog JSON URL (HTTP allowed on 127.0.0.1)
   --mac-app <app>     Also open the native Mac client (a built .app) signed in with a single-use launch
                       token in its environment; with --no-open, write the token to a private launch
                       file and print the command that opens the app with that file's path
@@ -145,7 +146,7 @@ async function main(argv: string[]): Promise<void> {
         return { api: createHostApi({ baseUrl }), headers: { authorization: "" }, eventsUrl: `ws://127.0.0.1:${port}${API_PREFIX}/events` };
       });
       await runTerminal(connection, undefined, undefined, {
-        dataDir: settings.dataDir, reconnect: async () => (await reconnect()).api,
+        dataDir: settings.dataDir, reconnect,
       });
     } catch (err) {
       console.error("learnt: " + (err instanceof Error ? err.message : String(err)));
@@ -243,7 +244,8 @@ if (args[0] === "--packaged-host") {
   console.log = console.info = console.error;
   void runPackagedHost(args[1] ?? "").catch((err: unknown) => {
     const message = err instanceof Error ? err.message : "";
-    const error = message.startsWith("Could not back up the library") || message.startsWith("Another learnt host")
+    const error = err instanceof PackagedTutorConfigError ||
+      message.startsWith("Could not back up the library") || message.startsWith("Another learnt host")
       ? message : "Could not start the local library. Check library access and reopen learnt.";
     process.stdout.end(JSON.stringify({ error }) + "\n");
     process.stdin.pause();

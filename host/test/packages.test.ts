@@ -1,5 +1,8 @@
-import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import { join } from "node:path";
+import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 import {
   type CapabilityManifest,
@@ -8,20 +11,37 @@ import {
   type InstallPackageCommand,
   type LessonPackManifest,
   type PackageLibrary,
+  type PackageManifest,
   type PackagePreview,
+  type PackageReceipt,
   type PackageSource,
+  type PackExportPreview,
   type QuestionBank,
 } from "@learnt/protocol";
 import gridPack from "../src/catalog/grid-pack.json";
 import gridTool from "../src/catalog/grid-tool.json";
+import hostPackage from "../package.json";
+import { backupLibrary } from "../src/backup.ts";
 import { Database, MIGRATIONS } from "../src/db.ts";
-import { parsePackageManifest } from "../src/packageProtocol.ts";
+import { parseLessonPackExport, parsePackageManifest } from "../src/packageProtocol.ts";
+import { releaseContentHash } from "../src/packageRelease.ts";
 import { resolveEngine, resolveRuntime, type CapabilityTool } from "../src/packageRuntime.ts";
 import { PackageStore } from "../src/packages.ts";
+import { Store } from "../src/store.ts";
 import { cid, startHost, tempDir, type Running } from "./harness.ts";
+import { referencedPack } from "./fixtures/referencedPack.ts";
+
+it("allows a Notebook selection to omit more files than a pack can include", () => {
+  const selection = {
+    title: "Workshop", credit: { title: "Notes", author: "Instructor" }, pageIds: ["lesson-page"],
+    omitAssetIds: Array.from({ length: 65 }, (_, index) => `image-${index}`),
+  };
+  expect(parseLessonPackExport(selection)).toEqual(selection);
+});
 
 const pack = parsePackageManifest(gridPack) as LessonPackManifest;
 const tool = parsePackageManifest(gridTool) as CapabilityManifest;
+const hostVersion = hostPackage.version;
 
 const url = "/api/v1";
 const previewUrl = url + "/catalog/preview";
@@ -54,6 +74,142 @@ async function library(host: Running): Promise<PackageLibrary> {
 }
 
 describe("S30 package API", () => {
+  it("removes only the selected capability and retains the saved pack lesson through reinstall", async () => {
+    const host = await startHost(tempDir());
+    await install(host, catalog(pack));
+    const selection = { id: pack.id, version: pack.version, activityId: pack.activities[0]!.id };
+    const activityUrl = libraryUrl + "/open-activity";
+    const { lessonId } = (await host.post(activityUrl, selection)).json();
+    const snapshot = await host.snapshot(lessonId);
+    const before = await library(host);
+    const command = { kind: "capability.uninstall", commandId: cid(), id: tool.id, version: tool.version, after: before.latestSequence };
+    const uninstallUrl = libraryUrl + "/uninstall";
+    expect((await host.post(uninstallUrl, { ...command, id: pack.id, version: pack.version })).status).toBe(409);
+    const removed = await host.post(uninstallUrl, command);
+    expect(removed.status, removed.text).toBe(200);
+    expect(removed.json()).toMatchObject({ type: "package.uninstalled", sequence: before.latestSequence + 1 });
+    expect((await host.get(`${eventsUrl}?after=${before.latestSequence}`)).json().events).toEqual([removed.json()]);
+    expect((await library(host)).packages).toEqual(before.packages.filter(({ manifest }) => manifest.kind === "lesson-pack"));
+    expect((await host.post(activityUrl, selection)).json()).toEqual({ lessonId });
+    expect(await host.snapshot(lessonId)).toEqual(snapshot);
+    expect(() => host.host.packages.resolveCapability(pack.requires[0]!)).toThrow("Install grid-distance");
+
+    await install(host, catalog(tool));
+    const restored = await library(host);
+    expect((await host.post(uninstallUrl, command)).json()).toEqual(removed.json());
+    expect((await host.post(uninstallUrl, { ...command, commandId: cid() })).status).toBe(409);
+    expect((await host.post(uninstallUrl, { ...command, after: restored.latestSequence })).json().error.code).toBe("command_id_reused");
+    expect(await library(host)).toEqual(restored);
+    expect(host.host.packages.resolveCapability(pack.requires[0]!).tool.run?.(pack.activities[0]!.position!.value)).toBe(5);
+    expect(await host.snapshot(lessonId)).toEqual(snapshot);
+  });
+
+  it("keeps the last valid release and rechecks dependencies before committing a catalog install", async () => {
+    const nextPack = { ...pack, version: "1.1.0", requires: [{ id: tool.id, minimumVersion: "1.1.0" }] };
+    const nextTool = { ...tool, version: "1.1.0" };
+    const release = (...packages: unknown[]) => JSON.stringify({ schemaVersion: 1, packages });
+    let body = release(nextPack, nextTool);
+    const publisher = createServer((_req, res) => res.end(body)).listen(0, "127.0.0.1");
+    await once(publisher, "listening");
+    const address = publisher.address();
+    if (!address || typeof address === "string") throw new Error("No catalog publisher port");
+    try {
+      const host = await startHost(tempDir(), { catalogUrl: `http://127.0.0.1:${address.port}/index.json` });
+      const source = catalog(nextPack);
+      const first = await preview(host, source);
+      expect(first.dependencies[0]?.capability?.version).toBe("1.1.0");
+
+      for (const invalid of [
+        "{",
+        release(nextPack, nextTool, nextTool),
+        release({ ...pack, title: "Conflicting bundled release" }),
+        release(nextPack, { ...nextTool, permissions: ["unknown"] }),
+      ]) {
+        body = invalid;
+        expect(await preview(host, source)).toEqual(first);
+      }
+      body = release(nextPack, nextTool, { ...nextTool, version: "1.2.0" });
+      const stale = await host.post(installUrl, command(source, first.token));
+      expect(stale.status).toBe(409);
+      expect(stale.json().error.code).toBe("package_preview_changed");
+      expect(await library(host)).toEqual({ latestSequence: 0, packages: [] });
+
+      const request = command(source, (await preview(host, source)).token);
+      const installed = await host.post(installUrl, request);
+      expect(installed.status, installed.text).toBe(200);
+      const receipt: PackageReceipt = installed.json();
+      expect(receipt.result.installed.map(({ manifest }) => manifest.version)).toEqual(["1.2.0", "1.1.0"]);
+      body = release();
+      expect((await host.get(url + "/catalog/packs/coordinate-grid/1.1.0/download")).status).toBe(404);
+      expect((await host.post(installUrl, request)).json()).toEqual(installed.json());
+    } finally {
+      await new Promise<void>((resolve, reject) => publisher.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
+  it("checks release declarations again on update and preserves the installed pack and tool on rejection", async () => {
+    const compatibleHost = { minimum: hostVersion, before: "999999999.0.0" };
+    const nextPack = { ...pack, version: "1.1.0", compatibleHost, requires: [{ id: tool.id, minimumVersion: "1.1.0" }] };
+    const verifiedPack = { ...nextPack, contentHash: releaseContentHash(nextPack) };
+    const nextTool = { ...tool, version: "1.1.0", compatibleHost };
+    const verifiedTool = { ...nextTool, contentHash: releaseContentHash(nextTool) };
+    let releases: PackageManifest[] = [];
+    const publisher = createServer((_req, res) => res.end(JSON.stringify({ schemaVersion: 1, packages: releases })))
+      .listen(0, "127.0.0.1");
+    await once(publisher, "listening");
+    const address = publisher.address();
+    if (!address || typeof address === "string") throw new Error("No catalog publisher port");
+    try {
+      const host = await startHost(tempDir(), { catalogUrl: `http://127.0.0.1:${address.port}/index.json` });
+      await install(host, catalog(pack));
+      const before = await library(host);
+      const eventsBefore = (await host.get(eventsUrl)).json();
+      releases = [verifiedPack, verifiedTool];
+      const source = catalog(nextPack);
+      const ready = await preview(host, source);
+      expect(ready.issues).toEqual([]);
+
+      const incompatiblePack = { ...nextPack, compatibleHost: { minimum: "0.0.0", before: hostVersion } };
+      const tamperedTool = { ...verifiedTool, description: "Modified tool description" };
+      releases = [{ ...incompatiblePack, contentHash: releaseContentHash(incompatiblePack) }, tamperedTool];
+      const stale = await host.post(installUrl, command(source, ready.token));
+      expect(stale.status).toBe(409);
+      expect(stale.json().error.code).toBe("package_preview_changed");
+
+      const blocked = await preview(host, source);
+      expect(blocked.issues).toEqual([
+        expect.stringContaining(`below ${hostVersion}. This host is ${hostVersion}.`),
+        expect.stringContaining("failed content verification"),
+      ]);
+      expect(blocked.dependencies[0]?.status).toBe("unavailable");
+      const rejected = await host.post(installUrl, command(source, blocked.token));
+      expect(rejected.status).toBe(409);
+      expect(rejected.json().error.code).toBe("package_install_failed");
+      expect(await library(host)).toEqual(before);
+      expect((await host.get(eventsUrl)).json()).toEqual(eventsBefore);
+
+      const tamperedPack = { ...verifiedPack, activities: [{ ...verifiedPack.activities[0]!, prompt: "Changed prompt" }] };
+      const badFile = await preview(host, file(tamperedPack));
+      expect(badFile.issues).toContainEqual(expect.stringContaining("failed content verification"));
+      expect((await host.post(installUrl, command(file(tamperedPack), badFile.token))).status).toBe(409);
+      expect(await library(host)).toEqual(before);
+
+      // A newer incompatible tool must not shadow the compatible verified release.
+      releases = [verifiedPack, verifiedTool, {
+        ...nextTool, version: "1.2.0", compatibleHost: { minimum: "999999998.0.0", before: "999999999.0.0" },
+      }];
+      expect((await install(host, source)).result.installed.map(({ manifest }: { manifest: PackageManifest }) => manifest))
+        .toEqual([verifiedTool, verifiedPack]);
+      const exported = await host.post(libraryUrl + "/export", {
+        id: verifiedPack.id, version: verifiedPack.version, activityIds: [verifiedPack.activities[0]!.id],
+      });
+      expect(exported.status, exported.text).toBe(200);
+      expect(exported.json()).toEqual(verifiedPack);
+    } finally {
+      await new Promise<void>((resolve, reject) => publisher.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
   it("requires authentication and an allowed origin", async () => {
     const host = await startHost(tempDir(), { signedIn: false });
     for (const path of [url + "/catalog", libraryUrl, eventsUrl, url + "/catalog/packs/coordinate-grid/1.0.0/download"]) {
@@ -281,12 +437,23 @@ describe("S30 package API", () => {
       explanation: "Count each square once.", capabilities: [], sourceIds: ["counting-example"],
     };
     const source = { id: "counting-example", title: "Counting example", author: "Pack author" };
-    const original = { ...pack, id: "mixed-pack", activities: [...pack.activities, activity], sources: [...pack.sources, source] };
+    const mixedPack = {
+      ...pack,
+      id: "mixed-pack",
+      compatibleHost: { minimum: hostVersion, before: "999999999.0.0" },
+      activities: [...pack.activities, activity],
+      sources: [...pack.sources, source],
+    };
+    const original = { ...mixedPack, contentHash: releaseContentHash(mixedPack) };
     await install(host, file(original));
     const selection = { id: original.id, version: original.version, activityIds: [activity.id] };
     const exported = await host.post(libraryUrl + "/export", selection);
     expect(exported.status, exported.text).toBe(200);
-    expect(exported.json()).toEqual({ ...original, id: expect.stringMatching(/^share-/), activities: [activity], sources: [source], requires: [] });
+    expect(exported.json()).toEqual({
+      ...mixedPack, id: expect.stringMatching(/^share-/), activities: [activity], sources: [source], requires: [],
+      contentHash: releaseContentHash(exported.json()),
+    });
+    expect(exported.json().contentHash).not.toBe(original.contentHash);
     expect((await host.post(libraryUrl + "/export", selection)).json()).toEqual(exported.json());
     expect((await host.post(libraryUrl + "/export", { ...selection, activityIds: ["missing"] })).status).toBe(404);
     expect((await host.post(libraryUrl + "/export", { ...selection, activityIds: [] })).status).toBe(400);
@@ -294,6 +461,135 @@ describe("S30 package API", () => {
     const recipient = await startHost(tempDir());
     await install(recipient, file(exported.json()));
     expect((await library(recipient)).packages.map(({ manifest }) => manifest)).toEqual([exported.json()]);
+  });
+
+  it("bounds activity captions and accepts them only for images used by that activity", async () => {
+    const { pack, shared, extra } = await referencedPack();
+    const [first, ...rest] = pack.activities;
+    const withCaptions = (assetCaptions: { assetId: string; caption: string }[]) => ({
+      ...pack, activities: [{ ...first, assetCaptions }, ...rest],
+    });
+    const caption = { assetId: shared.id, caption: "The load hangs here." };
+    const valid = withCaptions([caption]);
+    expect(parsePackageManifest(valid)).toEqual(valid);
+    expect(() => parsePackageManifest(withCaptions([{ ...caption, assetId: extra.id }])))
+      .toThrow(/caption references an image outside the activity/);
+    expect(() => parsePackageManifest(withCaptions([caption, caption]))).toThrow(/duplicate entries/);
+    expect(() => parsePackageManifest(withCaptions([{ ...caption, caption: "x".repeat(501) }]))).toThrow(/caption/);
+  });
+
+  it("round trips only reviewed files and credits, with shared references and separate learning history", async () => {
+    const { pack: fixture, shared: fixtureImage, practice, missing, extra } = await referencedPack();
+    const shared = { ...fixtureImage, caption: "Legacy file caption shared by both activities" };
+    const pack = { ...fixture, assets: fixture.assets?.map((asset) => asset.id === shared.id ? shared : asset), compatibleHost: { minimum: hostPackage.version, before: "100.0.0" }, contentHash: "" };
+    pack.contentHash = releaseContentHash(pack);
+    const directory = tempDir();
+    const sender = await startHost(directory);
+    await install(sender, file(pack));
+    const whole = await sender.post(libraryUrl + "/export-preview", {
+      id: pack.id, version: pack.version, activityIds: pack.activities.map(({ id }) => id),
+    });
+    expect(whole.status, whole.text).toBe(200);
+    expect(whole.json().manifest).toEqual(pack);
+    const open = (host: Running, id: string, activityId: string) => host.post(libraryUrl + "/open-activity", {
+      id, version: pack.version, activityId,
+    });
+    const senderLesson = (await open(sender, pack.id, "find-fulcrum")).json().lessonId;
+    const privateImage = await fetch(sender.origin + url + "/assets", {
+      method: "POST",
+      headers: { "content-type": "image/png", origin: sender.origin, cookie: `learnt_session=${sender.cookie}` },
+      body: await sharp({ create: { width: 10, height: 15, channels: 3, background: "#e5cad8" } }).png().toBuffer(),
+    });
+    expect(privateImage.status).toBe(200);
+    const privateAttachment = await privateImage.json() as { hash: string };
+    expect((await sender.post(`${url}/lessons/${senderLesson}/commands`, {
+      commandId: cid(), kind: "message.send", text: "This private question stays here.",
+      attachments: [{ hash: privateAttachment.hash, name: "Private attachment", source: "web" }],
+    })).status).toBe(200);
+    await sender.waitSettled(senderLesson);
+    rmSync(join(directory, "assets", missing.hash));
+    const selection = { id: pack.id, version: pack.version, activityIds: ["find-fulcrum", "compare-loads"] };
+    const reviewPath = libraryUrl + "/export-preview";
+    const initial = await sender.post(reviewPath, selection);
+    expect(initial.status, initial.text).toBe(200);
+    expect(initial.json().assets).toMatchObject([
+      { id: shared.id, status: "included", activityTitles: ["Find the fulcrum", "Compare two loads"] },
+      { id: practice.id, status: "included" },
+      { id: missing.id, status: "missing" },
+    ]);
+    expect((await sender.post(libraryUrl + "/export", selection)).status).toBe(409);
+
+    const badFile = join(directory, "assets", practice.hash);
+    const goodBytes = readFileSync(badFile);
+    writeFileSync(badFile, Buffer.alloc(goodBytes.length));
+    expect((await sender.post(reviewPath, selection)).json().assets[1].status).toBe("damaged");
+    writeFileSync(badFile, goodBytes);
+    const reviewed = await sender.post(reviewPath, { ...selection, omitAssetIds: [practice.id] });
+    expect(reviewed.status, reviewed.text).toBe(200);
+    const { manifest: share, assets }: PackExportPreview = reviewed.json();
+    expect(assets.map(({ status }) => status)).toEqual(["included", "omitted", "missing"]);
+    expect(share.id).toMatch(/^share-/);
+    expect(share.author).toBe(pack.author);
+    expect(share.compatibleHost).toEqual(pack.compatibleHost);
+    expect(share.contentHash).toBe(releaseContentHash(share));
+    expect(share.contentHash).not.toBe(pack.contentHash);
+    expect(share.assets).toEqual([shared]);
+    expect(share.activities.map(({ assetIds }) => assetIds)).toEqual([[shared.id], [shared.id]]);
+    expect(share.sources).toEqual(pack.sources.filter(({ id }) => id === "guide" || shared.sourceIds.includes(id)));
+    expect(JSON.stringify(share)).not.toContain("This private question");
+    expect(JSON.stringify(share)).not.toContain("Private attachment");
+    expect(JSON.stringify(share)).not.toContain(privateAttachment.hash);
+    const withoutShared = await sender.post(reviewPath, { ...selection, omitAssetIds: [shared.id] });
+    expect(withoutShared.json().manifest.activities.map(({ assetIds }: { assetIds?: string[] }) => assetIds))
+      .toEqual([[practice.id], undefined]);
+    expect(withoutShared.json().manifest.id).not.toBe(share.id);
+    expect((await sender.post(reviewPath, { ...selection, omitAssetIds: [extra.id] })).status).toBe(404);
+
+    const recipientDirectory = tempDir();
+    const recipient = await startHost(recipientDirectory);
+    const incompletePack = { ...share, assets: [{ ...shared, data: undefined }] };
+    const malformedPack = { ...share, assets: [{ ...shared, data: practice.data }] };
+    const tampered = await preview(recipient, file(malformedPack));
+    expect(tampered.issues).toContainEqual(expect.stringMatching(/failed content verification/));
+    const incomplete = file({ ...incompletePack, contentHash: releaseContentHash(incompletePack) });
+    const malformed = file({ ...malformedPack, contentHash: releaseContentHash(malformedPack) });
+    for (const [source, issue] of [[incomplete, /missing file/], [malformed, /checksum/]] as const) {
+      const staged = await preview(recipient, source);
+      expect(staged.issues).toEqual([expect.stringMatching(issue)]);
+      expect((await recipient.post(installUrl, command(source, staged.token))).status).toBe(409);
+    }
+    expect(await library(recipient)).toEqual({ latestSequence: 0, packages: [] });
+    expect(await preview(recipient, file(share))).toMatchObject({ manifest: share, issues: [] });
+    await install(recipient, file(share));
+    const backup = join(tempDir(), "snapshot");
+    await backupLibrary({ dataDir: recipientDirectory }, backup);
+    expect(readFileSync(join(backup, "assets", shared.hash)).toString("base64")).toBe(shared.data);
+    expect((await recipient.get(url + "/lessons")).json()).toEqual({ lessons: [] });
+    await install(recipient, catalog(tool));
+    for (const activity of share.activities) {
+      const opened = await open(recipient, share.id, activity.id);
+      expect(opened.status, opened.text).toBe(200);
+      const snapshot = await recipient.snapshot(opened.json().lessonId);
+      expect(snapshot.messages).toEqual([]);
+      expect(snapshot.packMaterial).toMatchObject({ activity, packAuthor: pack.author, sources: share.sources,
+        assets: [{ id: shared.id, hash: shared.hash, caption: shared.caption }] });
+      expect(snapshot.packMaterial?.assets?.[0]).not.toHaveProperty("data");
+    }
+    const { latestSequence } = await library(recipient);
+    const removed = await recipient.post(libraryUrl + "/uninstall", {
+      kind: "capability.uninstall", commandId: cid(), id: tool.id, version: tool.version, after: latestSequence,
+    });
+    expect(removed.status, removed.text).toBe(200);
+    expect((await library(recipient)).packages.map(({ manifest }) => manifest)).toEqual([share]);
+    const reopened = await open(recipient, share.id, "find-fulcrum");
+    expect(reopened.status, reopened.text).toBe(200);
+    expect((await recipient.snapshot(reopened.json().lessonId)).packMaterial?.assets)
+      .toMatchObject([{ id: shared.id, hash: shared.hash }]);
+    expect((await recipient.get(url + "/assets/" + shared.hash)).status).toBe(200);
+    expect(readFileSync(join(recipientDirectory, "assets", shared.hash)).toString("base64")).toBe(shared.data);
+    for (const asset of [practice, missing, extra, privateAttachment]) {
+      expect((await recipient.get(url + "/assets/" + asset.hash)).status).toBe(404);
+    }
   });
 });
 
@@ -331,7 +627,7 @@ describe("package swap validation", () => {
       db.migrate();
       const minor = { ...tool, version: "1.1.0" };
       const major = { ...tool, version: "2.0.0" };
-      const packages = new PackageStore(db, [tool, minor, major, pack]);
+      const packages = new PackageStore(db, () => [tool, minor, major, pack]);
       const installTo = (source: PackageSource) => packages.install(command(source, packages.preview(source).token));
       installTo(catalog(tool));
       installTo(catalog(pack));
@@ -347,18 +643,29 @@ describe("package swap validation", () => {
   it("applies migration 0021 and later fills reserved migration numbers without deleting packages", () => {
     const db = new Database(":memory:");
     try {
-      db.migrate(MIGRATIONS.filter(([name]) => name !== "0021_packages.sql"));
-      expect(db.migrate()).toEqual(["0021_packages.sql"]);
+      const beforeUninstall = MIGRATIONS.filter(([name]) => name !== "0053_package_uninstall.sql");
+      db.migrate(beforeUninstall.filter(([name]) => name !== "0021_packages.sql"));
+      expect(db.migrate(beforeUninstall)).toEqual(["0021_packages.sql"]);
       const packages = new PackageStore(db);
       const source = catalog(pack);
-      packages.install(command(source, packages.preview(source).token));
+      const installed = packages.install(command(source, packages.preview(source).token));
       const before = packages.library();
+      const store = new Store(db);
+      const selection = { id: pack.id, version: pack.version, activityId: pack.activities[0]!.id };
+      const { lessonId } = packages.openActivity(store, selection);
+      const savedLesson = store.snapshot(lessonId);
+      expect(db.migrate()).toEqual(["0053_package_uninstall.sql"]);
+      expect(packages.events(0).events).toMatchObject(installed.result.installed.map(({ manifest, installedAt }) => ({
+        type: "package.installed", result: { id: manifest.id, installedAt },
+      })));
       const nextVersion = String(db.schemaVersion() + 1).padStart(4, "0");
       const extra = [`${nextVersion}_reserved_order_test.sql`, "CREATE TABLE package_migration_probe (id TEXT PRIMARY KEY)"] as const;
       const withBackfill = [...MIGRATIONS, extra];
       expect(db.migrate(withBackfill)).toEqual([extra[0]]);
       expect(db.migrate(withBackfill)).toEqual([]);
       expect(packages.library()).toEqual(before);
+      expect(packages.openActivity(store, selection).lessonId).toBe(lessonId);
+      expect(store.snapshot(lessonId)).toEqual(savedLesson);
     } finally {
       db.close();
     }
@@ -369,6 +676,9 @@ describe("package manifest validation and engine resolution", () => {
   it.each([
     [{ ...tool, schemaVersion: 2 }, "schemaVersion"],
     [{ ...tool, version: "v1.0.0" }, "major.minor.patch"],
+    [{ ...tool, compatibleHost: { minimum: "2.0.0", before: "2.0.0" } }, "minimum must be below before"],
+    [{ ...tool, compatibleHost: { minimum: "current", before: "2.0.0" } }, "major.minor.patch"],
+    [{ ...tool, contentHash: "abc" }, "lowercase SHA-256 digest"],
     [{ ...tool, permissions: ["network"] }, "read_activity"],
     [{ ...tool, permissions: ["read_activity", "read_activity"] }, "duplicate"],
     [{ ...tool, permissions: ["run_engine"] }, "exactly when an engine"],
@@ -432,7 +742,7 @@ describe("package manifest validation and engine resolution", () => {
       const registered = new Map<string, CapabilityTool>([
         [missingEngine.tool, { permissions: ["read_activity", "run_engine"], run: () => 5 }],
       ]);
-      const packages = new PackageStore(db, [pack, missingEngine], (manifest) =>
+      const packages = new PackageStore(db, () => [pack, missingEngine], (manifest) =>
         resolveRuntime(manifest, registered, (engine) => resolveEngine(engine, [modules])));
       const source = catalog(pack);
       const preview = packages.preview(source);

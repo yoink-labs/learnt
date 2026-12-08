@@ -2,9 +2,19 @@
 .equation--block { display: block; min-width: 0; max-width: 100%; margin-block: .3em; }
 .equation--block .equation__typeset { display: block; overflow-x: auto; overflow-y: hidden; padding: .15em 0; }
 .equation--block math { width: max-content; min-width: 100%; }
+/* Honor KaTeX's two-column alignment in browsers that center MathML cells by default. */
+.equation mtable[columnalign="right left"] > mtr > mtd:first-child { text-align: right; }
+.equation mtable[columnalign="right left"] > mtr > mtd:nth-child(2) { text-align: left; }
 .equation__error { color: var(--status-diff-text); }
 .equation__error span, .equation__copy { font-size: .78em; margin-inline-start: .4em; }
 .equation__copy { white-space: nowrap; }
+.equation__edit {
+  padding: 0; border: 0; border-radius: 2px; max-width: 100%;
+  background: transparent; color: inherit; font: inherit; text-align: inherit; cursor: pointer;
+}
+.equation--block .equation__edit { width: 100%; }
+.equation__edit:hover { background: var(--bg-hover); }
+.equation__edit:focus-visible { outline: 2px solid var(--tutor-ink); outline-offset: -2px; }
 .math-preview {
   max-height: 7rem; overflow: auto; padding: .4rem .55rem; margin: .3rem 0;
   background: var(--bg-subtle); border-radius: var(--radius-sm); font-size: 13px;
@@ -66,15 +76,6 @@
 .canvas__equation-entry .math-preview { margin: 0; }
 
 @media (max-width: 700px) {
-  .classroom .split__pane { flex: 1 1 0 !important; }
-  .classroom .split__handle, .classroom .topbar > .segmented { display: none; }
-  .classroom--chat .split__pane--fill,
-  .classroom--canvas .split__pane:not(.split__pane--fill) { display: none; }
-  .classroom__pane-switch { display: inline-flex; }
-  .app-shell--rail > .rail { display: none; }
-  .classroom .topbar { gap: .45rem; padding: .5rem; }
-  .classroom__find { white-space: nowrap; }
-  .classroom .model-chip { display: none; }
   .classroom .composer__bar { flex-wrap: wrap; gap: .25rem; }
   .classroom .composer__hint { flex: 1 0 100%; }
   .classroom .composer-wrap { padding: .4rem; }
@@ -82,17 +83,14 @@
   .math-keyboard { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .math-keyboard button { min-height: 2.3rem; }
 }
-@media (min-width: 701px) {
-  .classroom__pane-switch { display: none; }
-}
 .canvas__edit-form { position: absolute; z-index: 3; }
 .canvas__edit-form .canvas__editor { position: static; width: 100%; display: block; }
-.cobj__label:has(.equation--block) { overflow-y: auto; }
+.cobj__label:has(.equation--block, .equation__copy) { overflow-y: auto; }
 .cobj__label .equation--block { flex: none; margin-block: 0; }
 .cobj__label--text:has(.equation--block) { padding-block: 2px; }
 .cobj__text { min-width: 0; max-width: 100%; }
 .cobj__text:has(.equation--block) { display: block; }
-.cobj__label .equation__typeset { pointer-events: auto; }
+.cobj__label :is(.equation__typeset, .equation__edit, .equation__copy) { pointer-events: auto; }
 .composer__bar { flex-wrap: wrap; gap: 4px; }
 .math-composer__actions { margin-inline-start: auto; }
 .math-keyboard button[aria-pressed="true"] { border-color: var(--tutor-ink-border); }

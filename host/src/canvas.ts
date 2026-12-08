@@ -18,8 +18,12 @@ import { registerAsset } from "./lessonAssets.ts";
  */
 import {
   CHESS_CAPABILITY,
+  DEFAULT_VIEWPORT,
+  panBy,
+  codeRunPreview,
   learnerGestureKey,
   layoutObjects,
+  placedBounds,
   tokenizeMath,
   objectPreview,
   selectionPreview,
@@ -30,6 +34,7 @@ import {
   isObjectCommand,
   type CanvasHistory,
   type CanvasObject,
+  type CodeRun,
   type EditAuthor,
   type HistoryCommand,
   type HistoryCommandResult,
@@ -43,9 +48,10 @@ import {
   type RevisionMeta,
   type RevisionOp,
   type SaveViewStateRequest,
-  type TutorUndoPreview,
+  type UndoPreview,
   type ViewState,
 } from "@learnt/protocol";
+import { getCodeRun } from "./codeRuns.ts";
 import { utcnow, type Row } from "./db.ts";
 import { InvalidPayload, objectIdCheck, parseLessonCommand, parseSaveViewState, clientIdCheck } from "./protocol.ts";
 import { canonicalJson, CommandRejected, newId, payloadHash, type Outcome, type Receipt, type Store } from "./store.ts";
@@ -81,7 +87,15 @@ export function resolveSelection(store: Store, lessonId: string, ref: SelectionR
   attachment: SelectionAttachment;
   selectedObject: CanvasObject | null;
   passage?: string;
+  codeRun?: CodeRun;
 } {
+  if (ref.kind === "code_run") {
+    const codeRun = getCodeRun(store, lessonId, ref.runId);
+    if (codeRun.status === "running") {
+      throw new CommandRejected("run_in_progress", "Wait for this run to finish before discussing it.", 409);
+    }
+    return { attachment: { ...ref, preview: codeRunPreview(codeRun) }, selectedObject: null, codeRun };
+  }
   if (ref.kind === "passage") {
     const { text } = store.tutorReply(lessonId, ref.messageId);
     const passage = text.slice(ref.start, ref.end);
@@ -166,12 +180,15 @@ function sameValue(a: unknown, b: unknown): boolean {
   return a === undefined || b === undefined ? a === b : canonicalJson(a) === canonicalJson(b);
 }
 
+type CanvasEdit = ObjectCommand & { requestWiderCanvas?: boolean };
+
 /** How one revision is filed in history. */
 interface RevisionInfo {
   commandId: string;
   gestureId: string | null;
   gestureKey: string;
   payload: Record<string, unknown>;
+  requestWiderCanvas?: boolean;
   history?: { action: "undo" | "redo"; target: string };
 }
 
@@ -217,6 +234,15 @@ export class CanvasStore {
   /** The canvas as it was at a lesson sequence: each object's latest revision committed by then. */
   objectsAt(lessonId: string, sequence: number): CanvasObject[] {
     return this.db.read(() => this.objectsAtIn(lessonId, sequence));
+  }
+
+  /** Rebuild the committed scene at the selected revision without changing lesson ownership. */
+  classroomObjectsAtRevision(lessonId: string, object: CanvasObject): CanvasObject[] {
+    const revision = this.db.get("SELECT sequence FROM object_revisions WHERE lesson_id = ? AND object_id = ? AND revision = ?",
+      lessonId, object.id, object.revision);
+    if (!revision) return [];
+    const session = this.db.get("SELECT object_id FROM coaching_sessions WHERE lesson_id = ?", lessonId);
+    return this.objectsAt(lessonId, Number(revision.sequence)).filter((item) => item.id !== session?.object_id);
   }
 
   objectsAtIn(lessonId: string, sequence: number): CanvasObject[] {
@@ -300,7 +326,7 @@ export class CanvasStore {
     return this.db.write(() => {
       const existing = this.store.existingReceipt(cmd.commandId, digest);
       if (existing) return { receipt: existing, events: [], fresh: false };
-      this.store.lessonRow(lessonId);
+      const lesson = this.store.lessonRow(lessonId);
       if (turnId !== null) {
         const turn = this.db.get("SELECT status FROM turns WHERE id = ? AND lesson_id = ?", turnId, lessonId);
         if (!turn) throw new CommandRejected("not_found", "Turn not found in this lesson", 404);
@@ -315,27 +341,46 @@ export class CanvasStore {
       const receipt: Receipt = {
         commandId: cmd.commandId,
         lessonId,
-        sequence: event.sequence,
+        sequence: event?.sequence ?? Number(lesson.last_sequence),
         result: result as unknown as Record<string, unknown>,
       };
       this.store.saveReceipt(cmd.commandId, lessonId, cmd.kind, digest, receipt);
-      return { receipt, events: [event], fresh: true };
+      return { receipt, events: event ? [event] : [], fresh: true };
     });
   }
 
   /** Shared write path. The caller owns the transaction and its receipt. */
   applyObject(lessonId: string, payload: unknown, actor: Actor, coachingDraft = false) {
+    let requestWiderCanvas = false;
+    if (actor.author === "tutor" && payload && typeof payload === "object" && "requestWiderCanvas" in payload) {
+      const { requestWiderCanvas: request, ...edit } = payload;
+      if (typeof request !== "boolean") throw new InvalidPayload("requestWiderCanvas: expected a boolean");
+      requestWiderCanvas = request;
+      payload = edit;
+    }
     const cmd = parseLessonCommand(payload);
     if (!isObjectCommand(cmd)) throw new InvalidPayload("Expected an object command");
     if (!coachingDraft && cmd.kind !== "object.create"
       && this.db.get("SELECT 1 FROM coaching_sessions WHERE lesson_id = ? AND object_id = ?", lessonId, cmd.objectId)) {
       throw new CommandRejected("forbidden", "Edit this draft in Independent work.", 403);
     }
-    return cmd.kind === "object.create" ? this.create(lessonId, cmd, actor) : this.edit(lessonId, cmd, actor);
+    return cmd.kind === "object.create"
+      ? this.create(lessonId, { ...cmd, requestWiderCanvas }, actor)
+      : this.edit(lessonId, { ...cmd, requestWiderCanvas }, actor);
   }
 
   private keepReply(lessonId: string, cmd: KeepReplyCommand) {
     const reply = this.store.tutorReply(lessonId, cmd.messageId);
+    if (cmd.reuseExisting) {
+      const kept = this.db.get(
+        `SELECT * FROM canvas_objects
+          WHERE lesson_id = ? AND deleted = 0 AND kind = 'text' AND created_by = 'learner'
+            AND json_extract(state_json, '$.sourceMessageId') = ?
+          ORDER BY created_at DESC, id DESC LIMIT 1`,
+        lessonId, reply.id,
+      );
+      if (kept) return { object: toCanvasObject(kept), event: null };
+    }
     return this.create(lessonId, {
       kind: "object.create", commandId: cmd.commandId,
       object: { kind: "text", x: cmd.x, y: cmd.y, width: 320, height: 200, text: reply.text },
@@ -358,7 +403,7 @@ export class CanvasStore {
     }, actor, messageId, !!messageId);
   }
 
-  private create(lessonId: string, cmd: Extract<ObjectCommand, { kind: "object.create" }>, actor: Actor, sourceMessageId?: string, sharedPhoto = false) {
+  private create(lessonId: string, cmd: Extract<CanvasEdit, { kind: "object.create" }>, actor: Actor, sourceMessageId?: string, sharedPhoto = false) {
     const id = cmd.objectId ?? newId("obj");
     if (this.db.get("SELECT 1 FROM canvas_objects WHERE id = ?", id)) {
       throw new CommandRejected("object_exists", "An object with this ID already exists.", 409);
@@ -392,7 +437,7 @@ export class CanvasStore {
     return this.commit(lessonId, id, "create", null, state, this.infoFor(cmd, actor), actor, now);
   }
 
-  private edit(lessonId: string, cmd: Exclude<ObjectCommand, { kind: "object.create" }>, actor: Actor) {
+  private edit(lessonId: string, cmd: Exclude<CanvasEdit, { kind: "object.create" }>, actor: Actor) {
     const current = this.atCurrentRevision(lessonId, cmd.objectId, cmd.expectedRevision);
     const base = stateOf(current);
     let op: RevisionOp;
@@ -403,10 +448,11 @@ export class CanvasStore {
         if (current.deleted) throw new CommandRejected("object_deleted", "This object was deleted.", 409, { current });
         op = "update";
         next = { ...base, ...(cmd.kind === "object.label" ? { text: cmd.text } : cmd.patch) };
-        if (cmd.kind === "object.update" && cmd.patch.chessMove !== undefined) {
+        if (cmd.kind === "object.update" && (cmd.patch.chessMove !== undefined || cmd.patch.chessNavigate)) {
           if (actor.author !== "learner" || !base.chess) throw new InvalidPayload("Only the learner can play on a chessboard.");
+          if (cmd.patch.chessMove !== undefined && cmd.patch.chessNavigate) throw new InvalidPayload("Choose one chess action.");
           this.packages.resolveCapability(CHESS_CAPABILITY);
-          next.chess = changeChess(base.chess, cmd.patch.chessMove);
+          next.chess = changeChess(base.chess, cmd.patch.chessNavigate ?? cmd.patch.chessMove ?? null);
         }
         if (base.transcription) {
           if (next.anchorId !== base.anchorId) throw new InvalidPayload("A transcription stays linked to its source photo.");
@@ -471,11 +517,11 @@ export class CanvasStore {
     return toCanvasObject(row);
   }
 
-  private infoFor(cmd: ObjectCommand, actor: Actor): RevisionInfo {
-    const { commandId: _c, kind: _k, gestureId: _g, ...payload } = cmd;
+  private infoFor(cmd: CanvasEdit, actor: Actor): RevisionInfo {
+    const { commandId: _c, kind: _k, gestureId: _g, requestWiderCanvas, ...payload } = cmd;
     // One history step: the client's gesture, else the tutor's turn, else this command.
     const gestureKey = actor.author === "tutor" ? `turn:${actor.turnId}` : learnerGestureKey(cmd);
-    return { commandId: cmd.commandId, gestureId: cmd.gestureId ?? null, gestureKey, payload };
+    return { commandId: cmd.commandId, gestureId: cmd.gestureId ?? null, gestureKey, payload, requestWiderCanvas };
   }
 
   /**
@@ -499,9 +545,13 @@ export class CanvasStore {
         kind: "object", objectId: st.anchorId!, revision: st.transcription.photoRevision,
       }).selectedObject;
       if (photo?.kind !== "image") bad("A transcription must reference a photo revision.");
-      const tokens = tokenizeMath(st.text);
-      if (tokens.length !== 1 || tokens[0]?.kind !== "math" || !tokens[0].display || !tokens[0].latex.trim()) {
-        bad("Enter one non-empty LaTeX expression for this line.");
+      if (st.transcription.format === "text") {
+        if (!st.text.trim()) bad("Enter non-empty text for this line.");
+      } else {
+        const tokens = tokenizeMath(st.text);
+        if (tokens.length !== 1 || tokens[0]?.kind !== "math" || !tokens[0].display || !tokens[0].latex.trim()) {
+          bad("Enter one non-empty LaTeX expression for this line.");
+        }
       }
     }
     const path = st.kind === "arrow" || st.kind === "pen";
@@ -568,7 +618,10 @@ export class CanvasStore {
       gestureId: info.gestureId,
       ...(info.history ? { historyAction: info.history.action, targetGestureId: info.history.target } : {}),
     };
-    const event = this.store.appendEvent(lessonId, EVENT_FOR[op], info.commandId, { object, revision: meta }, now);
+    const event = this.store.appendEvent(lessonId, EVENT_FOR[op], info.commandId, {
+      object, revision: meta,
+      ...(info.requestWiderCanvas && !object.deleted && { requestWiderCanvas: true }),
+    }, now);
     this.db.run(
       `INSERT INTO object_revisions (object_id, revision, lesson_id, parent_revision, op, author, turn_id, gesture_id, gesture_key,
          history_action, target_gesture_id, command_id, sequence, payload_json, state_json, created_at)
@@ -658,12 +711,24 @@ export class CanvasStore {
         return this.writeHistory(lessonId, cmd, digest, "undo", cmd.gestureId, actor,
           preview.changes.map(({ current, proposed }) => ({ current, next: stateOf(proposed) })));
       }
-      const action = cmd.kind === "canvas.undo" ? "undo" : "redo";
       const { done, undone } = this.stacks(lessonId);
+      if (cmd.kind === "canvas.confirm_undo") {
+        const preview = done.at(-1) === cmd.gestureId ? this.planUndo(lessonId, cmd.gestureId, "learner") : null;
+        if (!preview || preview.previewToken !== cmd.previewToken) {
+          throw new CommandRejected("history_moved", "The canvas changed. Press Undo to review the latest step.", 409);
+        }
+        return this.writeHistory(lessonId, cmd, digest, "undo", cmd.gestureId, actor,
+          preview.changes.map(({ current, proposed }) => ({ current, next: stateOf(proposed) })));
+      }
+      const action = cmd.kind === "canvas.undo" ? "undo" : "redo";
       const target = (action === "undo" ? done : undone).at(-1);
       if (!target) throw new CommandRejected(`nothing_to_${action}`, `There is nothing to ${action}.`, 409);
       if (cmd.expectedGestureId !== undefined && cmd.expectedGestureId !== target) {
         throw new CommandRejected("history_moved", `The canvas history changed; ${action} again to apply it to the latest step.`, 409);
+      }
+      if (action === "redo") {
+        const reviewed = this.redoReviewedUndo(lessonId, target);
+        if (reviewed) return this.writeHistory(lessonId, cmd, digest, action, target, actor, reviewed);
       }
 
       const revs = this.db.all(
@@ -698,16 +763,45 @@ export class CanvasStore {
           objectId, first.revision!, last.revision!, target,
         );
         if (competing || !sameState(stateOf(current), expected)) {
+          const undoPreview = action === "undo" ? this.planUndo(lessonId, target, "learner") : null;
           throw new CommandRejected(
             "history_conflict",
             `Can't ${action} that step: this ${noun(stateOf(current))} was changed after it.`,
             409,
-            { current },
+            { current, ...(undoPreview && { undoPreview }) },
           );
         }
         changes.push({ current, next });
       }
       return this.writeHistory(lessonId, cmd, digest, action, target, actor, changes);
+    });
+  }
+
+  /** Redo a confirmed undo by restoring the values it displaced. */
+  private redoReviewedUndo(lessonId: string, target: string): { current: CanvasObject; next: State }[] | null {
+    const undo = this.db.get(
+      `SELECT r.command_id, c.kind FROM object_revisions r JOIN command_receipts c ON c.command_id = r.command_id
+       WHERE r.lesson_id = ? AND r.history_action = 'undo' AND r.target_gesture_id = ? ORDER BY r.sequence DESC LIMIT 1`,
+      lessonId, target,
+    );
+    if (undo?.kind !== "canvas.confirm_undo") return null;
+    const rows = this.db.all(
+      `SELECT r.object_id, r.revision, r.state_json, prior.state_json AS prior_state
+       FROM object_revisions r JOIN object_revisions prior ON prior.object_id = r.object_id AND prior.revision = r.parent_revision
+       WHERE r.lesson_id = ? AND r.command_id = ? ORDER BY r.sequence`,
+      lessonId, undo.command_id!,
+    );
+    return rows.map((row) => {
+      const current = this.current(lessonId, s(row.object_id));
+      const expected = JSON.parse(s(row.state_json)) as State;
+      const competing = this.db.get(
+        "SELECT 1 FROM object_revisions WHERE object_id = ? AND revision > ? AND author = 'tutor' LIMIT 1",
+        current.id, row.revision!,
+      );
+      if (competing || !sameState(stateOf(current), expected)) {
+        throw new CommandRejected("history_conflict", `Can't redo that step: this ${noun(stateOf(current))} was changed after it.`, 409, { current });
+      }
+      return { current, next: JSON.parse(s(row.prior_state)) as State };
     });
   }
 
@@ -738,19 +832,16 @@ export class CanvasStore {
     return { receipt, events, fresh: true };
   }
 
-  previewTutorUndo(lessonId: string, gestureId: string): TutorUndoPreview {
+  previewTutorUndo(lessonId: string, gestureId: string): UndoPreview {
     return this.db.read(() => this.planTutorUndo(lessonId, gestureId));
   }
 
-  private planTutorUndo(lessonId: string, gestureId: string): TutorUndoPreview {
+  private planTutorUndo(lessonId: string, gestureId: string): UndoPreview {
     this.store.lessonRow(lessonId);
-    const touched = this.db.all(
-      `SELECT object_id, MIN(revision) AS first FROM object_revisions
-       WHERE lesson_id = ? AND gesture_key = ? AND author = 'tutor' AND history_action IS NULL
-       GROUP BY object_id ORDER BY object_id`,
+    if (!gestureId.startsWith("turn:") || !this.db.get(
+      "SELECT 1 FROM object_revisions WHERE lesson_id = ? AND gesture_key = ? AND author = 'tutor' AND history_action IS NULL",
       lessonId, gestureId,
-    );
-    if (!gestureId.startsWith("turn:") || !touched.length) {
+    )) {
       throw new CommandRejected("not_found", "Select a tutor edit in this lesson.", 404);
     }
     if (this.db.get("SELECT 1 FROM turns WHERE lesson_id = ? AND id = ? AND status = 'streaming'", lessonId, gestureId.slice(5))) {
@@ -762,7 +853,19 @@ export class CanvasStore {
     )) {
       throw new CommandRejected("history_moved", "This tutor edit was already undone.", 409);
     }
-    const changes: TutorUndoPreview["changes"] = [];
+    const preview = this.planUndo(lessonId, gestureId, "tutor");
+    if (!preview) throw new CommandRejected("history_moved", "This tutor edit has no changes to undo.", 409);
+    return preview;
+  }
+
+  private planUndo(lessonId: string, gestureId: string, author: EditAuthor): UndoPreview | null {
+    const touched = this.db.all(
+      `SELECT object_id, MIN(revision) AS first FROM object_revisions
+       WHERE lesson_id = ? AND gesture_key = ? AND author = ? AND history_action IS NULL
+       GROUP BY object_id ORDER BY object_id`,
+      lessonId, gestureId, author,
+    );
+    const changes: UndoPreview["changes"] = [];
     const revisions = touched.map(({ object_id, first }) => {
       const current = this.current(lessonId, s(object_id));
       const rows = this.db.all(
@@ -779,7 +882,7 @@ export class CanvasStore {
         const after = JSON.parse(s(row.state_json)) as State;
         for (const field of changedFields(before, after)) {
           if (row.gesture_key === gestureId) {
-            // An intervening edit is the baseline for any later tutor change to the same field.
+            // An intervening edit is the baseline for the next change in this step to the same field.
             const previous = reversal.get(field);
             reversal.set(field, {
               before: !previous || overlapping.has(field) ? before[field] : previous.before,
@@ -806,15 +909,15 @@ export class CanvasStore {
       }
       return [current.id, current.revision];
     });
-    if (!changes.length) throw new CommandRejected("history_moved", "This tutor edit has no changes to undo.", 409);
-    const attachments = this.tutorUndoAttachments(lessonId, changes);
+    if (!changes.length) return null;
+    const attachments = this.undoAttachments(lessonId, changes);
     revisions.push(...attachments.map(({ objectId, revision }) => [objectId, revision]));
     const affectedAttachments = attachments.map(({ revision: _revision, ...attachment }) => attachment);
-    return { gestureId, changes, affectedAttachments, previewToken: payloadHash(`tutor-undo:${lessonId}`, { gestureId, revisions }) };
+    return { gestureId, changes, affectedAttachments, previewToken: payloadHash(`${author}-undo:${lessonId}`, { gestureId, revisions }) };
   }
 
-  private tutorUndoAttachments(lessonId: string, changes: TutorUndoPreview["changes"]):
-    (TutorUndoPreview["affectedAttachments"][number] & { revision: number })[] {
+  private undoAttachments(lessonId: string, changes: UndoPreview["changes"]):
+    (UndoPreview["affectedAttachments"][number] & { revision: number })[] {
     const movesAttachments = changes.some(({ current, proposed }) =>
       (["x", "y", "width", "height", "deleted", "anchorId"] as const).some((field) => current[field] !== proposed[field]));
     if (!movesAttachments) return [];
@@ -825,7 +928,7 @@ export class CanvasStore {
       ...live.filter((object) => !proposed.has(object.id)),
       ...changes.map((change) => change.proposed).filter((object) => !object.deleted),
     ]).map((object) => [object.id, object]));
-    const attachments: (TutorUndoPreview["affectedAttachments"][number] & { revision: number })[] = [];
+    const attachments: (UndoPreview["affectedAttachments"][number] & { revision: number })[] = [];
     for (const { id, text, revision, anchorId, fromId, toId } of live) {
       if (proposed.has(id) || (!anchorId && !fromId && !toId)) continue;
       const a = before.get(id);
@@ -896,12 +999,31 @@ export class CanvasStore {
 
   // ------------------------------------------------------------ view state
 
-  view(lessonId: string, clientId: string): ViewState | null {
-    const row = this.db.read(() => {
+  view(lessonId: string, clientId: string, resume?: string): ViewState | null {
+    return this.db.read(() => {
       this.store.lessonRow(lessonId);
-      return this.db.get("SELECT * FROM view_states WHERE client_id = ? AND lesson_id = ?", clientId, lessonId);
+      const own = this.db.get("SELECT * FROM view_states WHERE client_id = ? AND lesson_id = ?", clientId, lessonId);
+      if (own || !resume) return own ? toView(own) : null;
+
+      const last = this.db.get(
+        `SELECT * FROM view_states WHERE lesson_id = ?
+         ORDER BY updated_at DESC, client_id = ? DESC, client_id LIMIT 1`,
+        lessonId, resume,
+      );
+      if (!last) return null;
+      const view = toView(last);
+      const object = view.selectedObjectId
+        ? layoutObjects(this.classroomObjects(lessonId)).find((entry) => entry.id === view.selectedObjectId)
+        : undefined;
+      const selectedObjectId = object?.id ?? null;
+      if (view.clientId === resume || (/^web_[a-f0-9]{32}$/.test(resume) && view.clientId.startsWith(`${resume}_`))) {
+        return { ...view, clientId, selectedObjectId };
+      }
+      // Carry the selections to a new client and adapt the layout to its screen.
+      const bounds = object && placedBounds(object);
+      const viewport = bounds ? panBy(DEFAULT_VIEWPORT, -bounds.x, -bounds.y) : DEFAULT_VIEWPORT;
+      return { ...view, clientId, viewport, selectedObjectId, split: null };
     });
-    return row ? toView(row) : null;
   }
 
   saveView(lessonId: string, clientId: string, req: SaveViewStateRequest): ViewState {
@@ -911,11 +1033,12 @@ export class CanvasStore {
   saveViewIn(lessonId: string, clientId: string, req: SaveViewStateRequest): ViewState {
     this.store.lessonRow(lessonId);
     this.db.run(
-      `INSERT INTO view_states (client_id, lesson_id, viewport_x, viewport_y, viewport_zoom, selected_object_id, split, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO view_states (client_id, lesson_id, viewport_x, viewport_y, viewport_zoom, selected_object_id, split, updated_at, selected_question_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (client_id, lesson_id) DO UPDATE SET
          viewport_x = excluded.viewport_x, viewport_y = excluded.viewport_y, viewport_zoom = excluded.viewport_zoom,
-         selected_object_id = excluded.selected_object_id, split = excluded.split, updated_at = excluded.updated_at`,
+         selected_object_id = excluded.selected_object_id, split = excluded.split, updated_at = excluded.updated_at,
+         selected_question_id = CASE WHEN ? THEN excluded.selected_question_id ELSE view_states.selected_question_id END`,
       clientId,
       lessonId,
       req.viewport.x,
@@ -924,6 +1047,8 @@ export class CanvasStore {
       req.selectedObjectId,
       req.split,
       utcnow(),
+      req.selectedQuestionId ?? null,
+      req.selectedQuestionId === undefined ? 0 : 1,
     );
     return toView(this.db.get("SELECT * FROM view_states WHERE client_id = ? AND lesson_id = ?", clientId, lessonId)!);
   }
@@ -935,6 +1060,7 @@ function toView(row: Row): ViewState {
     lessonId: s(row.lesson_id),
     viewport: { x: Number(row.viewport_x), y: Number(row.viewport_y), zoom: Number(row.viewport_zoom) },
     selectedObjectId: sn(row.selected_object_id),
+    selectedQuestionId: sn(row.selected_question_id),
     split: nn(row.split),
     updatedAt: s(row.updated_at),
   };
@@ -963,6 +1089,10 @@ function describeEdit(revs: Row[], objects: number): string {
   if (last.op === "delete") return verb(last.state.kind === "mark" ? "removed a candidate mark" : `deleted ${n}`);
   if (last.op === "restore") return verb(`restored ${n}`);
   const changed = new Set(ops.flatMap((o) => Object.keys((o.payload.patch as object | undefined) ?? (o.payload.text !== undefined ? { text: 1 } : {}))));
+  if (changed.has("chessNavigate")) {
+    const action = (last.payload.patch as { chessNavigate?: { kind: string } } | undefined)?.chessNavigate;
+    return verb(action?.kind === "undo" ? "took back a chess move" : "switched chess variations");
+  }
   if (changed.has("chessMove")) return verb(last.state.chess?.lastMove
     ? `played ${last.state.chess.lastMove}` : "returned to the starting position");
   if (changed.has("text")) return verb(`edited ${n} “${clip(last.state.text)}”`);
@@ -1042,7 +1172,10 @@ export async function canvasRoute(
   }
   if (section === "views" && sub !== undefined && !m[4]) {
     const clientId = checked(clientIdCheck, sub, "clientId");
-    if (get) return { status: 200, body: { view: canvas.view(lessonId, clientId) } };
+    if (get) {
+      const resume = query.get("resume");
+      return { status: 200, body: { view: canvas.view(lessonId, clientId, resume === null ? undefined : checked(clientIdCheck, resume, "resume")) } };
+    }
     if (method === "PUT") return { status: 200, body: { view: canvas.saveView(lessonId, clientId, parseSaveViewState(await readBody())) } };
     return notAllowed;
   }

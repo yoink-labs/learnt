@@ -13,6 +13,7 @@ export interface ImageAsset {
 }
 
 export const MAX_ATTACHMENT_PAGES = 30;
+export const MAX_ASSET_CAPTION = 500;
 
 export interface AttachmentSource {
   name: string;
@@ -24,15 +25,23 @@ export interface Attachment extends AttachmentSource {
   hash: string;
 }
 
-export interface AssetReference {
-  kind: "message" | "canvas" | "history" | "attempt" | "notebook" | "card";
+/** An exact page from the PDF source that informed a saved tutor reply. */
+export type PdfCitation = Pick<Attachment, "hash" | "name"> & { page: number };
+
+export type AssetReference = {
   id: string;
   label: string;
+} & ({
+  kind: "message" | "canvas" | "history" | "attempt" | "notebook" | "card";
   sequence?: number;
-}
+} | {
+  kind: "assessment";
+  runId: string;
+});
 
 export interface LessonAsset extends ImageAsset, AttachmentSource {
   addedAt: string;
+  caption: string;
   references: AssetReference[];
   /** The delete confirmation applies only to the set of references it displayed. */
   confirmation: string;

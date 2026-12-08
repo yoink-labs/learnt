@@ -84,9 +84,9 @@ class FakeHistoryHost implements HistoryTransport {
       return { commandId: cmd.commandId, lessonId: L, sequence: ++this.latest,
         result: { action: "undo", gestureId: cmd.gestureId, objects: [obj("a", -1)] } };
     }
-    const undo = cmd.kind === "canvas.undo";
+    const undo = cmd.kind !== "canvas.redo";
     const target = (undo ? this.done : this.undone).pop()!;
-    expect(cmd.expectedGestureId).toBe(target);
+    expect(cmd.kind === "canvas.confirm_undo" ? cmd.gestureId : cmd.expectedGestureId).toBe(target);
     (undo ? this.undone : this.done).push(target);
     this.latest++;
     this.steps.push(step(`cmd:${cmd.commandId}`, this.latest, { action: undo ? "undo" : "redo", targetGestureId: target }));

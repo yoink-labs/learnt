@@ -1,10 +1,10 @@
 import { hostname } from "node:os";
 import {
-  activeQuestion, DEFAULT_REVIEW_INTERVALS, DEFAULT_PROMPT_ID, DEFAULT_PROMPT_TEXT, renderLearnerContext,
+  activeQuestion, DEFAULT_REVIEW_INTERVALS, DEFAULT_PROMPT_ID, DEFAULT_PROMPT_TEXT, renderLearnerContext, sharedStudyPrompts,
   type CatalogModel, type EffectiveInstructions, type FocusInstructions, type InstructionPart,
   type LibraryPrompt, type Profile, type ProfileKey, type PromptVersion, type SetBy,
-  type Message, type SettingsCommand, type SharedStudyPlan, type SettingsEvent, type SettingsReceipt, type SettingsSnapshot,
-  type LearningEdit, type LearningSettings, type ReviewInterval, type TutorInfo, type TutorLearnerContext, type TutorRoute,
+  type Message, type SettingsCommand, type StudyShare, type SettingsEvent, type SettingsReceipt, type SettingsSnapshot,
+  type LearningEdit, type LearningItem, type LearningSettings, type ReviewInterval, type TutorInfo, type TutorLearnerContext, type TutorRoute,
 } from "@learnt/protocol";
 import { learningPreferences, studyTargetProgress, teachingPreferences } from "./learningPreferences.ts";
 import { utcnow } from "./db.ts";
@@ -57,14 +57,26 @@ export class LibrarySettings {
     ]));
   }
 
+  private topicFocuses(): LearningItem[] {
+    return this.store.db.all(`WITH topics AS (
+      SELECT topic FROM observations UNION SELECT topic FROM questions WHERE topic IS NOT NULL
+      UNION SELECT substr(focus_id, 7) FROM settings_focus WHERE focus_id LIKE 'topic:%'
+      UNION SELECT topic FROM topic_focus_lifecycle WHERE deleted_at IS NULL
+    )
+    SELECT topics.topic, lifecycle.archived_at FROM topics
+    LEFT JOIN topic_focus_lifecycle lifecycle USING (topic)
+    WHERE lifecycle.deleted_at IS NULL ORDER BY topics.topic`
+    ).map((row) => ({ id: String(row.topic), title: String(row.topic), archived: row.archived_at !== null }));
+  }
+
   private targets() {
     const lessons = this.store.listLessonsIn().map((lesson) => ({ id: lesson.id, label: lesson.title }));
-    const topics = this.store.db.all("SELECT topic FROM observations UNION SELECT topic FROM questions WHERE topic IS NOT NULL ORDER BY topic");
+    const topics = this.topicFocuses().filter((focus) => !focus.archived);
     const goals = this.store.db.all("SELECT lesson_id, json_extract(target_json, '$.title') AS title FROM study_goals WHERE deleted_at IS NULL ORDER BY rowid DESC");
     const focuses = [
       ...goals.map(({ lesson_id, title }) => ({ id: `study:${lesson_id}`, label: String(title) })),
-      ...topics.map(({ topic }) => ({ id: `topic:${topic}`, label: String(topic) })),
-      ...lessons.map(({ id, label }) => ({ id: `lesson:${id}`, label })),
+      ...topics.map(({ id, title }) => ({ id: `topic:${id}`, label: title })),
+      ...this.store.listLessonsIn({ includeArchived: true }).map(({ id, title }) => ({ id: `lesson:${id}`, label: title })),
     ];
     return { lessons, focuses };
   }
@@ -100,6 +112,11 @@ export class LibrarySettings {
         archived: goal.archived_at !== null, revision: Number(goal.revision),
         intervals: goal.review_intervals_json ? JSON.parse(String(goal.review_intervals_json)) as ReviewInterval[] : [...DEFAULT_REVIEW_INTERVALS],
       })),
+      lessons: db.all(`SELECT l.id, l.title, l.archived_at FROM lessons l
+        WHERE NOT EXISTS (SELECT 1 FROM study_goals g WHERE g.lesson_id = l.id AND g.deleted_at IS NULL)
+        ORDER BY l.updated_at DESC, l.id`
+      ).map((row) => ({ id: String(row.id), title: String(row.title), archived: row.archived_at !== null })),
+      focuses: this.topicFocuses(),
       targetProgress: studyTargetProgress(db, values),
       time: db.all(
         `SELECT l.id, l.title, t.active_ms, t.correction_revision, g.lesson_id AS goal_id
@@ -164,6 +181,27 @@ export class LibrarySettings {
         }
         return;
       }
+      case "learning.lesson_archive": {
+        this.store.lessonRow(edit.id);
+        if (db.get("SELECT 1 FROM study_goals WHERE lesson_id = ? AND deleted_at IS NULL", edit.id)) {
+          invalid("Manage this study goal from its goal row.");
+        }
+        db.run("UPDATE lessons SET archived_at = ? WHERE id = ?", edit.archived ? at : null, edit.id);
+        return;
+      }
+      case "learning.focus_archive":
+      case "learning.focus_delete": {
+        if (!this.topicFocuses().some((focus) => focus.id === edit.topic)) invalid("Choose a focus in this library.");
+        if (edit.kind === "learning.focus_archive" && !edit.archived) {
+          db.run("DELETE FROM topic_focus_lifecycle WHERE topic = ?", edit.topic);
+        } else {
+          db.run(`INSERT INTO topic_focus_lifecycle (topic, archived_at, deleted_at) VALUES (?, ?, ?)
+            ON CONFLICT (topic) DO UPDATE SET archived_at = excluded.archived_at, deleted_at = excluded.deleted_at`,
+          edit.topic, at, edit.kind === "learning.focus_delete" ? at : null);
+          if (edit.kind === "learning.focus_delete") db.run("DELETE FROM settings_focus WHERE focus_id = ?", `topic:${edit.topic}`);
+        }
+        return;
+      }
       case "learning.goal_archive":
       case "learning.goal_delete":
       case "learning.review_intervals": {
@@ -212,7 +250,9 @@ export class LibrarySettings {
       "SELECT topic FROM questions WHERE id = ? AND lesson_id = ? ORDER BY version DESC LIMIT 1", context.activeQuestion.id, lessonId,
     )?.topic;
     const rows = this.focusRows();
-    const topicFocus = activeTopic ? `topic:${activeTopic}` : context?.topics.length === 1 ? `topic:${context.topics[0]}` : null;
+    const topic = activeTopic ?? (context?.topics.length === 1 ? context.topics[0] : null);
+    const topicFocus = topic && !this.store.db.get("SELECT 1 FROM topic_focus_lifecycle WHERE topic = ?", topic)
+      ? `topic:${topic}` : null;
     const lessonFocus = lessonId ? `lesson:${lessonId}` : null;
     const study = lessonId && this.store.db.get(
       `SELECT lesson_id AS goal_id FROM study_goals WHERE lesson_id = ? AND deleted_at IS NULL
@@ -260,7 +300,7 @@ export class LibrarySettings {
   /** Keep only the learner's exact words. A tool cannot write guidance from a quote or invent text. */
   captureGuidanceIn(lessonId: string, message: Message, args: Record<string, unknown>) {
     const { scope, instruction } = args;
-    if (message.purpose || message.selection || Object.keys(args).length !== 2
+    if (message.purpose || message.selection || message.freeformQuestion || Object.keys(args).length !== 2
       || (scope !== "focus" && scope !== "exercise") || typeof instruction !== "string"
       || !instruction.trim() || [...instruction].length > 12000 || !message.text.includes(instruction)) {
       return invalid("Use the learner’s exact teaching preference from their current message.");
@@ -284,23 +324,24 @@ export class LibrarySettings {
     return { scope, text };
   }
 
-  shareableGuidance(goalId: string): Pick<SharedStudyPlan, "prompt" | "guidance"> {
+  focusSharing(goalId: string) {
     const settings = this.focusRows()[`study:${goalId}`];
-    const id = settings?.promptId ?? this.defaultPromptId();
-    const current = this.prompts().find((prompt) => prompt.id === id)?.current;
     return {
-      ...(current ? { prompt: { title: current.title, text: current.text } } : {}),
-      ...(settings?.override.trim() ? { guidance: settings.override } : {}),
+      activePromptId: settings?.promptId ?? this.defaultPromptId(),
+      guidance: settings?.override.trim() ? settings.override : undefined,
+      prompts: this.prompts().map(({ id, current: { title, text } }) => ({ id, title, text })),
     };
   }
 
-  importGuidanceIn(goalId: string, { prompt, guidance }: Pick<SharedStudyPlan, "prompt" | "guidance">): void {
-    const promptId = prompt ? newId("prompt") : null;
-    if (prompt && promptId) this.applyIn({
+  importGuidanceIn(goalId: string, share: StudyShare): void {
+    const prompts = sharedStudyPrompts(share).map((prompt) => ({ ...prompt, id: newId("prompt") }));
+    const active = share.version === 2 ? share.activePrompt : 0;
+    const promptId = active === undefined ? null : prompts[active]?.id ?? null;
+    if (prompts.length) this.applyIn({
       kind: "prompt.import", commandId: newId("settings"), expectedSequence: this.sequence,
-      prompts: [{ ...prompt, id: promptId }],
+      prompts,
     }, []);
-    if (promptId || guidance) this.setFocusIn(`study:${goalId}`, promptId, guidance ?? "");
+    if (promptId || share.guidance) this.setFocusIn(`study:${goalId}`, promptId, share.guidance ?? "");
   }
 
   private setFocusIn(id: string, promptId: string | null, override: string): void {
@@ -354,6 +395,9 @@ export class LibrarySettings {
       case "learning.topic_reset":
       case "learning.observation_edit":
       case "learning.observation_revert":
+      case "learning.lesson_archive":
+      case "learning.focus_archive":
+      case "learning.focus_delete":
       case "learning.goal_archive":
       case "learning.goal_delete":
       case "learning.review_intervals":

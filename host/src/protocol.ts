@@ -1,5 +1,10 @@
-import { STUDY_SOURCE_KINDS, type SharedStudyPlan, type StudyCommand, type StudyProposal } from "@learnt/protocol";
-import { MAX_ATTACHMENT_PAGES } from "@learnt/protocol";
+import {
+  FOCUS_BUNDLE_PROMPT_LIMIT, STUDY_ACTIVITY_MAX_MINUTES, STUDY_SHARE_MAX_BYTES, STUDY_SOURCE_KINDS,
+  type FocusBundleSelection, type StudyCommand, type StudyProposal, type StudyShare,
+} from "@learnt/protocol";
+import { ASSESSMENT_OUTCOMES, MAX_ASSET_CAPTION, MAX_ATTACHMENT_PAGES } from "@learnt/protocol";
+import { GLOSSARY_EXCERPT_LENGTH, GLOSSARY_TERM_LENGTH, GLOSSARY_TERMS_PER_REPLY, type GlossaryTerm } from "@learnt/protocol";
+import { fixedStudyDates, studyActivityOrder } from "./scheduleStudy.ts";
 /**
  * Runtime validation for the wire types in shared/src/host.ts.
  *
@@ -11,11 +16,13 @@ import { MAX_ATTACHMENT_PAGES } from "@learnt/protocol";
 import {
   LABEL_MAX,
   NOTEBOOK_BLOCK_LIMIT,
+  NOTEBOOK_DIAGRAM_OBJECT_LIMIT,
   NOTEBOOK_PAGE_LIMIT,
   NOTEBOOK_PASSAGE_LIMIT,
   NOTEBOOK_TITLE_LIMIT,
   OBJECT_KINDS,
   CHESS_MAX_PLIES,
+  CHESS_MAX_VARIATIONS,
   tokenizeMath,
   POINTS_MAX,
   SIZE_MAX,
@@ -220,7 +227,41 @@ const attachmentList: Check = (v, p) =>
     ? arr(obj({ ...attachmentSource, hash: pattern(/^[a-f0-9]{64}$/, "a SHA-256 hash") }))(v, p)
     : `${p}: expected 1 to ${MAX_ATTACHMENT_PAGES} attachments`;
 
-const message = obj({ id: str(), lessonId: str(), turnId: str(), author, text: str(), attachments: optional(attachmentList), purpose: optional(lit("math_answer")), createdAt: str(), selection: optional((v, p) => selectionAttachment(v, p)) });
+const questionVersionRef = obj({ questionId: str({ min: 1, max: 128 }), questionVersion: int({ min: 1 }) });
+const glossaryTerm = obj({
+  term: str({ max: GLOSSARY_TERM_LENGTH, nonBlank: "enter a term" }),
+  definition: str({ max: GLOSSARY_EXCERPT_LENGTH, nonBlank: "enter a definition" }),
+  example: str({ max: GLOSSARY_EXCERPT_LENGTH, nonBlank: "enter an example" }),
+});
+export function parseGlossaryTerm(value: unknown): GlossaryTerm {
+  return parse(glossaryTerm, value, "glossary term");
+}
+
+/** Stable object IDs: host-made `obj_…`, or a client/tutor choice like `ring-a`. */
+export const objectIdCheck = pattern(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/, "an object ID (letters, digits, _ . : -; up to 128)");
+
+export const conceptSource = union("kind", {
+  message: obj({ kind: lit("message"), lessonId: objectIdCheck, messageId: objectIdCheck,
+    range: optional(obj({ start: int({ min: 0 }), end: int({ min: 1 }) })) }),
+  object: obj({ kind: lit("object"), lessonId: objectIdCheck, objectId: objectIdCheck, revision: int({ min: 1 }) }),
+  notebook: obj({ kind: lit("notebook"), lessonId: objectIdCheck, pageId: objectIdCheck,
+    blockId: objectIdCheck, revision: int({ min: 1 }) }),
+  photo: obj({ kind: lit("photo"), lessonId: objectIdCheck, objectId: objectIdCheck }),
+});
+
+const message = obj({
+  id: str(), lessonId: str(), turnId: str(), author, text: str(), attachments: optional(attachmentList),
+  purpose: optional(lit("math_answer")), createdAt: str(), selection: optional((v, p) => selectionAttachment(v, p)),
+  glossary: optional(arr(glossaryTerm, { max: GLOSSARY_TERMS_PER_REPLY })),
+  freeformQuestion: optional(questionVersionRef),
+  relatedLesson: optional(obj({ lessonId: str(), lessonTitle: str(), messageId: str() })),
+  conceptCitation: optional(obj({ name: str(), lessonTitle: str(), quote: str(), source: conceptSource })),
+  pdfCitations: optional(arr(obj({
+    name: attachmentSource.name,
+    hash: pattern(/^[a-f0-9]{64}$/, "a SHA-256 hash"),
+    page: int({ min: 1, max: MAX_ATTACHMENT_PAGES }),
+  }))),
+});
 
 export const lessonSnapshot = obj({
   schemaVersion: lit(SCHEMA_VERSION),
@@ -232,6 +273,7 @@ export const lessonSnapshot = obj({
   objects: (v, p) => arr(canvasObject)(v, p),
   notebook: optional((v, p) => arr(notebookPage)(v, p)),
   coaching: optional((v, p) => coachingState(v, p)),
+  diagnostic: optional(obj({ goalId: str(), finishedAt: nullable(str()) })),
 });
 
 // ---------------------------------------------------------------- commands
@@ -243,15 +285,13 @@ export const CLIENT_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 export const clientId: Check = (v, p) => (typeof v === "string" && CLIENT_ID.test(v) ? null : `${p}: expected a client ID (letters, digits, _ -; up to 128)`);
 
 export const MAX_MESSAGE = 20_000;
-/** Stable object IDs: host-made `obj_…`, or a client/tutor choice like `ring-a`. */
-export const objectIdCheck = pattern(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/, "an object ID (letters, digits, _ . : -; up to 128)");
-
 const sendMessageShape = obj({
   commandId,
   kind: lit("message.send"),
   text: str({ max: MAX_MESSAGE }),
   attachments: optional(attachmentList),
   photoAnswer: optional(obj({ questionId: objectIdCheck, questionVersion: int({ min: 1 }) })),
+  freeformQuestion: optional(questionVersionRef),
   purpose: optional(lit("math_answer")),
   // Optional, outside the payload hash: the sending client's saved draft is cleared on commit.
   clientId: optional(clientId),
@@ -264,6 +304,12 @@ export const sendMessageCommand: Check = (v, p) => {
   const error = sendMessageShape(v, p);
   if (error) return error;
   const message = v as SendMessageCommand;
+  if (message.freeformQuestion && (message.purpose || message.photoAnswer || message.coachingNoteId)) {
+    return `${p}.freeformQuestion: freeform practice requires a conversational message`;
+  }
+  if (message.selection?.kind === "code_run" && (message.coachingNoteId || message.photoAnswer || message.purpose)) {
+    return `${p}.selection: discuss a code run in a chat message`;
+  }
   if (message.photoAnswer && (!message.attachments?.length || message.purpose || message.coachingNoteId)) {
     return `${p}.photoAnswer: a photo answer requires attachments and its own message`;
   }
@@ -289,6 +335,7 @@ const passageReference = { messageId: objectIdCheck, start: int({ min: 0 }), end
 const selectionShape = (extra: Record<string, Check>) => union("kind", {
   object: obj({ kind: lit("object"), ...objectReference, intent: optional(lit("transcribe")), ...extra }),
   passage: obj({ kind: lit("passage"), ...passageReference, ...extra }),
+  code_run: obj({ kind: lit("code_run"), runId: objectIdCheck, ...extra }),
 });
 const selectionReference = selectionShape({});
 const selectionAttachment = selectionShape({ preview: str({ max: 180 }) });
@@ -306,9 +353,15 @@ const ref = nullable(objectIdCheck);
 const optionalProps = { text: optional(label), points: optional(points), anchorId: optional(ref), fromId: optional(ref), toId: optional(ref) };
 
 const assetHash = optional(pattern(/^[a-f0-9]{64}$/, "a SHA-256 hash"));
-const transcription = optional(obj({ photoRevision: revisionNo, line: int({ min: 1 }), uncertainty: optional(str({ max: 200 })) }));
+const transcription = optional(obj({
+  photoRevision: revisionNo, line: int({ min: 1 }), uncertainty: optional(str({ max: 200 })), format: optional(lit("text")),
+}));
 const fen = str({ min: 1, max: 120 });
 const chessMove = pattern(/^[a-h][1-8][a-h][1-8][qrbn]?$(?![\s\S])/, "a chess move in UCI notation");
+const chessNavigate = optional(union("kind", {
+  undo: obj({ kind: lit("undo") }),
+  variation: obj({ kind: lit("variation"), index: int({ min: 0, max: CHESS_MAX_VARIATIONS - 1 }) }),
+}));
 const chessCitation = str({ min: 1, max: 240, nonBlank: "Enter the book, game or study reference" });
 const chessSource = optional(union("format", {
   standard: obj({ format: lit("standard") }),
@@ -319,6 +372,7 @@ const chessPosition = optional(obj({
   startingFen: fen, fen, source: obj({ format: lit("standard", "fen", "pgn"), citation: chessCitation }),
   moves: arr(chessMove, { max: CHESS_MAX_PLIES }),
   lastMove: nullable(str({ max: 16 })), outcome: nullable(str({ max: 100 })),
+  variations: optional(arr(obj({ moves: arr(chessMove, { min: 1, max: CHESS_MAX_PLIES }), lastMove: str({ min: 1, max: 16 }) }), { max: CHESS_MAX_VARIATIONS })),
 }));
 const chessAnalysisRequest = obj({ objectId: objectIdCheck, revision: revisionNo });
 export const parseChessAnalysisRequest = (body: unknown) =>
@@ -326,7 +380,8 @@ export const parseChessAnalysisRequest = (body: unknown) =>
 
 const objectBody = obj({ kind: objectKind, x: coord, y: coord, width: size, height: size, ...optionalProps, assetHash, transcription });
 const objectPatch = nonEmpty(
-  obj({ x: optional(coord), y: optional(coord), width: optional(size), height: optional(size), ...optionalProps, chessMove: optional(nullable(chessMove)) }),
+  obj({ x: optional(coord), y: optional(coord), width: optional(size), height: optional(size), ...optionalProps,
+    chessMove: optional(nullable(chessMove)), chessNavigate }),
 );
 
 export const objectCommands = {
@@ -342,6 +397,10 @@ export const historyCommands = {
   "canvas.undo": obj({ commandId, kind: lit("canvas.undo"), expectedGestureId: optional(str({ min: 1, max: 160 })) }),
   "canvas.undo_tutor": obj({
     commandId, kind: lit("canvas.undo_tutor"), gestureId: str({ min: 1, max: 160 }),
+    previewToken: pattern(/^[a-f0-9]{64}$/, "expected a preview token"),
+  }),
+  "canvas.confirm_undo": obj({
+    commandId, kind: lit("canvas.confirm_undo"), gestureId: str({ min: 1, max: 160 }),
     previewToken: pattern(/^[a-f0-9]{64}$/, "expected a preview token"),
   }),
   "canvas.redo": obj({ commandId, kind: lit("canvas.redo"), expectedGestureId: optional(str({ min: 1, max: 160 })) }),
@@ -406,12 +465,15 @@ export const canvasHistory = obj({
 const viewport = obj({ x: coord, y: coord, zoom: num({ min: ZOOM_MIN, max: ZOOM_MAX }) });
 const split = nullable(num({ gt: 0, max: 0.999 }));
 
-export const saveViewStateRequest = obj({ viewport, selectedObjectId: nullable(objectIdCheck), split });
+export const saveViewStateRequest = obj({
+  viewport, selectedObjectId: nullable(objectIdCheck), selectedQuestionId: optional(nullable(objectIdCheck)), split,
+});
 export const viewState = obj({
   clientId: str(),
   lessonId: str(),
   viewport,
   selectedObjectId: nullable(str()),
+  selectedQuestionId: optional(nullable(str())),
   split,
   updatedAt: str(),
 });
@@ -427,8 +489,21 @@ export const MARKS_MAX = 50;
 const questionIdCheck = objectIdCheck;
 const point = obj({ x: num(), y: num() });
 
-export const answerCriteria = union("kind", {
-  ring_intersection: obj({
+const questionOptions = (v: unknown, p: string) => {
+  const error = arr(str({ min: 1, max: 400, nonBlank: "A choice must not be blank" }), { min: 2, max: 12 })(v, p);
+  return error ?? (new Set((v as string[]).map((option) => option.trim())).size === (v as string[]).length ? null : `${p}: choices must be distinct`);
+};
+export const choiceIndices = arr(int({ min: 0, max: 11 }), { min: 1, max: 12 });
+const answerDraftInput: Check = (v, p) => isObject(v) && "choices" in v
+  ? obj({ choices: arr(int({ min: 0, max: 11 }), { max: 12 }) })(v, p)
+  : obj({ answer: str({ max: 16_000 }) })(v, p);
+export const answerDraftRequest = obj({
+  version: int({ min: 1 }),
+  lastAttempt: int({ min: 0 }),
+  input: answerDraftInput,
+});
+const rubric = str({ min: 1, max: QUESTION_PROMPT_MAX, nonBlank: "An evaluation rubric must not be blank" });
+const ringCriteria = obj({
     kind: lit("ring_intersection"),
     ringIds: (v, p) => {
       const err = arr(objectIdCheck)(v, p);
@@ -437,13 +512,39 @@ export const answerCriteria = union("kind", {
       return n < 2 || n > 12 ? `${p}: expected 2 to 12 rings` : new Set(v as string[]).size !== n ? `${p}: rings must be distinct` : null;
     },
     tolerance: num({ gt: 0, max: 10_000 }),
-  }),
+});
+const choiceCriteria = (kind: "single_choice" | "multiple_choice"): Check => (v, p) => {
+  const error = obj({ kind: lit(kind), options: questionOptions, key: choiceIndices })(v, p);
+  if (error) return error;
+  const { options, key } = v as { options: string[]; key: number[] };
+  if (kind === "single_choice" && key.length !== 1) return `${p}.key: expected one correct choice`;
+  return new Set(key).size !== key.length || key.some((index) => index >= options.length)
+    ? `${p}.key: expected distinct indices into options` : null;
+};
+
+export const answerCriteria = union("kind", {
+  ring_intersection: ringCriteria,
   numeric: obj({
     kind: lit("numeric"),
     value: num({ min: -1e12, max: 1e12 }),
     tolerance: num({ min: 0, max: 1e9 }),
     unit: optional(str({ min: 1, max: 40, nonBlank: "The unit must not be blank" })),
   }),
+  true_false: obj({ kind: lit("true_false"), key: bool }),
+  single_choice: choiceCriteria("single_choice"),
+  multiple_choice: choiceCriteria("multiple_choice"),
+  open_text: obj({ kind: lit("open_text"), rubric }),
+  code: obj({ kind: lit("code"), rubric }),
+});
+
+const questionPresentation = union("kind", {
+  ring_intersection: ringCriteria,
+  numeric: obj({ kind: lit("numeric"), tolerance: num({ min: 0 }), unit: optional(str()), value: optional(num()) }),
+  true_false: obj({ kind: lit("true_false") }),
+  single_choice: obj({ kind: lit("single_choice"), options: questionOptions }),
+  multiple_choice: obj({ kind: lit("multiple_choice"), options: questionOptions }),
+  open_text: obj({ kind: lit("open_text") }),
+  code: obj({ kind: lit("code") }),
 });
 
 /** A topic key: lowercase letters, digits and hyphens ("gps", "fractions"). */
@@ -490,6 +591,7 @@ export const questionCommands = {
     solution: optional(str({ min: 1, max: QUESTION_PROMPT_MAX, nonBlank: "The solution must not be blank" })),
     topic: optional(topicCheck),
     target: optional(obj({ observationId: objectIdCheck, step: stepText, freshFor: optional(objectIdCheck) })),
+    followUpTo: optional(obj({ kind: lit("attempt", "evidence"), id: objectIdCheck })),
     practiceOf: optional(objectIdCheck),
   }),
   "question.record": obj({
@@ -505,7 +607,8 @@ export const questionCommands = {
     questionId: questionIdCheck,
     questionVersion: int({ min: 1 }),
     expectedRevisions: optional(revisionMap),
-    answer: optional(str({ max: 200 })),
+    answer: optional(str({ max: 16_000 })),
+    choices: optional(choiceIndices),
     markIds: optional((v, p) => {
       const err = arr(objectIdCheck)(v, p);
       if (err) return err;
@@ -519,9 +622,10 @@ export const question = obj({
   id: str(),
   lessonId: str(),
   version: int({ min: 1 }),
-  kind: lit("diagram_selection", "numeric"),
+  kind: lit("diagram_selection", "numeric", "true_false", "single_choice", "multiple_choice", "open_text", "code"),
   prompt: str(),
-  criteria: answerCriteria,
+  criteria: questionPresentation,
+  canReveal: optional(bool),
   author,
   turnId: nullable(str()),
   createdAt: str(),
@@ -558,6 +662,10 @@ export const attempt = obj({
           feedback: str(), messageId: str(), attachments: attachmentList })(v, p)
     : isObject(v) && v.kind === "numeric"
       ? obj({ kind: lit("numeric"), status: lit("correct", "incorrect"), correct: bool, given: str(), value: num(), feedback: str() })(v, p)
+    : isObject(v) && v.kind === "choice"
+      ? obj({ kind: lit("choice"), status: lit("correct", "incorrect"), correct: bool, choices: choiceIndices, labels: arr(str()), feedback: str() })(v, p)
+    : isObject(v) && (v.kind === "open_text" || v.kind === "code")
+      ? obj({ kind: lit("open_text", "code"), status: lit("ungraded"), correct: lit(false), feedback: str() })(v, p)
       : obj({
           status: answerStatus,
           correct: bool,
@@ -569,7 +677,7 @@ export const attempt = obj({
           feedback: str(),
         })(v, p),
   submittedAt: str(),
-  offline: optional(obj({ downloadId: objectIdCheck, revealOrder: lit("never", "before", "after") })),
+  offline: optional(obj({ downloadId: objectIdCheck, revealOrder: lit("never", "before", "after"), feedback: optional(str()) })),
   answer: nullable(str()),
   revisionOf: nullable(str()),
   sequence: int({ min: 1 }),
@@ -614,6 +722,7 @@ export const lessonQuestions = obj({
       evidence: arr(evidence),
       status: statusBasis,
       draft: nullable(obj({ questionId: str(), text: str(), updatedAt: str() })),
+      answerDraft: optional(answerDraftInput),
     }),
   ),
 });
@@ -768,6 +877,7 @@ export const bankCard = obj({
 const bankEntryShape = {
   card: bankCard,
   lessonTitle: str(),
+  goalTitles: optional(arr(str())),
   question,
   firstAttempt: nullable(attempt),
   attempts: int({ min: 0 }),
@@ -785,10 +895,12 @@ export const cardRevisit = obj({ ...bankEntryShape, canvasSequence: int({ min: 0
 
 const searchLocation = union("kind", {
   lesson: obj({ kind: lit("lesson"), lessonId: str() }),
-  message: obj({ kind: lit("message"), lessonId: str(), messageId: str() }),
+  message: obj({ kind: lit("message"), lessonId: str(), messageId: str(),
+    attachment: optional(obj({ hash: pattern(/^[a-f0-9]{64}$/, "a SHA-256 hash"), page: int({ min: 0, max: MAX_ATTACHMENT_PAGES }) })),
+  }),
   question: obj({ kind: lit("question"), lessonId: str(), questionId: str(), version: int({ min: 1 }), messageId: nullable(str()) }),
-  object: obj({ kind: lit("object"), lessonId: str(), objectId: str(), revision: revisionNo }),
-  notebook: obj({ kind: lit("notebook"), lessonId: str(), pageId: str(), blockId: optional(str()) }),
+  object: obj({ kind: lit("object"), lessonId: str(), objectId: str(), revision: optional(revisionNo) }),
+  notebook: obj({ kind: lit("notebook"), lessonId: str(), pageId: str(), blockId: optional(str()), passageRevision: optional(revisionNo) }),
   card: obj({ kind: lit("card"), lessonId: str(), cardId: str(), questionVersion: int({ min: 1 }) }),
 });
 
@@ -797,7 +909,7 @@ export const searchResponse = obj({
   filter: lit("all", "lessons", "diagrams", "cards"),
   results: arr(obj({
     key: str(),
-    kind: lit("lesson", "message", "question", "diagram", "card", "notebook"),
+    kind: lit("lesson", "message", "question", "diagram", "card", "notebook", "asset"),
     title: str(),
     snippet: str(),
     lessonId: str(),
@@ -819,7 +931,7 @@ const boundedArray = (check: Check, min: number, max: number): Check => (v, p) =
 const notebookTitle = str({ max: NOTEBOOK_TITLE_LIMIT, nonBlank: "Page title must not be blank" });
 const notebookPassage = str({ max: NOTEBOOK_PASSAGE_LIMIT });
 const notebookSource = obj({ turnId: objectIdCheck, messageId: objectIdCheck, canvasSequence: int({ min: 1 }) });
-const notebookObjectIds = boundedArray(objectIdCheck, 1, 12);
+const notebookObjectIds = boundedArray(objectIdCheck, 1, NOTEBOOK_DIAGRAM_OBJECT_LIMIT);
 const notebookBlocks = (meta: Record<string, Check>) => boundedArray(union("kind", {
   passage: obj({ id: objectIdCheck, kind: lit("passage"), text: notebookPassage, ...meta }),
   diagram: obj({ id: objectIdCheck, kind: lit("diagram"), objectIds: notebookObjectIds, ...meta }),
@@ -891,7 +1003,10 @@ export const lessonCommand = union("kind", {
   "turn.cancel": cancelTurnCommand,
   "turn.retry": retryTurnCommand,
   "asset.place": obj({ commandId, kind: lit("asset.place"), page: attachmentSource.page, hash: pattern(/^[a-f0-9]{64}$/, "a SHA-256 hash"), x: coord, y: coord }),
-  "canvas.keep_reply": obj({ commandId, kind: lit("canvas.keep_reply"), messageId: objectIdCheck, x: coord, y: coord }),
+  "canvas.keep_reply": obj({
+    commandId, kind: lit("canvas.keep_reply"), messageId: objectIdCheck, x: coord, y: coord, reuseExisting: optional(lit(true)),
+  }),
+  "study.change_decide": obj({ commandId, kind: lit("study.change_decide"), proposalId: objectIdCheck, decision: lit("accept", "dismiss") }),
   ...objectCommands,
   ...historyCommands,
   ...questionCommands,
@@ -923,6 +1038,7 @@ function event(type: string, result: Check): Check {
 
 const exploration = obj({
   lessonId: str(), parentId: str(), title: str(), anchor: message, canvasSequence: int({ min: 1 }), saved: lit(true, false),
+  offeredByTutor: optional(lit(true)),
 });
 
 export const lessonEvent = union("type", {
@@ -935,19 +1051,27 @@ export const lessonEvent = union("type", {
   "turn.failed": event("turn.failed", obj({ turn, error: errorBody })),
   "canvas.focus": event("canvas.focus", obj({ ...objectReference, turnId: str() })),
   "canvas.highlight": event("canvas.highlight", obj({ ...objectReference, turnId: str() })),
-  "object.created": event("object.created", obj({ object: canvasObject, revision: revisionMeta })),
-  "object.updated": event("object.updated", obj({ object: canvasObject, revision: revisionMeta })),
+  "object.created": event("object.created", obj({ object: canvasObject, revision: revisionMeta, requestWiderCanvas: optional(lit(true)) })),
+  "object.updated": event("object.updated", obj({ object: canvasObject, revision: revisionMeta, requestWiderCanvas: optional(lit(true)) })),
   "object.deleted": event("object.deleted", obj({ object: canvasObject, revision: revisionMeta })),
-  "object.restored": event("object.restored", obj({ object: canvasObject, revision: revisionMeta })),
+  "object.restored": event("object.restored", obj({ object: canvasObject, revision: revisionMeta, requestWiderCanvas: optional(lit(true)) })),
   "question.opened": event("question.opened", obj({ question })),
   "attempt.submitted": event("attempt.submitted", obj({ attempt })),
+  "attempt.feedback": event("attempt.feedback", obj({ attemptId: objectIdCheck, feedback: str() })),
   "evidence.recorded": event("evidence.recorded", obj({ evidence })),
   "observation.recorded": event("observation.recorded", obj({ observation })),
   "exploration.origin": event("exploration.origin", exploration),
   "exploration.changed": event("exploration.changed", exploration),
   "exploration.suggested": event("exploration.suggested", obj({ messageId: str(), topic: str() })),
   "study.changed": event("study.changed", obj({ revision: int({ min: 1 }),
-    change: lit("created", "research", "proposed", "edited", "archived", "started", "rescheduled") })),
+    change: lit("created", "research", "proposed", "edited", "archived", "started", "rescheduled", "diagnostic_finished") })),
+  "study.diagnostic_finished": event("study.diagnostic_finished", obj({ goalId: objectIdCheck, finishedAt: str() })),
+  "study.change_proposal": event("study.change_proposal", obj({
+    id: objectIdCheck, messageId: str(), goalId: str(), goalTitle: str(), revision: int({ min: 1 }),
+    activityId: str(), fromMinutes: int({ min: 1 }), toMinutes: int({ min: 1 }),
+    schedule: arr(obj({ activityId: str(), title: str(), from: nullable(str()), to: nullable(str()) }), { min: 1, max: 16 }),
+    status: lit("pending", "applied", "dismissed", "stale"),
+  })),
   "card.saved": event("card.saved", obj({ card: bankCard })),
   "notebook.page_changed": event("notebook.page_changed", obj({ pageId: objectIdCheck, page: nullable(notebookPage) })),
   "notebook.reordered": event("notebook.reordered", obj({ pageIds: notebookPageIds })),
@@ -990,7 +1114,17 @@ export function parseTutorRouting(value: unknown): TutorRouting {
 
 const settingsFields = { commandId, expectedSequence: int({ min: 0 }) };
 const promptId = pattern(/^[a-zA-Z0-9_-]{1,128}$/, "a prompt ID");
-const promptFields = { id: promptId, title: str({ max: 120, nonBlank: "Enter a prompt name" }), text: str({ max: 12000, nonBlank: "Enter instructions" }) };
+function promptString(max: number, nonBlank: string): Check {
+  const validate = str({ max, nonBlank });
+  return (value, path) => validate(value, path) ??
+    (/[\uD800-\uDFFF]/u.test(value as string) ? `${path}: expected valid Unicode text` : null);
+}
+
+export const promptContent = {
+  title: promptString(120, "Enter a prompt name"),
+  text: promptString(12000, "Enter instructions"),
+};
+const promptFields = { id: promptId, ...promptContent };
 const preferenceChecks = {
   explanation: lit("concise", "balanced", "detailed"),
   examples: lit("early", "when-useful", "after-explanation"),
@@ -1019,6 +1153,9 @@ const settingsCommands = {
   "learning.topic_reset": obj({ ...learningTopic, kind: lit("learning.topic_reset") }),
   "learning.observation_edit": obj({ ...learningId, kind: lit("learning.observation_edit"), interpretation: interpretationText }),
   "learning.observation_revert": obj({ ...learningId, kind: lit("learning.observation_revert") }),
+  "learning.lesson_archive": obj({ ...learningId, kind: lit("learning.lesson_archive"), archived: bool }),
+  "learning.focus_archive": obj({ ...learningTopic, kind: lit("learning.focus_archive"), archived: bool }),
+  "learning.focus_delete": obj({ ...learningTopic, kind: lit("learning.focus_delete") }),
   "learning.goal_archive": obj({ ...learningGoal, kind: lit("learning.goal_archive"), archived: bool }),
   "learning.goal_delete": obj({ ...learningGoal, kind: lit("learning.goal_delete") }),
   "learning.review_intervals": obj({ ...learningGoal, kind: lit("learning.review_intervals"), intervals: reviewIntervals }),
@@ -1061,9 +1198,10 @@ export const parseTutorComposition = (v: unknown, id: string) => ({
   commandId: id,
 });
 
-export const parseRenameAsset = (v: unknown) => parse<{ name: string }>(obj({
-  name: attachmentSource.name,
-}), v, "body");
+export const parseUpdateAsset = (v: unknown) => parse<{ name?: string; caption?: string }>(nonEmpty(obj({
+  name: optional(attachmentSource.name),
+  caption: optional(str({ max: MAX_ASSET_CAPTION })),
+})), v, "body");
 
 export const parseSaveDraft = (v: unknown) => parse<{ text: string }>(saveDraftRequest, v, "body");
 export const parseSaveViewState = (v: unknown) => parse<SaveViewStateRequest>(saveViewStateRequest, v, "body");
@@ -1128,7 +1266,7 @@ export const parseExplorationCommand = (value: unknown) => parse<import("@learnt
   "exploration.save": obj({ kind: lit("exploration.save"), commandId }),
 }), value, "body");
 
-export const parseExplorationSuggestion = (value: unknown) =>
+export const parseExplorationTopic = (value: unknown) =>
   parse<{ topic: string }>(obj({ topic: studyText(100) }), value, "args");
 
 const publicLink: Check = (value, path) => {
@@ -1143,18 +1281,23 @@ const publicLink: Check = (value, path) => {
   return `${path}: enter an HTTP or HTTPS link without credentials`;
 };
 
-const studyProposal = obj({
+const studyActivity = {
+  id: activityId, title: studyText(120), description: studyText(800),
+  minutes: boundedInt(1, STUDY_ACTIVITY_MAX_MINUTES), skillId: objectIdCheck,
+  sourceIndexes: listOf(boundedInt(0, 11), 1, 12),
+  prerequisiteIds: optional(listOf(activityId, 0, 15)),
+};
+const studyProposal = (activity: Check) => obj({
   summary: studyText(1800),
-  sources: listOf(obj({ title: studyText(200), url: publicLink, kind: lit(...STUDY_SOURCE_KINDS) }), 1, 12),
-  activities: listOf(obj({
-    id: activityId, title: studyText(120), description: studyText(800),
-    minutes: boundedInt(1, 1440), skillId: objectIdCheck,
-    sourceIndexes: listOf(boundedInt(0, 11), 1, 12),
-  }), 1, 16),
+  sources: listOf(obj({
+    title: studyText(200), url: publicLink, kind: lit(...STUDY_SOURCE_KINDS),
+    publishedOn: optional(calendarDate), updatedOn: optional(calendarDate), accessedOn: optional(calendarDate),
+  }), 1, 12),
+  activities: listOf(activity, 1, 16),
 });
 
 export function parseStudyProposal(value: unknown): StudyProposal {
-  const proposal = parse<StudyProposal>(studyProposal, value, "args");
+  const proposal = parse<StudyProposal>(studyProposal(obj({ ...studyActivity, conceptId: optional(objectIdCheck) })), value, "args");
   const ids = new Set(["diagnostic"]);
   for (const activity of proposal.activities) {
     if (ids.has(activity.id)) throw new InvalidPayload("Use a distinct activity ID other than diagnostic.");
@@ -1163,6 +1306,17 @@ export function parseStudyProposal(value: unknown): StudyProposal {
       || new Set(activity.sourceIndexes).size !== activity.sourceIndexes.length) {
       throw new InvalidPayload("Each activity needs distinct indexes of sources in the proposal.");
     }
+  }
+  ids.delete("diagnostic");
+  const prior = new Set<string>();
+  for (const { id, prerequisiteIds = [] } of studyActivityOrder(proposal.activities)) {
+    if (new Set(prerequisiteIds).size !== prerequisiteIds.length || prerequisiteIds.some((entry) => !ids.has(entry))) {
+      throw new InvalidPayload("Prerequisites must be distinct activity IDs in the same plan.");
+    }
+    if (prerequisiteIds.some((entry) => !prior.has(entry))) {
+      throw new InvalidPayload("Study prerequisites cannot form a cycle.");
+    }
+    prior.add(id);
   }
   return proposal;
 }
@@ -1178,33 +1332,81 @@ const sharedTimeline = union("kind", {
     return null;
   } }),
 });
-const sharedStudy = obj({
-  format: lit("learnt.study-plan"), version: lit(1),
+const sharedStudyFields = {
+  format: lit("learnt.study-plan"),
   target: obj({ title: studyText(120), description: studyText(2400), deadline: calendarDate, timezone }),
-  proposal: studyProposal, timeline: sharedTimeline,
-  prompt: optional(obj({ title: promptFields.title, text: promptFields.text })),
+  proposal: studyProposal(obj(studyActivity)), timeline: sharedTimeline,
   guidance: optional(str({ max: 12000, nonBlank: "enter guidance" })),
+};
+const sharedPrompt = obj({ title: promptFields.title, text: promptFields.text });
+const milestoneIds = listOf(activityId, 0, 16);
+const sharedStudyV1 = obj({ ...sharedStudyFields, version: lit(1), prompt: optional(sharedPrompt) });
+const sharedStudyV2 = obj({
+  ...sharedStudyFields, version: lit(2),
+  prompts: listOf(sharedPrompt, 0, FOCUS_BUNDLE_PROMPT_LIMIT),
+  activePrompt: optional(boundedInt(0, FOCUS_BUNDLE_PROMPT_LIMIT - 1)),
+  milestoneIds,
 });
+const sharedStudy: Check = (value, path) => isObject(value) && value.version === 2
+  ? sharedStudyV2(value, path) : sharedStudyV1(value, path);
 
-export function parseSharedStudy(value: unknown): SharedStudyPlan {
-  const share = parse<SharedStudyPlan>(sharedStudy, value, "share");
+export function parseFocusBundleSelection(value: unknown): FocusBundleSelection {
+  const selection = parse<FocusBundleSelection>(obj({
+    schedule: lit("flexible", "fixed"), activityIds: listOf(activityId, 1, 16), milestoneIds,
+    promptIds: listOf(promptId, 0, FOCUS_BUNDLE_PROMPT_LIMIT), guidance: bool,
+  }), value, "body");
+  for (const ids of [selection.activityIds, selection.milestoneIds, selection.promptIds]) {
+    if (new Set(ids).size !== ids.length) throw new InvalidPayload("Select each item only once.");
+  }
+  if (selection.milestoneIds.some((id) => !selection.activityIds.includes(id))) {
+    throw new InvalidPayload("Each milestone must mark a selected lesson.");
+  }
+  return selection;
+}
+
+export function parseSharedStudy(value: unknown): StudyShare {
+  const share = parse<StudyShare>(sharedStudy, value, "share");
+  if (Buffer.byteLength(JSON.stringify(share)) > STUDY_SHARE_MAX_BYTES) {
+    throw new InvalidPayload("The focus bundle exceeds 512 KB. Select fewer prompts or lessons.");
+  }
   parseStudyProposal(share.proposal);
+  const ids = share.proposal.activities.map(({ id }) => id);
   if (share.timeline.kind === "fixed") {
     const { dates } = share.timeline;
-    const ids = share.proposal.activities.map(({ id }) => id);
     if (Object.keys(dates).length !== ids.length || ids.some((id) => !Object.hasOwn(dates, id))) {
       throw new InvalidPayload("A fixed timeline needs a date or an unscheduled entry for each activity.");
     }
-
+    const valid = fixedStudyDates(share.proposal.activities, dates);
+    if (ids.some((id) => valid[id] !== dates[id])) {
+      throw new InvalidPayload("A fixed timeline must schedule prerequisites before their dependent activities.");
+    }
+  }
+  if (share.version === 2) {
+    if (new Set(share.milestoneIds).size !== share.milestoneIds.length || share.milestoneIds.some((id) => !ids.includes(id))) {
+      throw new InvalidPayload("Each milestone must mark a different lesson in the bundle.");
+    }
+    if (share.activePrompt !== undefined && share.activePrompt >= share.prompts.length) {
+      throw new InvalidPayload("The active prompt must be one of the prompts in the bundle.");
+    }
   }
   return share;
 }
+
+const editStudyTiming = studyCommand("study.edit", { goalId, expectedRevision: studyRevision, timing: obj(studyTiming) });
+const activityDuration = { id: activityId, minutes: boundedInt(1, STUDY_ACTIVITY_MAX_MINUTES) };
+const editStudyDuration = studyCommand("study.edit", {
+  goalId, expectedRevision: studyRevision, activity: obj(activityDuration),
+});
+export const parseStudyChangeSuggestion = (value: unknown) => parse<{ id: string; minutes: number; revision: number }>(
+  obj({ ...activityDuration, revision: studyRevision }), value, "args",
+);
 
 const studyCommands = union("kind", {
   "study.import": studyCommand("study.import", { share: sharedStudy, timing: optional(obj(studyTiming)) }),
   "study.create": studyCommand("study.create", { target: obj({ ...studyTiming, title: studyText(120), description: studyText(2400) }) }),
   "study.research": studyCommand("study.research", { goalId, expectedRevision: optional(studyRevision) }),
-  "study.edit": studyCommand("study.edit", { goalId, expectedRevision: studyRevision, timing: obj(studyTiming) }),
+  "study.edit": (value, path) => isObject(value) && Object.hasOwn(value, "activity")
+    ? editStudyDuration(value, path) : editStudyTiming(value, path),
   "study.archive": studyCommand("study.archive", { goalId, expectedRevision: studyRevision }),
   "study.review": studyCommand("study.review", { goalId, activityId, step: boundedInt(0, 7), fresh: optional(bool) }),
   "study.review_intervals": studyCommand("study.review_intervals", {
@@ -1213,6 +1415,7 @@ const studyCommands = union("kind", {
   }),
   "study.reschedule": studyCommand("study.reschedule", { goalId, expectedRevision: studyRevision, activityId, date: calendarDate }),
   "study.start": studyCommand("study.start", { goalId, activityId: optional(activityId) }),
+  "study.finish_diagnostic": studyCommand("study.finish_diagnostic", { goalId, lessonId: objectIdCheck }),
 });
 
 export const parseStudyTimeUpdate = (value: unknown) => parse<import("@learnt/protocol").StudyTimeUpdate>(union("kind", {
@@ -1242,13 +1445,14 @@ const authoredPrompt = {
   prompt: assessmentText, skill: obj({ id: assessmentLabel, label: assessmentLabel }),
   hint: optional(assessmentText), solution: optional(assessmentText),
 };
+const writtenAssessmentCriteria = { publicCriteria: optional(assessmentText), rubric: assessmentText };
 const assessmentQuestion = union("kind", {
   keep: obj({ kind: lit("keep"), index: int({ min: 0 }) }),
   bank: obj({ kind: lit("bank"), cardId: objectIdCheck }),
   single: obj({ kind: lit("single"), ...authoredPrompt, ...assessmentOptions }),
   multiple: obj({ kind: lit("multiple"), ...authoredPrompt, ...assessmentOptions }),
-  text: obj({ kind: lit("text"), ...authoredPrompt, rubric: assessmentText }),
-  code: obj({ kind: lit("code"), ...authoredPrompt, rubric: assessmentText }),
+  text: obj({ kind: lit("text"), ...authoredPrompt, ...writtenAssessmentCriteria }),
+  code: obj({ kind: lit("code"), ...authoredPrompt, ...writtenAssessmentCriteria }),
 });
 const assessmentAnswer: Check = (value, path) => typeof value === "string"
   ? str({ max: 8000 })(value, path)
@@ -1256,14 +1460,14 @@ const assessmentAnswer: Check = (value, path) => typeof value === "string"
 const assessmentNote = union("kind", {
   vocabulary: obj({ kind: lit("vocabulary"), term: assessmentLabel, text: assessmentText, example: assessmentText }),
   note: obj({ kind: lit("note"), text: assessmentText }),
-  feedback: obj({ kind: lit("feedback"), text: assessmentText }),
+  feedback: obj({ kind: lit("feedback"), text: assessmentText, outcome: optional(lit(...ASSESSMENT_OUTCOMES)) }),
 });
 const assessmentAction = union("kind", {
   ...Object.fromEntries(["advance", "skip", "revise", "pause", "resume", "finish"].map((kind) => [kind, obj({ kind: lit(kind) })])),
   draft: obj({ kind: lit("draft"), answer: assessmentAnswer }),
   submit: obj({ kind: lit("submit"), answer: assessmentAnswer }),
-  clarification: obj({ kind: lit("clarification"), text: assessmentText }),
-  collaboration: obj({ kind: lit("collaboration"), text: assessmentText }),
+  clarification: obj({ kind: lit("clarification"), text: assessmentText, index: optional(int({ min: 0 })) }),
+  collaboration: obj({ kind: lit("collaboration"), text: assessmentText, index: optional(int({ min: 0 })) }),
   reveal: obj({ kind: lit("reveal"), index: int({ min: 0 }) }),
   hint: obj({ kind: lit("hint"), index: int({ min: 0 }) }),
   note: obj({ kind: lit("note"), index: int({ min: 0 }), attemptId: nullable(objectIdCheck), note: assessmentNote }),

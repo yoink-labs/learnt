@@ -12,6 +12,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type Ref
 import {
   HIT_LABEL,
   noMatchText,
+  literalDiagramTitle,
   SEARCH_FILTERS,
   SEARCH_QUERY_MAX,
   searchLink,
@@ -59,10 +60,11 @@ export function openLabel(result: SearchResult): string {
     case "lesson":
       return "Open lesson";
     case "message":
+      return result.kind === "asset" ? "Go to attachment in chat" : "Go to exchange";
     case "question":
-      return "Go to exchange";
+      return "Open question";
     case "object":
-      return `Go to diagram (rev ${result.location.revision})`;
+      return result.location.revision === undefined ? "Go to photo on canvas" : `Go to diagram (rev ${result.location.revision})`;
     case "card":
       return "Revisit card";
     case "notebook":
@@ -71,10 +73,11 @@ export function openLabel(result: SearchResult): string {
 }
 
 /** A result previewed in place: the larger diagram, the equation or the full match, and Open. */
-export function ResultPreview({ result, onOpen, onUse }: {
+export function ResultPreview({ result, onOpen, onUse, useLabel = "Use this passage" }: {
   result: SearchResult;
   onOpen?: (event: MouseEvent<HTMLAnchorElement>) => void;
   onUse?(result: SearchResult): void;
+  useLabel?: string;
 }) {
   return (
     <div className="search-preview" data-testid="search-preview">
@@ -93,7 +96,7 @@ export function ResultPreview({ result, onOpen, onUse }: {
         <p className="search-preview__text"><Snippet text={result.snippet} /></p>
       )}
       {onUse ? (
-        <button type="button" className="btn btn--primary btn--small" onClick={() => onUse(result)}>Use this passage</button>
+        <button type="button" className="btn btn--primary btn--small" onClick={() => onUse(result)}>{useLabel}</button>
       ) : (
         <a className="btn btn--primary btn--small" href={`#${searchLink(result.location)}`} data-testid="search-open" onClick={onOpen}>
           {openLabel(result)}
@@ -116,10 +119,11 @@ export interface SearchResultsProps {
   onSelect(key: string | null): void;
   onAsk?(query: string): void;
   onUse?(result: SearchResult): void;
+  useLabel?: string;
 }
 
 /** The result list, the no-match offer and the in-place preview. Presentational. */
-export function SearchResults({ query, response, loading, error, selected, layout, asking, listRef, onOpen, onSelect, onAsk, onUse }: SearchResultsProps) {
+export function SearchResults({ query, response, loading, error, selected, layout, asking, listRef, onOpen, onSelect, onAsk, onUse, useLabel }: SearchResultsProps) {
   if (error) return <p className="form-error" role="alert">{error}</p>;
   if (!query.trim()) {
     return <p className="meta search-hint">Search lesson titles, chat, notebook passages, captions on diagrams, question cards and equations such as <code>$x^2$</code>.</p>;
@@ -145,14 +149,14 @@ export function SearchResults({ query, response, loading, error, selected, layou
         <li key={r.key} className={`search-hit${r.key === selected ? " search-hit--selected" : ""}`} data-testid="search-hit" data-kind={r.kind}>
           <button type="button" className="search-hit__main" aria-expanded={r.key === selected} onClick={() => onSelect(r.key === selected ? null : r.key)}>
             <span className="search-hit__top">
-              <span className="search-hit__title"><MathText text={r.title} /></span>
+              <span className="search-hit__title">{literalDiagramTitle(r) ? r.title : <MathText text={r.title} />}</span>
               <span className="badge search-badge">{HIT_LABEL[r.kind]}</span>
             </span>
             {r.kind !== "lesson" && r.snippet && <span className="search-hit__snippet"><Snippet text={r.snippet} /></span>}
             <span className="search-hit__lesson">{r.kind === "lesson" ? "Lesson" : `in ${r.lessonTitle}`}</span>
           </button>
           {r.preview && r.key !== selected && <DiagramThumb result={r} size="small" />}
-          {layout === "panel" && r.key === selected && <ResultPreview result={r} onUse={onUse} />}
+          {layout === "panel" && r.key === selected && <ResultPreview result={r} onUse={onUse} useLabel={useLabel} />}
         </li>
       ))}
     </ul>
@@ -190,7 +194,7 @@ export function LibrarySearch({ initialQuery = "", initialFilter = "all", layout
   layout: "panel" | "page";
   autoFocus?: boolean;
   onAsk?(query: string): void;
-  pick?: { accepts(result: SearchResult): boolean; choose(result: SearchResult): void };
+  pick?: { accepts(result: SearchResult): boolean; choose(result: SearchResult): void; useLabel?: string };
   asking?: boolean;
   onChange?(query: string, filter: SearchFilter): void;
 }) {
@@ -283,6 +287,7 @@ export function LibrarySearch({ initialQuery = "", initialFilter = "all", layout
         onSelect={setSelected}
         onAsk={onAsk}
         onUse={pick?.choose}
+        useLabel={pick?.useLabel}
       />
     </div>
   );

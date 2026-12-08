@@ -1,6 +1,7 @@
 import { createElement, memo, useMemo, type ReactNode } from "react";
 import { parseProse, type ProseNode, type Prose as Document } from "@learnt/protocol/markdown";
 import { Equation } from "../math/MathText.tsx";
+import type { EditEquation } from "../math/equationEdit.ts";
 import "./prose.css";
 
 interface Props {
@@ -8,11 +9,12 @@ interface Props {
   provisional?: boolean;
   copy?: boolean;
   selectableSource?: boolean;
+  onEditEquation?: EditEquation;
   /** Use phrasing elements in existing headings, controls, and short labels. */
   compact?: boolean;
 }
 
-export const Prose = memo(function Prose({ text, provisional, copy, selectableSource, compact }: Props) {
+export const Prose = memo(function Prose({ text, provisional, copy, selectableSource, compact, onEditEquation }: Props) {
   const document = useMemo(() => parseProse(text), [text]);
   const render = (node: ProseNode, key: number): ReactNode => {
     const tag = (name: string, children: ReactNode, props = {}) => createElement(name, { key, ...props }, children);
@@ -38,7 +40,16 @@ export const Prose = memo(function Prose({ text, provisional, copy, selectableSo
       case "code": return block("pre", tag("code", source(node.value, "atomic")));
       case "image": case "imageReference": return source(node.alt, "atomic");
       case "equation": return source(provisional && node.unclosed ? node.value : <Equation latex={node.latex} display={node.display}
-        unclosed={node.unclosed} copy={copy && !provisional} />, "atomic");
+        unclosed={node.unclosed} copy={copy && !provisional}
+        onEdit={onEditEquation && !node.unclosed ? (event) => {
+          const { latex, display, value, position } = node;
+          const width = display ? 2 : 1;
+          const stored = value.slice(width, -width);
+          const lines = latex.split("\n");
+          const quotePrefixes = stored === latex ? undefined : stored.split("\n").map((line, i) =>
+            line.slice(0, line.length - lines[i]!.length));
+          onEditEquation({ start: position.start.offset!, end: position.end.offset!, latex, display, quotePrefixes }, event.currentTarget);
+        } : undefined} />, "atomic");
       case "link": case "linkReference": {
         const href = compact ? undefined : document.link(node);
         return href ? tag("a", children(), { href, target: "_blank", rel: "noopener noreferrer" }) : tag("span", children());

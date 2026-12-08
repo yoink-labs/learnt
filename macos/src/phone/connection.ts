@@ -14,6 +14,7 @@ import {
   type PairResponse,
   type SessionInfo,
 } from '@learnt/protocol';
+import type { AssetSource } from '../AssetImage';
 import type { HostConnection } from '../host';
 import { openDeviceSocket, openRemoteSocket } from './eventSocket';
 import { relayFetch, remoteCrypto } from './relay';
@@ -87,7 +88,7 @@ export async function exchangeCode(baseUrl: string, code: string, linkFingerprin
   };
 }
 
-export type AssetSource = { uri: string; headers?: { Authorization: string } };
+export type { AssetSource };
 export type PhoneConnection = Pick<HostConnection, 'api' | 'openSocket'> & {
   remote?: RemoteClient;
   /** Resolve a canvas asset to an `<Image>` source. In remote mode this fetches over the encrypted channel. */

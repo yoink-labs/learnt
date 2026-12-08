@@ -1,13 +1,13 @@
-import { lessonAssets, removeLessonAsset, renameLessonAsset } from "./lessonAssets.ts";
+import { lessonAssets, removeLessonAsset, updateLessonAsset } from "./lessonAssets.ts";
 import { AssetStore, readImage } from "./assets.ts";
 /** The host: versioned API, event WebSocket, bootstrap exchange and the built web UI, all on one origin. */
 import { closeSync, constants, mkdirSync, openSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createServer, STATUS_CODES, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { hostname } from "node:os";
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Duplex } from "node:stream";
-import { MAX_RELAY_FRAME, PAIRED_DEVICE, RELAY_DEVICE, REMOTE_PATH, SEARCH_FILTERS, isBankCommand, isCoachingCommand, isHistoryCommand, isObjectCommand, isObservationCommand, isQuestionCommand, type PairingOffer, type RemoteOffer, type ServerFrame, type TutorInfo } from "@learnt/protocol";
+import { CHESS_CAPABILITY, MAX_RELAY_FRAME, OPEN_TEXT_PRACTICE_V1, PAIRED_DEVICE, RELAY_DEVICE, REMOTE_PATH, SEARCH_FILTERS, isBankCommand, isCoachingCommand, isHistoryCommand, isObjectCommand, isObservationCommand, isQuestionCommand, notebookSourceLink, searchLink, type HostDiagnostics, type PairingOffer, type RemoteOffer, type ServerFrame, type TutorInfo } from "@learnt/protocol";
 import type { TutorAdapter } from "@learnt/bridge";
 import { WebSocketServer, type WebSocket } from "ws";
 import {
@@ -24,22 +24,26 @@ import {
 import { EventBus, type Subscriber } from "./bus.ts";
 import { CanvasStore, canvasRoute, LEARNER } from "./canvas.ts";
 import { dbPath, type Settings } from "./config.ts";
+import { ChessAnalysisStore } from "./chessAnalysis.ts";
 import { Database, lockLibrary } from "./db.ts";
+import { currentRequestId, logFailure, requestIdHeader, statusFailure, withRequestLog, type RequestLog } from "./diagnostics.ts";
 import { deviceName, DeviceStore, lanAddresses, PairingManager, type PairingCode } from "./devices.ts";
 import {
   InvalidPayload,
+  objectIdCheck,
+  parse,
   parseClientFrame,
   parseChessAnalysisRequest,
   parseCreateLesson,
   parseExplorationCommand,
   parseLessonCommand,
   parseStudyCommand,
-  parseSharedStudy,
+  parseSharedStudy, parseFocusBundleSelection,
   parseSettingsCommand,
   parseStudyTimeUpdate,
   parseAssessmentCommand,
   parseTutorRouting,
-  parseRenameAsset,
+  parseUpdateAsset,
   pyStrip,
   SCHEMA_VERSION,
 } from "./protocol.ts";
@@ -47,8 +51,9 @@ import { NotebookStore, notebookRoute } from "./notebook.ts";
 import { QuestionStore, questionRoute } from "./questions.ts";
 import { ObservationStore, observationRoute } from "./observations.ts";
 import { BankStore, bankRoute } from "./bank.ts";
-import { parseInstallPackage, parsePackActivity, parsePackExport, parsePackageSource } from "./packageProtocol.ts";
+import { parseInstalledPack, parseInstallPackage, parseLessonPackExport, parsePackActivity, parsePackExport, parsePackageSource, parseUninstallCapability } from "./packageProtocol.ts";
 import { PackageStore } from "./packages.ts";
+import { CuratedCatalog } from "./packageCatalog.ts";
 import { ChessAnalyzer } from "./stockfish.ts";
 import { CodeRuns, parseCodeRunCursor, parseStartCodeRun } from "./codeRuns.ts";
 import { parseClientId, parseReadingUpdate, ReadingStore } from "./reading.ts";
@@ -66,6 +71,7 @@ import { TurnService } from "./turns.ts";
 import { CoachingService } from "./coaching.ts";
 import { HostRemote } from "./remote.ts";
 import type { WorkClock } from "./workPause.ts";
+import { deleteLibraryLesson, lessonDeletionPreview } from "./lessonDeletion.ts";
 import { openPersonalBackup, PersonalBackupError, restoredLibraries, savePersonalBackup } from "./personalBackup.ts";
 
 export const API = "/api/v1";
@@ -90,6 +96,7 @@ const MIME: Record<string, string> = {
 
 function sendJson(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
   const data = JSON.stringify(body);
+  if (status >= 400) logFailure(statusFailure(status), status);
   res.writeHead(status, { "content-type": "application/json", "content-length": Buffer.byteLength(data), ...headers });
   res.end(data);
 }
@@ -99,6 +106,7 @@ function sendError(res: ServerResponse, status: number, code: string, message: s
 }
 
 function sendHtml(res: ServerResponse, status: number, html: string): void {
+  if (status >= 400) logFailure(statusFailure(status), status);
   res.writeHead(status, { "content-type": "text/html; charset=utf-8", "content-length": Buffer.byteLength(html) });
   res.end(html);
 }
@@ -194,11 +202,13 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     throw err;
   }
   const store = new Store(db, settings.adapter);
-  const packages = new PackageStore(db);
+  const catalog = new CuratedCatalog(settings.catalogUrl);
+  const assets = new AssetStore(db, settings.dataDir);
+  const packages = new PackageStore(db, () => catalog.packages(), undefined, assets);
   const canvas = new CanvasStore(store, packages);
   const chess = new ChessAnalyzer(packages);
+  const chessAnalysis = new ChessAnalysisStore(db, canvas, chess);
   const codeRuns = new CodeRuns(store, canvas, opts.codeTimeoutMs);
-  const assets = new AssetStore(db, settings.dataDir);
   const questions = new QuestionStore(store, canvas);
   const observations = new ObservationStore(store, questions);
   const bank = new BankStore(store, canvas);
@@ -214,10 +224,14 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   auth.devices = devices;
   const pairing = new PairingManager(devices, settings.pairingTtl);
   const bus = new EventBus();
-  const adapter = opts.adapter ?? loadAdapter(settings.adapter, settings.dataDir);
+  const adapterEnv = settings.daexRuntime
+    ? { ...process.env, LEARNT_DAEX_RUNTIME: settings.daexRuntime }
+    : process.env;
+  const adapter = opts.adapter ?? loadAdapter(settings.adapter, settings.dataDir, adapterEnv);
   const coaching = new CoachingService(canvas, questions, observations, bus, adapter, opts.workClock);
   const turns = new TurnService(store, bus, adapter, opts.openTimeoutMs, opts.idleTimeoutMs);
   const concepts = new ConceptStore(store, turns);
+  turns.concepts = concepts;
   turns.canvas = canvas;
   turns.assets = assets;
   turns.questions = questions;
@@ -227,13 +241,14 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   turns.notebook = notebook;
   const librarySettings = new LibrarySettings(store, turns.router, observations);
   turns.librarySettings = librarySettings;
-  const study = new StudyStore(store, questions, librarySettings);
+  const study = new StudyStore(store, questions, librarySettings, concepts);
   turns.study = study;
   const practice = new OfflinePractice(store, canvas, questions, assets, study, devices.fingerprint,
     adapter, turns.router, opts.practiceSelectionTimeoutMs);
-  const assessments = new AssessmentStore(db, canvas, study);
+  const assessments = new AssessmentStore(db, canvas, study, adapter, turns.router, opts.idleTimeoutMs);
   turns.assessments = assessments;
   const explorations = new ExplorationStore(store, canvas, study);
+  turns.explorations = explorations;
   const guard = new HostOriginGuard(loopbackHosts(settings.port, settings.extraHosts));
   const lanGuard = new LanGuard(settings.port);
   let boundPort = settings.port;
@@ -309,8 +324,20 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     }
     const lessonId = url.searchParams.get("lesson") ?? "";
     store.lessonRow(lessonId);
+    const attemptId = url.searchParams.get("attempt");
+    const questionId = url.searchParams.get("question");
+    const version = Number(url.searchParams.get("version"));
+    const messageId = url.searchParams.get("message");
+    const at = url.searchParams.get("at");
+    const canvasSequence = Number(at);
+    const question = questionId && Number.isSafeInteger(version) && version >= 1;
+    const source = !attemptId && !question && messageId && at && /^\d+$/.test(at) && Number.isSafeInteger(canvasSequence);
+    const lessonPath = searchLink({ kind: "lesson", lessonId });
+    const path = attemptId ? `${lessonPath}?attempt=${encodeURIComponent(attemptId)}` : question
+      ? searchLink({ kind: "question", lessonId, questionId, version, messageId: null })
+      : source ? notebookSourceLink(lessonId, { messageId, canvasSequence }) : lessonPath;
     res.writeHead(303, {
-      location: "/?mac=1#/lessons/" + encodeURIComponent(lessonId),
+      location: `/?mac=1${attemptId ? "&attemptPreview=1" : source ? "&notebookSource=1" : ""}#${path}`,
       "set-cookie": `${SESSION_COOKIE}=${session}; HttpOnly; Path=/; SameSite=strict`,
       "cache-control": "no-store",
       "referrer-policy": "no-referrer",
@@ -326,12 +353,34 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
         withTimeout(adapter.readiness(), TUTOR_TIMEOUT_MS, "readiness"),
         withTimeout(adapter.catalog(), TUTOR_TIMEOUT_MS, "catalog"),
       ]);
+      if (!readiness.ready) logFailure("provider_unavailable");
       return { adapter: settings.adapter, readiness, models, ...config() };
     } catch (err) {
+      logFailure("provider_unavailable");
       const detail = err instanceof Error ? err.message : String(err);
       return { adapter: settings.adapter, readiness: { ready: false, adapter: settings.adapter, provider: null, detail },
         models: [], ...config() };
     }
+  }
+
+  async function diagnostics(): Promise<HostDiagnostics> {
+    let readable = false;
+    try {
+      db.checkReadability();
+      readable = true;
+    } catch {
+      logFailure("database_unreadable");
+    }
+
+    let ready = false;
+    try {
+      ready = (await withTimeout(adapter.readiness(), TUTOR_TIMEOUT_MS, "readiness")).ready === true;
+    } catch {
+      // Adapter exceptions may contain local paths or credentials.
+    }
+    if (!ready) logFailure("provider_unavailable");
+
+    return { host: { reachable: true }, database: { readable }, provider: { ready, demo: settings.adapter === "demo" } };
   }
 
   // ------------------------------------------------------------ phone pairing
@@ -455,6 +504,9 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     connection: Route = "loopback",
   ): Promise<void> {
     const principal = requireSession(req, connection);
+    const expectedLibrary = req.headers["x-learnt-library"];
+    if (expectedLibrary && expectedLibrary !== devices.fingerprint) return sendError(res, 409, "conflict", "Library changed");
+
     const route = path.slice(API.length);
     const get = method === "GET" || method === "HEAD";
     if (route === "/remote/relay" && method === "POST") {
@@ -472,6 +524,15 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     if (devicesRoute(principal, res, method, route)) return;
     const backupRoute = /^\/library\/personal-backup\/(save|preview|restore|restored)$/.exec(route);
     if (backupRoute) return personalBackup(req, res, principal, method, backupRoute[1]!);
+    const deletion = /^\/library\/data\/lessons\/([^/]+)$/.exec(route);
+    if (deletion && (get || method === "DELETE")) {
+      if (principal.kind === "device") return sendError(res, 403, "forbidden", "Manage library deletion on the Mac host.");
+      const id = decodeURIComponent(deletion[1]!);
+      if (get) return sendJson(res, 200, lessonDeletionPreview(store, id), { "cache-control": "no-store" });
+      const confirmation = req.headers["if-match"]?.match(/^"([a-f0-9]{64})"$/)?.[1];
+      deleteLibraryLesson(store, id, confirmation);
+      return sendJson(res, 200, { deleted: true }, { "cache-control": "no-store" });
+    }
 
     if (route === "/assets" && method === "POST") {
       const bytes = await readImage(req);
@@ -500,6 +561,11 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       if (!get) return sendError(res, 405, "bad_request", "Method not allowed");
       return sendJson(res, 200, { ok: true, schemaVersion: SCHEMA_VERSION });
     }
+    if (route === "/diagnostics") {
+      if (principal.kind === "device") return sendError(res, 403, "forbidden", "Open diagnostics on the Mac host.");
+      if (!get) return sendError(res, 405, "bad_request", "Method not allowed");
+      return sendJson(res, 200, await diagnostics(), { "cache-control": "no-store" });
+    }
     if (route === "/session" && get) {
       return sendJson(res, 200, {
         authenticated: true,
@@ -525,6 +591,10 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     }
     if (route === "/settings/commands" && method === "POST") {
       const command = parseSettingsCommand(await readJson(req));
+      if (principal.kind === "device" && (command.kind === "learning.lesson_archive" ||
+        command.kind === "learning.focus_archive" || command.kind === "learning.focus_delete")) {
+        return sendError(res, 403, "forbidden", "Manage lesson and focus lifecycle on the Mac host.");
+      }
       const prior = librarySettings.replay(command);
       if (prior) return sendJson(res, 200, prior);
       const models = command.kind === "routing.set" && (command.routing.tutors.length || command.routing.backgroundModel)
@@ -547,22 +617,41 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     if (route === "/settings/instructions" && get) {
       return sendJson(res, 200, librarySettings.effective(query.get("lesson"), query.get("focus") ?? undefined), { "cache-control": "no-store" });
     }
-    if (route === "/catalog" && get) return sendJson(res, 200, packages.catalog());
+    if (route === "/catalog" && get) {
+      await catalog.refresh();
+      return sendJson(res, 200, catalog.summaries(), { "cache-control": "no-store" });
+    }
     const packDownload = /^\/catalog\/packs\/([^/]+)\/([^/]+)\/download$/.exec(route);
     if (packDownload && get) {
+      await catalog.refresh();
       const pack = packages.downloadPack(packDownload[1]!, packDownload[2]!);
       return sendJson(res, 200, pack, {
+        "cache-control": "no-store",
         "content-disposition": `attachment; filename="${pack.id}-${pack.version}.json"`,
         "x-content-type-options": "nosniff",
       });
     }
     if (route === "/catalog/preview" && method === "POST") {
-      return sendJson(res, 200, packages.preview(parsePackageSource(await readJson(req))));
+      const source = parsePackageSource(await readJson(req));
+      if (source.type === "catalog" && source.kind === "prompt-collection") {
+        return sendJson(res, 200, await catalog.previewCollection(source.id, source.version));
+      }
+      await catalog.refresh();
+      return sendJson(res, 200, packages.preview(source, await packages.inspectAssets(source)));
     }
     if (route === "/catalog/install" && method === "POST") {
-      return sendJson(res, 200, packages.install(parseInstallPackage(await readJson(req))));
+      const command = parseInstallPackage(await readJson(req));
+      await catalog.refresh();
+      return sendJson(res, 200, packages.install(command, await packages.inspectAssets(command.source)));
     }
     if (route === "/library/packages" && get) return sendJson(res, 200, packages.library());
+    if (route === "/library/packages/dependency-issues" && method === "POST") {
+      const selection = parseInstalledPack(await readJson(req));
+      return sendJson(res, 200, { issues: packages.installedDependencyIssues(selection) }, { "cache-control": "no-store" });
+    }
+    if (route === "/library/packages/export-preview" && method === "POST") {
+      return sendJson(res, 200, packages.previewExport(parsePackExport(await readJson(req))), { "cache-control": "no-store" });
+    }
     if (route === "/library/packages/export" && method === "POST") {
       return sendJson(res, 200, packages.exportPack(parsePackExport(await readJson(req))), { "cache-control": "no-store" });
     }
@@ -576,6 +665,9 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       const after = Number(raw);
       if (!/^\d+$/.test(raw) || !Number.isSafeInteger(after)) throw new InvalidPayload("after: expected a non-negative sequence");
       return sendJson(res, 200, packages.events(after));
+    }
+    if (route === "/library/packages/uninstall" && method === "POST") {
+      return sendJson(res, 200, packages.uninstall(parseUninstallCapability(await readJson(req))), { "cache-control": "no-store" });
     }
     if (route === "/tutor/routing" && method === "PUT") {
       const edit = parseTutorRouting(await readJson(req));
@@ -600,7 +692,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       if (!(SEARCH_FILTERS as readonly string[]).includes(filter)) {
         return sendError(res, 400, "bad_request", `filter: expected one of ${SEARCH_FILTERS.join(", ")}`);
       }
-      return sendJson(res, 200, library.search(query.get("q") ?? "", filter as (typeof SEARCH_FILTERS)[number]));
+      return sendJson(res, 200, library.search(query.get("q") ?? "", filter as (typeof SEARCH_FILTERS)[number]), { "cache-control": "no-store" });
     }
     if (route === "/tutor" && get) return sendJson(res, 200, await tutorInfo());
     if (route === "/equations" && get) {
@@ -614,7 +706,8 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       const disconnect = () => client.abort();
       res.once("close", disconnect);
       try {
-        const choices = await practice.choices(query.get("goal"), query.get("goalId"), client.signal);
+        const choices = await practice.choices(query.get("goal"), query.get("goalId"), client.signal,
+          query.get("capability") === OPEN_TEXT_PRACTICE_V1, query.get("singleChoice") === "1", query.get("multipleChoice") === "1");
         if (!client.signal.aborted) return sendJson(res, 200, choices, { "cache-control": "private, no-store" });
         return;
       } finally {
@@ -629,11 +722,17 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       bus.publish(outcome.events);
       return sendJson(res, 200, outcome.receipt, { "cache-control": "private, no-store" });
     }
+    const practiceFeedback = /^\/practice\/attempts\/([^/]+)\/feedback$/.exec(route);
+    if (practiceFeedback && method === "POST") {
+      const outcome = await practice.feedback(practiceFeedback[1]!, await readJson(req));
+      bus.publish(outcome.events);
+      return sendJson(res, 200, outcome.receipt, { "cache-control": "private, no-store" });
+    }
     if (route === "/assessments" && get) {
       return sendJson(res, 200, assessments.library(), { "cache-control": "private, no-store" });
     }
     if (route === "/assessments/commands" && method === "POST") {
-      return sendJson(res, 200, assessments.apply(parseAssessmentCommand(await readJson(req))), { "cache-control": "private, no-store" });
+      return sendJson(res, 200, await assessments.apply(parseAssessmentCommand(await readJson(req))), { "cache-control": "private, no-store" });
     }
     const assessmentRun = /^\/assessments\/runs\/([^/]+)$/.exec(route);
     if (assessmentRun && get) {
@@ -652,7 +751,15 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     if (route === "/study/preview" && method === "POST") {
       return sendJson(res, 200, parseSharedStudy(await readJson(req)), { "cache-control": "no-store" });
     }
+    const exportOptions = /^\/study\/([^/]+)\/export\/options$/.exec(route);
+    if (exportOptions && get) {
+      return sendJson(res, 200, study.focusBundleOptions(decodeURIComponent(exportOptions[1]!)), { "cache-control": "no-store" });
+    }
     const exportRoute = /^\/study\/([^/]+)\/export$/.exec(route);
+    if (exportRoute && method === "POST") {
+      const selection = parseFocusBundleSelection(await readJson(req));
+      return sendJson(res, 200, study.exportFocusBundle(decodeURIComponent(exportRoute[1]!), selection), { "cache-control": "no-store" });
+    }
     if (exportRoute && get) {
       const schedule = query.get("schedule") ?? "flexible";
       if (schedule !== "fixed" && schedule !== "flexible") throw new InvalidPayload("Choose a flexible or fixed schedule.");
@@ -684,16 +791,27 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     if (bankResult) return sendJson(res, bankResult.status, bankResult.body);
     const notebookResult = await notebookRoute(notebook, method, route, query, () => readJson(req));
     if (notebookResult) return sendJson(res, notebookResult.status, notebookResult.body);
+    const lessonExportRoute = /^\/lessons\/([^/]+)\/pack-export-preview$/.exec(route);
+    if (lessonExportRoute && method === "POST") {
+      const lessonId = decodeURIComponent(lessonExportRoute[1]!);
+      const preview = packages.previewLessonExport(lessonId, parseLessonPackExport(await readJson(req)));
+      return sendJson(res, 200, preview, { "cache-control": "no-store" });
+    }
     const lessonAssetRoute = /^\/lessons\/([^/]+)\/assets(?:\/([a-f0-9]{64}))?$/.exec(route);
     if (lessonAssetRoute) {
       const lessonId = decodeURIComponent(lessonAssetRoute[1]!);
       const hash = lessonAssetRoute[2];
       const page = Number(query.get("page") ?? 0);
       if (!Number.isSafeInteger(page) || page < 0) throw new InvalidPayload("Invalid asset page.");
-      if (get && !hash) return sendJson(res, 200, { assets: lessonAssets(store, lessonId) });
+      if (get && !hash) return sendJson(res, 200, { assets: lessonAssets(store, lessonId) }, { "cache-control": "no-store" });
       if (method === "PATCH" && hash) {
-        renameLessonAsset(store, lessonId, hash, page, pyStrip(parseRenameAsset(await readJson(req)).name));
-        return sendJson(res, 200, { renamed: true });
+        const { name, caption } = parseUpdateAsset(await readJson(req));
+        const edited = {
+          ...(name === undefined ? {} : { name: pyStrip(name) }),
+          ...(caption === undefined ? {} : { caption: pyStrip(caption) }),
+        };
+        updateLessonAsset(store, lessonId, hash, page, edited);
+        return sendJson(res, 200, { ...(name === undefined ? {} : { renamed: true }), caption: edited.caption });
       }
       if (method === "DELETE" && hash) {
         removeLessonAsset(store, lessonId, hash, page, query.get("confirmation"));
@@ -724,11 +842,18 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
         }
       }
       if (lessonRoute[2] === "chess-analysis") {
-        if (method !== "POST") return sendError(res, 405, "bad_request", "Method not allowed");
-        const { objectId, revision } = parseChessAnalysisRequest(await readJson(req));
-        const board = canvas.atCurrentRevision(lessonId, objectId, revision);
-        if (board.deleted || !board.chess) throw new CommandRejected("not_found", "Chessboard not found in this lesson.", 404);
-        return sendJson(res, 200, await chess.analyze(board.chess));
+        const headers = { "cache-control": "private, no-store" };
+        if (get) {
+          const objectId = parse<string>(objectIdCheck, query.get("objectId"), "objectId");
+          return sendJson(res, 200, {
+            analyses: chessAnalysis.list(lessonId, objectId), capabilityAvailable: packages.capabilityAvailable(CHESS_CAPABILITY),
+          }, headers);
+        }
+        if (method === "POST") {
+          const { objectId, revision } = parseChessAnalysisRequest(await readJson(req));
+          return sendJson(res, 200, await chessAnalysis.analyze(lessonId, objectId, revision), headers);
+        }
+        return sendError(res, 405, "bad_request", "Method not allowed");
       }
       if (lessonRoute[2] === "study-time") {
         const headers = { "cache-control": "private, no-store" };
@@ -749,6 +874,11 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       }
       if (lessonRoute[2] === "commands" && method === "POST") {
         const cmd = parseLessonCommand(await readJson(req));
+        if (cmd.kind === "study.change_decide") {
+          const outcome = study.decideChange(lessonId, cmd);
+          bus.publish(outcome.events);
+          return sendJson(res, 200, outcome.receipt);
+        }
         if (isCoachingCommand(cmd)) {
           const outcome = coaching.apply(lessonId, cmd);
           bus.publish(outcome.events);
@@ -791,7 +921,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
             const sent = store.sendMessageIn(lessonId, cmd, noteId
               ? () => coaching.prepareReply(lessonId, noteId, cmd.commandId)
               : undefined, photoAnswer ? (message) => questions.submitPhotoIn(message, photoAnswer, cmd.commandId) : undefined);
-            if (sent.fresh && !noteId && !cmd.purpose && !cmd.selection && !photoAnswer) {
+            if (sent.fresh && !noteId && !cmd.purpose && !cmd.selection && !photoAnswer && !cmd.freeformQuestion) {
               librarySettings.changeGuidanceIn(lessonId, String(sent.receipt.result.messageId), cmd.text);
             }
             return sent;
@@ -917,9 +1047,11 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       }
       if (err instanceof InvalidPayload) return sendError(res, 400, "bad_request", err.message);
       if (err instanceof URIError) return sendError(res, 400, "bad_request", "Malformed path");
-      console.error(`[learnt] ${method} ${path} failed`, err);
       if (!res.headersSent) sendError(res, 500, "internal", "Internal error");
-      else res.destroy();
+      else {
+        logFailure("internal");
+        res.destroy();
+      }
     }
   }
 
@@ -927,10 +1059,27 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
   const remoteWss = new WebSocketServer({ noServer: true, maxPayload: MAX_RELAY_FRAME });
+  wss.on("headers", (headers) => {
+    const requestId = currentRequestId();
+    if (requestId) headers.push(`${requestIdHeader}: ${requestId}`);
+  });
 
-  function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): void {
+  wss.on("wsClientError", (error, socket, req) => {
+    // ws supplies the rejection body. Preserve its method and version negotiation responses.
+    const status = req.method === "GET" ? 400 : 405;
+    const version = error.message === "Missing or invalid Sec-WebSocket-Version header"
+      ? "Sec-WebSocket-Version: 13, 8\r\n" : "";
+    logFailure("invalid_request", status);
+    socket.once("finish", () => socket.destroy());
+    socket.end(`HTTP/1.1 ${status} ${STATUS_CODES[status]}\r\nConnection: close\r\n` +
+      `Content-Type: text/html\r\nContent-Length: ${Buffer.byteLength(error.message)}\r\n` +
+      `${version}${requestIdHeader}: ${currentRequestId()}\r\n\r\n${error.message}`);
+  });
+
+  function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer, request: RequestLog): void {
     const reject = (status: number, text: string) => {
-      socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+      request.failure(statusFailure(status), status);
+      socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n${requestIdHeader}: ${request.requestId}\r\n\r\n`);
     };
     let path: string;
     try {
@@ -951,11 +1100,22 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       const refused = lanGuard.check(req, true);
       if (refused) return reject(refused.status, refused.status === 401 ? "Unauthorized" : refused.status === 404 ? "Not Found" : "Forbidden");
     } else if (guard.check(req, true)) return reject(403, "Forbidden");
-    wss.handleUpgrade(req, socket, head, (ws) => {
-      ws.on("error", () => ws.terminate());
+    wss.handleUpgrade(req, socket, head, (ws) => events(ws, req, connection, request));
+  }
+
+  function events(ws: WebSocket, req: IncomingMessage, connection: Route, request: RequestLog): void {
+    const unauthorized = () => {
+      request.failure("authentication");
+      ws.close(4401, "unauthorized");
+    };
+    ws.on("error", () => {
+      request.failure("event_transport");
+      ws.terminate();
+    });
+    try {
       // Accept, then close with 4401 so the client can tell "signed out" from "host down".
       const principal = auth.identify(req, connection);
-      if (!principal) return ws.close(4401, "unauthorized");
+      if (!principal) return unauthorized();
       if (principal.kind === "device") {
         const { deviceId } = principal;
         const open = deviceSockets.get(deviceId) ?? new Set<WebSocket>();
@@ -966,11 +1126,11 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
           if (!open.size && deviceSockets.get(deviceId) === open) deviceSockets.delete(deviceId);
         });
       }
-      events(ws, req, connection);
-    });
-  }
-
-  function events(ws: WebSocket, req: IncomingMessage, connection: Route): void {
+    } catch {
+      request.failure("internal");
+      ws.close(1011, "Internal error");
+      return;
+    }
     /** lesson → last sequence delivered on this connection. */
     const sent = new Map<string, number>();
     const send = (frame: ServerFrame) => {
@@ -982,17 +1142,25 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       if (lessonId === null) return;
       const last = sent.get(lessonId);
       if (last === undefined) return;
-      if (!auth.identify(req, connection)) return ws.close(4401, "unauthorized");
-      if (frame.kind === "event") {
-        if (frame.event.sequence <= last) return; // already delivered during replay
-        sent.set(lessonId, frame.event.sequence);
+      try {
+        if (!auth.identify(req, connection)) return unauthorized();
+        if (frame.kind === "event") {
+          if (frame.event.sequence <= last) return; // already delivered during replay
+          sent.set(lessonId, frame.event.sequence);
+        }
+        send(frame);
+      } catch {
+        request.failure("internal");
+        ws.close(1011, "Internal error");
       }
-      send(frame);
     };
 
     function subscribe(lessonId: string, afterSequence: number): void {
       const latest = store.latestSequence(lessonId);
-      if (latest === null) return send({ kind: "error", code: "not_found", message: `Unknown lesson ${lessonId}` });
+      if (latest === null) {
+        request.failure("not_found");
+        return send({ kind: "error", code: "not_found", message: `Unknown lesson ${lessonId}` });
+      }
       if (afterSequence > latest) return send({ kind: "reset", lessonId, reason: "ahead_of_host" });
       // Synchronous from here to the last replayed event, so nothing committed meanwhile can be missed or duplicated.
       let last = afterSequence;
@@ -1007,22 +1175,23 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     }
 
     ws.on("message", (data, isBinary) => {
-      if (!auth.identify(req, connection)) return ws.close(4401, "unauthorized");
-      let frame;
       try {
-        if (isBinary) throw new Error("binary");
-        frame = parseClientFrame(JSON.parse(String(data)));
-      } catch {
-        return send({ kind: "error", code: "bad_frame", message: "Unrecognized frame" });
-      }
-      try {
+        if (!auth.identify(req, connection)) return unauthorized();
+        let frame;
+        try {
+          if (isBinary) throw new Error("binary");
+          frame = parseClientFrame(JSON.parse(String(data)));
+        } catch {
+          request.failure("invalid_frame");
+          return send({ kind: "error", code: "bad_frame", message: "Unrecognized frame" });
+        }
         if (frame.kind === "subscribe") subscribe(frame.lessonId, frame.afterSequence);
         else {
           bus.unsubscribe(frame.lessonId, deliver);
           sent.delete(frame.lessonId);
         }
-      } catch (err) {
-        console.error("[learnt] event frame failed", err);
+      } catch {
+        request.failure("internal");
         send({ kind: "error", code: "internal", message: "Internal error" });
       }
     });
@@ -1033,12 +1202,24 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   }
 
   const server = createServer((req, res) => {
-    handle(req, res).catch((err: unknown) => {
-      console.error("[learnt] request failed", err);
-      res.destroy();
+    withRequestLog("http", (request) => {
+      res.setHeader(requestIdHeader, request.requestId);
+      handle(req, res).catch(() => {
+        request.failure("internal");
+        res.destroy();
+      });
     });
   });
-  server.on("upgrade", upgrade);
+  server.on("upgrade", (req, socket, head) => {
+    withRequestLog("events", (request) => {
+      try {
+        upgrade(req, socket, head, request);
+      } catch {
+        request.failure("internal");
+        socket.destroy();
+      }
+    });
+  });
 
   return {
     settings,
@@ -1079,6 +1260,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       remote.close();
       for (const client of remoteWss.clients) client.terminate();
       remoteWss.close();
+      assessments.close();
       for (const client of wss.clients) client.terminate();
       wss.close();
       await new Promise<void>((done) => {
@@ -1094,8 +1276,8 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       // Stop the embedded tutor runtime (e.g. the DAEX SDK client) before the library closes.
       try {
         await withTimeout(Promise.resolve(adapter.dispose?.()), 3000, "shutdown");
-      } catch (err) {
-        console.warn("[learnt] adapter dispose failed", err);
+      } catch {
+        logFailure("tutor_cleanup");
       } finally {
         db.close();
         lock.close();

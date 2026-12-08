@@ -1,7 +1,9 @@
 import { PACE_LABEL } from "@learnt/protocol";
 import {
+  codeRunStatusText,
   ANSWER_TOLERANCE,
   ringBox,
+  questionSentences,
   notebookBlockInput,
   NOTEBOOK_BLOCK_LIMIT,
   type CanvasObject,
@@ -41,6 +43,13 @@ export * from "./adapt.ts";
 export * from "./bank.ts";
 
 export const DEMO_MODEL = "demo-tutor";
+
+const SAMPLE_TRANSCRIPTION = [
+  { latex: "2x+5=17" },
+  { latex: "2x=13", uncertainty: "The last digit looks like a 3." },
+  { text: "Divide by two.", uncertainty: "The first word is faint." },
+  { latex: "x=6" },
+];
 
 interface DemoThread {
   transient?: boolean;
@@ -94,13 +103,32 @@ export class DemoAdapter implements TutorAdapter {
   send(params: TutorPrompt, sink: TurnSink): void {
     const thread = this.threads.get(params.threadId);
     if (!thread) throw new AdapterError("unknown_thread", `No thread ${params.threadId}`);
+    if (thread.transient && params.turnId.startsWith("practice_feedback_")) {
+      sink.completed("Read through your response and pick one claim. Add a specific example that shows how it works.", DEMO_MODEL);
+      return;
+    }
     if (this.inflight.has(params.turnId)) throw new AdapterError("duplicate_turn", `Turn ${params.turnId} already running`);
     if (params.coaching) {
       demoCoach(params.coaching, sink);
       sink.completed("", DEMO_MODEL);
       return;
     }
-    const makeNotebook = !params.coachingReply && !!sink.tool && /\bnotebook\b/i.test(params.text)
+    if (params.interview) {
+      const { interview } = params;
+      const request = params.text;
+      if (interview.kind === "clarification") {
+        const terms = new Set(request.toLowerCase().match(/[a-z]{4,}/g));
+        const match = interview.requirements.findIndex((requirement) =>
+          requirement.toLowerCase().match(/[a-z]{4,}/g)?.some((word) => terms.has(word)));
+        const reply = /\b(?:hint|solution|correct answer|solve it|answer key)\b/i.test(request)
+          ? "defer" : match === -1 ? "unspecified" : String(match);
+        sink.completed(reply, DEMO_MODEL);
+      } else {
+        sink.completed(`Let’s work through this together. For “${interview.prompt.slice(0, 240)}”, what small test case would help us check your approach?`, DEMO_MODEL);
+      }
+      return;
+    }
+    const makeNotebook = !params.coachingReply && !params.context?.codeRun && !!sink.tool && /\bnotebook\b/i.test(params.text)
       && /\b(add|append|compose|create|edit|make|put|record|revise|save|update|write)\b/i.test(params.text);
     const hasAttachments = !!params.context?.attachments?.length;
     let reply = hasAttachments || params.coachingReply ? "" : makeNotebook ? "I’m putting the explanation in the notebook." : this.compose(thread, params, sink);
@@ -116,10 +144,8 @@ export class DemoAdapter implements TutorAdapter {
       const place = !readOnly && !noPlacement && /(?:put|place|keep|add).*canvas/.test(text);
       const transcribe = !readOnly && !noTranscription && (/transcrib/.test(text) || (!place && /handwrit/.test(text)));
       if (transcribe) {
-        const written = sink.tool({ name: "write_transcription", actionId: "demo-attachment-transcription", args: { lines: [
-          { latex: "2x+5=17" }, { latex: "2x=13", uncertainty: "The last digit looks like a 3." }, { latex: "x=6" },
-        ] } });
-        reply = written.ok ? "I added a sample transcription beside the photo. You can edit the three lines on the canvas."
+        const written = sink.tool({ name: "write_transcription", actionId: "demo-attachment-transcription", args: { lines: SAMPLE_TRANSCRIPTION } });
+        reply = written.ok ? "I added a sample transcription beside the photo. You can edit the lines on the canvas."
           : "I couldn’t add a transcription for that photo.";
       } else if (place) {
         const placed = sink.tool({ name: "place_photo", actionId: "demo-place-attachment", args: {} });
@@ -129,22 +155,25 @@ export class DemoAdapter implements TutorAdapter {
       }
     } else if (!makeNotebook && object?.kind === "image" && selection?.kind === "object" && selection.intent === "transcribe" && sink.tool) {
       const photo = sink.tool({ name: "read_photo", actionId: "demo-photo", args: {} });
-      const written = photo.ok && sink.tool({ name: "write_transcription", actionId: "demo-transcription", args: { lines: [
-        { latex: "2x+5=17" }, { latex: "2x=13", uncertainty: "The last digit looks like a 3." }, { latex: "x=6" },
-      ] } });
-      reply = written && written.ok ? "I added three editable lines beside the photo. Check the last digit on line 2." : "I couldn't add transcription lines for that photo.";
+      const written = photo.ok && sink.tool({ name: "write_transcription", actionId: "demo-transcription", args: { lines: SAMPLE_TRANSCRIPTION } });
+      reply = written && written.ok ? "I added four editable lines beside the photo. Check the last digit on line 2 and the first word on line 3." : "I couldn't add transcription lines for that photo.";
     } else if (!makeNotebook && object?.transcription && sink.tool) {
       sink.tool({ name: "highlight", actionId: "demo-line", args: { objectId: object.id, expectedRevision: object.revision } });
       reply = "Looking at line " + object.transcription.line + ", " + object.text + " What operation connects this step to the one before it?";
     } else if (!makeNotebook && object && sink.tool && !params.coachingReply) {
+      const newLabel = /^rename this label to (.+)$/i.exec(params.text.trim())?.[1];
       const label = sink.tool({
         name: "add_label", actionId: "demo-label",
-        args: { objectId: object.id, expectedRevision: object.revision, text: object.text || "Discussed with the tutor" },
+        args: { objectId: object.id, expectedRevision: object.revision, text: newLabel ?? (object.text || "Discussed with the tutor") },
       });
+      if (newLabel) reply = label.ok ? `I renamed the label to “${newLabel}”.` : "I couldn’t rename the selected label.";
       const revision = label.ok ? (label.value as { revision: number }).revision : object.revision;
       sink.tool({ name: "move_view", actionId: "demo-view", args: { objectId: object.id, expectedRevision: revision } });
     }
 
+    if (hasAttachments && params.context?.codeRun) {
+      reply = [this.compose(thread, params, sink), reply].filter(Boolean).join("\n\n");
+    }
     if (params.coachingReply) {
       const acknowledgment = demoCoachReply(params.coachingReply, sink);
       reply = reply ? `${reply} ${acknowledgment}` : acknowledgment;
@@ -241,8 +270,38 @@ export class DemoAdapter implements TutorAdapter {
    * on an earlier turn opens the reply that follows it.
    */
   private compose(thread: DemoThread, params: TutorPrompt, sink: TurnSink): string {
+    const run = params.context?.codeRun;
+    if (run) {
+      const failed = run.updates.filter((update) => update.type === "test" && !update.result.passed).length;
+      const next = failed
+        ? "Compare the expected and actual values in the first failed test. Which line in the submitted code produced that value?"
+        : "Compare the observed output with what you expected from the submitted code. Which line would you trace first?";
+      return `**Revision ${run.revision.revision} · ${codeRunStatusText[run.status]}**\n\n${next}`;
+    }
     if (params.conceptComparison) return JSON.stringify(demoConceptConnection(params.conceptComparison));
     if (params.study) return demoStudy(thread.lessonId, params.study, sink);
+    const change = params.studyChange;
+    if (change && /\blimit the API integration drill to 20 minutes\b/i.test(params.text)) {
+      const activity = change.activities.find(({ id }) => id === "integration");
+      if (activity && activity.minutes !== 20) {
+        const result = sink.tool?.({
+          name: "propose_study_change", actionId: "demo-study-duration",
+          args: { id: activity.id, minutes: 20, revision: change.revision },
+        });
+        if (result?.ok) return "Let’s give the integration drill 20 minutes and focus on the main API flow. Review how that would affect your schedule below.";
+        if (result?.code === "stale_revision") return "The plan changed while I was preparing the suggestion. Review the current study plan before trying again.";
+      }
+    }
+    if (/^what is idempotency\??$/i.test(params.text.trim())) {
+      const term = "Idempotency";
+      const definition = "Repeating an operation has the same effect as doing it once.";
+      const example = "Setting a light switch to off twice leaves the light off.";
+      sink.tool?.({ name: "save_glossary_term", actionId: "demo-idempotency", args: { term, definition, example } });
+      return `**${term}**\n\n${definition}\n\n**Example**\n\n${example}`;
+    }
+    if (params.freeformQuestion) {
+      return demoReply(params.text, thread.learnerTurns + 1, thread.previous);
+    }
     // S13: keep exchanges worth revisiting in the question bank (first answer wrong, or solved only with help).
     const t = demoTools(sink, params.turnId);
     const saved = t ? demoAutoSave(t, t.ok<LessonQuestions>("read_questions")) : [];
@@ -268,8 +327,8 @@ export class DemoAdapter implements TutorAdapter {
     const practiced = learner?.practice ? demoPractice(thread.lessonId, learner.practice, t?.ok<LessonQuestions>("read_questions") ?? null, sink) : null;
     if (practiced) return practiced;
     const tangent = /^\s*(?:tangent|side question):\s*(.{1,100})/i.exec(text);
-    if (tangent && sink.tool?.({ name: "suggest_exploration", actionId: "demo-exploration", args: { topic: tangent[1]!.trim() } }).ok) {
-      return "We can give that question its own space and come back to your current work. Choose Explore from here to continue there.";
+    if (tangent && sink.tool?.({ name: "create_exploration", actionId: "demo-exploration", args: { topic: tangent[1]!.trim() } }).ok) {
+      return "I made a linked lesson for that question under Explorations. We can continue here and come back to the detour whenever you like.";
     }
     const observe = () => demoObserve(t);
     const ctx = () => t?.ok<TutorLearnerContext>("read_learner_context") ?? learner;
@@ -292,14 +351,15 @@ export class DemoAdapter implements TutorAdapter {
       observe();
       return withHonour(assisted);
     }
-    if (isGpsTopic(text)) {
+    const subject = thread.learnerTurns === 0 ? questionSentences(text).join(" ") : text;
+    if (isGpsTopic(subject)) {
       demoGpsLesson(thread.lessonId, sink);
-      const earlier = recall(ctx());
+      const earlier = recall(thread.learnerTurns === 0 ? learner : ctx());
       return earlier ? `${earlier}\n\n${GPS_REPLY}` : GPS_REPLY;
     }
-    if (isFractionsTopic(text)) {
+    if (isFractionsTopic(subject)) {
       demoFractionsLesson(thread.lessonId, sink);
-      const earlier = recall(ctx());
+      const earlier = recall(thread.learnerTurns === 0 ? learner : ctx());
       return [earlier, FRACTIONS_REPLY, "(Demo tutor — deterministic reply, no model was called.)"].filter(Boolean).join("\n\n");
     }
     // Count only answered turns, so a stopped or failed turn that is retried reads as the same question.

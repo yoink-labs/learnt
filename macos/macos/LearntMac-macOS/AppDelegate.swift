@@ -11,10 +11,10 @@ struct LearntMacApp: App {
   @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
 
   var body: some Scene {
-    Window("learnt", id: "main") {
-      Group {
+    WindowGroup("learnt") {
+      LessonWindow { windowId in
         if let properties = appDelegate.properties {
-          ReactNativeView(factory: appDelegate.reactNativeFactory, properties: properties)
+          ReactNativeView(factory: appDelegate.reactNativeFactory, properties: properties, windowId: windowId)
         } else {
           ProgressView("Opening your library…")
         }
@@ -23,13 +23,10 @@ struct LearntMacApp: App {
     }
     .defaultSize(width: 1100, height: 720)
     .commands {
-      // One lesson window; the standard app, Edit (copy/paste in the composer) and Window menus stay.
-      CommandGroup(replacing: .newItem) {}
       CommandGroup(after: .appInfo) {
         Button("Settings…") {
           NotificationCenter.default.post(name: LearntLaunch.openSettings, object: nil)
         }
-        .keyboardShortcut(",", modifiers: .command)
       }
     }
   }
@@ -95,21 +92,103 @@ struct LaunchHandoff {
 final class LearntLaunch: RCTEventEmitter {
   static let openSettings = Notification.Name("LearntOpenSettings")
   private var settingsObserver: NSObjectProtocol?
+  private var focusObservers: [NSObjectProtocol] = []
+  private var keyMonitor: Any?
+  private var shortcuts: [String: [String: String]] = [:]
+  private var capturingShortcut = Set<String>()
+  fileprivate static let windowRoots = LessonWindowRoots<NSView, NSWindow>(window: { $0.window })
+  private static let keyboardEvent = "LearntKeyboard"
+  private static let focusEvent = "LearntWindowFocus"
   private static let appearanceKey = "learnt.deviceAppearance"
 
-  override func supportedEvents() -> [String]! { [Self.openSettings.rawValue] }
+  override func supportedEvents() -> [String]! { [Self.openSettings.rawValue, Self.keyboardEvent, Self.focusEvent] }
 
   override func startObserving() {
-    settingsObserver = NotificationCenter.default.addObserver(forName: Self.openSettings, object: nil, queue: .main) { [weak self] _ in
-      self?.sendEvent(withName: Self.openSettings.rawValue, body: nil)
+    DispatchQueue.main.async { [weak self] in
+      guard let self, self.keyMonitor == nil else { return }
+      self.settingsObserver = NotificationCenter.default.addObserver(forName: Self.openSettings, object: nil, queue: .main) { [weak self] _ in
+        guard let windowId = Self.windowRoots.id(for: NSApp.keyWindow) else { return }
+        self?.sendEvent(withName: Self.openSettings.rawValue, body: ["windowId": windowId])
+      }
+      self.focusObservers = [
+        (NSWindow.didBecomeKeyNotification, true),
+        (NSWindow.didResignKeyNotification, false),
+        (NSApplication.didBecomeActiveNotification, true),
+        (NSApplication.willResignActiveNotification, false),
+      ].map { name, focused in
+        NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] event in
+          let window = event.object as? NSWindow ?? NSApp.keyWindow
+          guard let windowId = Self.windowRoots.id(for: window) else { return }
+          self?.sendEvent(withName: Self.focusEvent, body: ["windowId": windowId, "focused": focused && NSApp.isActive])
+        }
+      }
+      self.keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+        guard let self else { return event }
+        return self.handleKey(event)
+      }
     }
   }
 
   override func stopObserving() {
-    if let settingsObserver {
-      NotificationCenter.default.removeObserver(settingsObserver)
+    DispatchQueue.main.async { [self] in
+      if let settingsObserver { NotificationCenter.default.removeObserver(settingsObserver) }
+      for observer in focusObservers { NotificationCenter.default.removeObserver(observer) }
+      focusObservers.removeAll()
+      if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+      settingsObserver = nil
+      keyMonitor = nil
+      capturingShortcut.removeAll()
     }
-    settingsObserver = nil
+  }
+
+  @objc(isWindowFocused:resolver:rejecter:)
+  func isWindowFocused(_ windowId: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      resolve(NSApp.isActive && Self.windowRoots.id(for: NSApp.keyWindow) == windowId)
+    }
+  }
+
+  @objc(setShortcuts:values:)
+  func setShortcuts(_ windowId: String, values: [String: String]) {
+    DispatchQueue.main.async { self.shortcuts[windowId] = values.isEmpty ? nil : values }
+  }
+
+  @objc(captureShortcut:active:)
+  func captureShortcut(_ windowId: String, active: Bool) {
+    DispatchQueue.main.async {
+      if active { self.capturingShortcut.insert(windowId) }
+      else { self.capturingShortcut.remove(windowId) }
+    }
+  }
+
+  private func handleKey(_ event: NSEvent) -> NSEvent? {
+    guard let window = event.window, window == NSApp.keyWindow, window.sheetParent == nil,
+          NSApp.modalWindow == nil, let windowId = Self.windowRoots.id(for: window) else { return event }
+    let key = shortcutKey(event)
+    if capturingShortcut.contains(windowId) {
+      // Escape cancels. Tab also leaves capture and continues keyboard navigation.
+      let tab = event.keyCode == 48 && key == nil
+      let cancel = tab || event.keyCode == 53
+      if !event.isARepeat {
+        var body: [String: Any] = ["windowId": windowId]
+        if cancel { body["cancel"] = true }
+        else { body["key"] = key ?? "" }
+        sendEvent(withName: Self.keyboardEvent, body: body)
+      }
+      return tab ? event : nil
+    }
+    guard let key, let action = shortcuts[windowId]?.first(where: { $0.value == key })?.key else { return event }
+    if !event.isARepeat { sendEvent(withName: Self.keyboardEvent, body: ["windowId": windowId, "action": action]) }
+    return nil
+  }
+
+  private func shortcutKey(_ event: NSEvent) -> String? {
+    let modifiers = event.modifierFlags
+    guard modifiers.contains(.command), !modifiers.contains(.control),
+          let text = event.charactersIgnoringModifiers, text.count == 1,
+          let ascii = text.first?.asciiValue, (33...126).contains(ascii) else { return nil }
+    return "Mod+" + (modifiers.contains(.option) ? "Alt+" : "") +
+      (modifiers.contains(.shift) ? "Shift+" : "") + text.uppercased()
   }
 
   @objc(readAppearance:rejecter:)
@@ -122,14 +201,14 @@ final class LearntLaunch: RCTEventEmitter {
     UserDefaults.standard.set(json, forKey: Self.appearanceKey)
   }
 
-  private func practiceFile() throws -> URL {
+  private func offlineFile(_ name: String) throws -> URL {
     let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
     let directory = support.appendingPathComponent(Bundle.main.bundleIdentifier ?? "dev.learnt.mac", isDirectory: true)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-    return directory.appendingPathComponent("offline-practice.json")
+    return directory.appendingPathComponent(name)
   }
 
-  private func practiceContents(_ file: URL) throws -> String? {
+  private func offlineContents(_ file: URL) throws -> String? {
     do {
       return try String(contentsOf: file, encoding: .utf8)
     } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError {
@@ -137,10 +216,39 @@ final class LearntLaunch: RCTEventEmitter {
     }
   }
 
+  @objc(saveLessonPack:filename:json:resolver:rejecter:)
+  func saveLessonPack(_ windowId: String, filename: String, json: String,
+                      resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      guard let window = NSApp.windows.first(where: { Self.windowRoots.id(for: $0) == windowId }) else {
+        reject("E_PACK_EXPORT", "The window that opened this export has closed.", nil)
+        return
+      }
+      let panel = NSSavePanel()
+      panel.title = "Save lesson pack"
+      panel.nameFieldStringValue = filename
+      panel.allowedContentTypes = [.json]
+      panel.isExtensionHidden = false
+      panel.canCreateDirectories = true
+      panel.beginSheetModal(for: window) { result in
+        guard result == .OK, let destination = panel.url else {
+          resolve(false)
+          return
+        }
+        do {
+          try Data(json.utf8).write(to: destination, options: .atomic)
+          resolve(true)
+        } catch {
+          reject("E_PACK_EXPORT", "Could not save the lesson pack.", error)
+        }
+      }
+    }
+  }
+
   @objc(readPractice:rejecter:)
   func readPractice(resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
     do {
-      resolve(try practiceContents(practiceFile()))
+      resolve(try offlineContents(offlineFile("offline-practice.json")))
     } catch {
       reject("E_PRACTICE", "Could not open the practice downloads.", error)
     }
@@ -148,27 +256,61 @@ final class LearntLaunch: RCTEventEmitter {
 
   @objc(writePractice:expected:resolver:rejecter:)
   func writePractice(_ json: String, expected: String?, resolver resolve: RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
+    writeOfflineFile("offline-practice.json", json: json, expected: expected, resolve: resolve, reject: reject)
+  }
+
+  @objc(readRecentLessons:rejecter:)
+  func readRecentLessons(resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
     do {
-      let file = try practiceFile()
+      resolve(try offlineContents(offlineFile("recent-lessons.json")))
+    } catch {
+      reject("E_RECENT_LESSONS", "Could not open saved lessons.", error)
+    }
+  }
+
+  @objc(writeRecentLessons:expected:resolver:rejecter:)
+  func writeRecentLessons(_ json: String, expected: String?, resolver resolve: RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
+    writeOfflineFile("recent-lessons.json", json: json, expected: expected, resolve: resolve, reject: reject)
+  }
+
+  @objc(readHomeQuestions:rejecter:)
+  func readHomeQuestions(resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
+    do {
+      resolve(try offlineContents(offlineFile("home-questions.json")))
+    } catch {
+      reject("E_HOME_QUESTIONS", "Could not open saved Home questions.", error)
+    }
+  }
+
+  @objc(writeHomeQuestions:expected:resolver:rejecter:)
+  func writeHomeQuestions(_ json: String, expected: String?, resolver resolve: RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
+    writeOfflineFile("home-questions.json", json: json, expected: expected, resolve: resolve, reject: reject)
+  }
+
+  private func writeOfflineFile(_ name: String, json: String, expected: String?,
+                                resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
+    do {
+      let file = try offlineFile(name)
       let lock = Darwin.open(file.path + ".lock", O_CREAT | O_RDWR, 0o600)
       guard lock >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
       defer { Darwin.close(lock) }
       guard flock(lock, LOCK_EX) == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
-      guard try practiceContents(file) == expected else {
+      guard try offlineContents(file) == expected else {
         resolve(false)
         return
       }
       try Data(json.utf8).write(to: file, options: .atomic)
       resolve(true)
     } catch {
-      reject("E_PRACTICE", "Could not save the practice downloads.", error)
+      reject("E_OFFLINE_STORAGE", "Could not save offline data.", error)
     }
   }
 
-  fileprivate static var browserSession: String?
-  fileprivate static var hostUrl: String?
+  fileprivate static var browserSessions: [String: String] = [:]
+  fileprivate static var originalOrigin: String?
+  fileprivate static var restoredWebData = WKWebsiteDataStore.nonPersistent()
   private static var handoff: LaunchHandoff?
-  private static var restoredHost: PackagedHost?
+  private static var restoredLibrary: (owner: String, host: PackagedHost, origin: String?)?
 
   static func configure(_ launch: LaunchHandoff) {
     handoff = launch
@@ -181,10 +323,14 @@ final class LearntLaunch: RCTEventEmitter {
     resolve(token)
   }
   @objc(setBrowserSession:hostUrl:resolver:rejecter:)
-  func setBrowserSession(_ token: String, hostUrl: String, resolve: @escaping RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
+  func setBrowserSession(_ token: String, hostUrl: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
     DispatchQueue.main.async {
-      Self.hostUrl = hostUrl
-      Self.browserSession = token
+      if Self.originalOrigin == nil { Self.originalOrigin = hostUrl }
+      guard hostUrl == Self.originalOrigin || hostUrl == Self.restoredLibrary?.origin else {
+        reject("E_BACKUP", "This separate library has closed.", nil)
+        return
+      }
+      Self.browserSessions[hostUrl] = token
       resolve(nil)
     }
   }
@@ -220,38 +366,163 @@ final class LearntLaunch: RCTEventEmitter {
     }
   }
 
-  @objc(startRestoredLibrary:resolver:rejecter:)
-  func startRestoredLibrary(_ dataDir: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+  @objc(chooseLessonPack:maxBytes:resolver:rejecter:)
+  func chooseLessonPack(_ windowId: String, maxBytes: NSNumber, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
     DispatchQueue.main.async {
-      guard Self.restoredHost == nil, let resources = Bundle.main.resourceURL,
+      guard let window = NSApp.keyWindow, Self.windowRoots.id(for: window) == windowId else {
+        reject("E_PACK_FILE", "Use Import lesson pack in the active learnt window.", nil)
+        return
+      }
+      let panel = NSOpenPanel()
+      panel.title = "Choose a private lesson pack"
+      panel.allowedContentTypes = [.json]
+      panel.canChooseDirectories = false
+      panel.allowsMultipleSelection = false
+      panel.beginSheetModal(for: window) { result in
+        guard result == .OK, let file = panel.url else { resolve(nil); return }
+        DispatchQueue.global(qos: .userInitiated).async {
+          let scoped = file.startAccessingSecurityScopedResource()
+          defer { if scoped { file.stopAccessingSecurityScopedResource() } }
+          do {
+            guard try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+              reject("E_PACK_FILE", "Choose a JSON lesson pack file.", nil)
+              return
+            }
+            let handle = try FileHandle(forReadingFrom: file)
+            defer { try? handle.close() }
+            let limit = maxBytes.intValue
+            let data = try handle.read(upToCount: limit + 1) ?? Data()
+            guard data.count <= limit else {
+              reject("E_PACK_FILE", "Lesson pack files must be 512 KB or smaller.", nil)
+              return
+            }
+            guard let json = String(data: data, encoding: .utf8) else {
+              reject("E_PACK_FILE", "This file could not be read as a JSON lesson pack.", nil)
+              return
+            }
+            resolve(json)
+          } catch {
+            reject("E_PACK_FILE", "Could not read the selected lesson pack file.", error)
+          }
+        }
+      }
+    }
+  }
+
+  @objc(startRestoredLibrary:windowId:resolver:rejecter:)
+  func startRestoredLibrary(_ dataDir: String, windowId: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      guard Self.windowRoots.isOpen(windowId) else {
+        reject("E_BACKUP", "The window that opened this backup has closed.", nil)
+        return
+      }
+      guard Self.restoredLibrary == nil else {
+        reject("E_BACKUP", "A separate library is already open in learnt.", nil)
+        return
+      }
+      guard let resources = Bundle.main.resourceURL,
             let release = Bundle.main.object(forInfoDictionaryKey: "LearntPackageRelease") as? String else {
         reject("E_BACKUP", "The packaged Mac app is required to open a separate library.", nil)
         return
       }
       let host = PackagedHost()
-      Self.restoredHost = host
+      Self.restoredLibrary = (windowId, host, nil)
       host.start(resources: resources, release: release, dataDir: dataDir) { reply in
+        guard Self.restoredLibrary?.host === host else {
+          reject("E_BACKUP", "This separate library has closed.", nil)
+          return
+        }
         guard let reply, reply.release == release, let url = reply.hostUrl, let token = reply.token else {
-          _ = Self.stopRestoredHost {}
+          _ = Self.stopRestoredHost(owner: windowId) {}
           reject("E_BACKUP", reply?.error ?? "Could not start the restored library.", nil)
           return
         }
+        Self.restoredLibrary?.origin = url
         resolve(["hostUrl": url, "token": token])
       }
     }
   }
 
-  @objc(closeRestoredLibrary:rejecter:)
-  func closeRestoredLibrary(resolve: @escaping RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
+  @objc(closeRestoredLibrary:resolver:rejecter:)
+  func closeRestoredLibrary(_ windowId: String, resolve: @escaping RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
     DispatchQueue.main.async {
-      if !Self.stopRestoredHost(completion: { resolve(nil) }) { resolve(nil) }
+      if !Self.stopRestoredHost(owner: windowId, completion: { resolve(nil) }) { resolve(nil) }
     }
   }
 
-  fileprivate static func stopRestoredHost(completion: @escaping () -> Void) -> Bool {
-    let host = restoredHost
-    restoredHost = nil
-    return host?.stop(completion: completion) ?? false
+  @objc(savePromptCollection:filename:json:resolver:rejecter:)
+  func savePromptCollection(_ windowId: String, filename: String, json: String,
+                            resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      guard let window = NSApp.windows.first(where: { Self.windowRoots.id(for: $0) == windowId }) else {
+        reject("E_PROMPT_DOWNLOAD", "The window that opened this download has closed.", nil)
+        return
+      }
+      let panel = NSSavePanel()
+      panel.title = "Save teaching prompts"
+      panel.nameFieldStringValue = filename
+      panel.allowedContentTypes = [.json]
+      panel.isExtensionHidden = false
+      panel.canCreateDirectories = true
+      panel.beginSheetModal(for: window) { result in
+        guard result == .OK, let destination = panel.url else { resolve(false); return }
+        do {
+          try Data(json.utf8).write(to: destination, options: .atomic)
+          resolve(true)
+        } catch {
+          reject("E_PROMPT_DOWNLOAD", "Could not save the teaching prompts.", error)
+        }
+      }
+    }
+  }
+
+  @objc(choosePromptCollection:maxBytes:resolver:rejecter:)
+  func choosePromptCollection(_ windowId: String, maxBytes: Int,
+                              resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      guard let window = NSApp.windows.first(where: { Self.windowRoots.id(for: $0) == windowId }) else {
+        reject("E_PROMPT_IMPORT", "The window that opened this import has closed.", nil)
+        return
+      }
+      let panel = NSOpenPanel()
+      panel.title = "Import teaching prompts"
+      panel.canChooseFiles = true
+      panel.canChooseDirectories = false
+      panel.allowsMultipleSelection = false
+      panel.allowedContentTypes = [.json]
+      panel.beginSheetModal(for: window) { result in
+        guard result == .OK, let source = panel.url else { resolve(nil); return }
+        do {
+          let info = try source.resourceValues(forKeys: [.isRegularFileKey])
+          guard info.isRegularFile == true else {
+            reject("E_PROMPT_IMPORT", "Choose a JSON prompt file.", nil)
+            return
+          }
+          let file = try FileHandle(forReadingFrom: source)
+          defer { try? file.close() }
+          let data = try file.read(upToCount: maxBytes + 1) ?? Data()
+          guard data.count <= maxBytes else {
+            reject("E_PROMPT_IMPORT", "Choose a prompt export of 250 KB or smaller.", nil)
+            return
+          }
+          guard let json = String(data: data, encoding: .utf8) else {
+            reject("E_PROMPT_IMPORT", "Choose a UTF-8 JSON prompt file.", nil)
+            return
+          }
+          resolve(json)
+        } catch {
+          reject("E_PROMPT_IMPORT", "Could not read the prompt file.", error)
+        }
+      }
+    }
+  }
+
+  fileprivate static func stopRestoredHost(owner: String? = nil, completion: @escaping () -> Void) -> Bool {
+    guard let library = restoredLibrary, owner == nil || owner == library.owner else { return false }
+    restoredLibrary = nil
+    browserSessions = browserSessions.filter { $0.key == originalOrigin }
+    restoredWebData = WKWebsiteDataStore.nonPersistent()
+    return library.host.stop(completion: completion)
   }
 }
 
@@ -267,31 +538,91 @@ final class LearntClassroom: NSView, WKNavigationDelegate, WKUIDelegate, WKDownl
   private var origin: URL?
   private var ready = false
 
+  @objc var deviceAppearance: NSDictionary? {
+    didSet { if ready { publishAppearance() } }
+  }
+
   @objc var request: NSDictionary? {
     didSet { openClassroom() }
   }
 
+  private var lastShortcut = 0
+  @objc var shortcut: NSDictionary? {
+    didSet {
+      guard let shortcut, let id = shortcut["id"] as? Int, id > lastShortcut else { return }
+      lastShortcut = id
+      guard ready, allowed(web?.url), web?.url?.path == "/",
+            let action = shortcut["action"] as? String, ["equation", "ask"].contains(action),
+            let json = jsonString(["action": action]) else { return }
+      web?.evaluateJavaScript("window.dispatchEvent(new CustomEvent('learnt:mac-shortcut', {detail: " + json + "}));")
+    }
+  }
+
+  private func jsonString(_ value: Any) -> String? {
+    guard JSONSerialization.isValidJSONObject(value),
+          let data = try? JSONSerialization.data(withJSONObject: value) else { return nil }
+    return String(data: data, encoding: .utf8)
+  }
+
+  private func appearanceScript() -> String? {
+    guard let deviceAppearance, let json = jsonString(deviceAppearance) else { return nil }
+    return "window.learntMacAppearance = " + json + ";"
+  }
+
+  private func publishAppearance() {
+    guard allowed(web?.url), web?.url?.path == "/", let script = appearanceScript() else { return }
+    web?.evaluateJavaScript(script + "window.dispatchEvent(new Event('learnt:mac-appearance'));")
+  }
+
   private func openClassroom() {
-    guard let request, let rawOrigin = LearntLaunch.hostUrl,
+    guard let request, let rawOrigin = request["hostUrl"] as? String,
           let origin = URL(string: rawOrigin), origin.scheme == "http",
           origin.host == "127.0.0.1" || origin.host == "localhost",
           origin.port != nil, (origin.path.isEmpty || origin.path == "/"), origin.user == nil, origin.password == nil,
           origin.query == nil, origin.fragment == nil,
           let lesson = request["lessonId"] as? String,
-          let credential = LearntLaunch.browserSession else { return }
+          let windowId = request["windowId"] as? String, let uuid = UUID(uuidString: windowId),
+          let credential = LearntLaunch.browserSessions[rawOrigin] else { return }
     if web != nil {
       if ready { publishRequest() }
       return
     }
     var url = URLComponents(url: origin, resolvingAgainstBaseURL: false)!
     url.path = "/auth/embedded"
-    url.queryItems = [URLQueryItem(name: "lesson", value: lesson)]
+    var query = [URLQueryItem(name: "lesson", value: lesson)]
+    if let attemptId = request["attemptId"] as? String {
+      query.append(URLQueryItem(name: "attempt", value: attemptId))
+    } else if let source = request["notebookSource"] as? [String: Any],
+       let messageId = source["messageId"] as? String,
+       let sequence = source["canvasSequence"] as? Int {
+      query.append(URLQueryItem(name: "message", value: messageId))
+      query.append(URLQueryItem(name: "at", value: String(sequence)))
+    } else if let question = request["question"] as? [String: Any],
+       let id = question["questionId"] as? String,
+       let version = question["questionVersion"] as? Int {
+      query.append(URLQueryItem(name: "question", value: id))
+      query.append(URLQueryItem(name: "version", value: String(version)))
+    }
+    url.queryItems = query
+    // URLComponents leaves "+" as it is, and the host reads that as a space.
+    url.percentEncodedQuery = url.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
     guard let endpoint = url.url else { return }
     self.origin = origin
     var navigation = URLRequest(url: endpoint)
     navigation.setValue("Bearer " + credential, forHTTPHeaderField: "Authorization")
 
-    let view = WKWebView()
+    let configuration = WKWebViewConfiguration()
+    if rawOrigin != LearntLaunch.originalOrigin {
+      configuration.websiteDataStore = LearntLaunch.restoredWebData
+    }
+    let viewId = "macview_" + uuid.uuidString.lowercased()
+    let script = """
+      if (location.origin === '\(origin.absoluteString)' && new URLSearchParams(location.search).get('mac') === '1') {
+        window.learntMacViewId = '\(viewId)';
+      }
+      """
+    configuration.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    let view = WKWebView(frame: .zero, configuration: configuration)
     view.translatesAutoresizingMaskIntoConstraints = false
     view.navigationDelegate = self
     view.uiDelegate = self
@@ -307,6 +638,7 @@ final class LearntClassroom: NSView, WKNavigationDelegate, WKUIDelegate, WKDownl
   private func publishRequest() {
     guard let request, let data = try? JSONSerialization.data(withJSONObject: [
       "mode": request["mode"] as? String ?? "",
+      "objectId": request["objectId"] as? String ?? "",
       "draft": request["draft"] as? String ?? "",
       "id": request["id"] as? Int ?? 0,
     ]), let json = String(data: data, encoding: .utf8) else { return }
@@ -322,6 +654,7 @@ final class LearntClassroom: NSView, WKNavigationDelegate, WKUIDelegate, WKDownl
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     ready = true
+    publishAppearance()
     publishRequest()
   }
 
@@ -377,6 +710,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
   let reactNativeFactory: RCTReactNativeFactory
   @Published private(set) var properties: [AnyHashable: Any]?
   private var packagedHost: PackagedHost?
+  private var windowCloseObserver: NSObjectProtocol?
 
   override init() {
     let delegate = ReactNativeDelegate()
@@ -389,6 +723,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
   }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    windowCloseObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { event in
+      guard let id = LearntLaunch.windowRoots.close(event.object as? NSWindow) else { return }
+      _ = LearntLaunch.stopRestoredHost(owner: id) {}
+    }
     let launch = LaunchHandoff.take()
     guard launch.hostUrl == nil, launch.launchToken == nil, launch.launchFileError == nil,
           let resources = Bundle.main.resourceURL,
@@ -410,13 +748,18 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
       if handoff.launchFileError != nil {
         _ = self?.packagedHost?.stop(completion: {})
       }
-      self?.configure(handoff)
+      // Only the packaged app's default library is an unambiguous offline launch.
+      // Explicit and restored libraries must establish their own host identity first.
+      let process = ProcessInfo.processInfo
+      let defaultLibrary = process.environment["LEARNT_DATA_DIR"] == nil && !process.arguments.contains("--data-dir")
+      self?.configure(handoff, defaultPackagedLibrary: defaultLibrary)
     }
   }
 
-  private func configure(_ launch: LaunchHandoff) {
+  private func configure(_ launch: LaunchHandoff, defaultPackagedLibrary: Bool = false) {
     LearntLaunch.configure(launch)
     var initial = launch.initialProperties
+    initial["defaultPackagedLibrary"] = defaultPackagedLibrary
     initial["personalBackupAvailable"] = Bundle.main.object(forInfoDictionaryKey: "LearntPackageRelease") != nil
     properties = initial
   }
@@ -465,9 +808,14 @@ class ReactNativeDelegate: RCTDefaultReactNativeFactoryDelegate {
 struct ReactNativeView: NSViewRepresentable {
   let factory: RCTReactNativeFactory
   let properties: [AnyHashable: Any]
+  let windowId: String
 
   func makeNSView(context: Context) -> NSView {
-    factory.rootViewFactory.view(withModuleName: "LearntMac", initialProperties: properties)
+    var initial = properties
+    initial["windowId"] = windowId
+    let root = factory.rootViewFactory.view(withModuleName: "LearntMac", initialProperties: initial)
+    LearntLaunch.windowRoots.register(root, id: windowId)
+    return root
   }
 
   func updateNSView(_ nsView: NSView, context: Context) {}

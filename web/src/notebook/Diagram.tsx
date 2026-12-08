@@ -6,7 +6,7 @@ import { LABEL_MAX, layoutObjects, placedBounds, ringCenter, type CanvasObject, 
 import { assetUrl } from "../api.ts";
 import { MathText } from "../math/MathText.tsx";
 
-export function DiagramArt({ objects }: { objects: CanvasObject[] }) {
+export function DiagramArt({ objects, imageSource = assetUrl }: { objects: CanvasObject[]; imageSource?: (hash: string) => string | undefined }) {
   const marker = useId();
   const placed = layoutObjects(objects);
   const bounds = placed.map(placedBounds);
@@ -23,18 +23,19 @@ export function DiagramArt({ objects }: { objects: CanvasObject[] }) {
       </marker></defs>
       {placed.map((object, index) => (
         <g key={object.id} className={`cobj cobj--${object.kind} cobj--ring-${index % 3}${tutorObject(object) ? " cobj--tutor" : ""}`}>
-          <DiagramShape object={object} marker={marker} />
+          <DiagramShape object={object} marker={marker} imageSource={imageSource} />
         </g>
       ))}
     </svg>
   );
 }
 
-function DiagramShape({ object: o, marker }: { object: PlacedObject; marker: string }) {
+function DiagramShape({ object: o, marker, imageSource }: { object: PlacedObject; marker: string; imageSource: (hash: string) => string | undefined }) {
   const c = ringCenter(o);
   const label = (
     <foreignObject x={o.x} y={o.y} width={o.width} height={o.height}>
-      <div className={`cobj__label cobj__label--${o.kind}`}>{o.author === "tutor" || o.createdBy === "tutor" || o.sourceMessageId ? <Prose text={o.text} /> : <MathText text={o.text} />}</div>
+      <div className={`cobj__label cobj__label--${o.kind}`}>{o.transcription?.format === "text" ? o.text
+        : o.author === "tutor" || o.createdBy === "tutor" || o.sourceMessageId ? <Prose text={o.text} /> : <MathText text={o.text} />}</div>
     </foreignObject>
   );
   switch (o.kind) {
@@ -53,7 +54,7 @@ function DiagramShape({ object: o, marker }: { object: PlacedObject; marker: str
     case "chess":
       return <ChessDiagram object={o} />;
     case "image":
-      return <image href={assetUrl(o.assetHash ?? "")} x={o.x} y={o.y} width={o.width} height={o.height} />;
+      return <image href={o.assetHash ? imageSource(o.assetHash) : undefined} x={o.x} y={o.y} width={o.width} height={o.height} />;
     case "pen":
       return <polyline className="cobj__stroke" points={o.points?.map((p) => `${o.x + p.x},${o.y + p.y}`).join(" ")} />;
     case "arrow":
@@ -84,7 +85,8 @@ export function DiagramCaption({ object, busy, save, open }: {
   return (
     <div className="notebook-diagram__caption">
       <div className="notebook-diagram__caption-head">
-        <span>{object.text ? <Prose compact text={object.text} /> : "Untitled diagram object"}</span>
+        <span>{object.transcription?.format === "text" ? object.text
+          : object.text ? <Prose compact text={object.text} /> : "Untitled diagram object"}</span>
         {tutorObject(object) && <span className="badge badge--tutor">Tutor</span>}
       </div>
       {edit ? (

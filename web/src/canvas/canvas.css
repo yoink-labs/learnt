@@ -157,8 +157,9 @@
 .crossing--marked .crossing__dot { stroke: var(--mark); }
 
 /* The question card sits above the composer (chat column), as in the classroom mockup. */
-.question-slot:empty { display: none; }
+.question-slot:empty, .question-slot:has(.question-card[hidden]), .question-card[hidden] { display: none; }
 .question-slot { padding: 0 16px 8px; overflow-y: auto; }
+.freeform-practice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .canvas__question { position: absolute; left: 14px; bottom: 64px; z-index: 3; width: min(360px, calc(100% - 28px)); }
 .question-card { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; background: var(--bg-surface); border: 1px solid var(--border-default); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); font-size: 13.5px; }
 .question-card__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
@@ -220,6 +221,7 @@
 .cobj__transcription { display: flex; height: 100%; align-items: center; gap: 12px; padding: 4px 12px; box-sizing: border-box; color: var(--text-primary); }
 .cobj__line-number { color: var(--text-secondary); font: 12px ui-monospace, monospace; }
 .cobj__line-content { min-width: 0; flex: 1; }
+.cobj__line-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .cobj__line-content .equation--block { margin: 0; }
 .cobj__line-content .katex-display { margin: 0.1em 0; text-align: left; }
 .cobj__line-content .katex-display > .katex { text-align: left; }

@@ -23,7 +23,7 @@ import {
   type SaveViewStateRequest,
   type ViewState,
 } from "@learnt/protocol";
-import { HttpError } from "../api.ts";
+import { api, HttpError } from "../api.ts";
 
 /** The host rejected an edit as stale (or the object's deleted state changed); `current` is its latest object. */
 export class ConflictError extends HttpError {
@@ -58,7 +58,7 @@ export const canvasApi = {
   command: (lessonId: string, command: ObjectCommand) =>
     send<CommandReceipt<ObjectCommandResult>>(`${lessonPath(lessonId)}/commands`, { method: "POST", body: JSON.stringify(command) }),
   historyCommand: (lessonId: string, command: HistoryCommand) =>
-    send<CommandReceipt<HistoryCommandResult>>(`${lessonPath(lessonId)}/commands`, { method: "POST", body: JSON.stringify(command) }),
+    api.command<HistoryCommandResult>(lessonId, command),
   attempt: (lessonId: string, id: string) =>
     send<{ attempt: Attempt; question: Question; objects: CanvasObject[] }>(`${lessonPath(lessonId)}/attempts/${encodeURIComponent(id)}`, { method: "GET" }),
   questions: (lessonId: string) => send<LessonQuestions>(`${lessonPath(lessonId)}/questions`, { method: "GET" }),
@@ -76,17 +76,21 @@ export const canvasApi = {
     send<TutorUndoPreview>(`${lessonPath(lessonId)}/history/tutor-undo?gestureId=${encodeURIComponent(gestureId)}`, { method: "GET" }),
   canvasAt: (lessonId: string, sequence: number) =>
     send<CanvasAtSequence>(`${lessonPath(lessonId)}/canvas?atSequence=${sequence}`, { method: "GET" }),
-  view: (lessonId: string, clientId: string) =>
-    send<{ view: ViewState | null }>(`${lessonPath(lessonId)}/views/${encodeURIComponent(clientId)}`, { method: "GET" }),
-  saveView: (lessonId: string, clientId: string, body: SaveViewStateRequest, keepalive = false) =>
+  view: (lessonId: string, clientId: string, resume: string, library?: string) =>
+    send<{ view: ViewState | null }>(`${lessonPath(lessonId)}/views/${encodeURIComponent(clientId)}?resume=${encodeURIComponent(resume)}`, {
+      method: "GET",
+      headers: library ? { "x-learnt-library": library } : undefined,
+    }),
+  saveView: (lessonId: string, clientId: string, body: SaveViewStateRequest, keepalive = false, library?: string) =>
     send<{ view: ViewState }>(`${lessonPath(lessonId)}/views/${encodeURIComponent(clientId)}`, {
       method: "PUT",
       body: JSON.stringify(body),
       keepalive,
+      headers: library ? { "x-learnt-library": library } : undefined,
     }),
 };
 
-/** One ID per browser profile: view state is kept per client and lesson. Shared with drafts and reading position. */
+/** The browser profile ID also identifies saved canvas positions from older clients. */
 export function clientId(storage: Pick<Storage, "getItem" | "setItem"> = localStorage): string {
   return sharedClientId(storage);
 }

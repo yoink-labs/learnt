@@ -133,7 +133,7 @@ export function CardDetail({ data, practicing, onPractice, error }: { data: Card
             </a>
           </div>
           <h1 className="detail-title">
-            <Prose compact text={question.prompt} />
+            <Prose compact copy text={question.prompt} />
           </h1>
           {card.reason && <div className="meta detail-reason"><Prose text={card.reason} /></div>}
         </div>
@@ -182,7 +182,9 @@ export function CardDetail({ data, practicing, onPractice, error }: { data: Card
             {photos.map(({ name, hash, page }, index) => <li key={index}>
               <a href={assetUrl(hash)} target="_blank" rel="noreferrer">{name}{page ? ` · page ${page}` : ""} ↗</a>
             </li>)}
-          </ul> : <p className="answer-text">
+          </ul> : firstAttempt && (question.kind === "code" || question.kind === "open_text") ? (
+            <pre className="answer-text question-answer__submitted">{firstAttempt.answer}</pre>
+          ) : <p className="answer-text">
             {firstAttempt ? <>“<MathText text={firstAnswerText(firstAttempt)} />”</> : firstAnswerText(null)}
           </p>}
           {firstAttempt && (

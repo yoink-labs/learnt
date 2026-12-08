@@ -1,19 +1,20 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Clipboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
-  errorText, newCommandId, readPromptShare, SET_BY_LABEL,
+  errorText, MAX_PROMPT_SHARE_BYTES, newCommandId, readPromptShare, SET_BY_LABEL,
   type EffectiveInstructions, type SettingsEdit, type SettingsSnapshot,
 } from '@learnt/protocol';
 import type { HostConnection } from './host';
 import type { colors as themeColors } from './theme';
 
-export function PromptSettings({ conn, snapshot, locked, colors, scale, save }: {
+export function PromptSettings({ conn, snapshot, locked, colors, scale, save, choosePromptFile }: {
   conn: Pick<HostConnection, 'api'> | null;
   snapshot: SettingsSnapshot;
   locked: boolean;
   colors: typeof themeColors;
   scale: number;
   save(edit: SettingsEdit, expectedSequence?: number): Promise<boolean>;
+  choosePromptFile?: () => Promise<string | null>;
 }) {
   const styles = makeStyles(colors, scale);
   const [query, setQuery] = useState('');
@@ -27,6 +28,8 @@ export function PromptSettings({ conn, snapshot, locked, colors, scale, save }: 
   } | null>(null);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
+  const [importing, setImporting] = useState(false);
+  const pendingImport = useRef(false);
   const prompt = snapshot.prompts.find(({ id }) => id === selected) ?? snapshot.prompts[0]!;
   const setting = snapshot.focusInstructions[focus];
   const fields = draft ?? { title: prompt.current.title, text: prompt.current.text, sequence: snapshot.sequence };
@@ -50,22 +53,29 @@ export function PromptSettings({ conn, snapshot, locked, colors, scale, save }: 
       <Text style={[styles.link, active && styles.active, disabled && styles.disabled]}>{title}</Text>
     </Pressable>;
 
-  async function importPrompt() {
+  async function importPrompts(read: () => Promise<string | null>) {
+    if (locked || pendingImport.current) return;
+    pendingImport.current = true;
+    setImporting(true);
     setNotice('');
     setError('');
     try {
-      const text = await Clipboard.getString();
-      if (text.length > 250_000) throw new Error('Choose a prompt export under 250 KB.');
+      const text = await read();
+      if (text === null) return;
+      if (text.length > MAX_PROMPT_SHARE_BYTES) throw new Error('Choose a prompt export of 250 KB or smaller.');
       const prompts = readPromptShare(text).map((entry) => ({ ...entry, id: newCommandId() }));
       if (await save({ kind: 'prompt.import', prompts })) {
         setSelected(prompts[0]!.id);
         setDraft(null);
         setPreview(null);
         setQuery('');
-        setNotice('Prompt imported.');
+        setNotice(prompts.length === 1 ? 'Prompt imported.' : `${prompts.length} prompts imported.`);
       }
     } catch (failure) {
       setError(errorText(failure));
+    } finally {
+      pendingImport.current = false;
+      setImporting(false);
     }
   }
 
@@ -89,7 +99,8 @@ export function PromptSettings({ conn, snapshot, locked, colors, scale, save }: 
         Clipboard.setString(JSON.stringify({ prompts: [{ title: prompt.current.title, text: prompt.current.text }] }, null, 2));
         setNotice('Prompt copied.');
       }, false)}
-      {button('Import prompts from clipboard', () => void importPrompt())}
+      {button('Import prompts from clipboard', () => void importPrompts(() => Clipboard.getString()), locked || importing)}
+      {choosePromptFile && button('Import prompts from file', () => void importPrompts(choosePromptFile), locked || importing)}
     </View>
     <Text style={styles.heading}>Edit prompt</Text>
     <TextInput accessibilityLabel="Prompt name" style={styles.input} value={fields.title} editable={!locked}

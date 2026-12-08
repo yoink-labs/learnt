@@ -9,6 +9,7 @@ import { isObjectEvent, type CanvasObject } from "./canvas.ts";
 import { applyNotebookPage, orderNotebookPages, type NotebookPage } from "./notebook.ts";
 import type { CoachingState } from "./coaching.ts";
 import type { PackLessonMaterial } from "./packages.ts";
+import type { StudyChangeProposal, StudyDiagnostic } from "./study.ts";
 
 export interface Provisional {
   turnId: string;
@@ -32,9 +33,12 @@ export interface LessonViewState {
   needsSnapshot: boolean;
   coaching?: CoachingState;
   packMaterial?: PackLessonMaterial;
+  diagnostic?: StudyDiagnostic;
+  studyChanges?: Record<string, StudyChangeProposal>;
   coachingDraft?: CanvasObject;
   tutorFocus?: TutorViewEvent;
   tutorHighlight?: TutorViewEvent;
+  widerCanvasRequest?: number;
 }
 
 export function fromSnapshot(snapshot: LessonSnapshot): LessonViewState {
@@ -50,6 +54,8 @@ export function fromSnapshot(snapshot: LessonSnapshot): LessonViewState {
     provisional: {},
     ...(snapshot.coaching && { coaching: snapshot.coaching, coachingDraft: snapshot.objects.find((o) => o.id === snapshot.coaching?.objectId) }),
     ...(snapshot.packMaterial && { packMaterial: snapshot.packMaterial }),
+    ...(snapshot.diagnostic && { diagnostic: snapshot.diagnostic }),
+    ...(snapshot.studyChanges && { studyChanges: Object.fromEntries(snapshot.studyChanges.map((proposal) => [proposal.messageId, proposal])) }),
     canvasObjects: Object.fromEntries((snapshot.objects ?? []).map((object) => [object.id, object])),
     needsSnapshot: false,
   };
@@ -77,8 +83,15 @@ export function applyEvent(state: LessonViewState, event: LessonEvent): LessonVi
   if (isObjectEvent(event)) {
     const object = event.result.object;
     next.canvasObjects = { ...state.canvasObjects, [object.id]: object };
+    if (event.result.requestWiderCanvas && event.result.revision.author === "tutor") next.widerCanvasRequest = event.sequence;
   }
   switch (event.type) {
+    case "study.diagnostic_finished":
+      next.diagnostic = event.result;
+      break;
+    case "study.change_proposal":
+      next.studyChanges = { ...state.studyChanges, [event.result.messageId]: event.result };
+      break;
     case "notebook.page_changed":
       next.notebook = applyNotebookPage(state.notebook, event.result);
       break;

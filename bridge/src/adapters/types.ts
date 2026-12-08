@@ -4,6 +4,7 @@ import type {
   CatalogModel,
   CoachingReply,
   CoachingReview,
+  ConceptCitation,
   ConceptComparison,
   HistoryEntry,
   InstructionPart,
@@ -12,7 +13,9 @@ import type {
   OpenQuestionCommand,
   TutorLearnerContext,
   StudyTurn,
+  StudyChangeContext,
   Question,
+  QuestionVersionRef,
   Readiness,
   RecoveryAction,
   TutorCanvasContext,
@@ -21,7 +24,7 @@ import type {
 type WithoutCommandId<T> = T extends unknown ? Omit<T, "commandId"> & { commandId?: string } : never;
 
 /** A canvas edit the tutor makes during a turn. The host assigns a command ID when none is given. */
-export type TutorCanvasCommand = WithoutCommandId<ObjectCommand>;
+export type TutorCanvasCommand = WithoutCommandId<ObjectCommand> & { requestWiderCanvas?: boolean };
 
 export type TutorCanvasOutcome = { ok: true; object: CanvasObject } | { ok: false; code: string; message: string };
 
@@ -47,8 +50,10 @@ export interface TutorPrompt {
   threadId: string;
   turnId: string;
   text: string;
+  /** This learner message is part of conversational practice alongside a paused question. */
+  freeformQuestion?: QuestionVersionRef;
   /** Immutable selection plus changes since the last acknowledged turn on this model thread. */
-  context?: TutorCanvasContext;
+  context?: TutorCanvasContext & { visualRegionPng?: Uint8Array };
   /** One background Watch along review, or the learner’s explicit reply to one. */
   coaching?: CoachingReview;
   coachingReply?: CoachingReply;
@@ -62,8 +67,15 @@ export interface TutorPrompt {
   learner?: TutorLearnerContext | null;
   /** A study action chosen by the learner and attached by the host. */
   study?: StudyTurn;
+  /** Eligible activities on the plan linked to this conversation. */
+  studyChange?: StudyChangeContext;
+  interview?:
+    | { kind: "clarification"; requirements: string[]; history: { text: string; reply?: string }[] }
+    | { kind: "collaboration"; prompt: string; options?: string[]; history: { text: string; reply?: string }[] };
   instructions?: InstructionPart[];
   conceptComparison?: ConceptComparison;
+  /** Saved material this follow-up can cite by its 1-based position. */
+  conceptCandidates?: Omit<ConceptCitation, "source">[];
   effort?: string | null;
   advice?: string;
   /** Successful actions and results already committed before handoff. */
@@ -113,7 +125,7 @@ export interface TutorAdapter {
     /** A new conversation seeded from committed lesson state. */
     contextId?: string;
     role?: "classroom" | "consultant";
-    purpose?: "coaching";
+    purpose?: "coaching" | "interview";
     managedInstructions?: boolean;
   }): Promise<{
     threadId: string;

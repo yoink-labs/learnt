@@ -14,8 +14,8 @@
  * a bounded number from other lessons on the same topic — and the latest
  * corrections, and hands them to the tutor with the turn (`TutorLearnerContext`).
  */
-import type { SCHEMA_VERSION, Message } from "./host.ts";
-import type { Attempt, Evidence, QuestionSkill, SkillStatus } from "./questions.ts";
+import type { SCHEMA_VERSION, Message, RelatedLesson } from "./host.ts";
+import type { Attempt, Evidence, QuestionKind, QuestionSkill, SkillStatus } from "./questions.ts";
 import type { TopicPace } from "./learningSettings.ts";
 import { PACE_LABEL } from "./learningSettings.ts";
 import type { PracticeRequest } from "./bank.ts";
@@ -208,7 +208,7 @@ export interface TutorLearnerContext {
   topics: string[];
   activeQuestion: {
     id: string;
-    kind: "diagram_selection" | "numeric";
+    kind: QuestionKind;
     prompt: string;
     skill: QuestionSkill;
     status: SkillStatus;
@@ -219,6 +219,10 @@ export interface TutorLearnerContext {
   skills: Array<{ skill: QuestionSkill; status: SkillStatus }>;
   observations: ContextObservation[];
   corrections: ContextCorrection[];
+  /** Present when the opening question is grounded in an earlier exchange. */
+  relatedLesson?: RelatedLesson;
+  /** A graded opening-topic attempt when there is no tutor interpretation of the topic yet. */
+  priorAttempt?: { topic: string; summary: string };
   pace?: { topic: string; value: TopicPace }[];
   resetTopics?: string[];
   studyMinutes?: number;
@@ -233,10 +237,17 @@ const STATUS_WORDS: Record<SkillStatus, string> = {
   independent: "solved independently",
 };
 
+/** Prefer explicit questions over introductory statements when matching prior work. */
+export function questionSentences(text: string): string[] {
+  return text.match(/[^.!?]+\?/g) ?? [text];
+}
+
 /** The context as plain text for a model prompt. Empty when there is nothing to say. */
 export function renderLearnerContext(ctx: TutorLearnerContext | null | undefined): string {
   if (!ctx) return "";
   const lines: string[] = [];
+  if (ctx.relatedLesson) lines.push("Answer the learner's current question directly at the depth supported by the earlier evidence below. The classroom provides the link and Resume lesson action.");
+  if (ctx.priorAttempt) lines.push(`Earlier graded work on ${ctx.priorAttempt.topic}: ${ctx.priorAttempt.summary}`);
   for (const pace of ctx.pace ?? []) lines.push(`Teaching pace for ${pace.topic}: ${PACE_LABEL[pace.value]}.`);
   for (const topic of ctx.resetTopics ?? []) lines.push(`The learner reset teaching assumptions for ${topic}. Start with unknown pace and use fresh evidence for new observations.`);
   if (ctx.studyMinutes !== undefined) lines.push(`Recorded study for this lesson: ${ctx.studyMinutes} minutes (time spent).`);

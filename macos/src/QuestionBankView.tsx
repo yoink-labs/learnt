@@ -41,13 +41,14 @@ const TONE: Record<ReturnType<typeof cardBadge>['tone'], { bg: string; fg: strin
 };
 
 /** The frozen diagram with views: rings and marks scaled into `width`. S14 search previews outline `focusId`. */
-export function Diagram({ objects, attempt, width, maxHeight = 320, focusId, testID = 'frozen-diagram', points = [], onMark, imageSource }: {
+export function Diagram({ objects, attempt, width, maxHeight = 320, focusId, testID = 'frozen-diagram', points = [], onMark, imageSource, accessibilityLabel }: {
   objects: CanvasObject[];
   attempt: Attempt | null;
   width: number;
   maxHeight?: number;
   focusId?: string;
   testID?: string;
+  accessibilityLabel?: string;
   points?: readonly import('@learnt/protocol').Point[]; onMark?: (point: import('@learnt/protocol').Point) => void;
   imageSource?: HostConnection['imageSource'];
 }) {
@@ -61,7 +62,8 @@ export function Diagram({ objects, attempt, width, maxHeight = 320, focusId, tes
   const at = (x: number, y: number) => ({ left: dx + (x - box.x) * fit, top: (y - box.y) * fit });
   let n = 0;
   return (
-    <View style={[styles.diagram, { width, height }]} testID={testID} accessibilityLabel={focusId ? 'Preview of the diagram that matched' : 'The diagram as it was when the question was asked'}>
+    <View style={[styles.diagram, { width, height }]} testID={testID}
+      accessibilityLabel={accessibilityLabel ?? (focusId ? 'Preview of the diagram that matched' : 'The diagram as it was when the question was asked')}>
       {placed.map((o) => {
         const focus = o.id === focusId ? styles.focus : null;
         const p = at(o.x, o.y);
@@ -88,7 +90,7 @@ export function Diagram({ objects, attempt, width, maxHeight = 320, focusId, tes
         if (o.kind === 'text') {
           return (
             <Text key={o.id} style={[styles.diagramText, { ...p, width: o.width * fit }, focus]} numberOfLines={2}>
-              {plain(o.text)}
+              {o.transcription?.format === 'text' ? o.text : plain(o.text)}
             </Text>
           );
         }
@@ -120,13 +122,13 @@ function Detail({ data, onOpenExchange, onOpenDiagram, onPractice, practicing, e
         {topicName(question.topic)} · {card.savedBy === 'tutor' ? 'Saved automatically by Tutor' : 'Saved by you'} · “{data.lessonTitle}”
       </Text>
       <View style={styles.detailHead}>
-        <Prose style={styles.title} text={question.prompt} />
+        <Prose style={styles.title} text={question.prompt} copy />
         <Pressable onPress={onPractice} disabled={practicing} accessibilityRole="button" testID="detail-practice" style={[styles.primary, practicing && styles.disabled]}>
           <Text style={styles.primaryText}>{practicing ? 'Starting…' : 'Practice'}</Text>
         </Pressable>
       </View>
       <Pressable accessibilityRole="link" onPress={onOpenExchange}>
-        <Text style={styles.secondaryText}>Open original exchange in browser</Text>
+        <Text style={styles.secondaryText}>Open original exchange</Text>
       </Pressable>
       {card.reason && <Prose style={styles.muted} text={card.reason} />}
       {error && <Text style={styles.error}>{error}</Text>}
@@ -145,7 +147,9 @@ function Detail({ data, onOpenExchange, onOpenDiagram, onPractice, practicing, e
         <Text style={styles.meta}>
           You · Initial submission{firstAttempt ? ` (${firstAnswerHelp(firstAttempt)})` : ''}
         </Text>
-        <Text style={styles.body}>{firstAttempt ? `“${plain(firstAnswerText(firstAttempt))}”` : firstAnswerText(null)}</Text>
+        {firstAttempt && (question.kind === 'code' || question.kind === 'open_text')
+          ? <Text selectable style={[styles.body, question.kind === 'code' && styles.code]}>{firstAttempt.answer}</Text>
+          : <Text style={styles.body}>{firstAttempt ? `“${plain(firstAnswerText(firstAttempt))}”` : firstAnswerText(null)}</Text>}
         {firstAttempt && <Prose style={styles.meta} text={firstAttempt.result.feedback} />}
       </View>
 
@@ -176,7 +180,7 @@ function Detail({ data, onOpenExchange, onOpenDiagram, onPractice, practicing, e
   );
 }
 
-export function QuestionBankView({ conn, onOpenLesson, cardId }: { conn: HostConnection; onOpenLesson(lessonId: string): void; cardId?: string }) {
+export function QuestionBankView({ conn, onOpenLesson, cardId }: { conn: HostConnection; onOpenLesson(lessonId: string, messageId?: string): void; cardId?: string }) {
   const [bank, setBank] = useState<QuestionBank | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
@@ -276,9 +280,7 @@ export function QuestionBankView({ conn, onOpenLesson, cardId }: { conn: HostCon
           <Detail data={revisit} imageSource={conn.imageSource} onOpenDiagram={() => {
             Linking.openURL(`${conn.hostUrl}/#/bank/${encodeURIComponent(revisit.card.id)}`).catch((err: Error) => setError(err.message));
           }} onOpenExchange={() => {
-            const message = revisit.exchange.messageId;
-            const route = `#/lessons/${encodeURIComponent(revisit.card.lessonId)}${message ? `?message=${encodeURIComponent(message)}` : ''}`;
-            Linking.openURL(`${conn.hostUrl}/${route}`).catch((err: Error) => setError(err.message));
+            onOpenLesson(revisit.card.lessonId, revisit.exchange.messageId ?? undefined);
           }} practicing={practicing === revisit.card.id} onPractice={() => practice(selected)} error={practiceError} />
         ) : (
           <View style={styles.center}>
@@ -331,6 +333,7 @@ const styles = StyleSheet.create({
   badge: { alignSelf: 'flex-start', fontSize: 11, fontWeight: '600', color: colors.tutorBadgeText },
   practiceRow: { flexDirection: 'row', gap: 12, alignItems: 'center', borderWidth: 1, borderColor: colors.hairline, borderRadius: 8, padding: 12 },
   body: { fontSize: 13.5, color: colors.text, lineHeight: 20 },
+  code: { fontFamily: 'Menlo' },
   meta: { fontSize: 11.5, color: colors.tertiary },
   muted: { fontSize: 12.5, color: colors.secondary, padding: 4 },
   error: { fontSize: 12.5, color: colors.errorText, padding: 4 },

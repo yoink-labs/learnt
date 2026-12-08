@@ -1,5 +1,6 @@
-import { createElement, memo, useEffect, useState, type ReactNode } from "react";
+import { createElement, memo, useEffect, useState, type MouseEventHandler, type ReactNode } from "react";
 import { tokenizeMath } from "@learnt/protocol";
+import type { EditEquation } from "./equationEdit.ts";
 import { parseMath, type SafeMathNode } from "./render.ts";
 import { queueTypeset } from "./typesetQueue.ts";
 
@@ -8,11 +9,12 @@ function mathNode(node: SafeMathNode | string, key: number): ReactNode {
   return createElement(node.tag, { ...node.props, key }, node.children.map(mathNode));
 }
 
-export const Equation = memo(function Equation({ latex, display, unclosed = false, copy = false }: {
+export const Equation = memo(function Equation({ latex, display, unclosed = false, copy = false, onEdit }: {
   latex: string;
   display: boolean;
   unclosed?: boolean;
   copy?: boolean;
+  onEdit?: MouseEventHandler<HTMLButtonElement>;
 }) {
   const [result, setResult] = useState<{ latex: string; display: boolean; tree: SafeMathNode | null }>();
   useEffect(() => {
@@ -24,30 +26,40 @@ export const Equation = memo(function Equation({ latex, display, unclosed = fals
   }, [latex, display, unclosed]);
   const current = !unclosed && result?.latex === latex && result.display === display ? result : undefined;
   const tree = current?.tree;
-  const [copyStatus, setCopyStatus] = useState("");
+  // The status belongs to the LaTeX that was copied, not to an equation edited in place afterwards.
+  const [copied, setCopied] = useState<{ latex: string; status: string }>();
+  const copyStatus = copied?.latex === latex ? copied.status : "";
   const marker = display ? "$$" : "$";
   const source = marker + latex + (unclosed ? "" : marker);
+  const content = tree ? mathNode(tree, 0) : (
+    <span className="equation__error">
+      <code>{source}</code> <span>{unclosed ? "Unclosed equation" : current || latex.length > 8_000 ? "Invalid equation" : ""}</span>
+    </span>
+  );
   return (
     <span className={display ? "equation equation--block" : "equation"}>
-      {tree ? (
+      {onEdit ? (
+        <button type="button" className={tree ? "equation__typeset equation__edit" : "equation__edit"} aria-label={`Edit equation: ${latex}`}
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            onEdit(event);
+          }}>{content}</button>
+      ) : tree ? (
         <span
           className="equation__typeset"
           tabIndex={display ? 0 : undefined}
           role={display ? "region" : undefined}
           aria-label={display ? latex : undefined}
-        >{mathNode(tree, 0)}</span>
-      ) : (
-        <span className="equation__error">
-          <code>{source}</code> <span>{unclosed ? "Unclosed equation" : current || latex.length > 8_000 ? "Invalid equation" : ""}</span>
-        </span>
-      )}
+        >{content}</span>
+      ) : content}
       {copy && (
         <button type="button" className="equation__copy link-btn" onClick={async () => {
           try {
             await navigator.clipboard.writeText(latex);
-            setCopyStatus("Copied");
+            setCopied({ latex, status: "Copied" });
           } catch {
-            setCopyStatus("Copy failed");
+            setCopied({ latex, status: "Copy failed" });
           }
         }}>{copyStatus || "Copy LaTeX"}</button>
       )}
@@ -55,12 +67,13 @@ export const Equation = memo(function Equation({ latex, display, unclosed = fals
   );
 });
 
-export const MathText = memo(function MathText({ text, provisional = false, copy = false, selectableSource = false }: {
+export const MathText = memo(function MathText({ text, provisional = false, copy = false, selectableSource = false, onEditEquation }: {
   text: string;
   provisional?: boolean;
   copy?: boolean;
   /** Annotate rendered runs so reply selections resolve to offsets in the stored source. */
   selectableSource?: boolean;
+  onEditEquation?: EditEquation;
 }) {
   const tokens = tokenizeMath(text, provisional);
   return <>{tokens.map((token, index) => {
@@ -75,6 +88,7 @@ export const MathText = memo(function MathText({ text, provisional = false, copy
         display={token.display}
         unclosed={token.kind === "unclosed"}
         copy={copy && !provisional}
+        onEdit={onEditEquation && token.kind === "math" ? (event) => onEditEquation(token, event.currentTarget) : undefined}
       />
     );
     return selectableSource

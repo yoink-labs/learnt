@@ -16,11 +16,16 @@ const mocks = vi.hoisted(() => ({
   setSelected: vi.fn(),
   explorations: vi.fn(),
   explorationCommand: vi.fn(),
+  resume: {
+    restored: { draft: "", selection: null, anchor: null },
+    keeper: { revision: 0, change() {}, select() {}, flush() {} },
+    noteAnchor() {}, flushAnchor() {},
+  },
 }));
 vi.mock("../useLesson.ts", () => ({ useLesson: () => mocks.feed }));
 vi.mock("../useResume.ts", () => ({
   CLIENT_ID: "test-client",
-  useResume: () => ({ restored: { draft: "", anchor: null }, keeper: { change() {}, flush() {} }, noteAnchor() {} }),
+  useResume: () => mocks.resume,
 }));
 vi.mock("../canvas/useViewState.ts", () => ({
   useViewState: () => ({
@@ -49,6 +54,7 @@ vi.mock("../api.ts", async (original) => {
   const actual = await original<typeof import("../api.ts")>();
   return {
     ...actual,
+    libraryApi: () => ({ explorationCommand: mocks.explorationCommand }),
     api: {
       command: mocks.command,
       session: async () => ({ demo: true }),

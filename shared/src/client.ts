@@ -1,4 +1,5 @@
-import type { ChessAnalysis } from "./chess.ts";
+import type { SavedChessAnalysis } from "./chess.ts";
+import type { LessonDeletionPreview } from "./learningSettings.ts";
 /**
  * Client-side host access shared by web and the native Mac client: the versioned HTTP API, the
  * snapshot + event-stream loop for one lesson, and retry-safe command IDs. Framework-free: no React,
@@ -19,23 +20,24 @@ import type { CodeRun, CodeRunHistory, StartCodeRun } from "./codeRuns.ts";
 import type { AssessmentCommand, AssessmentLibrary, AssessmentResult, AssessmentRun } from "./assessment.ts";
 import type { ExplorationCommand, ExplorationResult, LessonExplorations } from "./exploration.ts";
 import type { ImageAsset, LessonAsset } from "./assets.ts";
-import type { CanvasAtSequence, CanvasHistory, CanvasObject, ObjectRevision, SaveViewStateRequest, ViewState } from "./canvas.ts";
-import type { PracticeChoice, PracticeDownload, PracticeUpload } from "./offlinePractice.ts";
+import type { CanvasAtSequence, CanvasHistory, CanvasObject, ObjectRevision, SaveViewStateRequest, UndoPreview, ViewState } from "./canvas.ts";
+import type { OPEN_TEXT_PRACTICE_V1, PracticeChoice, PracticeDownload, PracticeFeedback, PracticeUpload } from "./offlinePractice.ts";
 import { LessonSync } from "./lessonSync.ts";
 import type { EquationMatch, LibraryEquationMatch } from "./math.ts";
-import type { Attempt, LessonQuestions, Question, QuestionDraft } from "./questions.ts";
-import type { NotebookPage, NotebookPosition } from "./notebook.ts";
+import type { AnswerInput, Attempt, LessonQuestions, Question, QuestionDraft } from "./questions.ts";
+import type { NotebookPage, NotebookPassageHistory, NotebookPosition } from "./notebook.ts";
 import type { LessonObservations } from "./observations.ts";
 import type { CardRevisit, QuestionBank } from "./bank.ts";
 import type { ConceptGraph, ConnectConcepts } from "./concepts.ts";
 import type { SearchFilter, SearchResponse } from "./search.ts";
 import type {
-  InstallPackageCommand, LessonPackManifest, PackageEvents, PackageLibrary, PackagePreview, PackageReceipt, PackageSource,
-  PackageSummary, PackActivitySelection, PackExportSelection,
+  InstalledPackSelection, InstallPackageCommand, LessonPackExportSelection, PackageEvents, PackageLibrary, PackagePreview,
+  PackageReceipt, PackageSource, PackageSummary, PackActivitySelection, PackDependencyIssue, PackExportPreview, PackExportSelection,
 } from "./packages.ts";
+import type { PackageUninstalledEvent, UninstallCapabilityCommand } from "./packages.ts";
 import type { ContinuePreview, ReadingState, ReadingUpdate } from "./reading.ts";
 import type { LessonViewState } from "./reconcile.ts";
-import type { SharedStudyPlan, StudySchedule, StudyCommand, StudyCommandResult, StudyLibrary, StudyPlan } from "./study.ts";
+import type { FocusBundleOptions, FocusBundleSelection, SharedFocusBundle, SharedStudyPlan, StudyShare, StudySchedule, StudyCommand, StudyCommandResult, StudyLibrary, StudyPlan } from "./study.ts";
 import type { EffectiveInstructions, SettingsCommand, SettingsEvent, SettingsReceipt, SettingsSnapshot } from "./settings.ts";
 import type { StudyTime, StudyTimeUpdate } from "./studyTime.ts";
 import type { PersonalBackupPreview, RestoredLibrary, SavedPersonalBackup } from "./personalBackup.ts";
@@ -49,6 +51,7 @@ export class HttpError extends Error {
     readonly code: string,
     message: string,
     readonly current?: CanvasObject,
+    readonly undoPreview?: UndoPreview,
   ) {
     super(message);
   }
@@ -60,6 +63,13 @@ export interface TutorInfo {
   models: CatalogModel[];
   routing?: TutorRouting | null;
   routingVersion?: string | null;
+}
+
+/** Independent results from a reachable, authenticated local host. */
+export interface HostDiagnostics {
+  host: { reachable: true };
+  database: { readable: boolean };
+  provider: { ready: boolean; demo: boolean };
 }
 
 export interface HostApiOptions {
@@ -78,7 +88,7 @@ export function createHostApi(opts: HostApiOptions = {}) {
   const base = `${opts.baseUrl ?? ""}${API_PREFIX}`;
   const doFetch = opts.fetch ?? ((input: string, init?: RequestInit) => fetch(input, init));
 
-  async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  async function request(path: string, init?: RequestInit): Promise<Response> {
     let res: Response;
     try {
       res = await doFetch(`${base}${path}`, {
@@ -89,9 +99,15 @@ export function createHostApi(opts: HostApiOptions = {}) {
     } catch {
       throw new HttpError(0, "network", "Can't reach the learnt host.");
     }
+    return res;
+  }
+
+  async function call<T>(path: string, init?: RequestInit): Promise<T> {
+    const res = await request(path, init);
     if (!res.ok) {
       const body = (await res.json().catch(() => null)) as ApiError | null;
-      throw new HttpError(res.status, body?.error?.code ?? "http_error", body?.error?.message ?? res.statusText, body?.error?.current);
+      throw new HttpError(res.status, body?.error?.code ?? "http_error", body?.error?.message ?? res.statusText,
+        body?.error?.current, body?.error?.undoPreview);
     }
     try {
       return (await res.json()) as T;
@@ -113,14 +129,25 @@ export function createHostApi(opts: HostApiOptions = {}) {
         method: "POST", body: JSON.stringify({ path, fingerprint }),
       }),
     restoredLibraries: () => call<{ libraries: RestoredLibrary[] }>("/library/personal-backup/restored"),
-    session: () => call<SessionInfo>("/session"),
+    session: (signal?: AbortSignal) => call<SessionInfo>("/session", { signal }),
+    diagnostics: () => call<HostDiagnostics>("/diagnostics"),
     tutor: () => call<TutorInfo>("/tutor"),
-    practiceChoices: (goal: string, goalId?: string) =>
-      call<{ goal: string; cards: PracticeChoice[] }>(`/practice?${new URLSearchParams({ goal, ...(goalId ? { goalId } : {}) })}`),
-    practiceDownload: (goal: string, cards: { cardId: string; version: number }[]) =>
-      call<PracticeDownload>("/practice/downloads", { method: "POST", body: JSON.stringify({ goal, cards }) }),
+    // Keep the open-text opt-in readable by hosts that predate single-choice downloads.
+    practiceChoices: (goal: string, goalId?: string, capability?: typeof OPEN_TEXT_PRACTICE_V1, singleChoice = false, multipleChoice = false) =>
+      call<{ goal: string; cards: PracticeChoice[] }>(`/practice?${new URLSearchParams({
+        goal, ...(goalId ? { goalId } : {}), ...(capability ? { capability } : {}),
+        ...(singleChoice ? { singleChoice: "1" } : {}), ...(multipleChoice ? { multipleChoice: "1" } : {}),
+      })}`),
+    practiceDownload: (goal: string, cards: { cardId: string; version: number }[], capability?: typeof OPEN_TEXT_PRACTICE_V1, singleChoice = false, multipleChoice = false) =>
+      call<PracticeDownload>("/practice/downloads", { method: "POST", body: JSON.stringify({
+        goal, cards, capability, ...(singleChoice && { singleChoice }), ...(multipleChoice && { multipleChoice }),
+      }) }),
     practiceUpload: (upload: PracticeUpload) =>
       call<{ attemptId: string }>("/practice/attempts", { method: "POST", body: JSON.stringify(upload) }),
+    practiceFeedback: (downloadId: string, attemptId: string) =>
+      call<PracticeFeedback>(`/practice/attempts/${encodeURIComponent(attemptId)}/feedback`, {
+        method: "POST", body: JSON.stringify({ downloadId }),
+      }),
     assessments: () => call<AssessmentLibrary>("/assessments"),
     assessmentRun: (id: string) => call<AssessmentRun>(`/assessments/runs/${encodeURIComponent(id)}`),
     assessmentCommand: (command: AssessmentCommand) => call<AssessmentResult>("/assessments/commands", {
@@ -132,12 +159,22 @@ export function createHostApi(opts: HostApiOptions = {}) {
       call<SharedStudyPlan>(`/study/${encodeURIComponent(goalId)}/export?${new URLSearchParams({
         schedule, prompt: String(prompt), guidance: String(guidance),
       })}`),
-    previewStudy: (share: unknown) => call<SharedStudyPlan>("/study/preview", {
+    focusBundleOptions: (goalId: string) =>
+      call<FocusBundleOptions>(`/study/${encodeURIComponent(goalId)}/export/options`),
+    exportFocusBundle: (goalId: string, selection: FocusBundleSelection) =>
+      call<SharedFocusBundle>(`/study/${encodeURIComponent(goalId)}/export`, {
+        method: "POST", body: JSON.stringify(selection),
+      }),
+    previewStudy: (share: unknown) => call<StudyShare>("/study/preview", {
       method: "POST", body: JSON.stringify(share),
     }),
     studyCommand: (command: StudyCommand) => call<CommandReceipt<StudyCommandResult>>("/study/commands", {
       method: "POST",
       body: JSON.stringify(command),
+    }),
+    lessonDeletionPreview: (id: string) => call<LessonDeletionPreview>(`/library/data/lessons/${encodeURIComponent(id)}`),
+    deleteLibraryLesson: (id: string, confirmation: string) => call<{ deleted: true }>(`/library/data/lessons/${encodeURIComponent(id)}`, {
+      method: "DELETE", headers: { "if-match": `"${confirmation}"` },
     }),
     settings: () => call<SettingsSnapshot>("/settings"),
     settingsEvents: (after: number) => call<{ events: SettingsEvent[]; latestSequence: number }>(`/settings/events?after=${after}`),
@@ -171,13 +208,21 @@ export function createHostApi(opts: HostApiOptions = {}) {
       call<PackagePreview>("/catalog/preview", { method: "POST", body: JSON.stringify(source) }),
     installPackage: (command: InstallPackageCommand) =>
       call<PackageReceipt>("/catalog/install", { method: "POST", body: JSON.stringify(command) }),
+    chessAnalyses: (lessonId: string, objectId: string) =>
+      call<{ analyses: SavedChessAnalysis[]; capabilityAvailable: boolean }>(`/lessons/${encodeURIComponent(lessonId)}/chess-analysis?objectId=${encodeURIComponent(objectId)}`),
     analyzeChess: (lessonId: string, objectId: string, revision: number) =>
-      call<ChessAnalysis>(`/lessons/${encodeURIComponent(lessonId)}/chess-analysis`, {
+      call<SavedChessAnalysis>(`/lessons/${encodeURIComponent(lessonId)}/chess-analysis`, {
         method: "POST", body: JSON.stringify({ objectId, revision }),
       }),
     installedPackages: () => call<PackageLibrary>("/library/packages"),
+    installedPackDependencyIssues: (selection: InstalledPackSelection) =>
+      call<{ issues: PackDependencyIssue[] }>("/library/packages/dependency-issues", { method: "POST", body: JSON.stringify(selection) }),
+    uninstallCapability: (command: UninstallCapabilityCommand) =>
+      call<PackageUninstalledEvent>("/library/packages/uninstall", { method: "POST", body: JSON.stringify(command) }),
     previewPackExport: (selection: PackExportSelection) =>
-      call<LessonPackManifest>("/library/packages/export", { method: "POST", body: JSON.stringify(selection) }),
+      call<PackExportPreview>("/library/packages/export-preview", { method: "POST", body: JSON.stringify(selection) }),
+    previewLessonPackExport: (lessonId: string, selection: LessonPackExportSelection) =>
+      call<PackExportPreview>(`/lessons/${encodeURIComponent(lessonId)}/pack-export-preview`, { method: "POST", body: JSON.stringify(selection) }),
     openPackActivity: (selection: PackActivitySelection) =>
       call<{ lessonId: string }>("/library/packages/open-activity", { method: "POST", body: JSON.stringify(selection) }),
     packageEvents: (after: number) => call<PackageEvents>(`/library/package-events?after=${after}`),
@@ -190,12 +235,18 @@ export function createHostApi(opts: HostApiOptions = {}) {
     reading: (lessonId: string, client: string) =>
       call<ReadingState>(`/lessons/${encodeURIComponent(lessonId)}/reading?client=${encodeURIComponent(client)}`),
     /** keepalive lets the save finish while a browser tab closes. */
-    saveReading: (lessonId: string, update: ReadingUpdate, saveOpts: { keepalive?: boolean } = {}) =>
-      call<ReadingState>(`/lessons/${encodeURIComponent(lessonId)}/reading`, {
-        method: "PUT",
-        body: JSON.stringify(update),
-        keepalive: saveOpts.keepalive ?? false,
-      }),
+    saveReading: async (lessonId: string, update: ReadingUpdate, saveOpts: { keepalive?: boolean } = {}) => {
+      const put = (body: ReadingUpdate) => call<ReadingState>(`/lessons/${encodeURIComponent(lessonId)}/reading`, {
+        method: "PUT", body: JSON.stringify(body), keepalive: saveOpts.keepalive ?? false,
+      });
+      try {
+        return await put(update);
+      } catch (err) {
+        if (!(err instanceof HttpError && err.status === 400 && err.message === "body.draftSelection: unexpected field")) throw err;
+        const { draftSelection, ...legacy } = update;
+        return put(legacy);
+      }
+    },
     studyTime: (lessonId: string, client: string) =>
       call<StudyTime>(`/lessons/${encodeURIComponent(lessonId)}/study-time?client=${encodeURIComponent(client)}`),
     updateStudyTime: (lessonId: string, update: StudyTimeUpdate) =>
@@ -211,6 +262,10 @@ export function createHostApi(opts: HostApiOptions = {}) {
     renameAsset: (lessonId: string, hash: string, name: string, page = 0) =>
       call<{ renamed: true }>(`/lessons/${encodeURIComponent(lessonId)}/assets/${encodeURIComponent(hash)}?page=${page}`, {
         method: "PATCH", body: JSON.stringify({ name }),
+      }),
+    captionAsset: (lessonId: string, hash: string, caption: string, page = 0) =>
+      call<{ caption: string }>(`/lessons/${encodeURIComponent(lessonId)}/assets/${encodeURIComponent(hash)}?page=${page}`, {
+        method: "PATCH", body: JSON.stringify({ caption }),
       }),
     deleteAsset: (lessonId: string, hash: string, confirmation: string, page = 0) =>
       call<{ deleted: true }>(`/lessons/${encodeURIComponent(lessonId)}/assets/${encodeURIComponent(hash)}?page=${page}&confirmation=${encodeURIComponent(confirmation)}`, {
@@ -229,6 +284,9 @@ export function createHostApi(opts: HostApiOptions = {}) {
     equations: (lessonId: string, query: string) =>
       call<{ matches: EquationMatch[] }>(`/lessons/${encodeURIComponent(lessonId)}/equations?q=${encodeURIComponent(query)}`),
     questions: (lessonId: string) => call<LessonQuestions>(`/lessons/${encodeURIComponent(lessonId)}/questions`),
+    saveAnswerDraft: (lessonId: string, questionId: string, version: number, lastAttempt: number, input: AnswerInput) =>
+      call<void>(`/lessons/${encodeURIComponent(lessonId)}/questions/${encodeURIComponent(questionId)}/answer-draft`,
+        { method: "PUT", body: JSON.stringify({ version, lastAttempt, input }) }),
     saveQuestionDraft: (lessonId: string, questionId: string, text: string) =>
       call<{ draft: QuestionDraft | null }>(
         `/lessons/${encodeURIComponent(lessonId)}/questions/${encodeURIComponent(questionId)}/draft`,
@@ -241,11 +299,16 @@ export function createHostApi(opts: HostApiOptions = {}) {
     objectRevisions: (lessonId: string, objectId: string) =>
       call<{ revisions: ObjectRevision[] }>(`/lessons/${encodeURIComponent(lessonId)}/objects/${encodeURIComponent(objectId)}/revisions`),
     snapshot: (lessonId: string) => call<LessonSnapshot>(`/lessons/${encodeURIComponent(lessonId)}/snapshot`),
+    lessonStatus: async (lessonId: string, signal: AbortSignal) =>
+      (await request(`/lessons/${encodeURIComponent(lessonId)}/snapshot`, { method: "HEAD", signal })).status,
     canvasHistory: (lessonId: string) => call<CanvasHistory>(`/lessons/${encodeURIComponent(lessonId)}/history`),
     canvasAt: (lessonId: string, sequence: number) =>
       call<CanvasAtSequence>(`/lessons/${encodeURIComponent(lessonId)}/canvas?atSequence=${sequence}`),
-    canvasView: (lessonId: string, clientId: string) =>
-      call<{ view: ViewState | null }>(`/lessons/${encodeURIComponent(lessonId)}/views/${encodeURIComponent(clientId)}`),
+    canvasView: (lessonId: string, clientId: string, resume?: string) =>
+      call<{ view: ViewState | null }>(
+        `/lessons/${encodeURIComponent(lessonId)}/views/${encodeURIComponent(clientId)}` +
+        (resume === undefined ? "" : `?resume=${encodeURIComponent(resume)}`),
+      ),
     saveCanvasView: (lessonId: string, clientId: string, view: SaveViewStateRequest) =>
       call<{ view: ViewState }>(`/lessons/${encodeURIComponent(lessonId)}/views/${encodeURIComponent(clientId)}`, {
         method: "PUT",
@@ -262,6 +325,8 @@ export function createHostApi(opts: HostApiOptions = {}) {
       call<CardRevisit>(`/lessons/${encodeURIComponent(lessonId)}/cards/${encodeURIComponent(cardId)}`),
     notebookRevision: (lessonId: string, pageId: string, revision: number) =>
       call<{ page: NotebookPage }>(`/lessons/${encodeURIComponent(lessonId)}/notebook/pages/${encodeURIComponent(pageId)}/revisions/${revision}`),
+    notebookPassageHistory: (lessonId: string, pageId: string, blockId: string, revision: number, beforeRevision: number, signal?: AbortSignal) =>
+      call<NotebookPassageHistory>(`/lessons/${encodeURIComponent(lessonId)}/notebook/pages/${encodeURIComponent(pageId)}/passages/${encodeURIComponent(blockId)}/history?revision=${revision}&beforeRevision=${beforeRevision}`, { signal }),
     notebookPosition: (lessonId: string, client: string) =>
       call<{ position: NotebookPosition | null }>(`/lessons/${encodeURIComponent(lessonId)}/notebook/position?client=${encodeURIComponent(client)}`),
     saveNotebookPosition: (lessonId: string, client: string, position: NotebookPosition, keepalive = false) =>

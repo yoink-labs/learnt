@@ -8,7 +8,7 @@
  * edit payload. The host derives the author from the caller (a learner session
  * today, a tutor turn later) and never reads it from a command.
  */
-import type { ChessPosition, ChessSource } from "./chess.ts";
+import type { ChessNavigation, ChessPosition, ChessSource } from "./chess.ts";
 import type { SCHEMA_VERSION } from "./host.ts";
 
 /**
@@ -64,8 +64,8 @@ export interface ObjectProps extends ObjectGeometry {
   sourceMessageId?: string;
   /** Content hash of an image object. Fixed for the lifetime of the object. */
   assetHash?: string;
-  /** An editable note anchored to a specific photo revision. */
-  transcription?: { photoRevision: number; line: number; uncertainty?: string };
+  /** An editable line anchored to a specific photo revision. Omitted format means display LaTeX. */
+  transcription?: { photoRevision: number; line: number; uncertainty?: string; format?: "text" };
   /** Host-verified position and variation for a chessboard. */
   chess?: ChessPosition;
 }
@@ -142,7 +142,7 @@ export interface UpdateObjectCommand extends ObjectCommandBase {
   objectId: string;
   expectedRevision: number;
   /** Move (x, y), resize (width, height) and/or relabel (text). */
-  patch: ObjectPatch & { chessMove?: string | null };
+  patch: ObjectPatch & { chessMove?: string | null; chessNavigate?: ChessNavigation };
 }
 
 /** Shorthand for a label-only update (the PRD's example command). */
@@ -199,10 +199,18 @@ export interface UndoTutorCommand {
   previewToken: string;
 }
 
-export type HistoryCommand = UndoCommand | RedoCommand | UndoTutorCommand;
+export interface ConfirmUndoCommand {
+  commandId: string;
+  kind: "canvas.confirm_undo";
+  gestureId: string;
+  /** Binds confirmation to the latest learner gesture and the reviewed revisions. */
+  previewToken: string;
+}
+
+export type HistoryCommand = UndoCommand | RedoCommand | UndoTutorCommand | ConfirmUndoCommand;
 
 export function isHistoryCommand(cmd: { kind: string }): cmd is HistoryCommand {
-  return cmd.kind === "canvas.undo" || cmd.kind === "canvas.redo" || cmd.kind === "canvas.undo_tutor";
+  return cmd.kind === "canvas.undo" || cmd.kind === "canvas.redo" || cmd.kind === "canvas.undo_tutor" || cmd.kind === "canvas.confirm_undo";
 }
 
 export interface HistoryCommandResult {
@@ -250,7 +258,7 @@ interface ObjectEventBase<T extends string> {
   type: T;
   lessonId: string;
   commandId: string | null;
-  result: { object: CanvasObject; revision: RevisionMeta };
+  result: { object: CanvasObject; revision: RevisionMeta; requestWiderCanvas?: true };
 }
 
 export type ObjectCreatedEvent = ObjectEventBase<"object.created">;
@@ -300,7 +308,7 @@ export interface CanvasHistory {
   redo: HistoryStep | null;
 }
 
-export interface TutorUndoPreview {
+export interface UndoPreview {
   gestureId: string;
   previewToken: string;
   changes: {
@@ -316,6 +324,8 @@ export interface TutorUndoPreview {
     effect: "label_hidden" | "label_shown" | "label_moved" | "arrow_changed";
   }[];
 }
+
+export type TutorUndoPreview = UndoPreview;
 
 /** GET /lessons/{id}/canvas?atSequence=N — read-only canvas version. */
 export interface CanvasAtSequence {
@@ -338,6 +348,7 @@ export interface ViewState {
   lessonId: string;
   viewport: Viewport;
   selectedObjectId: string | null;
+  selectedQuestionId?: string | null;
   /** Chat pane share of the classroom width (0–1). */
   split: number | null;
   updatedAt: string;
@@ -346,6 +357,7 @@ export interface ViewState {
 export interface SaveViewStateRequest {
   viewport: Viewport;
   selectedObjectId: string | null;
+  selectedQuestionId?: string | null;
   split: number | null;
 }
 

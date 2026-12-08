@@ -1,9 +1,10 @@
 import type { TutorToolCall, TutorToolOutcome } from "@learnt/bridge";
 import { LABEL_MAX, type CanvasObject, type LessonEvent } from "@learnt/protocol";
 import { resolveSelection, type CanvasStore } from "./canvas.ts";
-import { InvalidPayload, parseAssessmentDefinition, parseExplorationSuggestion, parseLessonCommand, parseTutorComposition, parseTutorCorrection, parseTutorEvidence, parseTutorObservation, parseTutorSave, parseTutorTarget } from "./protocol.ts";
+import { InvalidPayload, parseAssessmentDefinition, parseExplorationTopic, parseLessonCommand, parseTutorComposition, parseTutorCorrection, parseTutorEvidence, parseTutorObservation, parseTutorSave, parseTutorTarget } from "./protocol.ts";
 import type { AssessmentStore } from "./assessment.ts";
 import type { BankStore } from "./bank.ts";
+import type { ExplorationStore } from "./explorations.ts";
 import type { NotebookStore } from "./notebook.ts";
 import type { ObservationStore } from "./observations.ts";
 import type { QuestionStore } from "./questions.ts";
@@ -54,6 +55,8 @@ export function runClassroomTool(
   notebook: NotebookStore | null = null,
   settings: LibrarySettings | null = null,
   assessments?: AssessmentStore,
+  explorations?: ExplorationStore,
+  openingQuestion?: string,
 ): { result: TutorToolOutcome; events: LessonEvent[] } {
   const { store } = canvas;
   const { db } = store;
@@ -69,7 +72,8 @@ export function runClassroomTool(
     const publishesEvent = editKind || call.name === "highlight" || call.name === "move_view"
       || call.name === "record_evidence" || call.name === "write_transcription"
       || call.name === "place_photo" || call.name === "propose_study_plan" || call.name === "ask_question" || call.name === "record_observation" || call.name === "correct_observation"
-      || call.name === "save_to_bank" || call.name === "compose_notebook" || call.name === "save_questionnaire";
+      || call.name === "save_to_bank" || call.name === "compose_notebook" || call.name === "save_questionnaire"
+      || call.name === "create_exploration" || call.name === "propose_study_change";
     const actionScope = publishesEvent ? String(turn.learner_message_id) : turnId;
     const digest = payloadHash(`tool:${lessonId}:${actionScope}`, { name: call.name, args });
     const commandId = `tool_${payloadHash(attemptId, { actionId: call.actionId })}`;
@@ -170,9 +174,14 @@ export function runClassroomTool(
         events.push(store.appendEvent(lessonId, call.name === "highlight" ? "canvas.highlight" : "canvas.focus", commandId, {
           objectId, revision: object.revision, turnId,
         }));
+      } else if (explorations && call.name === "create_exploration") {
+        const { topic } = parseExplorationTopic(args);
+        const started = explorations.startIn(lessonId, String(turn.learner_message_id), commandId, { topic: topic.trim() });
+        value = { lessonId: started.branch.lessonId, title: started.branch.title };
+        events.push(...started.events);
       } else if (call.name === "suggest_exploration") {
         if (store.explorationOrigin(lessonId)) throw new InvalidPayload("This lesson is already an exploration.");
-        const { topic } = parseExplorationSuggestion(args);
+        const { topic } = parseExplorationTopic(args);
         const suggestion = { messageId: String(turn.learner_message_id), topic: topic.trim() };
         value = suggestion;
         events.push(store.appendEvent(lessonId, "exploration.suggested", commandId, suggestion));
@@ -186,6 +195,10 @@ export function runClassroomTool(
         const proposed = study.proposeIn(lessonId, String(turn.learner_message_id), args, commandId);
         value = proposed.proposal;
         events.push(proposed.event);
+      } else if (study && call.name === "propose_study_change") {
+        const proposed = study.suggestChangeIn(lessonId, String(turn.learner_message_id), args, commandId);
+        value = proposed.proposal;
+        events.push(proposed.event);
       } else if (questions && call.name === "ask_question") {
         const cmd = parseLessonCommand({ ...args, kind: "question.open", commandId: `q_${commandId}` });
         if (cmd.kind !== "question.open") throw new InvalidPayload("Expected a question.");
@@ -197,7 +210,9 @@ export function runClassroomTool(
         if (Object.keys(args).length) throw new InvalidPayload("This tool takes no arguments.");
         if (call.name === "read_questions") {
           const lesson = questions.listIn(lessonId);
-          value = { ...lesson, questions: lesson.questions.map(({ draft, ...question }) => question) };
+          value = { ...lesson, questions: lesson.questions.map(({ draft, answerDraft, ...state }) => ({
+            ...state, gradingCriteria: questions.gradingCriteriaIn(state.question),
+          })) };
         } else {
           value = questions.skillsIn(lessonId);
         }
@@ -218,7 +233,8 @@ export function runClassroomTool(
       } else if (observations && call.name === "read_learner_context") {
         if (Object.keys(args).length) throw new InvalidPayload("This tool takes no arguments.");
         const practice = bank?.practiceForIn(turnId) ?? null;
-        value = practice ? { ...observations.contextIn(lessonId), practice } : observations.contextIn(lessonId);
+        const context = observations.contextIn(lessonId, practice ? undefined : openingQuestion);
+        value = practice ? { ...context, practice } : context;
       } else if (observations && call.name === "record_observation") {
         const recorded = observations.recordIn(lessonId, parseTutorObservation(args), { author: "tutor", turnId }, commandId);
         value = recorded.observation;
@@ -298,32 +314,39 @@ function transcribePhoto(
   );
   if (existing) throw new CommandRejected("already_transcribed", "This photo already has editable transcription lines.", 409);
   const lines = parseTranscription(linesInput);
-  return lines.map(({ latex, uncertainty }, index) => {
+  return lines.map(({ text, format, uncertainty }, index) => {
     const edit = canvas.applyObject(lessonId, {
       commandId, kind: "object.create",
       object: { kind: "text", x: photo.width + 26, y: index * 79, width: 316, height: 70,
-        anchorId: photo.id, text: "$$" + latex + "$$",
-        transcription: { photoRevision: photo.revision, line: index + 1, ...(uncertainty ? { uncertainty } : {}) } },
+        anchorId: photo.id, text,
+        transcription: { photoRevision: photo.revision, line: index + 1,
+          ...(format ? { format } : {}), ...(uncertainty ? { uncertainty } : {}) } },
     }, { author: "tutor", turnId });
     events.push(edit.event);
     return edit.object;
   });
 }
 
-function parseTranscription(lines: unknown): { latex: string; uncertainty?: string }[] {
+function parseTranscription(lines: unknown): { text: string; format?: "text"; uncertainty?: string }[] {
   if (!Array.isArray(lines) || !lines.length || lines.length > 24) {
     throw new InvalidPayload("Supply between 1 and 24 transcription lines.");
   }
   return lines.map((line: unknown) => {
     if (!line || typeof line !== "object" || Array.isArray(line)
-      || Object.keys(line).some((key) => key !== "latex" && key !== "uncertainty")) {
-      throw new InvalidPayload("Each line needs LaTeX and may include an uncertainty note.");
+      || Object.keys(line).some((key) => key !== "latex" && key !== "text" && key !== "uncertainty")) {
+      throw new InvalidPayload("Each line needs either literal text or LaTeX and may include an uncertainty note.");
     }
-    const { latex, uncertainty } = line as Record<string, unknown>;
-    if (typeof latex !== "string" || !latex.trim() || latex.length > LABEL_MAX - 4 || latex.includes("$$")
-      || (uncertainty !== undefined && (typeof uncertainty !== "string" || uncertainty.length > 200))) {
-      throw new InvalidPayload("Use non-empty LaTeX without delimiters and an uncertainty note up to 200 characters.");
+    const { latex, text, uncertainty } = line as Record<string, unknown>;
+    if (uncertainty !== undefined && (typeof uncertainty !== "string" || uncertainty.length > 200)) {
+      throw new InvalidPayload("Use an uncertainty note up to 200 characters.");
     }
-    return { latex: latex.trim(), uncertainty: uncertainty?.trim() };
+    if ("text" in line && !("latex" in line) && typeof text === "string" && text.length <= LABEL_MAX && text.trim()) {
+      return { text, format: "text", uncertainty: uncertainty?.trim() };
+    }
+    if ("latex" in line && !("text" in line) && typeof latex === "string" && latex.trim()
+      && latex.length <= LABEL_MAX - 4 && !latex.includes("$$")) {
+      return { text: "$$" + latex.trim() + "$$", uncertainty: uncertainty?.trim() };
+    }
+    throw new InvalidPayload("Use either non-empty literal text or non-empty LaTeX without delimiters for each line.");
   });
 }

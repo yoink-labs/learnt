@@ -5,6 +5,8 @@ import type { Point } from "./viewport.ts";
 export const MAX_PRACTICE_CARDS = 12;
 export const MAX_PRACTICE_MARKS = 50;
 export const MAX_PRACTICE_ANSWER = 2000;
+/** Clients opt in when selecting and downloading. Existing outbox entries need no capability. */
+export const OPEN_TEXT_PRACTICE_V1 = "open_text_v1";
 
 export interface PracticeChoice {
   cardId: string;
@@ -16,9 +18,9 @@ export interface PracticeChoice {
 }
 
 export interface PracticeQuestion extends PracticeChoice {
-  kind: "numeric" | "diagram_selection";
+  kind: "numeric" | "diagram_selection" | "open_text" | "single_choice" | "multiple_choice";
   unit?: string;
-  explanation: string;
+  explanation: string | null;
   criteria: AnswerCriteria;
   objects: CanvasObject[];
   diagram?: { bounds: ObjectGeometry; uri: string };
@@ -41,7 +43,7 @@ export const REVEAL_ORDER_LABEL: Record<RevealOrder, string> = {
   after: "Explanation opened after answering",
 };
 
-export type PracticeResponse = { text: string } | { marks: Point[] };
+export type PracticeResponse = { text: string } | { marks: Point[] } | { choices: number[] };
 export interface PracticeUpload {
   attemptId: string;
   downloadId: string;
@@ -57,6 +59,12 @@ export interface PracticeProgress {
   upload?: PracticeUpload;
   finished?: boolean;
   synced?: boolean;
+  feedback?: string;
+}
+
+export interface PracticeFeedback {
+  attemptId: string;
+  feedback: string;
 }
 
 export interface SavedPractice {
@@ -82,11 +90,22 @@ export function practicePoint(bounds: ObjectGeometry, x: number, y: number): Poi
   return { x: coord(x, bounds.x, bounds.width), y: coord(y, bounds.y, bounds.height) };
 }
 
-export function practiceAnswerError(question: Pick<PracticeQuestion, "kind">, answer: PracticeResponse): string | null {
-  if (question.kind === "numeric") {
+export function practiceAnswerError(question: Pick<PracticeQuestion, "kind" | "criteria">, answer: PracticeResponse): string | null {
+  if (question.kind === "single_choice" || question.kind === "multiple_choice") {
+    const criteria = question.criteria;
+    if (criteria.kind === question.kind && "choices" in answer
+      && answer.choices.length > 0 && (question.kind === "multiple_choice" || answer.choices.length === 1)
+      && new Set(answer.choices).size === answer.choices.length
+      && answer.choices.every((index) => Number.isSafeInteger(index) && index >= 0 && index < criteria.options.length)) {
+      return null;
+    }
+    return question.kind === "single_choice" ? "Select one option." : "Select one or more valid options.";
+  }
+  if (question.kind !== "diagram_selection") {
     if (!("text" in answer) || !answer.text.trim()) return "Enter your answer first.";
     if (answer.text.length > MAX_PRACTICE_ANSWER) return "This answer is too long.";
-    return Number.isFinite(parseNumberAnswer(answer.text)) ? null : "Enter a number or a fraction such as 3/4.";
+    return question.kind === "open_text" || Number.isFinite(parseNumberAnswer(answer.text))
+      ? null : "Enter a number or a fraction such as 3/4.";
   }
   return "marks" in answer && answer.marks.length <= MAX_PRACTICE_MARKS
     && answer.marks.every(({ x, y }) => Math.abs(x) <= WORLD_LIMIT && Math.abs(y) <= WORLD_LIMIT)
@@ -173,6 +192,19 @@ export class PracticeShelf {
     return this.change(id, cardId, (progress) => progress.upload ? { ...progress, finished: true } : progress);
   }
 
+  async requestFeedback(
+    pack: SavedPractice,
+    cardId: string,
+    send: (downloadId: string, attemptId: string) => Promise<PracticeFeedback>,
+  ) {
+    const progress = pack.progress[cardId];
+    if (!progress?.synced || !progress.upload) throw new Error("Sync this answer before asking for feedback.");
+    const receipt = await send(pack.download.id, progress.upload.attemptId);
+    if (receipt.attemptId !== progress.upload.attemptId) throw new Error("The Mac returned feedback for another answer.");
+    await this.change(pack.download.id, cardId, (latest) => latest.upload?.attemptId === receipt.attemptId
+      ? { ...latest, feedback: receipt.feedback } : latest);
+  }
+
   sync(
     fingerprint: string | (() => Promise<string | null | undefined>),
     send: (upload: PracticeUpload) => Promise<{ attemptId: string }>,
@@ -188,7 +220,8 @@ export class PracticeShelf {
   ) {
     let failure: unknown;
     const resolveFingerprint = async () => (typeof fingerprint === "function" ? await fingerprint() : fingerprint);
-    for (const pack of await this.storage.load()) {
+    await this.load();
+    for (const pack of this.current ?? []) {
       const pending = Object.values(pack.progress).filter((p) => p.upload && p.finished && !p.synced);
       if (!pending.length) continue;
       for (const progress of pending) {
