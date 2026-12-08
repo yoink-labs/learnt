@@ -13,6 +13,7 @@ const webRoot = fileURLToPath(new URL("../", import.meta.url));
 interface Endpoints {
   origin: string;
   signIn: string;
+  nativeLaunch: string;
 }
 
 interface JourneyHost extends Endpoints {
