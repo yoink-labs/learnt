@@ -3,7 +3,7 @@ import {
   type NumericCriteria, type RingIntersectionCriteria, type AssessmentAction, type AssessmentAnswer, type AssessmentCommand, type AssessmentDraft,
   type AssessmentAttempt, type AssessmentItem, type AssessmentLibrary, type AssessmentResponse, type AssessmentResult,
   type AssessmentRun, type AssessmentRunSummary, type AssessmentSkill, type AssessmentVersion,
-  type AuthoredQuestion, type Circle, type Point, type SkillStatus,
+  type AuthoredQuestion, type Circle, type Point, type SkillStatus, type StudySubmissionHelp,
 } from "@learnt/protocol";
 import type { TutorAdapter, TutorPrompt } from "@learnt/bridge";
 import type { CanvasStore } from "./canvas.ts";
@@ -78,6 +78,7 @@ function skillEvidence(definition: Definition, progress: Progress): AssessmentSk
 export function assessmentGoalEvidence(db: Database, goalId: string) {
   const evidence = new Map<string, AssessmentSkill & { runId: string }>();
   const anchors = new Map<string, string>();
+  const submissions: (StudySubmissionHelp & { skillId: string; submittedAt: string })[] = [];
   for (const row of db.all(
     `SELECT r.id, r.state_json, v.definition_json FROM assessment_versions v
        JOIN assessment_runs r USING (assessment_id, version) WHERE v.goal_id = ? AND r.state = 'finished'
@@ -85,22 +86,25 @@ export function assessmentGoalEvidence(db: Database, goalId: string) {
   )) {
     const definition = json<Definition>(row.definition_json);
     const progress = json<Progress>(row.state_json);
+    const runId = String(row.id);
     for (const candidate of skillEvidence(definition, progress)) {
       if (!candidate.attemptId) continue;
       const previous = evidence.get(candidate.skill.id);
       if (!previous || strongest({ ...previous, correctionId: null }, { ...candidate, correctionId: null }).attemptId === candidate.attemptId) {
-        evidence.set(candidate.skill.id, { ...candidate, runId: String(row.id) });
+        evidence.set(candidate.skill.id, { ...candidate, runId });
       }
     }
     definition.items.forEach(({ question }, index) => {
       const { attempts, notes } = progress.responses[index]!;
       for (const attempt of attempts) {
+        submissions.push({ skillId: question.skill.id, submittedAt: attempt.submittedAt, attemptId: attempt.id,
+          lessonId: null, assessment: { runId, index }, assistance: [...new Set(attempt.support.map(({ kind }) => kind))] });
         const previous = anchors.get(question.skill.id);
         if (assessedStatus(attempt, notes) && (!previous || attempt.submittedAt < previous)) anchors.set(question.skill.id, attempt.submittedAt);
       }
     });
   }
-  return { evidence, anchors };
+  return { evidence, anchors, submissions };
 }
 
 function diagramRings(item: Item, ringIds: string[]): Circle[] {

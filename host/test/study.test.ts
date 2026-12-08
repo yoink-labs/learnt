@@ -508,6 +508,42 @@ describe("study plans", () => {
     expect(otherQuestions[0].question.skill.id).toBe(q.skill.id);
   });
 
+  it("reports classroom help only on submissions after the cited independent attempt", async () => {
+    const h = await startHost(tempDir(), { tutor: new DemoAdapter(0) });
+    const goal = await ready(h);
+    const practice = await start(h, goal.id, "retries");
+    const diagnostic = await start(h, goal.id);
+    await h.waitSettled(practice);
+    await h.waitSettled(diagnostic);
+    const questionCommand = async (lessonId: string) => {
+      const path = `/api/v1/lessons/${lessonId}`;
+      const { question } = (await h.get(`${path}/questions`)).json().questions[0];
+      return async (command: Record<string, unknown>) => {
+        const response = await h.post(`${path}/commands`, {
+          commandId: cid(), questionId: question.id, questionVersion: question.version, ...command,
+        });
+        expect(response.status, response.text).toBe(200);
+        return response.json().result;
+      };
+    };
+    const practiceCommand = await questionCommand(practice);
+    const diagnosticCommand = await questionCommand(diagnostic);
+    await practiceCommand({ kind: "question.record", evidence: { kind: "hint" } });
+    await practiceCommand({ kind: "question.submit", answer: "3" });
+    const { attempt: independent } = await diagnosticCommand({ kind: "question.submit", answer: "1" });
+    await practiceCommand({ kind: "question.record", evidence: { kind: "reveal" } });
+    expect((await plan(h, goal.id)).items[0]?.subsequentHelp).toBeUndefined();
+
+    const { attempt: later } = await practiceCommand({ kind: "question.submit", answer: "2" });
+    const [tested, untested] = (await plan(h, goal.id)).items;
+    expect(tested?.evidence).toEqual({ status: "independent", lessonId: diagnostic, attemptId: independent.id });
+    expect(tested?.subsequentHelp).toEqual([{ lessonId: practice, attemptId: later.id, assistance: ["hint", "feedback", "reveal"] }]);
+    const submission = await h.get(`/api/v1/lessons/${practice}/attempts/${later.id}`);
+    expect(submission.json().attempt).toEqual(later);
+    expect(untested?.evidence.status).toBe("unknown");
+    expect(untested?.subsequentHelp).toBeUndefined();
+  });
+
   it("refits a changed duration without moving overdue work", async () => {
     const now = new Date();
     vi.setSystemTime(new Date(now.getTime() - 86_400_000));
