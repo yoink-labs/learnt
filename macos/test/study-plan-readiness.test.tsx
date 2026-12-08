@@ -18,13 +18,17 @@ function text(node: ReactTestInstance) {
 test('Mac study readiness links the independent citation and each later help entry to its exact submission', async (t) => {
   const requests: string[] = [];
   const { conn, planId } = readinessFixture('http://fixture.test', requests);
-  const plan = await conn.api.studyPlan(planId);
+  const loaded = await conn.api.studyPlan(planId);
+  const plan = { ...loaded, items: loaded.items.map((item) => item.skillId === 'pagination'
+    ? { ...item, date: '2026-12-06', suggestedDate: '2026-12-08' } : item) };
   const opened = t.mock.method(Linking, 'openURL', async () => undefined);
   const targets: AssessmentTarget[] = [];
   function Fixture() {
     const [target, setTarget] = useState<AssessmentTarget | null>(null);
     return <>
       <StudyPlanView conn={conn} plan={plan} colors={colors} scale={1} visible
+        rescheduleRefresh={{ plan, savedRevision: plan.revision + 1 }}
+        onRescheduleRefresh={() => assert.fail('The date is already saved')}
         onOpen={() => assert.fail('Evidence must open the specific attempt')}
         onImport={() => {}} onAssessment={(next) => { targets.push(next); setTarget(next); }}
         onSettings={() => {}} refresh={() => {}} />
@@ -40,6 +44,9 @@ test('Mac study readiness links the independent citation and each later help ent
   const independent = link('View assessment submission');
   const classroom = link('View classroom submission in browser · Earlier feedback · Revealed solution');
   const assessment = link('View assessment submission · Hint');
+  const acceptDate = planView.findAllByType('NativePressable').find((node) => text(node) === 'Accept new date');
+  assert.equal(acceptDate?.props.disabled, true);
+  assert.match(text(planView), /Date saved\. Waiting for the updated plan\./);
   assert.equal(classroom.parent?.parent, assessment.parent?.parent);
   assert.equal(classroom.parent?.parent?.parent, independent.parent);
   assert.equal(text(classroom.parent!), 'Earlier feedback · Revealed solution\nView classroom submission in browser');

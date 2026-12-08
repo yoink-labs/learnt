@@ -6,8 +6,15 @@ import { build } from 'esbuild';
 await mkdir('build', { recursive: true });
 const directory = await mkdtemp('build/interaction-tests-');
 const home = process.argv.includes('--home');
-const suites = home ? ['home'] : ['notebook', 'profile-settings', 'assessment', 'lesson-draft', 'appearance', 'learning-settings', 'offline-lessons', 'math-copy', 'transcript-position', 'pdf-citations', 'offline-practice'];
+const suites = home ? ['home'] : ['notebook', 'profile-settings', 'assessment', 'lesson-draft', 'appearance', 'learning-settings', 'offline-lessons', 'math-copy', 'transcript-position', 'pdf-citations', 'offline-practice', 'library-question'];
 if (!home) suites.push('study-plan-recovery', 'study-plan-readiness');
+const selected = process.argv.slice(2).filter((arg) => arg !== '--home');
+if (selected.length) {
+  for (const suite of selected) {
+    if (!suites.includes(suite)) throw new Error(`Unknown interaction suite: ${suite}`);
+  }
+  suites.splice(0, suites.length, ...selected);
+}
 try {
   if (!home) suites.push('study-goal-creation');
   const entryPoints = Object.fromEntries(suites.map((suite) => [`${suite}.test`, `test/${suite}.test.tsx`]));
