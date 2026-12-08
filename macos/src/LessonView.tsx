@@ -31,6 +31,8 @@ import {
   type Observation,
   type ObjectCommandResult,
   type QuestionVersionRef,
+  type StudyChangeDecision,
+  type StudyChangeProposal,
   type TimelineItem,
   type TranscriptAnchor,
   type CoachingNote,
@@ -62,6 +64,62 @@ function Action({ label, onPress, disabled, styles, link, expanded }: { label: s
     style={({ pressed }) => [styles.action, pressed && styles.actionPressed, disabled && styles.buttonDisabled]}>
     <Text style={styles.retry}>{label}</Text>
   </Pressable>;
+}
+
+function StudyChange({ conn, lessonId, proposal, onStudy, styles }: {
+  conn: HostConnection; lessonId: string; proposal: StudyChangeProposal;
+  onStudy: (goalId: string) => void; styles: LessonStyles;
+}) {
+  const intent = useRef(new Intents()).current;
+  const [request, setRequest] = useState<RetryState>({ busy: false, error: null });
+  const [receipt, setReceipt] = useState<StudyChangeProposal['status']>();
+  const status = proposal.status === 'pending' ? receipt ?? proposal.status : proposal.status;
+  const activity = proposal.schedule.find(({ activityId }) => activityId === proposal.activityId);
+
+  const decide = async (decision: StudyChangeDecision['decision']) => {
+    if (status !== 'pending' || intent.busy('accept') || intent.busy('dismiss')) return;
+    setRequest({ busy: true, error: null });
+    try {
+      await intent.once(decision, async (commandId) => {
+        const { result } = await conn.api.command<{ status: StudyChangeProposal['status'] }>(lessonId, {
+          kind: 'study.change_decide', commandId, proposalId: proposal.id, decision,
+        });
+        setReceipt(result.status);
+      });
+      setRequest({ busy: false, error: null });
+    } catch (error) {
+      setRequest({ busy: false, error: errorText(error) });
+    }
+  };
+
+  if (status === 'dismissed') return null;
+  if (status === 'applied' || status === 'stale') {
+    const applied = status === 'applied';
+    return <View style={styles.studyChange}>
+      <Text style={styles.statusTitle} accessibilityLiveRegion="polite">
+        {applied ? 'Plan change applied.' : 'The schedule preview is out of date.'}
+      </Text>
+      <Action styles={styles} link label={applied ? 'Open study plan' : 'Review current plan'} onPress={() => onStudy(proposal.goalId)} />
+    </View>;
+  }
+  if (!activity) return null;
+
+  return <View style={styles.studyChange} testID="study-change-proposal">
+    <Text style={styles.statusTitle} accessibilityRole="header">Proposed plan change</Text>
+    <Text style={styles.body}>{`Goal · ${proposal.goalTitle}`}</Text>
+    <Text style={styles.body}>{`${activity.title} · ${proposal.fromMinutes} min → ${proposal.toMinutes} min`}</Text>
+    <Text style={styles.statusTitle} accessibilityRole="header">Schedule impact</Text>
+    {[activity, ...proposal.schedule.filter((entry) => entry !== activity)].map(({ activityId, title, from, to }) => {
+      const dates = from === to ? to ? `Stays on ${to}` : 'Remains unscheduled'
+        : `${from ?? 'Unscheduled'} → ${to ?? 'Unscheduled'}`;
+      return <Text key={activityId} style={styles.body}>{`${title} · ${dates}`}</Text>;
+    })}
+    {request.error && <Text accessibilityRole="alert" style={styles.sendErrorText}>{request.error}</Text>}
+    <View style={styles.explorationHeading}>
+      <Action styles={styles} label="Apply change" onPress={() => void decide('accept')} disabled={request.busy} />
+      <Action styles={styles} label="Dismiss" onPress={() => void decide('dismiss')} disabled={request.busy} />
+    </View>
+  </View>;
 }
 
 function KeepReply({ conn, lessonId, messageId, objects, savedId, sequence, openCanvas, styles }: {
@@ -712,6 +770,9 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
               ? explorations?.suggestions[state?.turns[message.turnId]?.learnerMessageId ?? ''] : undefined} />;
           if (!message) return row;
           const focused = message.id === focusMessage;
+          // The proposal identifies the learner message that prompted this tutor reply.
+          const replyTo = message.author === 'tutor' ? turn?.learnerMessageId : undefined;
+          const proposal = replyTo ? state?.studyChanges?.[replyTo] : undefined;
           return (
             <View key={message.id} collapsable={false}
               style={focused ? styles.targetMessage : undefined}
@@ -726,6 +787,8 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
                 }
               }}>
               {row}
+              {proposal && <StudyChange key={proposal.id} conn={conn} lessonId={lessonId} proposal={proposal}
+                onStudy={onStudy} styles={styles} />}
             </View>
           );
 
@@ -932,6 +995,7 @@ function makeStyles(colors: typeof import('./theme').colors, scale: number) { re
   scroll: { flex: 1 },
   returnToLatest: { position: 'absolute', right: 20, bottom: 12, height: 44 },
   exploration: { marginHorizontal: 20, marginTop: 8, padding: 8, gap: 4, backgroundColor: colors.subtle, borderRadius: 6 },
+  studyChange: { marginTop: 4, padding: 12, gap: 6, backgroundColor: colors.subtle, borderRadius: 6 },
   explorationHeading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
   explorationList: { maxHeight: 138 },
   action: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center', paddingHorizontal: 4, borderRadius: 6 },
