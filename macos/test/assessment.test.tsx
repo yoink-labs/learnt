@@ -2,13 +2,117 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { createHostApi, gradeNumericAnswer, parseNumberAnswer,
+import { ASSESSMENT_FORMATS, createHostApi, gradeNumericAnswer, parseNumberAnswer,
   type AssessmentCommand, type AssessmentRun, type AssessmentVersion, type CanvasObject } from '@learnt/protocol';
 import { AssessmentView } from '../src/AssessmentView';
 import type { HostConnection } from '../src/host';
 import type { BankEntry } from '@learnt/protocol';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+
+test('authors a pair questionnaire and keeps its rules in a running round after an independent version', async (t) => {
+  const hostUrl = 'http://127.0.0.1:8000';
+  const apiUrl = `${hostUrl}/api/v1`;
+  const title = 'Safe retries interview';
+  const objective = 'Design a retry that preserves the original operation.';
+  const prompt = 'How would you prevent a duplicate charge after a timeout?';
+  const skill = { id: 'retries', label: 'Safe retries' };
+  const card: BankEntry = {
+    card: { id: 'saved-card', lessonId: 'lesson', questionId: 'retry', questionVersion: 1,
+      savedBy: 'learner', turnId: null, messageId: null, reason: null, note: null, sequence: 0, createdAt: '2026-01-01' },
+    lessonTitle: 'Request handling', question: { id: 'retry', lessonId: 'lesson', version: 1,
+      kind: 'open_text', criteria: { kind: 'open_text' }, prompt, author: 'tutor', turnId: null, createdAt: '2026-01-01',
+      skill, hintCount: 1, topic: null, target: null }, firstAttempt: null, attempts: 0, hints: 0,
+    status: { status: 'unknown', attemptId: null, correctionId: null }, correction: null,
+    exchange: { turnId: null, messageId: null }, practice: [],
+  };
+  const item = { kind: 'text', prompt, skill, hintCount: 1, canReveal: true } as const;
+  let latest: AssessmentVersion | undefined;
+  let run: AssessmentRun | undefined;
+  const api = createHostApi({ baseUrl: hostUrl, fetch: async (url, init) => {
+    if (url === `${apiUrl}/bank`) return Response.json({ cards: [card] });
+    if (url === `${apiUrl}/assessments`) return Response.json({ questionnaires: latest ? [latest] : [], runs: run ? [run] : [] });
+    if (url === `${apiUrl}/assessments/runs/round`) return Response.json(run);
+    assert.equal(url, `${apiUrl}/assessments/commands`);
+    const { commandId, ...command } = JSON.parse(String(init?.body)) as AssessmentCommand;
+    assert.ok(commandId);
+    if (command.kind === 'save') {
+      assert.deepEqual(command, latest ? {
+        kind: 'save', id: 'questionnaire', expectedVersion: 1,
+        questionnaire: { title, objective, format: 'independent', goalId: null, items: [{ kind: 'keep', index: 0 }] },
+      } : {
+        kind: 'save',
+        questionnaire: { title, objective, format: 'pair', goalId: null, items: [{ kind: 'bank', cardId: card.card.id }] },
+      });
+      latest = { ...command.questionnaire, id: 'questionnaire', version: latest ? 2 : 1, items: [item] };
+      return Response.json({ kind: 'save', id: latest.id, version: latest.version });
+    }
+    assert.deepEqual(command, { kind: 'start', id: 'questionnaire', version: 1 });
+    assert.ok(latest);
+    run = { id: 'round', assessmentId: latest.id, title, version: latest.version, index: 0,
+      state: 'active', revision: 1, completed: 0, skipped: 0, remaining: 1, readiness: null, skills: [], questionnaire: latest,
+      responses: [{ draft: null, state: 'pending', attempts: [], support: [], notes: [] }] };
+    return Response.json({ kind: 'run', id: run.id, revision: run.revision });
+  } });
+  const conn: HostConnection = {
+    api, hostUrl, imageSource() { throw new Error('Unexpected image'); }, openSocket() { throw new Error('Unexpected socket'); },
+  };
+  let tree!: ReactTestRenderer;
+  await act(async () => { tree = create(<AssessmentView conn={conn} target={null} onOpenLesson={() => {}} />); });
+  t.after(async () => { await act(async () => tree.unmount()); });
+  const control = (label: string) => {
+    const match = tree.root.findAllByType('NativePressable').find((node) =>
+      (node.props.accessibilityLabel ?? node.findByType('NativeText').children.join('')) === label);
+    assert.ok(match, `Missing control: ${label}`);
+    return match;
+  };
+  const press = (label: string) => act(async () => {
+    const node = control(label);
+    assert.ok(!node.props.disabled, `Disabled control: ${label}`);
+    return node.props.onPress();
+  });
+  const fill = (label: string, value: string) => act(async () => {
+    tree.root.findAllByType('NativeTextInput').find((node) => node.props.accessibilityLabel === label)!.props.onChangeText(value);
+  });
+  const text = () => tree.root.findAllByType('NativeText').map((node) => node.children.join(''));
+  const { pair, independent } = ASSESSMENT_FORMATS;
+
+  await press('New questionnaire');
+  assert.equal(control(independent.label).props.accessibilityState.checked, true);
+  await fill('Title', title);
+  await fill('Objective', objective);
+  await press(pair.label);
+  assert.equal(control(pair.label).props.accessibilityState.checked, true);
+  assert.ok(text().includes(pair.rules));
+  await press(`Add card: ${prompt}`);
+  await press('Save questionnaire');
+  await press('Preview');
+  assert.ok(text().includes(pair.label));
+  assert.ok(text().includes(pair.rules));
+  assert.ok(text().includes('1 hint during the question or in the debrief'));
+  await press('Start round');
+  await press('Ask the interviewer');
+  await fill('Question for the interviewer', 'I would reuse the original request key.');
+  assert.equal(control('Ask to collaborate').props.disabled, false);
+  assert.equal(control('Show hint').props.disabled, false);
+
+  await press('Back to assessments');
+  await press(`New version of ${title}`);
+  assert.equal(control(pair.label).props.accessibilityState.checked, true);
+  await press(independent.label);
+  await press('Save new version');
+  await press('Preview');
+  assert.ok(text().includes(independent.label));
+  assert.ok(text().includes(independent.rules));
+  assert.ok(text().includes('1 hint in the debrief'));
+  await press('Open round');
+  await press('Ask the interviewer');
+  await fill('Question for the interviewer', 'I would reuse the original request key.');
+  assert.ok(text().includes(`${pair.label} · Version 1`));
+  assert.ok(text().includes(pair.rules));
+  assert.equal(control('Ask to collaborate').props.disabled, false);
+  assert.equal(control('Show hint').props.disabled, false);
+});
 
 test('saves, reopens and submits exact LaTeX entered with the Mac fraction control', async (t) => {
   const hostUrl = 'http://127.0.0.1:8000';
