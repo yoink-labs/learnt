@@ -15,7 +15,7 @@ export function nextStudyDay(date: string): string {
   return new Date((calendarDay(date) + 1) * DAY_MS).toISOString().slice(0, 10);
 }
 
-type StudyBooking = { date: string | null; minutes: number };
+export type StudyBooking = { date: string | null; minutes: number };
 type Activity = { id: string; minutes: number; prerequisiteIds?: readonly string[] };
 
 type CalendarGoal = StudyTiming & {
@@ -131,6 +131,15 @@ function bookedMinutes(bookings: readonly StudyBooking[]): Map<number, number> {
     used.set(day, (used.get(day) ?? 0) + minutes);
   }
   return used;
+}
+
+/** A permanent move must fit both while reviews are reserved and after they are released. */
+export function recoveryBookings(projected: readonly StudyBooking[], stored: readonly StudyBooking[]): StudyBooking[] {
+  const used = bookedMinutes(projected);
+  for (const [day, minutes] of bookedMinutes(stored)) {
+    used.set(day, Math.max(minutes, used.get(day) ?? 0));
+  }
+  return Array.from(used, ([day, minutes]) => ({ date: new Date(day * DAY_MS).toISOString().slice(0, 10), minutes }));
 }
 
 /** Inclusive calendar-day capacity. Whole weeks need no per-day scan. */
