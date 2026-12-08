@@ -614,7 +614,16 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
     }
   };
   const startExploration = (messageId: string) => void exploreAction(`explore:${messageId}`, async (commandId) => {
-    const { result } = await conn.api.explorationCommand(lessonId, { kind: 'exploration.start', commandId, messageId });
+    // Match the per-window canvas ID injected by LearntClassroom in AppDelegate.swift.
+    const clientId = `macview_${windowId.toLowerCase()}`;
+    const { view } = await conn.api.canvasView(lessonId, clientId);
+    const { result } = await conn.api.explorationCommand(lessonId, {
+      kind: 'exploration.start', commandId, messageId,
+      ...(view && { clientId, view: {
+        viewport: view.viewport, selectedObjectId: view.selectedObjectId,
+        selectedQuestionId: view.selectedQuestionId, split: view.split,
+      } }),
+    });
     await openFromHere(result.lessonId);
   });
   const saveExploration = () => void exploreAction('save-exploration', async (commandId) => {
