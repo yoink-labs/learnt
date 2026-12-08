@@ -52,7 +52,8 @@ function Shape({ o, name, grade }: { o: PlacedObject; name: string; grade: boole
     case "text":
       return (
         <foreignObject x={o.x} y={o.y} width={o.width} height={o.height}>
-          <div className="frozen__text">{o.author === "tutor" || o.createdBy === "tutor" || o.sourceMessageId ? <Prose text={o.text} /> : <MathText text={o.text} />}</div>
+          <div className="frozen__text">{o.transcription?.format === "text" ? <span className="cobj__line-text">{o.text}</span>
+            : o.author === "tutor" || o.createdBy === "tutor" || o.sourceMessageId ? <Prose text={o.text} /> : <MathText text={o.text} />}</div>
         </foreignObject>
       );
     default:
