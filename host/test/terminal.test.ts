@@ -4,7 +4,7 @@ import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { DemoAdapter, FRACTIONS_FIXTURE, GPS_FIXTURE, type TutorAdapter, type TutorPrompt, type TurnSink } from "@learnt/bridge";
-import { commonIntersections, HttpError, isQuestionOpen, studyDate, type LessonCommand, type LessonQuestions, type PracticeUpload } from "@learnt/protocol";
+import { activeQuestion, commonIntersections, DEFAULT_VIEWPORT, HttpError, isQuestionOpen, studyDate, type LessonCommand, type LessonQuestions, type PracticeUpload } from "@learnt/protocol";
 import { describe, expect, it } from "vitest";
 import { proseBlock } from "../src/terminalView.ts";
 import { runTerminal } from "../src/terminal.ts";
@@ -23,6 +23,80 @@ async function classroom(tutor: TutorAdapter = new DemoAdapter(0), dir = tempDir
   }
   return { browser, close, terminal };
 }
+
+it("opens and refreshes the saved graphical question, then falls back when it closes", async () => {
+  const tutor = new FakeAdapter({ auto: false });
+  const { browser, close, terminal } = await classroom(tutor);
+  try {
+    const lesson = await browser.createLesson("Fraction practice");
+    const path = `/api/v1/lessons/${lesson}`;
+    const { turnId } = (await browser.send(lesson, "Give me two fraction questions.")).json().result;
+    await expect.poll(() => tutor.sinks.has(turnId)).toBe(true);
+    const tool = tutor.sinks.get(turnId)!.tool!;
+    const first = "What is one half plus one half?";
+    const selected = "What is one quarter plus one quarter?";
+    for (const [questionId, prompt, value] of [
+      ["first", first, 1],
+      ["selected", "What is two quarters as a fraction?", 0.5],
+      ["selected", selected, 0.5],
+    ] as const) {
+      expect(tool({ name: "ask_question", actionId: cid(), args: {
+        questionId, prompt, criteria: { kind: "numeric", value, tolerance: 0 },
+        hints: ["Keep the denominator and add the numerators."],
+      } }).ok).toBe(true);
+    }
+    tutor.release(turnId);
+    await browser.waitSettled(lesson);
+    const connection = await connectTerminal(browser.host.settings.dataDir, browser.port);
+    const { questions } = await connection.api.questions(lesson);
+    expect(questions.filter((row) => isQuestionOpen(row))).toHaveLength(2);
+    expect(activeQuestion(questions)?.question.id).toBe("first");
+    expect(questions[1]?.question).toMatchObject({ id: "selected", version: 2, prompt: selected });
+
+    const webView = await browser.request("PUT", `${path}/views/web_${"a".repeat(32)}_tab`, {
+      headers: { origin: browser.origin },
+      body: { viewport: DEFAULT_VIEWPORT, selectedObjectId: null, split: null, selectedQuestionId: "selected" },
+    });
+    expect(webView.status, webView.text).toBe(200);
+
+    const send = connection.api.command;
+    const saves: LessonCommand[] = [];
+    connection.api.command = async <R>(lessonId: string, command: LessonCommand) => {
+      const receipt = await send<R>(lessonId, command);
+      if (command.kind === "card.save") {
+        saves.push(command);
+        if (saves.length === 1) throw new HttpError(0, "network", "Lost save receipt.");
+      }
+      return receipt;
+    };
+    const resumed = await terminal(":lessons\n:open 1\n:show\n:save\n:hint\n:retry\n:hint\n:check 1/2\n:quit\n", connection);
+    const selectedCard = proseBlock("Question (typed answer, version 2)", selected);
+    expect(resumed.split(selectedCard)).toHaveLength(4); // Startup, :open, and :show.
+    expect(resumed).not.toContain(first);
+    expect(resumed).toContain("Lost save receipt. Use :retry to resend the same command.");
+    expect(resumed).toContain("Use :retry to resolve the pending command first.");
+    expect(resumed).toContain("Question saved. Use :bank to find it.");
+    expect(saves).toEqual([expect.objectContaining({ kind: "card.save", questionId: "selected" }), saves[0]]);
+    const { cards } = await connection.api.bank();
+    expect(cards).toMatchObject([{ card: { questionId: "selected", questionVersion: 2 } }]);
+    expect(resumed).toContain("Hint 1\n  Keep the denominator and add the numerators.");
+    expect(resumed).toContain("Right — 1/2 is correct.");
+    const [untouched, answered] = (await connection.api.questions(lesson)).questions;
+    expect(untouched).toMatchObject({ attempts: [], evidence: [] });
+    expect(answered).toMatchObject({
+      attempts: [{ questionId: "selected", questionVersion: 2, result: { correct: true } }],
+      evidence: [{ kind: "hint", questionId: "selected", questionVersion: 2 }],
+    });
+
+    const fallback = await terminal(":show\n:quit\n", connection);
+    expect(fallback.split(proseBlock("Question (typed answer, version 1)", first))).toHaveLength(3);
+    expect(fallback).not.toContain(selectedCard);
+    expect((await connection.api.canvasView(lesson, "terminal", "terminal")).view?.selectedQuestionId).toBe("selected");
+    expect((await connection.api.canvasView(lesson, "terminal")).view).toBeNull();
+  } finally {
+    await close();
+  }
+});
 
 it("checks numbered choices and submits multiline code with whitespace intact", async () => {
   const tutor = new FakeAdapter({ auto: false });

@@ -50,12 +50,14 @@ function turnLine(turn: Turn, latest: boolean): string {
   }
 }
 
+type QuestionScope = "due-review" | PracticeCardResult;
+
 interface OpenLesson {
   snapshot: LessonSnapshot;
   question: QuestionState | null;
   questions: LessonQuestions["questions"];
   draft: Pick<ReadingState, "draft" | "draftAt">;
-  practice?: PracticeCardResult;
+  scope?: QuestionScope;
 }
 
 export async function runTerminal(
@@ -73,7 +75,7 @@ export async function runTerminal(
   const write = (text: string) => output.write(text + "\n");
   const connect = practiceOptions?.reconnect ?? (async () => connection);
   const practice = practiceOptions && terminalPractice(practiceOptions.dataDir, async () => (await connect()).api, write);
-  const study = terminalStudy(connect, write, (lessonId, recovered) => open(lessonId, undefined, recovered));
+  const study = terminalStudy(connect, write, (lessonId, recovered) => open(lessonId, "due-review", recovered));
   const bank = terminalBank({
     bank: () => api.bank(),
     revisitCard: (lessonId, cardId) => api.revisitCard(lessonId, cardId),
@@ -128,22 +130,30 @@ export async function runTerminal(
   }
 
   async function review(
-    lessonId: string, draft: OpenLesson["draft"], practice?: PracticeCardResult, lessonApi = api,
+    lessonId: string, draft: OpenLesson["draft"], scope?: QuestionScope, lessonApi = api,
   ): Promise<OpenLesson> {
-    const [snapshot, { questions }] = await Promise.all([lessonApi.snapshot(lessonId), lessonApi.questions(lessonId)]);
+    const [snapshot, { questions }, saved] = await Promise.all([
+      lessonApi.snapshot(lessonId),
+      lessonApi.questions(lessonId),
+      // The host restores the last view for this lesson. Explicit practice and due reviews keep their own target.
+      scope === undefined ? lessonApi.canvasView(lessonId, CLIENT_ID, CLIENT_ID) : undefined,
+    ]);
+    if (typeof scope !== "object") {
+      const selected = questions.find((row) => row.question.id === saved?.view?.selectedQuestionId && isQuestionOpen(row));
+      return { snapshot, question: selected ?? activeQuestion(questions), questions, draft, scope };
+    }
     // A practice review targets the question from this request, including a retried tutor turn.
     // Until it arrives, an answer must never fall through to an older question.
-    if (!practice) return { snapshot, question: activeQuestion(questions), questions, draft };
     const practiceTurns = new Set(snapshot.turns
-      .filter((turn) => turn.learnerMessageId === practice.messageId)
+      .filter((turn) => turn.learnerMessageId === scope.messageId)
       .map((turn) => turn.id));
     const question = questions.find(({ question }) =>
-      question.practiceOf === practice.cardId && question.turnId !== null && practiceTurns.has(question.turnId)) ?? null;
-    return { snapshot, question, questions, draft, practice };
+      question.practiceOf === scope.cardId && question.turnId !== null && practiceTurns.has(question.turnId)) ?? null;
+    return { snapshot, question, questions, draft, scope };
   }
 
   function display(view: OpenLesson): void {
-    const { snapshot, question, draft, practice } = view;
+    const { snapshot, question, draft, scope } = view;
     reviewedSequence = snapshot.latestSequence;
     seenMessages = new Set(snapshot.messages.map((message) => message.id));
     seenTurns = new Map(snapshot.turns.map((turn) => [turn.id, turn.status]));
@@ -152,8 +162,8 @@ export async function runTerminal(
     for (const message of snapshot.messages) write(transcriptLine(message));
     const last = snapshot.turns.at(-1);
     if (last && last.status !== "completed") write(turnLine(last, true));
-    if (practice && !question) {
-      const preparing = snapshot.turns.some((turn) => turn.learnerMessageId === practice.messageId && turn.status === "streaming");
+    if (typeof scope === "object" && !question) {
+      const preparing = snapshot.turns.some((turn) => turn.learnerMessageId === scope.messageId && turn.status === "streaming");
       write(preparing
         ? "\nThe tutor is preparing your practice question. Use :show to refresh."
         : "\nNo fresh practice question is available. Use :show to refresh.");
@@ -178,12 +188,13 @@ export async function runTerminal(
     write("\n" + diagramDescription(snapshot.objects, question) + "\n");
   }
 
-  async function open(lessonId: string, practice?: PracticeCardResult, nextConnection = connection): Promise<void> {
+  async function open(lessonId: string, scope?: QuestionScope, nextConnection = connection): Promise<void> {
+    const practice = typeof scope === "object";
     if (pending && !practice) throw new Error("Resolve the pending command with :retry before opening another lesson.");
     const { api: lessonApi, headers, eventsUrl } = nextConnection;
     const reading = await lessonApi.saveReading(lessonId, { clientId: CLIENT_ID, opened: true });
     const draft = practice && current?.snapshot.lesson.id === lessonId ? current.draft : reading;
-    const next = await review(lessonId, draft, practice, lessonApi);
+    const next = await review(lessonId, draft, scope, lessonApi);
     stopFeed?.();
     connection = nextConnection;
     api = lessonApi;
@@ -236,7 +247,7 @@ export async function runTerminal(
     }
     const view = current!;
     if (command.kind === "message.send") {
-      view.practice = undefined;
+      if (typeof view.scope === "object") view.scope = undefined;
       if (view.draft.draftAt === command.draftAt) view.draft.draft = "";
       write("Message sent.");
     } else if (command.kind === "question.submit") {
@@ -256,7 +267,7 @@ export async function runTerminal(
         const row = view.questions.find(({ question }) => question.id === evidence.questionId);
         if (row && !row.evidence.some(({ id }) => id === evidence.id)) row.evidence.push(evidence);
         const question = activeQuestion(view.questions);
-        current = { ...view, question, practice: undefined };
+        current = { ...view, question, scope: view.scope === "due-review" ? view.scope : undefined };
         if (question !== view.question) {
           write(questionDescription(question));
           write(diagramDescription(view.snapshot.objects, question));
@@ -268,7 +279,7 @@ export async function runTerminal(
       write("Retrying the tutor reply.");
     } else {
       write(command.kind === "object.create" ? "Candidate mark added." : "Candidate mark removed.");
-      current = await review(lessonId, view.draft, view.practice);
+      current = await review(lessonId, view.draft, view.scope);
       write(questionDescription(current.question));
       write(diagramDescription(current.snapshot.objects, current.question));
     }
@@ -322,7 +333,7 @@ export async function runTerminal(
     const view = current;
     const lessonId = view.snapshot.lesson.id;
     if (verb === ":show") {
-      current = await review(lessonId, view.draft, view.practice);
+      current = await review(lessonId, view.draft, view.scope);
       display(current);
       return true;
     }
