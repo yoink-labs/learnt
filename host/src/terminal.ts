@@ -220,6 +220,7 @@ export async function runTerminal(
     pending = undefined;
     const view = current!;
     if (command.kind === "message.send") {
+      view.practice = undefined;
       if (view.draft.draftAt === command.draftAt) view.draft.draft = "";
       write("Message sent.");
     } else if (command.kind === "question.submit") {

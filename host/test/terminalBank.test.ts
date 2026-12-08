@@ -167,6 +167,18 @@ it.each([false, true])("answers fresh practice from a listed card (lost receipt:
         attempts: [{ number: 1, answer: "11/12", result: { correct: true } }],
       }]);
       expect((await browser.snapshot(other)).turns).toEqual([]);
+
+      const position = transcript.length;
+      input.write(":bank-practice 1\n");
+      await expect.poll(() => starts.length).toBe(dropReceipt ? 3 : 2);
+      await expect.poll(() => transcript.slice(position)).toContain("The tutor is preparing your practice question.");
+      input.write(":stop\n:draft Let’s continue with the lesson.\n:send\n");
+      await expect.poll(() => transcript.slice(position)).toContain("Message sent.");
+      await browser.waitSettled(lesson);
+      const afterSend = transcript.length;
+      input.write(":show\n");
+      const firstQuestion = (await connection.api.questions(lesson)).questions[0]!.question;
+      await expect.poll(() => transcript.slice(afterSend)).toContain(`Question (typed answer, version 1)\n  ${firstQuestion.prompt}`);
     } finally {
       input.end(":quit\n");
       await terminal;
