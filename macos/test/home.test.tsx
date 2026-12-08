@@ -1151,6 +1151,7 @@ test('Mac Notebook exports selected teaching pages into a fresh library without 
     const excludedPassage = 'My private Notebook reflection';
     const privateAnswer = '371.562';
     const creditTitle = 'Pulley teaching notes';
+    const revisedCreditTitle = 'Workshop pulley teaching notes';
     const author = 'Workshop Studio';
     const imageTitle = 'Pulley sketch';
     const caption = 'Follow the rope from the hanging load to the free end.';
@@ -1191,6 +1192,10 @@ test('Mac Notebook exports selected teaching pages into a fresh library without 
     };
     const checkbox = (label: string) => exportPanel()!.findAllByType('NativePressable').find((node) =>
       node.props.accessibilityRole === 'checkbox' && node.props.accessibilityLabel === label)!;
+    const changeField = async (label: string, value: string) => {
+      const input = exportPanel()!.findAllByType('NativeTextInput').find((node) => node.props.accessibilityLabel === label)!;
+      await act(async () => input.props.onChangeText(value));
+    };
     const text = (value: string) => exportPanel()!.findAllByType('NativeText').some((node) => node.children.join('') === value);
     const capture = async (name: string) => {
       const directory = process.env.LEARNT_NOTEBOOK_EXPORT_PROOF_DIR;
@@ -1206,10 +1211,8 @@ test('Mac Notebook exports selected teaching pages into a fresh library without 
     assert.equal(button('Preview export')?.props.disabled, true);
     assert.deepEqual([checkbox(selectedTitle), checkbox('Practice notes')].map((row) => row.props.accessibilityState.checked),
       [false, false]);
-    for (const [label, value] of [['Source title', creditTitle], ['Author or creator', author]]) {
-      const input = exportPanel()!.findAllByType('NativeTextInput').find((node) => node.props.accessibilityLabel === label)!;
-      await act(async () => input.props.onChangeText(value));
-    }
+    await changeField('Source title', creditTitle);
+    await changeField('Author or creator', author);
     await capture('00-options');
     await act(async () => checkbox(selectedTitle).props.onPress());
     await capture('01-selection');
@@ -1227,6 +1230,12 @@ test('Mac Notebook exports selected teaching pages into a fresh library without 
     assert.equal(checkbox(imageToggle).props.accessibilityState.checked, false);
     assert.equal(previewImage(), undefined);
     assert.ok(!text(`${selectedTitle} · ${caption}`));
+    await press('Edit selection');
+    await changeField('Source title', revisedCreditTitle);
+    await press('Preview export');
+    assert.ok(text(`${revisedCreditTitle} · ${author}`));
+    assert.equal(checkbox(imageToggle).props.accessibilityState.checked, false);
+    assert.equal(previewImage(), undefined);
     await capture('03-omitted');
     await press('Save lesson pack');
     assert.ok(!text('Lesson pack saved'));
@@ -1236,7 +1245,7 @@ test('Mac Notebook exports selected teaching pages into a fresh library without 
     assert.ok(text('Lesson pack saved'));
     const bytes = await readFile(destination, 'utf8');
     const manifest = JSON.parse(bytes);
-    assert.deepEqual(manifest.sources, [{ id: 'teaching-material', title: creditTitle, author }]);
+    assert.deepEqual(manifest.sources, [{ id: 'teaching-material', title: revisedCreditTitle, author }]);
     assert.deepEqual(manifest.activities, [{
       id: 'page-1', title: selectedTitle, prompt: 'Review Fixed pulleys.', explanation: passage,
       sourceIds: ['teaching-material'], capabilities: [],

@@ -28,6 +28,7 @@ export function NotebookPackExport({ conn, lessonId, lessonTitle, windowId, page
   const [source, setSource] = useState('');
   const [author, setAuthor] = useState('');
   const [selected, setSelected] = useState<string[]>([]);
+  const [omitted, setOmitted] = useState<string[]>([]);
   const [preview, setPreview] = useState<PackExportPreview>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ message: string; retry?: string[] }>();
@@ -51,10 +52,23 @@ export function NotebookPackExport({ conn, lessonId, lessonTitle, windowId, page
     }
   }
 
-  const review = (omitAssetIds: string[] = []) => run(async () => {
-    setPreview(await conn.api.previewLessonPackExport(lessonId, {
-      title: title.trim(), credit: { title: source.trim(), author: author.trim() }, pageIds, omitAssetIds,
-    }));
+  const review = (omitAssetIds?: string[]) => run(async () => {
+    const selection = { title: title.trim(), credit: { title: source.trim(), author: author.trim() }, pageIds };
+    const requested = omitAssetIds ?? omitted;
+    setOmitted(requested);
+    if (omitAssetIds) {
+      setPreview(await conn.api.previewLessonPackExport(lessonId, { ...selection, omitAssetIds }));
+      return;
+    }
+
+    // Editing pages can remove references. Reapply exclusions only to images
+    // the host still finds in the new selection.
+    const next = await conn.api.previewLessonPackExport(lessonId, selection);
+    const stillReferenced = requested.filter((id) => next.assets.some((asset) => asset.id === id));
+    setOmitted(stillReferenced);
+    setPreview(stillReferenced.length ? await conn.api.previewLessonPackExport(lessonId, {
+      ...selection, omitAssetIds: stillReferenced,
+    }) : next);
   }, omitAssetIds);
 
   const save = (manifest: LessonPackManifest) => run(async () => {
@@ -83,7 +97,6 @@ export function NotebookPackExport({ conn, lessonId, lessonTitle, windowId, page
       <Text style={styles.text} accessibilityElementsHidden>{checked ? '☑' : '☐'}  {label}</Text>
     </Pressable>;
 
-  const omitted = preview?.assets.filter(({ status }) => status === 'omitted').map(({ id }) => id) ?? [];
   return <View style={styles.root} accessibilityLabel="Lesson pack export">
     <View style={styles.header}>
       <Text style={styles.title} accessibilityRole="header">Export lesson pack</Text>
@@ -107,7 +120,7 @@ export function NotebookPackExport({ conn, lessonId, lessonTitle, windowId, page
             const toggleable = status === 'included' || status === 'omitted';
             return <View key={id} style={styles.card}>
               {toggleable ? checkbox(`Include ${title}`, status === 'included', () =>
-                review(status === 'included' ? [...omitted, id] : omitted.filter((key) => key !== id)))
+                review(status === 'included' ? [...new Set([...omitted, id])] : omitted.filter((key) => key !== id)))
                 : <Text style={styles.text}>{title}</Text>}
               <Text style={styles.meta}>{fileStatus[status]} · {activityTitles.join(', ')}</Text>
               {image && <>
