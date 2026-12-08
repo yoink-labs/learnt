@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
-  assessmentReadiness, conceptPath, errorText, formatReviewIntervals, Intents, parseReviewIntervals, REVIEW_INTERVAL_HELP,
-  SKILL_STATUS_TEXT, STUDY_SOURCE_LABEL, studyDuration, studyReviewLabel, studySourceDates, type StudyCommand, type StudyPlan, type StudySource,
+  assessmentReadiness, conceptPath, errorText, formatReviewIntervals, HttpError, Intents, parseReviewIntervals, REVIEW_INTERVAL_HELP,
+  SKILL_STATUS_TEXT, STUDY_ACTIVITY_MAX_MINUTES, STUDY_SOURCE_LABEL, studyDuration, studyReviewLabel, studySourceDates,
+  type StudyCommand, type StudyItem, type StudyPlan, type StudySource,
 } from '@learnt/protocol';
 import { StudySharing } from './StudySharing';
 import { StudyGoalForm } from './StudyGoalForm';
@@ -12,13 +13,16 @@ import type { AssessmentTarget } from './AssessmentView';
 
 type WithoutId<T> = T extends unknown ? Omit<T, 'commandId'> : never;
 type PlanAction = WithoutId<StudyCommand> | { kind: 'turn.cancel'; goalId: string; turnId: string };
+export type RescheduleRefresh = { plan: StudyPlan; savedRevision?: number };
 
-export function StudyPlanView({ conn, plan, onOpen, onImport, onAssessment, onSettings, refresh, colors, scale, visible }: {
+export function StudyPlanView({ conn, plan, onOpen, onImport, onAssessment, onSettings, refresh, rescheduleRefresh, onRescheduleRefresh, colors, scale, visible }: {
   conn: HostConnection;
   plan: StudyPlan | null;
   onOpen: (lessonId: string) => void;
   onImport: (goalId: string) => void;
   refresh(): void;
+  rescheduleRefresh?: RescheduleRefresh;
+  onRescheduleRefresh(state: RescheduleRefresh): void;
   colors: typeof import('./theme').colors;
   scale: number;
   visible: boolean;
@@ -27,6 +31,8 @@ export function StudyPlanView({ conn, plan, onOpen, onImport, onAssessment, onSe
 }) {
   const styles = makeStyles(colors, scale);
   const intents = useRef(new Intents());
+  const latestPlan = useRef(plan);
+  latestPlan.current = plan;
   const running = useRef(false);
   const [pending, setPending] = useState<PlanAction['kind'] | null>(null);
   const [requestedRevision, setRequestedRevision] = useState(0);
@@ -53,13 +59,18 @@ export function StudyPlanView({ conn, plan, onOpen, onImport, onAssessment, onSe
   const readiness = assessmentReadiness(plan);
   const intervals = edit ? parseReviewIntervals(edit.value) : null;
   const busy = pending !== null;
+  // A competing booking can invalidate a slot without changing this goal's revision.
+  const awaitingReschedule = rescheduleRefresh?.plan.id === plan.id && (rescheduleRefresh.savedRevision === undefined
+    ? rescheduleRefresh.plan === plan : plan.revision < rescheduleRefresh.savedRevision);
   const recovery = plan.researchRecovery;
   const failedCommand = failure?.command;
+  const failedDuration = failedCommand?.kind === 'study.edit' && 'activity' in failedCommand ? failedCommand.activity.id : null;
   const showError = failure && (failedCommand?.kind !== 'study.research'
     || (plan.research === 'retry' && plan.revision === failedCommand.expectedRevision))
-    && (failedCommand?.kind !== 'turn.cancel' || plan.researchTurnId === failedCommand.turnId);
-  const run = (command: PlanAction) => {
-    if (running.current) return;
+    && (failedCommand?.kind !== 'turn.cancel' || plan.researchTurnId === failedCommand.turnId)
+    && !failedDuration;
+  const run = (command: PlanAction, onSuccess?: () => void) => {
+    if (running.current || (command.kind === 'study.reschedule' && awaitingReschedule)) return;
     const intent = JSON.stringify(command);
     running.current = true;
     setPending(command.kind);
@@ -72,9 +83,16 @@ export function StudyPlanView({ conn, plan, onOpen, onImport, onAssessment, onSe
       }
       const receipt = await conn.api.studyCommand({ ...command, commandId });
       if (command.kind === 'study.research') setRequestedRevision(receipt.result.revision);
+      if (command.kind === 'study.reschedule') onRescheduleRefresh({ plan, savedRevision: receipt.result.revision });
       if (receipt.result.sessionLessonId) onOpen(receipt.result.sessionLessonId);
       if (command.kind === 'study.review_intervals') setEdit(null);
-    }).catch((err: unknown) => setFailure({ message: errorText(err), command })).finally(() => {
+      onSuccess?.();
+    }).catch((err: unknown) => {
+      if (command.kind === 'study.reschedule' && err instanceof HttpError && (err.status === 0 || err.status === 409)) {
+        onRescheduleRefresh({ plan: latestPlan.current?.id === plan.id ? latestPlan.current : plan });
+      }
+      setFailure({ message: errorText(err), command });
+    }).finally(() => {
       running.current = false;
       setPending(null);
       refresh();
@@ -95,6 +113,8 @@ export function StudyPlanView({ conn, plan, onOpen, onImport, onAssessment, onSe
       <Text style={styles.meta}>Target {plan.deadline} · {plan.timezone}{plan.sharedSchedule === 'fixed' && ' · Fixed calendar'}</Text>
       {sharing}
       {status && <Text style={styles.body}>{status}</Text>}
+      {awaitingReschedule && rescheduleRefresh?.savedRevision !== undefined &&
+        <Text accessibilityLiveRegion="polite" style={styles.meta}>Date saved. Waiting for the updated plan.</Text>}
       {plan.proposal ? <>
         <View style={styles.card}>
           <Text accessibilityRole="header" style={styles.heading}>Research and sources</Text>
@@ -122,6 +142,11 @@ export function StudyPlanView({ conn, plan, onOpen, onImport, onAssessment, onSe
                   : `${item.completed ? 'Completed' : item.date ?? 'Beyond capacity'} · ${item.minutes} min`} · {SKILL_STATUS_TEXT[item.evidence.status]}
                 {plan.milestoneIds?.includes(item.id) && ' · Milestone'}
               </Text>
+              <ActivityDurationEditor plan={plan} item={item} busy={busy} styles={styles}
+                error={failedDuration === item.id ? failure?.message : undefined}
+                clearError={() => { if (failedDuration === item.id) setFailure(null); }}
+                save={(minutes, revision, onSuccess) => run({ kind: 'study.edit', goalId: plan.id,
+                  expectedRevision: revision, activity: { id: item.id, minutes } }, onSuccess)} />
               {item.sourceIndexes.map((index) => {
                 const source = plan.proposal!.sources[index]!;
                 return <Pressable key={index} accessibilityRole="link" onPress={() => openSource(source)}>
@@ -140,7 +165,7 @@ export function StudyPlanView({ conn, plan, onOpen, onImport, onAssessment, onSe
               </Pressable>}
               {!plan.archivedAt && item.suggestedDate !== undefined && <MissedSession
                 key={JSON.stringify([plan.id, item.date, item.suggestedDate])}
-                date={item.suggestedDate} fixed={plan.sharedSchedule === 'fixed'} busy={busy} styles={styles}
+                date={item.suggestedDate} fixed={plan.sharedSchedule === 'fixed'} busy={busy || awaitingReschedule} styles={styles}
                 onAccept={(date) => run({
                   kind: 'study.reschedule', goalId: plan.id, expectedRevision: plan.revision, activityId: item.id, date,
                 })}
@@ -221,6 +246,52 @@ export function StudyPlanView({ conn, plan, onOpen, onImport, onAssessment, onSe
   );
 }
 
+function ActivityDurationEditor({ plan, item, busy, styles, error, clearError, save }: {
+  plan: StudyPlan;
+  item: StudyItem;
+  busy: boolean;
+  styles: ReturnType<typeof makeStyles>;
+  error?: string;
+  clearError(): void;
+  save(minutes: number, revision: number, onSuccess: () => void): void;
+}) {
+  const [draft, setDraft] = useState<{ value: string; revision: number } | null>(null);
+  const eligible = !plan.archivedAt && plan.sharedSchedule !== 'fixed' && !item.completed && !item.lessonId && !item.sharedWith;
+  if (!draft) return eligible ? <Pressable accessibilityRole="button" accessibilityLabel={`Edit duration for ${item.title}`}
+    disabled={busy} onPress={() => {
+      clearError();
+      setDraft({ value: String(item.minutes), revision: plan.revision });
+    }}><Text style={[styles.link, busy && styles.busy]}>Edit duration</Text></Pressable> : null;
+
+  const minutes = Number(draft.value);
+  const valid = /^\d+$/.test(draft.value) && minutes >= 1 && minutes <= STUDY_ACTIVITY_MAX_MINUTES;
+  const stale = draft.revision !== plan.revision;
+  const canSave = !busy && eligible && !stale && valid && minutes !== item.minutes;
+  const submit = () => {
+    if (canSave) save(minutes, draft.revision, () => setDraft(null));
+  };
+  return <View style={styles.durationEditor}>
+    <Text style={styles.meta}>Estimated minutes</Text>
+    <TextInput style={styles.input} accessibilityLabel="Estimated minutes" value={draft.value} autoFocus
+      keyboardType="number-pad" editable={!busy && eligible} onSubmitEditing={submit}
+      onChangeText={(value) => setDraft({ ...draft, value })} />
+    {!valid && <Text style={styles.meta}>Enter 1 to {STUDY_ACTIVITY_MAX_MINUTES} whole minutes.</Text>}
+    {(!eligible || stale || error) && <Text accessibilityRole="alert" style={styles.error}>
+      {!eligible ? 'This activity can no longer change duration.' : stale
+        ? `The plan changed. The current estimate is ${item.minutes} min. Review your edit before saving.` : error}
+    </Text>}
+    {eligible && (stale ? <Pressable accessibilityRole="button" disabled={busy} onPress={() => {
+      clearError();
+      setDraft({ ...draft, revision: plan.revision });
+    }}><Text style={[styles.link, busy && styles.busy]}>Use latest plan</Text></Pressable> : <Pressable accessibilityRole="button"
+      disabled={!canSave} onPress={submit}><Text style={[styles.link, !canSave && styles.busy]}>Save and refit</Text></Pressable>)}
+    <Pressable accessibilityRole="button" disabled={busy} onPress={() => {
+      clearError();
+      setDraft(null);
+    }}><Text style={[styles.link, busy && styles.busy]}>Cancel</Text></Pressable>
+  </View>;
+}
+
 function MissedSession({ date, fixed, busy, styles, onAccept }: {
   date: string | null;
   fixed: boolean;
@@ -259,6 +330,7 @@ function makeStyles(colors: typeof import('./theme').colors, scale: number) { re
   link: { color: colors.tutorInk, fontSize: 13 * scale },
   card: { borderWidth: 1, borderColor: colors.border, borderRadius: 8, padding: 14, gap: 8 },
   input: { color: colors.text, borderColor: colors.border, borderWidth: 1, borderRadius: 4, padding: 6 },
+  durationEditor: { gap: 4 },
   item: { borderTopWidth: 1, borderTopColor: colors.hairline, paddingTop: 7, gap: 2 },
   recovery: { paddingVertical: 4, gap: 4 },
   recoveryActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },

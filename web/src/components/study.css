@@ -46,6 +46,10 @@
 }
 .study-row strong { font-weight: 600; }
 .study-row .btn, .study-skill .study-link { flex-shrink: 0; }
+.study-skill { flex-wrap: wrap; }
+.study-skill__help { flex-basis: 100%; }
+.study-skill__help ul { list-style: none; margin: 4px 0 0; padding: 0; }
+.study-skill__help li { display: flex; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between; }
 .study-missed { margin-top: 10px; display: grid; gap: 6px; justify-items: start; }
 .study-home .study-row { padding: 9px 0; }
 .study-home .study-row:first-of-type { margin-top: 8px; }

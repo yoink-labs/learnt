@@ -28,7 +28,9 @@ import {
   type SearchLocation,
   type EffectiveInstructions,
   type HttpError,
+  type Observation,
   type ObjectCommandResult,
+  type QuestionVersionRef,
   type TimelineItem,
   type TranscriptAnchor,
   type CoachingNote,
@@ -213,6 +215,7 @@ const submitOnEnter = { submitKeyEvents: [{ key: 'Enter' }] } as object;
 interface ClassroomRequest {
   mode: 'canvas' | 'attach' | 'assets';
   objectId?: string;
+  question?: QuestionVersionRef;
   id: number;
   draft: string;
 }
@@ -234,8 +237,8 @@ function targetMessage(target: SearchLocation | undefined): string | null {
 }
 
 /**
- * `target` (S14): a search result in this lesson. Its message is highlighted and scrolled to; a
- * diagram is shown at the revision found and links to its canvas location.
+ * `target` (S14): a search result in this lesson. A question opens in the embedded classroom.
+ * The native chat highlights the source message and previews diagrams at the revision found.
  */
 export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStudy, target, diagramPreview, colors, scale, appearance, shortcut, settingsOpen }: {
   conn: HostConnection;
@@ -260,17 +263,31 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
   const { draft, selection } = draftState;
   const transcript = useTranscriptPosition(conn, lessonId, windowId, positions);
   const [observations, setObservations] = useState<LessonObservations | null>(null);
+  const [evidenceRefresh, refreshEvidence] = useState(0);
+  const observationRead = useRef(0);
   const [evidenceReply, setEvidenceReply] = useState<string | null>(null);
   const sequence = state?.sequence;
   useEffect(() => {
     if (sequence === undefined) return;
-    let active = true;
+    const read = ++observationRead.current;
     conn.api.observations(lessonId).then(
-      (data) => { if (active) setObservations(data); },
+      (data) => { if (read === observationRead.current) setObservations(data); },
       () => { /* A later lesson event or reconnect retries the read. */ },
     );
-    return () => { active = false; };
-  }, [conn, lessonId, sequence, connection]);
+    return () => { observationRead.current++; };
+  }, [conn, lessonId, sequence, connection, evidenceRefresh]);
+  const acceptCorrection = (observation: Observation) => {
+    // The receipt is authoritative even if the evidence read is interrupted.
+    observationRead.current++;
+    setObservations((data) => data?.lessonId === lessonId ? {
+      ...data,
+      observations: data.observations.map((view) => view.current.id === observation.supersedes
+        ? { ...view, current: observation, history: [...view.history, view.current],
+          local: true, lessonTitle: state?.title ?? view.lessonTitle, settingsEdited: false }
+        : view),
+    } : data);
+    refreshEvidence((version) => version + 1);
+  };
   const lessonObservations = observations?.lessonId === lessonId ? observations : null;
   const evidenceByTurn = useMemo(() => whyByTurn(lessonObservations), [lessonObservations]);
   const [explorations, setExplorations] = useState<LessonExplorations | null>(null);
@@ -298,10 +315,13 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
     return kept;
   }, [notebookObjects]);
   const [notebook, setNotebook] = useState(target?.kind === 'notebook');
-  const [embedded, setEmbedded] = useState(false);
+  const [embedded, setEmbedded] = useState(target?.kind === 'question');
   const showStudyTimer = !!state && !embedded && !settingsOpen;
   const studyTimer = useStudyTimer(conn.api, lessonId, showStudyTimer);
-  const [request, setRequest] = useState<ClassroomRequest>({ mode: 'canvas', id: 0, draft: '' });
+  const [request, setRequest] = useState<ClassroomRequest>(() => ({
+    mode: 'canvas', id: 0, draft: '',
+    ...(target?.kind === 'question' && { question: { questionId: target.questionId, questionVersion: target.version } }),
+  }));
   const forwarded = useRef<{ draft: string; since: number; revision: number } | null>(null);
   const openClassroom = (mode: ClassroomRequest['mode'], objectId?: string) => {
     if (mode === 'attach' && draft) forwarded.current = { draft, since: Date.now(), revision: draftState.revision() };
@@ -676,7 +696,7 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
               <Action styles={styles} label="Why does the tutor think this?" expanded={evidenceOpen}
                 onPress={() => setEvidenceReply(evidenceOpen ? null : message.id)} />
               {evidenceOpen && <LessonEvidence views={focusedObservations(lessonObservations, evidenceIds)} conn={conn}
-                colors={colors} scale={scale} onMessage={openFromHere} />}
+                lessonId={lessonId} colors={colors} scale={scale} onMessage={openFromHere} onCorrected={acceptCorrection} />}
             </>}
             keep={state && message?.author === 'tutor' ? <KeepReply conn={conn} lessonId={lessonId} messageId={message.id}
               objects={notebookObjects} sequence={state.sequence} savedId={keptReplies.get(message.id)}

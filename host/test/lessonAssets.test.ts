@@ -464,6 +464,13 @@ it("exchanges only a valid native bearer for the loopback embedded classroom coo
   expect(newCookie).not.toBe(cookie);
   expect((await host.get("/api/v1/session", { cookie: newCookie })).status).toBe(200);
   expect((await host.get("/api/v1/session", { cookie })).status).toBe(401);
+  const lessonLink = "/?mac=1#/lessons/" + lesson;
+  const landing = async (query: string) => (await host.get(path + query, { authorization })).headers.location;
+  expect(await landing("&question=q%2B2%2F%23&version=2")).toBe(lessonLink + "?question=q%2B2%2F%23&version=2");
+  for (const query of ["&question=q", "&question=q&version=0", "&question=q&version=-1", "&question=q&version=1.5", "&question=q&version=two", "&question=&version=1", "&version=1"]) {
+    expect(await landing(query)).toBe(lessonLink);
+  }
+  expect((await host.get("/auth/embedded?lesson=missing&question=q&version=1", { authorization })).status).toBe(404);
   await host.stop();
   const restarted = await startHost(dir);
   expect((await restarted.get("/api/v1/session", { cookie: newCookie })).status).toBe(401);
