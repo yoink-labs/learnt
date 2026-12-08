@@ -24,6 +24,7 @@ const HELP = `Terminal classroom
   :draft <text>     Set the draft explicitly; :draft clears it
   :send             Send your message draft to the tutor
   :check <answer>   Submit a typed answer or choice numbers (e.g. :check 1 3)
+  :ask <text>       Ask for clarification on the open question
   :hint             Request the next hint for the open question
   :reveal           Reveal the solution to the open question
   :skip             Skip the open question
@@ -242,6 +243,7 @@ export async function runTerminal(
       write(proseBlock(grade.status === "ungraded" ? "Answer submitted" : "Answer checked", grade.feedback));
     } else if (command.kind === "question.record") {
       const { evidence } = result as RecordEvidenceResult;
+      if (evidence.kind === "clarification") write("Clarification recorded.");
       if (evidence.kind === "hint") write(proseBlock(`Hint ${evidence.level}`, evidence.text));
       if (evidence.kind === "reveal") write(proseBlock("Revealed answer", evidence.text));
       if (evidence.kind === "skip") {
@@ -333,6 +335,17 @@ export async function runTerminal(
         const turn = (await api.snapshot(lessonId)).turns.find(({ status }) => status === "streaming");
         if (!turn) throw new Error("There is no running tutor reply to stop.");
         await dispatch(lessonId, { commandId: newCommandId(), kind: "turn.cancel", turnId: turn.id });
+        break;
+      }
+      case ":ask": {
+        const text = line.trim().slice(verb.length).trimStart();
+        if (!text) throw new Error("Use :ask followed by your clarification question.");
+        if (!view.question || !isQuestionOpen(view.question)) throw new Error("No question is open. Use :show to refresh.");
+        const { id, version } = view.question.question;
+        await dispatch(lessonId, {
+          commandId: newCommandId(), kind: "question.record", questionId: id, questionVersion: version,
+          evidence: { kind: "clarification", text },
+        });
         break;
       }
       case ":skip":
