@@ -13,7 +13,8 @@ import { chromium, expect } from '@playwright/test';
 import React from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { createHostApi, dueStudyItems, newCommandId, notebookBlockInput, studyDate, type CanvasObject, type KeepReplyCommand,
-  type ObjectCommandResult, type SharedFocusBundle, type StudyCommand, type StudyCommandResult, type SubmitAnswerResult } from '@learnt/protocol';
+  type ObjectCommandResult, type SaveCardCommand, type SaveCardResult, type SharedFocusBundle, type StudyCommand,
+  type StudyCommandResult, type SubmitAnswerResult } from '@learnt/protocol';
 import type { HomeAttempt } from '../src/homeQuestionStorage';
 
 const hostBundle = resolve('../host/dist/learnt.mjs');
@@ -1096,6 +1097,157 @@ test('a committed Home start reuses its IDs after a sibling starts another quest
       console.log('Quit without window restoration → the new window takes the question its closed window left');
     } finally {
       await unmount();
+      try { await host?.stop(); }
+      finally {
+        Reflect.deleteProperty(globalThis, 'learntTestLaunch');
+        await rm(fixture, { recursive: true, force: true });
+      }
+    }
+  });
+
+test('Mac saves the second question in a tutor reply and revisits one frozen card after retry and restart',
+  { timeout: 30_000 }, async () => {
+    const fixture = await mkdtemp(resolve('build', 'save-question-'));
+    const library = resolve(fixture, 'library');
+    const realFetch = globalThis.fetch;
+    let host: Awaited<ReturnType<typeof startHost>> | undefined;
+    let tree: ReactTestRenderer | undefined;
+    const mount = async (lessonId?: string) => {
+      const running = host = await startHost(library);
+      const launch = { token: running.token, session: '', ...questionFile(resolve(fixture, 'home-questions.json')) };
+      Object.assign(globalThis, { learntTestLaunch: launch });
+      const { default: App } = await import(new URL(`./mac-home-app.mjs?save-question=${lessonId ? 'reopen' : 'start'}`, import.meta.url).href);
+      await act(async () => { tree = create(<App hostUrl={running.hostUrl} windowId={windowId} lessonId={lessonId} />); });
+      await until(() => launch.session, 'native bearer sign-in');
+      return createHostApi({
+        baseUrl: running.hostUrl, headers: () => ({ authorization: `Bearer ${launch.session}` }), fetch: realFetch,
+      });
+    };
+    const find = (id: string) => tree?.root.findAllByProps({ testID: id })[0];
+    const hasText = (node: NonNullable<ReturnType<typeof find>>, text: string) =>
+      node.findAllByType('NativeText').some((child) => child.props.children === text);
+    const action = (questionId: string, label: string) => find(`transcript-question-${questionId}`)
+      ?.findAllByType('NativePressable').find((button) => hasText(button, label));
+    try {
+      const api = await mount();
+      const prompt = await until(() => find('home-question'), 'Home question');
+      await act(async () => prompt.props.onChangeText('Why do fractions need a common denominator?'));
+      const start = await until(() => !find('home-start')?.props.disabled && find('home-start'), 'enabled Home start');
+      await act(async () => start.props.onPress());
+      const tutor = await until(() => find('tutor-message'), 'committed tutor reply');
+      const [lesson] = (await api.lessons()).lessons;
+      assert.ok(lesson);
+      const { questions } = await api.questions(lesson.id);
+      assert.equal(questions.length, 2);
+      const [first, second] = questions.map(({ question }) => question);
+      assert.ok(first && second && first.turnId && first.turnId === second.turnId);
+      assert.match(second.prompt, /^Step 2 —/);
+      const original = await api.snapshot(lesson.id);
+      const exchange = original.messages.filter((message) => message.turnId === second.turnId);
+      const source = exchange.find((message) => message.author === 'tutor');
+      assert.ok(source);
+      const frozen = original.objects?.find((object) => object.text === '$\\frac{1}{4} + \\frac{2}{3}$');
+      assert.ok(frozen);
+      for (const answer of ['11/12', '22/24']) {
+        await act(async () => {
+          await api.command<SubmitAnswerResult>(lesson.id, {
+            kind: 'question.submit', commandId: newCommandId(), questionId: second.id, questionVersion: second.version, answer,
+          });
+        });
+      }
+      const beforeSave = await api.questions(lesson.id);
+      const attempts = beforeSave.questions.find(({ question }) => question.id === second.id)?.attempts;
+      assert.equal(attempts?.length, 2);
+      await act(async () => {
+        await api.command(lesson.id, {
+          kind: 'object.update', commandId: newCommandId(), objectId: frozen.id,
+          expectedRevision: frozen.revision, patch: { text: 'Updated canvas after the questions' },
+        });
+      });
+      assert.deepEqual((await api.bank()).cards, []);
+      const save = await until(() => action(second.id, 'Save to question bank'), 'save on the second question');
+      const nativeQuestions = tutor.findAllByType('NativeView')
+        .filter((node) => node.props.testID?.startsWith('transcript-question-'));
+      assert.deepEqual(nativeQuestions.map((node) => node.props.testID),
+        [`transcript-question-${first.id}`, `transcript-question-${second.id}`]);
+      assert.ok(find(`transcript-question-${second.id}`)?.findAllByProps({ text: second.prompt }).length);
+
+      const commands: SaveCardCommand[] = [];
+      globalThis.fetch = async (...args: Parameters<typeof fetch>) => {
+        const response = await realFetch(...args);
+        const cmd = JSON.parse(String(args[1]?.body ?? '{}'));
+        if (cmd.kind === 'card.save') {
+          commands.push(cmd);
+          if (commands.length === 1) {
+            assert.ok(response.ok, 'the host saved the card before the response was lost');
+            throw new TypeError('Network request failed after save');
+          }
+        }
+        return response;
+      };
+      await act(async () => {
+        void save.props.onPress();
+        void save.props.onPress();
+      });
+      const retry = await until(() => action(second.id, 'Retry saving to question bank'), 'retry after a lost response');
+      assert.equal(commands.length, 1, 'rapid presses issue one save');
+      const [committed] = (await api.bank()).cards;
+      assert.ok(committed);
+      assert.equal(committed.card.questionId, second.id);
+      await act(async () => { await retry.props.onPress(); });
+      assert.deepEqual(commands, [commands[0], commands[0]], 'retry replays the same second-question command');
+      await until(() => {
+        const row = find(`transcript-question-${second.id}`);
+        return row && hasText(row, 'Saved to question bank');
+      }, 'save confirmation');
+      assert.ok(action(first.id, 'Save to question bank'));
+
+      // A separate save intent, for example from the embedded classroom, uses the same persisted card.
+      const duplicate = await api.command<SaveCardResult>(lesson.id, {
+        kind: 'card.save', commandId: newCommandId(), questionId: second.id,
+      });
+      assert.equal(duplicate.result.created, false);
+      assert.equal(duplicate.result.card.id, committed.card.id);
+
+      globalThis.fetch = realFetch;
+      await act(async () => tree?.unmount());
+      tree = undefined;
+      await host?.stop();
+      host = undefined;
+      const reopened = await mount(lesson.id);
+      await until(() => {
+        const row = find(`transcript-question-${second.id}`);
+        return row && hasText(row, 'Saved to question bank');
+      }, 'persisted saved state in the reopened transcript');
+      assert.ok(action(first.id, 'Save to question bank'));
+      const bank = await until(() => find('open-bank'), 'native Question Bank');
+      await act(async () => bank.props.onPress());
+      const revisit = await until(() => find('revisit'), 'Revisit on the persisted card');
+      assert.equal(tree?.root.findAllByType('NativeView').filter((node) => node.props.testID === 'bank-card').length, 1);
+      const beforeRevisit = await reopened.snapshot(lesson.id);
+      await act(async () => revisit.props.onPress());
+      const detail = await until(() => find('card-detail'), 'native Revisit detail');
+      assert.ok(detail.findAllByProps({ text: second.prompt }).length);
+      const diagram = detail.findByProps({ accessibilityLabel: 'The diagram as it was when the question was asked' });
+      assert.ok(hasText(diagram, frozen.text.replace(/\$/g, '')));
+      assert.ok(hasText(detail, '“11/12”'));
+      assert.equal((await reopened.bank()).cards.length, 1);
+      const saved = await reopened.revisitCard(lesson.id, committed.card.id);
+      assert.deepEqual(saved.question, second);
+      assert.equal(saved.card.savedBy, 'learner');
+      assert.equal(saved.card.questionVersion, second.version);
+      assert.deepEqual(saved.exchange, { turnId: second.turnId, messageId: source.id });
+      assert.deepEqual(saved.messages, exchange);
+      assert.deepEqual(saved.objects, original.objects);
+      assert.deepEqual(saved.firstAttempt, attempts?.[0]);
+      assert.equal(saved.attempts, attempts?.length);
+      assert.deepEqual(await reopened.questions(lesson.id), beforeSave);
+      assert.deepEqual(await reopened.snapshot(lesson.id), beforeRevisit);
+      console.log('Saved question 2 of 2 from one native tutor reply. The lost receipt retry and a fresh duplicate command left one learner-saved card after the app and host restarted.');
+      console.log('Native Revisit showed the exact second prompt, the as-asked diagram and first answer. The original source exchange and both attempts were preserved.');
+    } finally {
+      globalThis.fetch = realFetch;
+      if (tree) await act(async () => tree?.unmount());
       try { await host?.stop(); }
       finally {
         Reflect.deleteProperty(globalThis, 'learntTestLaunch');
