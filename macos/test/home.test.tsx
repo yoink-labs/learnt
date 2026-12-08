@@ -13,12 +13,13 @@ import { test } from 'node:test';
 import { chromium, expect } from '@playwright/test';
 import React from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
-import { API_PREFIX, createHostApi, dueStudyItems, newCommandId, notebookBlockInput, studyDate, type CanvasObject, type KeepReplyCommand,
+import { createHostApi, dueStudyItems, newCommandId, notebookBlockInput, studyDate, type AssessmentDraft, type CanvasObject, type KeepReplyCommand,
   type ObjectCommandResult, type SaveCardCommand, type SaveCardResult, type SharedFocusBundle, type StudyCommand,
   type StudyCommandResult, type SubmitAnswerResult } from '@learnt/protocol';
 import type { HomeAttempt } from '../src/homeQuestionStorage';
 import gridPack from '../../host/src/catalog/grid-pack.json';
 import gridTool from '../../host/src/catalog/grid-tool.json';
+import { API_PREFIX } from '@learnt/protocol';
 
 const hostBundle = resolve('../host/dist/learnt.mjs');
 const WebSocket = createRequire(hostBundle)('ws');
@@ -1891,6 +1892,131 @@ test('Mac Study Plan resumes an unanswered diagnostic question and keeps its evi
         await rm(fixture, { recursive: true, force: true });
       }
     }
+  });
+
+test('Mac saves a questionnaire revision, preserves started rounds, and rejects a stale editor',
+  { timeout: 20_000 }, async (t) => {
+    const fixture = await mkdtemp(resolve('build', 'questionnaire-version-'));
+    let host: Awaited<ReturnType<typeof startHost>> | undefined;
+    let tree: ReactTestRenderer;
+    t.after(async () => {
+      try { await act(async () => tree?.unmount()); }
+      finally {
+        Reflect.deleteProperty(globalThis, 'learntTestLaunch');
+        try { await host?.stop(); }
+        finally { await rm(fixture, { recursive: true, force: true }); }
+      }
+    });
+    host = await startHost(resolve(fixture, 'library'));
+    const { token, hostUrl } = host;
+    const launch = { token, session: '', ...questionFile(resolve(fixture, 'home-questions.json')) };
+    Object.assign(globalThis, { learntTestLaunch: launch });
+    const { default: App } = await import(new URL('./mac-home-app.mjs?questionnaire-version', import.meta.url).href);
+    await act(async () => { tree = create(<App hostUrl={hostUrl} windowId={windowId} />); });
+    await until(() => launch.session, 'native bearer sign-in');
+    const api = createHostApi({ baseUrl: hostUrl, headers: () => ({ authorization: `Bearer ${launch.session}` }) });
+    const skill = { id: 'retries', label: 'Safe retries' };
+    const first = 'When should a request time out?';
+    const second = 'When is a request safe to retry?';
+    const publicCriteria = 'Explain how duplicate work is prevented.';
+    const rubric = 'Look for reuse of the original idempotency key.';
+    const { result: { goalId } } = await api.studyCommand({
+      kind: 'study.create', commandId: newCommandId(),
+      target: { title: 'API interview', description: 'Practice API reliability.',
+        deadline: studyDate('UTC', new Date(Date.now() + 7 * 86_400_000)),
+        timezone: 'UTC', availability: [30, 30, 30, 30, 30, 30, 30] },
+    });
+    assert.ok(goalId);
+    const original: AssessmentDraft = {
+      title: 'Reliable requests', objective: 'Practice retries.', format: 'pair', goalId,
+      items: [
+        { kind: 'text', prompt: first, skill, rubric: 'Look for a bounded wait.' },
+        { kind: 'text', prompt: second, skill, publicCriteria, rubric },
+      ],
+    };
+    const seeded = await api.assessmentCommand({ kind: 'save', commandId: newCommandId(), questionnaire: original });
+    assert.equal(seeded.kind, 'save');
+    assert.equal(seeded.version, 1);
+
+    const content = () => tree.root.findAllByType('NativeText').map((node) => node.children.join(''));
+    const see = (text: string) => until(() => content().includes(text), text);
+    const press = async (label: string) => {
+      const button = await until(() => tree.root.findAllByType('NativePressable').find((node) =>
+        (node.props.accessibilityLabel ?? node.props.testID ??
+          node.findAllByType('NativeText').map((text) => text.children.join('')).join('')) === label), label);
+      assert.ok(!button.props.disabled, label);
+      await act(async () => { await button.props.onPress(); });
+    };
+    const input = (label: string) => tree.root.findAllByType('NativeTextInput').find((node) => node.props.accessibilityLabel === label)!;
+
+    await press('open-assessments');
+    await press('Preview');
+    await press('Start round');
+    await see('Pair programming · Version 1');
+    await see(first);
+    const firstRun = (await api.assessments()).runs.find(({ version }) => version === 1)!;
+    await press('Back to assessments');
+    await press('New version of Reliable requests');
+    await see('Pair programming · Based on version 1');
+    assert.equal(input('Title').props.value, original.title);
+    assert.equal(input('Objective').props.value, original.objective);
+    await see(publicCriteria);
+    assert.ok(!content().includes(rubric));
+    await press('Move question 2 up');
+    assert.ok(content().indexOf(second) < content().indexOf(first));
+    await press('Save new version');
+    await see('Version 2 · 2 questions');
+    const saved = (await api.assessments()).questionnaires[0]!;
+    assert.equal(saved.id, seeded.id);
+    assert.equal(saved.version, 2);
+    assert.equal(saved.format, original.format);
+    assert.equal(saved.goalId, goalId);
+    assert.deepEqual(saved.items.map(({ prompt }) => prompt), [second, first]);
+    assert.equal(saved.items[0]?.publicCriteria, publicCriteria);
+    assert.ok(!JSON.stringify(saved).includes(rubric));
+
+    await press('Preview');
+    await press('Start round');
+    await see('Pair programming · Version 2');
+    await see(second);
+    assert.ok(!content().includes(rubric));
+    const secondRun = (await api.assessments()).runs.find(({ version }) => version === 2)!;
+    assert.equal(secondRun.assessmentId, firstRun.assessmentId);
+    await press('Finish early');
+    await press('Finish round and open debrief');
+    await until(async () => (await api.assessmentRun(secondRun.id)).state === 'finished', 'version 2 debrief');
+    assert.equal((await api.assessmentRun(secondRun.id)).responses[0]?.rubric, rubric);
+    await press('Back to assessments');
+    await press('Open round');
+    await see('Pair programming · Version 1');
+    await see(first);
+    const frozen = await api.assessmentRun(firstRun.id);
+    assert.equal(frozen.version, 1);
+    assert.deepEqual(frozen.questionnaire.items.map(({ prompt }) => prompt), [first, second]);
+    t.diagnostic('Mac started version 1, then saved the reordered version 2 under the same questionnaire ID.');
+    t.diagnostic('The new round opened on the reordered authored question and kept its rubric for debrief. The first round reopened on version 1 in its original order.');
+
+    await press('Back to assessments');
+    await press('New version of Reliable requests');
+    await see('Pair programming · Based on version 2');
+    await act(async () => input('Title').props.onChangeText('My unsaved title'));
+    const otherSave = await api.assessmentCommand({
+      kind: 'save', id: saved.id, expectedVersion: saved.version, commandId: newCommandId(),
+      questionnaire: { ...original, title: 'Updated on another client', items: [{ kind: 'keep', index: 0 }] },
+    });
+    assert.equal(otherSave.kind, 'save');
+    assert.equal(otherSave.version, 3);
+    await press('Save new version');
+    await see('The questionnaire changed. Reload before saving a new version.');
+    assert.equal(input('Title').props.value, 'My unsaved title');
+    const latest = (await api.assessments()).questionnaires[0]!;
+    assert.equal(latest.version, 3);
+    assert.equal(latest.title, 'Updated on another client');
+    await press('Cancel');
+    await press('New version of Updated on another client');
+    await see('Pair programming · Based on version 3');
+    assert.equal(input('Title').props.value, latest.title);
+    t.diagnostic('A competing save advanced the questionnaire to version 3. The stale Mac save showed the host conflict, kept the draft, and reopened the latest version after cancel.');
   });
 
 test('Home questions survive two windows, slow writes and a damaged file', async () => {

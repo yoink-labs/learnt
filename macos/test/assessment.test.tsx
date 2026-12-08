@@ -92,7 +92,7 @@ for (const [format, timing] of [
     assert.equal(withoutHelp.findAllByProps({ testID: 'frozen-diagram' }).length, 0);
     const buttons = () => new Map(tree.root.findAllByType('NativePressable').map((button) => [text(button).join(''), button]));
     const press = async (label: string) => { await act(async () => buttons().get(label)!.props.onPress()); };
-    assert.deepEqual([...buttons().keys()], ['New questionnaire', 'Close preview', 'Start round']);
+    assert.deepEqual([...buttons().keys()], ['New questionnaire', 'Close preview', 'New version', 'Start round']);
     assert.doesNotMatch(JSON.stringify(tree.toJSON()), /PRIVATE_HINT|PRIVATE_SOLUTION|PRIVATE_KEY/);
     assert.deepEqual(commands, []);
 
