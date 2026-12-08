@@ -11,7 +11,7 @@ import { InvalidPayload, parseSharedStudy, parseStudyProposal } from "./protocol
 import type { QuestionStore } from "./questions.ts";
 import { CommandRejected, newId, payloadHash, type Outcome, type Store } from "./store.ts";
 import type { LibrarySettings } from "./settings.ts";
-import { fitSharedStudy, fitStudy, fixedStudyDates, nextStudyDay, prerequisiteStart, reserveStudyReviews, studyActivityOrder, studyCapacity } from "./scheduleStudy.ts";
+import { fitSharedStudy, fitStudy, fixedStudyDates, nextStudyDay, prerequisiteStart, recoveryBookings, reserveStudyReviews, studyActivityOrder, studyCapacity, type StudyBooking } from "./scheduleStudy.ts";
 import { reviewPrompts, reviewTimeline } from "./studyReviews.ts";
 
 type PendingTurn = { lessonId: string; turnId: string; text: string };
@@ -127,16 +127,16 @@ export class StudyStore {
       const active = goals.find((goal) => !goal.archivedAt);
       return {
         goals: goals.map(({ id, title, deadline, archivedAt }) => ({ id, title, deadline, archivedAt })),
-        active: active ? this.planIn(active) : null,
+        active: active ? this.planIn(active, { includeMissedSlots: true }) : null,
       };
     });
   }
 
   plan(id: string, { includeDeleted = false } = {}): StudyPlan {
-    return this.db.read(() => this.planIn(this.goal(id, includeDeleted)));
+    return this.db.read(() => this.planIn(this.goal(id, includeDeleted), { includeMissedSlots: true }));
   }
 
-  private planIn(goal: Goal, calendar = this.calendar(goal.id)): StudyPlan {
+  private planIn(goal: Goal, { calendar = this.calendar(goal.id), includeMissedSlots = false } = {}): StudyPlan {
     const today = studyDate(goal.target.timezone);
     const bookings = goal.archivedAt ? [] : this.otherBookings(goal.id, calendar.dates);
     const ownerBookings = calendar.reservations.length ? this.otherBookings(goal.id) : bookings;
@@ -213,7 +213,7 @@ export class StudyStore {
     });
     const availableMinutes = studyCapacity(today, goal.deadline, goal.target.availability, [...bookings, ...reservations]);
     const reviewReservedMinutes = studyCapacity(today, goal.deadline, goal.target.availability, bookings) - availableMinutes;
-    return {
+    const plan: StudyPlan = {
       ...goal.target, id: goal.id, revision: goal.revision, archivedAt: goal.archivedAt, today,
       research: goal.proposal ? "ready" : researchTurnId ? "working" : "retry",
       ...(researchTurnId ? { researchTurnId } : {}),
@@ -223,6 +223,15 @@ export class StudyStore {
       activeStudyMs, reviewIntervals: goal.intervals, reviews,
       availableMinutes, ...(reviewReservedMinutes ? { reviewReservedMinutes } : {}),
     };
+    if (includeMissedSlots && !plan.archivedAt) {
+      const busy = [...bookings, ...reservations];
+      for (const item of items) {
+        if (!item.completed && !item.sharedWith && item.date && item.date < today) {
+          item.suggestedDate = this.recoveryDate(goal, plan, item, busy, reservations.length ? ownerBookings : undefined);
+        }
+      }
+    }
+    return plan;
   }
 
   /** Called inside the exploration read transaction for the original practice lesson. */
@@ -237,28 +246,43 @@ export class StudyStore {
 
   private revisedSlot(goal: Goal, activityId: string): RevisedSlot | null {
     const calendar = this.calendar(goal.id);
-    const plan = this.planIn(goal, calendar);
+    const plan = this.planIn(goal, { calendar });
     const item = plan.items.find((entry) => entry.id === activityId);
     if (plan.archivedAt || !item || item.completed || !item.date || item.date > plan.today) return null;
-    const otherItems = [...plan.items.filter((entry) => entry.id !== item.id), ...this.otherBookings(plan.id, calendar.dates), ...calendar.reservations];
+    const busy = [...this.otherBookings(plan.id, calendar.dates), ...calendar.reservations];
+    return {
+      goalId: plan.id, activityId, revision: plan.revision, title: item.title,
+      date: item.date, minutes: item.minutes, suggestedDate: this.recoveryDate(goal, plan, item, busy,
+        calendar.reservations.length ? this.otherBookings(plan.id) : undefined),
+    };
+  }
+
+  private recoveryDate(goal: Goal, plan: StudyPlan, item: StudyItem, busy: readonly StudyBooking[],
+    storedBookings?: readonly StudyBooking[]): string | null {
+    if (plan.sharedSchedule === "fixed" || item.sharedWith) return null;
+    const siblings = plan.items.filter((entry) => entry.id !== item.id);
+    const projected = [...siblings, ...busy];
+    const otherItems = storedBookings ? recoveryBookings(projected, [
+      ...siblings.map(({ id, minutes }) => ({ date: goal.dates[id] ?? null, minutes })), ...storedBookings,
+    ]) : projected;
     let successorDate: string | null | undefined;
     if (plan.sharedSchedule === "flexible") {
       const ordered = studyActivityOrder(plan.items);
-      successorDate = ordered.slice(ordered.indexOf(item) + 1).find((entry) => entry.date)?.date;
+      for (const entry of ordered.slice(ordered.indexOf(item) + 1)) {
+        for (const date of [entry.date, goal.dates[entry.id]]) {
+          if (date && (!successorDate || date < successorDate)) successorDate = date;
+        }
+      }
     }
     const deadline = successorDate && successorDate < plan.deadline ? successorDate : plan.deadline;
     const completed = new Set(plan.items.filter((entry) => entry.completed).map(({ id }) => id));
     const next = plan.today < deadline ? nextStudyDay(plan.today) : null;
     const start = next && prerequisiteStart(item, next, new Map(plan.items.map(({ id, date }) => [id, date])), completed);
-    const date = plan.sharedSchedule !== "fixed" && start
+    const date = start
       ? fitStudy([{ id: item.id, minutes: item.minutes }], start, deadline, plan.availability, otherItems)[item.id] ?? null
       : null;
-    const suggestedDate = date && !plan.items.some((entry) => !entry.completed && entry.prerequisiteIds?.includes(item.id)
+    return date && !plan.items.some((entry) => !entry.completed && entry.prerequisiteIds?.includes(item.id)
       && ((entry.date && entry.date <= date) || (goal.dates[entry.id] && goal.dates[entry.id]! <= date))) ? date : null;
-    return {
-      goalId: plan.id, activityId, revision: plan.revision, title: item.title,
-      date: item.date, minutes: item.minutes, suggestedDate,
-    };
   }
 
   private exportTimeline(goal: Goal, schedule: StudySchedule, activities: StudyActivity[]): SharedStudyPlan["timeline"] {

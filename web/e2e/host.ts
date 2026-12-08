@@ -1,4 +1,5 @@
 // Child process for the production host, with an offline tutor controlled by the runner.
+import { mock } from "node:test";
 import { AdapterError, type TutorPrompt, type TurnSink } from "@learnt/bridge";
 import { DemoAdapter, DEMO_MODEL } from "../../bridge/src/adapters/demo/index.ts";
 import { createHost } from "../../host/src/app.ts";
@@ -7,12 +8,14 @@ import type { StudyProposal } from "@learnt/protocol";
 
 export type HostEvent =
   | { kind: "listening"; origin: string; signIn: string }
-  | { kind: "research-ready"; attempt: number; turnId: string };
+  | { kind: "research-ready"; attempt: number; turnId: string }
+  | { kind: "clock-set"; time: number };
 
 export type ResearchResolution = {
   turnId: string;
   outcome: "fail" | "succeed" | "dated" | "concept-match";
 };
+export type SetClock = { kind: "set-clock"; time: number };
 
 const datedResearch: StudyProposal = {
   summary: "Practice safe retries and pagination for a backend interview. The interview format is unconfirmed.",
@@ -304,8 +307,16 @@ const host = createHost(makeSettings({ dataDir, webDist, port: Number(port), lan
 const boundPort = await host.listen();
 const origin = `http://127.0.0.1:${boundPort}`;
 send({ kind: "listening", origin, signIn: `${origin}/auth/bootstrap?token=${host.auth.issueBootstrap()}` });
-process.on("message", (message: ResearchResolution) => {
-  tutor.finishResearch(message);
+let clockSet = false;
+process.on("message", (message: ResearchResolution | SetClock) => {
+  if ("kind" in message) {
+    if (clockSet) mock.timers.setTime(message.time);
+    else mock.timers.enable({ apis: ["Date"], now: message.time });
+    clockSet = true;
+    send({ kind: "clock-set", time: message.time });
+  } else {
+    tutor.finishResearch(message);
+  }
 });
 
 async function stop() {

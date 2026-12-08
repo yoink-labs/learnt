@@ -1,8 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { studyDate } from "@learnt/protocol";
-import { fitSharedStudy, fitStudy, reserveStudyReviews, studyCapacity } from "../src/scheduleStudy.ts";
+import { fitSharedStudy, fitStudy, recoveryBookings, reserveStudyReviews, studyCapacity } from "../src/scheduleStudy.ts";
 
 describe("study capacity", () => {
+  it("keeps a recovered booking within capacity before and after review release", () => {
+    const day = "2026-03-09";
+    const next = "2026-03-10";
+    const booked = recoveryBookings([{ date: day, minutes: 10 }, { date: next, minutes: 25 }], [
+      { date: day, minutes: 15 }, { date: day, minutes: 10 },
+    ]);
+    expect(fitStudy([{ id: "missed", minutes: 15 }], day, next, Array(7).fill(30), booked)).toEqual({ missed: null });
+    expect(fitStudy([{ id: "short", minutes: 5 }], day, next, Array(7).fill(30), booked)).toEqual({ short: day });
+  });
+
   it("fits a chain and its extra prerequisite before higher-priority dependent practice", () => {
     const activities = [
       { id: "drill", minutes: 10, prerequisiteIds: ["practice", "reading"] },

@@ -1,12 +1,16 @@
 import { expect } from "@playwright/test";
-import { STUDY_DAYS, studyDate, type ConceptGraph, type StudyPlan, type StudyShare } from "@learnt/protocol";
+import { conceptPath, type ConceptGraph, type StudyPlan, type StudyShare } from "@learnt/protocol";
 import { test } from "./fixtures.ts";
 
 test.use({ deviceScaleFactor: 2 });
 
-test("opens existing concept evidence for a matched skill and fresh practice for a gap", async ({ page, host }, info) => {
+test("keeps matched concept evidence through missed-session recovery and opens fresh practice for a gap", async ({ page, host }, info) => {
   const proof = process.env.LEARNT_E2E_PROOF === "1";
   const quote = "Clock drift makes physical timestamps disagree across machines.";
+  const monday = new Date("2026-01-05T12:00:00Z");
+  const tuesday = new Date("2026-01-06T12:00:00Z");
+  await host.setClock(monday);
+  await page.clock.setFixedTime(monday);
   await page.goto(host.signIn);
   const request = page.request;
   const post = async (path: string, data: Record<string, unknown>) => {
@@ -37,8 +41,10 @@ test("opens existing concept evidence for a matched skill and fresh practice for
   await page.getByRole("link", { name: "Study plan", exact: true }).click();
   await page.getByRole("textbox", { name: "Goal", exact: true }).fill("Distributed systems interview");
   await page.getByRole("textbox", { name: "Role or interview details" }).fill("Explain clock drift and budget API requests across workers.");
-  await page.getByLabel("Deadline").fill(studyDate("UTC"));
-  await page.getByRole("spinbutton", { name: `${STUDY_DAYS[new Date().getUTCDay()]} minutes` }).fill("60");
+  await page.getByLabel("Deadline").fill("2026-01-07");
+  await page.getByRole("spinbutton", { name: "Mon minutes" }).fill("15");
+  await page.getByRole("spinbutton", { name: "Tue minutes" }).fill("25");
+  await page.getByRole("spinbutton", { name: "Wed minutes" }).fill("15");
   await page.getByRole("button", { name: "Research and build plan" }).click();
   await host.finishResearch(1, "concept-match");
 
@@ -46,12 +52,20 @@ test("opens existing concept evidence for a matched skill and fresh practice for
   const matched = scheduled.locator(".study-row").filter({ hasText: "Diagnose clock drift" });
   const gap = scheduled.locator(".study-row").filter({ hasText: "Rate-limit budgeting" });
   const evidence = matched.getByRole("link", { name: "View concept evidence" });
-  await expect(evidence).toBeVisible();
+  expect(concept).toBeDefined();
+  const conceptHref = `#${conceptPath(concept!.id)}`;
+  await expect(evidence).toHaveAttribute("href", conceptHref);
   await expect(gap.getByRole("link", { name: "View concept evidence" })).toHaveCount(0);
   const goalId = new URL(page.url()).hash.split("/").at(-1)!;
   const goalUrl = `${host.origin}/api/v1/study/${goalId}`;
-  const plan: StudyPlan = await (await request.get(goalUrl)).json();
+  const readPlan = async (): Promise<StudyPlan> => {
+    const response = await request.get(goalUrl);
+    expect(response.ok()).toBe(true);
+    return response.json();
+  };
+  const plan = await readPlan();
   expect(plan.proposal?.activities[0]?.conceptId).toBe(concept?.id);
+  expect(plan.items.map(({ date }) => date)).toEqual(["2026-01-05", "2026-01-06"]);
   expect(plan.items.map(({ lessonId }) => lessonId)).toEqual([null, null]);
 
   const legacy: StudyShare = await (await request.get(`${goalUrl}/export`)).json();
@@ -62,10 +76,28 @@ test("opens existing concept evidence for a matched skill and fresh practice for
     expect(share.proposal.activities).toHaveLength(2);
     expect(share.proposal.activities[0]).not.toHaveProperty("conceptId");
   }
+
+  await host.setClock(tuesday);
+  await page.clock.setFixedTime(tuesday);
+  await page.reload();
+  await expect(matched).toContainText("Overdue · Jan 5 · 15 min");
+  await expect(matched).toContainText("Proposed date Jan 7");
+  await expect(evidence).toHaveAttribute("href", conceptHref);
+  const overdue = await readPlan();
   if (proof) {
     await scheduled.scrollIntoViewIfNeeded();
     await page.waitForTimeout(1600);
   }
+  await matched.getByRole("button", { name: "Accept new date" }).click();
+  await expect(matched).toContainText("Jan 7 · 15 min");
+  await expect(matched).not.toContainText("Overdue");
+  await expect(gap).toContainText("Due today · 25 min");
+  await expect(evidence).toHaveAttribute("href", conceptHref);
+  const recovered = await readPlan();
+  expect(recovered.revision).toBe(overdue.revision + 1);
+  expect(recovered.proposal).toEqual(plan.proposal);
+  expect(recovered.items).toEqual([{ ...plan.items[0], date: "2026-01-07" }, plan.items[1]]);
+  if (proof) await page.waitForTimeout(1200);
 
   await evidence.click();
   const appearances = page.getByRole("complementary", { name: "Clock drift", exact: true });
