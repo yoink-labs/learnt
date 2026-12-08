@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import {
-  assessmentReadiness, conceptPath, dueStudyItems, dueStudyReviews, errorText, initialStudySchedule, Intents, studyDuration, SKILL_STATUS_TEXT,
+  assessmentReadiness, conceptPath, dueStudyItems, dueStudyReviews, errorText, initialStudySchedule, HttpError, Intents, studyDuration, SKILL_STATUS_TEXT,
   STUDY_ACTIVITY_MAX_MINUTES, STUDY_DAYS, STUDY_SOURCE_LABEL, studyDate, studyReviewLabel, studySourceDates,
   type StudyAttemptReference, type StudyHelpKind, type StudyCommand, type StudyCommandResult, type StudyItem, type StudyLibrary, type StudyPlan, type StudyTarget, type StudyTiming,
 } from "@learnt/protocol";
@@ -110,7 +110,7 @@ function useStudyAction() {
   const busyRef = useRef(false);
   const [pending, setPending] = useState<StudyCommand["kind"] | "turn.cancel" | null>(null);
   const [failure, setFailure] = useState<{ message: string; command: StudyAction } | null>(null);
-  async function perform<T>(command: StudyAction, send: (id: string) => Promise<T>) {
+  async function perform<T>(command: StudyAction, send: (id: string) => Promise<T>, onRefreshRequired?: () => void) {
     if (busyRef.current) return;
     busyRef.current = true;
     setPending(command.kind);
@@ -122,6 +122,7 @@ function useStudyAction() {
       });
       return result;
     } catch (err) {
+      if (err instanceof HttpError && (err.status === 0 || err.status === 409)) onRefreshRequired?.();
       setFailure({ message: errorText(err), command });
     } finally {
       busyRef.current = false;
@@ -130,7 +131,8 @@ function useStudyAction() {
   }
   return {
     busy: pending !== null, pending, failure, clearError: () => setFailure(null),
-    run: (command: StudyIntent) => perform(command, async (commandId) => (await api.studyCommand({ ...command, commandId })).result),
+    run: (command: StudyIntent, onRefreshRequired?: () => void) =>
+      perform(command, async (commandId) => (await api.studyCommand({ ...command, commandId })).result, onRefreshRequired),
     stop: (goalId: string, turnId: string) => perform({ kind: "turn.cancel", goalId, turnId },
       (commandId) => api.command(goalId, { kind: "turn.cancel", turnId, commandId })),
   };
@@ -335,10 +337,16 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
   const [sharing, setSharing] = useState<"import" | "export" | null>(null);
   const [editing, setEditing] = useState<StudyPlan | null>(null);
   const [requestedResearch, setRequestedResearch] = useState<{ goalId: string; revision: number }>();
+  const [rescheduleRefresh, setRescheduleRefresh] = useState<{ plan: StudyPlan; savedRevision?: number }>();
   const [stoppedTurn, setStoppedTurn] = useState<string>();
   const mounted = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const action = useStudyAction();
+  const latestPlan = useRef(plan);
+  latestPlan.current = plan;
+  // A competing booking can invalidate a slot without changing this goal's revision.
+  const awaitingReschedule = !!plan && rescheduleRefresh?.plan.id === plan.id && (rescheduleRefresh.savedRevision === undefined
+    ? rescheduleRefresh.plan === plan : plan.revision < rescheduleRefresh.savedRevision);
   const creatingGoal = sharing !== "import" && library && (creating || (!plan && !goalId));
   const active = !plan?.archivedAt;
   const ready = plan?.proposal;
@@ -385,6 +393,14 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
     reload();
   }
 
+  async function reschedule(goal: StudyPlan, activityId: string, date: string) {
+    if (awaitingReschedule) return;
+    const result = await action.run({ kind: "study.reschedule", goalId: goal.id, expectedRevision: goal.revision,
+      activityId, date }, () => setRescheduleRefresh({ plan: latestPlan.current?.id === goal.id ? latestPlan.current : goal }));
+    if (result) setRescheduleRefresh({ plan: goal, savedRevision: result.revision });
+    reload();
+  }
+
   return (
     <div className="app-shell study-shell">
       <aside className="sidebar">
@@ -422,6 +438,8 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
         <div className="study-body">
           {error && <p className="form-error" role="alert">{error} <button className="link-btn" onClick={reload}>Retry</button></p>}
           {showActionError && <p className="form-error" role="alert">{action.failure?.message}</p>}
+          {awaitingReschedule && rescheduleRefresh?.savedRevision !== undefined &&
+            <p className="meta" role="status">Date saved. Waiting for the updated plan.</p>}
           {!library && !error && <p role="status">Opening your study plan…</p>}
           {sharing === "import" && <ImportStudy busy={action.busy} close={() => setSharing(null)} onImport={(share, timing) => {
             void action.run({ kind: "study.import", share, timing }).then((result) => {
@@ -589,10 +607,8 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
                       <ConceptEvidenceLink conceptId={item.conceptId} />
                       {active && item.suggestedDate !== undefined && <MissedSession
                         key={JSON.stringify([plan.id, item.date, item.suggestedDate])}
-                        date={item.suggestedDate} fixed={plan.sharedSchedule === "fixed"} busy={action.busy} accept={(date) => {
-                          void action.run({ kind: "study.reschedule", goalId: plan.id, expectedRevision: plan.revision,
-                            activityId: item.id, date }).then(reload);
-                        }} />}
+                        date={item.suggestedDate} fixed={plan.sharedSchedule === "fixed"} busy={action.busy || awaitingReschedule}
+                        accept={(date) => { void reschedule(plan, item.id, date); }} />}
                       <ActivityDuration key={plan.id} plan={plan} item={item} action={action} reload={reload} />
                     </div>
                     <StartPractice item={item} busy={action.busy} archived={!active} start={() => start(plan, item.id)} />
