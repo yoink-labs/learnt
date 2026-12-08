@@ -259,6 +259,104 @@ test('Mac Catalog installs a curated content pack only after confirmation and op
     }
   });
 
+test('Mac reopens the saved pack preview with an unavailable tool and curated feed',
+  { timeout: 20_000 }, async (t) => {
+    const [toolActivity] = gridPack.activities;
+    const contentActivity = {
+      ...toolActivity, id: 'read-the-grid', title: 'Read the grid by hand',
+      prompt: 'How many units does the grid move to the right?', capabilities: [],
+    };
+    const pack = {
+      ...gridPack, id: 'field-grid', title: 'Field Grid Practice', activities: [toolActivity, contentActivity],
+    };
+    const feed = createServer((_request, response) => {
+      response.end(JSON.stringify({ schemaVersion: 1, packages: [pack] }));
+    }).listen(0, '127.0.0.1');
+    const closeFeed = () => new Promise<void>((done, reject) => feed.close((err) => err ? reject(err) : done()));
+    t.after(async () => { if (feed.listening) await closeFeed(); });
+    await once(feed, 'listening');
+    const address = feed.address();
+    assert.ok(address && typeof address !== 'string');
+    const catalogUrl = `http://127.0.0.1:${address.port}/index.json`;
+    const fixture = await mkdtemp(resolve('build', 'mac-installed-pack-'));
+    const library = resolve(fixture, 'library');
+    const realFetch = globalThis.fetch;
+    let host: Awaited<ReturnType<typeof startHost>> | undefined;
+    let tree: ReactTestRenderer | undefined;
+    try {
+      host = await startHost(library, undefined, { catalogUrl });
+      const exchange = await fetch(`${host.hostUrl}${API_PREFIX}/auth/native`, {
+        method: 'POST', headers: { authorization: `Bearer ${host.token}` },
+      });
+      assert.equal(exchange.status, 200);
+      const { token } = await exchange.json();
+      const seed = createHostApi({ baseUrl: host.hostUrl, headers: () => ({ authorization: `Bearer ${token}` }) });
+      const selection = { id: pack.id, version: pack.version };
+      const source = { type: 'catalog', kind: 'lesson-pack', ...selection } as const;
+      const preview = await seed.previewPackage(source);
+      await seed.installPackage({ kind: 'package.install', commandId: newCommandId(), source, previewToken: preview.token });
+      assert.deepEqual(await seed.installedPackDependencyIssues(selection), { issues: [] });
+      await seed.uninstallCapability({
+        kind: 'capability.uninstall', commandId: newCommandId(), id: gridTool.id, version: gridTool.version,
+        after: (await seed.installedPackages()).latestSequence,
+      });
+      await host.stop();
+      host = undefined;
+      await closeFeed();
+      await assert.rejects(realFetch(catalogUrl));
+
+      host = await startHost(library, undefined, { catalogUrl });
+      const hostUrl = host.hostUrl;
+      const launch = { token: host.token, session: '', ...questionFile(resolve(fixture, 'home-questions.json')) };
+      Object.assign(globalThis, { learntTestLaunch: launch });
+      const requests: string[] = [];
+      globalThis.fetch = (input, init) => {
+        const url = new URL(String(input));
+        if (url.origin === hostUrl) requests.push(url.pathname);
+        return realFetch(input, init);
+      };
+      const { default: App } = await import(new URL('./mac-home-app.mjs?installed-pack', import.meta.url).href);
+      await act(async () => { tree = create(<App hostUrl={hostUrl} windowId={windowId} />); });
+      const find = (id: string) => tree?.root.findAllByProps({ testID: id })[0];
+      const text = (node?: ReactTestInstance) => node?.findAllByType('NativeText').map((child) => child.children.join('')) ?? [];
+      const packRow = await until(() => find(`installed-pack-${pack.id}`), 'saved pack row');
+      assert.deepEqual(text(packRow), [pack.title, `v${pack.version} · ${pack.author}`]);
+      await act(async () => packRow.props.onPress());
+
+      const savedPreview = () => find(`installed-pack-preview-${pack.id}`);
+      const reason = `Tool unavailable. Install ${gridTool.id} ${gridTool.version} or a compatible release first.`;
+      await until(() => text(savedPreview()).includes(reason), 'missing tool reason before launch');
+      assert.ok(text(savedPreview()).includes(pack.description));
+      const activityRow = (id: string) => find(`installed-pack-activity-${pack.id}-${id}`)?.parent;
+      assert.deepEqual(text(activityRow(toolActivity.id)), [toolActivity.title, toolActivity.prompt, reason]);
+      assert.deepEqual(text(activityRow(contentActivity.id)), [contentActivity.title, contentActivity.prompt]);
+      assert.equal(requests.some((path) => path.startsWith(`${API_PREFIX}/catalog`)), false);
+      assert.equal(requests.includes(`${API_PREFIX}/library/packages/open-activity`), false);
+
+      const openContent = find(`installed-pack-activity-${pack.id}-${contentActivity.id}`)!;
+      assert.equal(openContent.props.disabled, false);
+      await act(async () => openContent.props.onPress());
+      const classroom = await until(() => find('pack-activity'), 'opened content-only activity');
+      assert.ok(text(classroom).includes(contentActivity.prompt));
+      assert.ok(text(savedPreview()).includes(reason));
+
+      const api = createHostApi({ baseUrl: hostUrl, headers: () => ({ authorization: `Bearer ${launch.session}` }) });
+      const { lessons } = await act(async () => api.lessons());
+      assert.equal(lessons.length, 1);
+      const opened = await act(async () => api.snapshot(lessons[0].id));
+      assert.equal(opened.packMaterial?.activity.id, contentActivity.id);
+      t.diagnostic('With the curated feed unreachable, the saved preview showed both prompts and the missing tool reason beside the affected activity. The content-only activity opened.');
+    } finally {
+      globalThis.fetch = realFetch;
+      try { await act(async () => tree?.unmount()); }
+      finally {
+        Reflect.deleteProperty(globalThis, 'learntTestLaunch');
+        try { await host?.stop(); }
+        finally { await rm(fixture, { recursive: true, force: true }); }
+      }
+    }
+  });
+
 test('Mac previews a private lesson pack before import and opens an activity with fresh history',
   { timeout: 20_000 }, async (t) => {
     const fixture = await mkdtemp(resolve('build', 'mac-pack-import-'));

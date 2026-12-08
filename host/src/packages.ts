@@ -6,6 +6,7 @@ import {
   type CapabilityRequirement,
   type DependencyPreview,
   type InstallPackageCommand,
+  type InstalledPackSelection,
   type InstalledPackage,
   type LessonPackManifest,
   type LessonPackExportSelection,
@@ -17,6 +18,7 @@ import {
   type PackageReceipt,
   type PackageSource,
   type PackActivitySelection,
+  type PackDependencyIssue,
   type PackAssetReference,
   type PackAsset,
   type PackExportPreview,
@@ -75,6 +77,30 @@ export class PackageStore {
       throw new CommandRejected("not_found", "This pack release is no longer installed. Refresh the installed packages.", 404);
     }
     return pack;
+  }
+
+  installedDependencyIssues({ id, version }: InstalledPackSelection): PackDependencyIssue[] {
+    return this.db.read(() => {
+      const pack = this.installedPack(id, version);
+      const issues: PackDependencyIssue[] = [];
+      for (const requirement of pack.requires) {
+        const activityIds = pack.activities.filter((activity) => activity.capabilities.includes(requirement.id))
+          .map((activity) => activity.id);
+        if (!activityIds.length) continue;
+        const reason = this.installedCapabilityIssue(requirement);
+        if (reason !== undefined) issues.push({ capabilityId: requirement.id, activityIds, reason });
+      }
+      return issues;
+    });
+  }
+
+  private installedCapabilityIssue(requirement: CapabilityRequirement): string | undefined {
+    try {
+      this.resolveCapability(requirement);
+    } catch (error) {
+      if (error instanceof CommandRejected && error.code === "package_dependency_unavailable") return error.message;
+      throw error;
+    }
   }
 
   exportPack(request: PackExportSelection): LessonPackManifest {
@@ -262,10 +288,8 @@ export class PackageStore {
       if (!activity) throw new CommandRejected("not_found", "This activity is unavailable.", 404);
       for (const requirement of pack.requires) {
         if (!activity.capabilities.includes(requirement.id)) continue;
-        try {
-          this.resolveCapability(requirement);
-        } catch (error) {
-          const reason = error instanceof Error ? error.message : "The host could not resolve this tool.";
+        const reason = this.installedCapabilityIssue(requirement);
+        if (reason !== undefined) {
           throw new CommandRejected("package_dependency_unavailable", `${activity.title}: ${reason}`, 409);
         }
       }

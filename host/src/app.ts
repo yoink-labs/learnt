@@ -51,7 +51,7 @@ import { NotebookStore, notebookRoute } from "./notebook.ts";
 import { QuestionStore, questionRoute } from "./questions.ts";
 import { ObservationStore, observationRoute } from "./observations.ts";
 import { BankStore, bankRoute } from "./bank.ts";
-import { parseInstallPackage, parseLessonPackExport, parsePackActivity, parsePackExport, parsePackageSource, parseUninstallCapability } from "./packageProtocol.ts";
+import { parseInstalledPack, parseInstallPackage, parseLessonPackExport, parsePackActivity, parsePackExport, parsePackageSource, parseUninstallCapability } from "./packageProtocol.ts";
 import { PackageStore } from "./packages.ts";
 import { CuratedCatalog } from "./packageCatalog.ts";
 import { ChessAnalyzer } from "./stockfish.ts";
@@ -611,6 +611,10 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       return sendJson(res, 200, packages.install(command, await packages.inspectAssets(command.source)));
     }
     if (route === "/library/packages" && get) return sendJson(res, 200, packages.library());
+    if (route === "/library/packages/dependency-issues" && method === "POST") {
+      const selection = parseInstalledPack(await readJson(req));
+      return sendJson(res, 200, { issues: packages.installedDependencyIssues(selection) }, { "cache-control": "no-store" });
+    }
     if (route === "/library/packages/export-preview" && method === "POST") {
       return sendJson(res, 200, packages.previewExport(parsePackExport(await readJson(req))), { "cache-control": "no-store" });
     }

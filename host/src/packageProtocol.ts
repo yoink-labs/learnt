@@ -5,6 +5,7 @@ import {
   PACKAGE_SCHEMA_VERSION,
   type CapabilityManifest,
   type CatalogManifest,
+  type InstalledPackSelection,
   type InstallPackageCommand,
   type LessonPackManifest,
   type LessonPackExportSelection,
@@ -209,6 +210,10 @@ export function parseInstallPackage(value: unknown): InstallPackageCommand {
 
 export function parsePackActivity(value: unknown): PackActivitySelection {
   return parse<PackActivitySelection>(obj({ id: materialId, version, activityId: materialId }), value, "body");
+}
+
+export function parseInstalledPack(value: unknown): InstalledPackSelection {
+  return parse<InstalledPackSelection>(obj({ id: materialId, version }), value, "body");
 }
 
 export function parseUninstallCapability(value: unknown): UninstallCapabilityCommand {

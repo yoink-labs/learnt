@@ -183,9 +183,18 @@ export interface PackageEvents {
   events: (PackageInstalledEvent | PackageUninstalledEvent)[];
 }
 
-export interface PackActivitySelection {
+export interface InstalledPackSelection {
   id: string;
   version: string;
+}
+
+export interface PackDependencyIssue {
+  capabilityId: string;
+  activityIds: string[];
+  reason: string;
+}
+
+export interface PackActivitySelection extends InstalledPackSelection {
   activityId: string;
 }
 
