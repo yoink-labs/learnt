@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, NativeModules, useColorScheme, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { ANNOTATION_INKS, MAX_PROMPT_SHARE_BYTES, pruneMissingRecentLessons, TEXT_SIZES, type Lesson, type LessonPackManifest, type SearchResult, type StudyGoalSummary, type StudyPlan } from '@learnt/protocol';
+import { ANNOTATION_INKS, MAX_PROMPT_SHARE_BYTES, pruneMissingRecentLessons, TEXT_SIZES, type HostApi, type Lesson, type LessonPackManifest,
+  type PackDependencyIssue, type SearchResult, type StudyGoalSummary, type StudyPlan } from '@learnt/protocol';
 import { connect, connectRestoredLibrary, type MacHostConnection, type RestoredLibraryLaunch } from './host';
 import { LessonView } from './LessonView';
 import { HomeView } from './HomeView';
@@ -37,13 +38,28 @@ interface Props {
 type Panel = 'home' | 'lesson' | 'bank' | 'search' | 'concepts' | 'plan' | 'assessment' | 'practice' | 'catalog';
 type GoalConcept = { goalId: string; conceptId: string };
 
-function InstalledPackRow({ pack, styles, onOpen }: {
-  pack: LessonPackManifest; styles: ReturnType<typeof makeStyles>; onOpen(activityId: string): Promise<void>;
+function InstalledPackRow({ pack, packageSequence, api, styles, onOpen }: {
+  pack: LessonPackManifest; packageSequence: number; api: Pick<HostApi, 'installedPackDependencyIssues'>;
+  styles: ReturnType<typeof makeStyles>; onOpen(activityId: string): Promise<void>;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState<string>();
+  const [dependencies, setDependencies] = useState<{ issues: PackDependencyIssue[] } | { error: string }>();
   const pending = useRef(false);
+  const { id: packId, version, requires } = pack;
+  const hasTools = requires.length > 0;
+  const issues = dependencies && 'issues' in dependencies ? dependencies.issues : [];
+
+  useEffect(() => {
+    if (!expanded || !hasTools) return;
+    let active = true;
+    api.installedPackDependencyIssues({ id: packId, version }).then(
+      (result) => { if (active) setDependencies(result); },
+      (err: Error) => { if (active) setDependencies({ error: err.message }); },
+    );
+    return () => { active = false; };
+  }, [api, expanded, hasTools, packId, version, packageSequence]);
 
   async function openActivity(activityId: string) {
     if (pending.current) return;
@@ -63,17 +79,32 @@ function InstalledPackRow({ pack, styles, onOpen }: {
   return <View>
     <Pressable testID={`installed-pack-${pack.id}`} accessibilityRole="button" accessibilityState={{ expanded }}
       accessibilityLabel={`${pack.title}, version ${pack.version}, by ${pack.author}`}
-      style={styles.lessonRow} onPress={() => setExpanded((value) => !value)}>
+      style={styles.lessonRow} onPress={() => {
+        setDependencies(undefined);
+        setError(undefined);
+        setExpanded((value) => !value);
+      }}>
       <Text style={styles.lessonTitle}>{pack.title}</Text>
       <Text style={styles.packVersion}>v{pack.version} · {pack.author}</Text>
     </Pressable>
-    {expanded && <>
-      {pack.activities.map(({ id, title }) => <Pressable key={id} testID={`installed-pack-activity-${pack.id}-${id}`}
-        accessibilityRole="button" disabled={opening} style={[styles.lessonRow, styles.packActivityRow]} onPress={() => openActivity(id)}>
-        <Text style={styles.link}>{title}</Text>
-      </Pressable>)}
+    {expanded && <View testID={`installed-pack-preview-${pack.id}`}>
+      <Text style={[styles.lessonRow, styles.packActivityRow, styles.packPreviewText]}>{pack.description}</Text>
+      {hasTools && !dependencies && <Text style={styles.mutedPad}>Checking required tools…</Text>}
+      {dependencies && 'error' in dependencies && <Text accessibilityRole="alert" style={styles.errorPad}>
+        Could not check required tools. {dependencies.error}
+      </Text>}
+      {pack.activities.map(({ id, title, prompt }) => <View key={id} style={[styles.lessonRow, styles.packActivityRow]}>
+        <Pressable testID={`installed-pack-activity-${pack.id}-${id}`} accessibilityRole="button"
+          disabled={opening} onPress={() => openActivity(id)}>
+          <Text style={styles.lessonTitle}>{title}</Text>
+        </Pressable>
+        <Text style={styles.packPreviewText}>{prompt}</Text>
+        {issues.filter(({ activityIds }) => activityIds.includes(id)).map(({ capabilityId, reason }) => (
+          <Text key={capabilityId} accessibilityRole="alert" style={styles.packToolIssue}>Tool unavailable. {reason}</Text>
+        ))}
+      </View>)}
       {error && <Text accessibilityRole="alert" style={styles.errorPad}>{error}</Text>}
-    </>}
+    </View>}
   </View>;
 }
 
@@ -91,7 +122,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
   const [fatal, setFatal] = useState<string | null>(null);
   const [lessons, setLessons] = useState<Lesson[]>([]);
   const [listError, setListError] = useState<string | null>(null);
-  const [packs, setPacks] = useState<LessonPackManifest[] | null>(null);
+  const [packLibrary, setPackLibrary] = useState<{ packs: LessonPackManifest[]; sequence: number } | null>(null);
   const [packsError, setPacksError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(lessonId ?? null);
   /** The active sidebar destination. */
@@ -266,7 +297,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
     setStudyGoals(undefined);
     setPlanView(undefined);
     setRescheduleRefresh(undefined);
-    setPacks(null);
+    setPackLibrary(null);
     setListError(null);
     setPacksError(null);
     setAssessmentTarget(null);
@@ -313,9 +344,10 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
       (err: Error) => { if (activeConnection.current === conn) setListError(err.message); },
     );
     conn.api.installedPackages().then(
-      ({ packages }) => {
+      ({ packages, latestSequence }) => {
         if (activeConnection.current !== conn) return;
-        setPacks(packages.map(({ manifest }) => manifest).filter((manifest) => manifest.kind === 'lesson-pack'));
+        const packs = packages.map(({ manifest }) => manifest).filter((manifest) => manifest.kind === 'lesson-pack');
+        setPackLibrary((current) => current && current.sequence > latestSequence ? current : { packs, sequence: latestSequence });
         setPacksError(null);
       },
       (err: Error) => { if (activeConnection.current === conn) setPacksError(err.message); },
@@ -484,8 +516,9 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
           {listError && <Text style={styles.errorPad}>{listError}</Text>}
           <View accessibilityRole="list" accessibilityLabel="Installed lesson packs" style={styles.packList}>
             <Text accessibilityRole="header" style={styles.libraryHeading}>Installed lesson packs</Text>
-            {conn && packs?.map((pack) => (
-              <InstalledPackRow key={`${conn.hostUrl}/${pack.id}/${pack.version}`} pack={pack} styles={styles}
+            {conn && packLibrary?.packs.map((pack) => (
+              <InstalledPackRow key={`${conn.hostUrl}/${pack.id}/${pack.version}`} pack={pack}
+                packageSequence={packLibrary.sequence} api={conn.api} styles={styles}
                 onOpen={async (activityId) => {
                   const { lessonId } = await conn.api.openPackActivity({ id: pack.id, version: pack.version, activityId });
                   if (activeConnection.current !== conn) return;
@@ -493,7 +526,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
                   refreshLibrary();
                 }} />
             ))}
-            {packs?.length === 0 && !packsError && <Text style={styles.mutedPad}>No lesson packs installed.</Text>}
+            {packLibrary?.packs.length === 0 && !packsError && <Text style={styles.mutedPad}>No lesson packs installed.</Text>}
             {packsError && <Text style={styles.errorPad}>{packsError}</Text>}
           </View>
         </ScrollView>
@@ -671,6 +704,8 @@ function makeStyles(colors: typeof import('./theme').colors, scale: number) { re
   goalOptionsContent: { alignItems: 'center' },
   packVersion: { marginTop: 3, color: colors.secondary, fontSize: 11 },
   packActivityRow: { paddingLeft: 24 },
+  packPreviewText: { color: colors.secondary, fontSize: 12 * scale },
+  packToolIssue: { marginTop: 4, color: colors.errorText, fontSize: 12 * scale },
   main: { flex: 1 },
   hidden: { display: 'none' },
 }); }

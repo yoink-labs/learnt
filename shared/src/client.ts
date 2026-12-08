@@ -31,8 +31,8 @@ import type { CardRevisit, QuestionBank } from "./bank.ts";
 import type { ConceptGraph, ConnectConcepts } from "./concepts.ts";
 import type { SearchFilter, SearchResponse } from "./search.ts";
 import type {
-  InstallPackageCommand, LessonPackExportSelection, PackageEvents, PackageLibrary, PackagePreview, PackageReceipt, PackageSource,
-  PackageSummary, PackActivitySelection, PackExportPreview, PackExportSelection,
+  InstalledPackSelection, InstallPackageCommand, LessonPackExportSelection, PackageEvents, PackageLibrary, PackagePreview,
+  PackageReceipt, PackageSource, PackageSummary, PackActivitySelection, PackDependencyIssue, PackExportPreview, PackExportSelection,
 } from "./packages.ts";
 import type { PackageUninstalledEvent, UninstallCapabilityCommand } from "./packages.ts";
 import type { ContinuePreview, ReadingState, ReadingUpdate } from "./reading.ts";
@@ -211,6 +211,8 @@ export function createHostApi(opts: HostApiOptions = {}) {
         method: "POST", body: JSON.stringify({ objectId, revision }),
       }),
     installedPackages: () => call<PackageLibrary>("/library/packages"),
+    installedPackDependencyIssues: (selection: InstalledPackSelection) =>
+      call<{ issues: PackDependencyIssue[] }>("/library/packages/dependency-issues", { method: "POST", body: JSON.stringify(selection) }),
     uninstallCapability: (command: UninstallCapabilityCommand) =>
       call<PackageUninstalledEvent>("/library/packages/uninstall", { method: "POST", body: JSON.stringify(command) }),
     previewPackExport: (selection: PackExportSelection) =>
