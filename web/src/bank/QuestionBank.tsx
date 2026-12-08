@@ -133,7 +133,7 @@ export function CardDetail({ data, practicing, onPractice, error }: { data: Card
             </a>
           </div>
           <h1 className="detail-title">
-            <Prose compact text={question.prompt} />
+            <Prose compact copy text={question.prompt} />
           </h1>
           {card.reason && <div className="meta detail-reason"><Prose text={card.reason} /></div>}
         </div>
