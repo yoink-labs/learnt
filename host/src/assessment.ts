@@ -1,7 +1,7 @@
 import {
-  assessmentReadiness, glossaryExchanges, gradeNumericAnswer, gradeRingAnswer, parseNumberAnswer, questionOptions, ringCircle, strongest,
+  assessmentReadiness, assessmentReview, glossaryExchanges, gradeNumericAnswer, gradeRingAnswer, parseNumberAnswer, questionOptions, ringCircle, strongest,
   type NumericCriteria, type RingIntersectionCriteria, type AssessmentAction, type AssessmentAnswer, type AssessmentCommand, type AssessmentDraft,
-  type AssessmentItem, type AssessmentLibrary, type AssessmentResponse, type AssessmentResult,
+  type AssessmentAttempt, type AssessmentItem, type AssessmentLibrary, type AssessmentResponse, type AssessmentResult,
   type AssessmentRun, type AssessmentRunSummary, type AssessmentSkill, type AssessmentVersion,
   type AuthoredQuestion, type Circle, type Point, type SkillStatus,
 } from "@learnt/protocol";
@@ -51,15 +51,21 @@ function summary(row: Row, definition: Definition, progress: Progress): Assessme
   };
 }
 
+function assessedStatus(attempt: AssessmentAttempt, notes: AssessmentResponse["notes"]): SkillStatus | undefined {
+  const grade = attempt.grade;
+  if (!grade) return assessmentReview(notes, attempt.id)?.outcome;
+  if (!grade.correct) return "difficulty";
+  return attempt.support.some(({ kind }) => kind !== "clarification") ? "with_help" : "independent";
+}
+
 function skillEvidence(definition: Definition, progress: Progress): AssessmentSkill[] {
   const skills = new Map<string, AssessmentSkill>();
   definition.items.forEach(({ question: { skill } }, index) => {
     let best = skills.get(skill.id) ?? { skill, status: "unknown" as const, attemptId: null, index };
-    for (const attempt of progress.responses[index]!.attempts) {
-      if (!attempt.grade) continue;
-      const status: SkillStatus = attempt.grade.correct
-        ? attempt.support.some(({ kind }) => kind !== "clarification") ? "with_help" : "independent"
-        : "difficulty";
+    const { attempts, notes } = progress.responses[index]!;
+    for (const attempt of attempts) {
+      const status = assessedStatus(attempt, notes);
+      if (!status) continue;
       const candidate: AssessmentSkill = { skill, status, attemptId: attempt.id, index };
       if (strongest({ ...best, correctionId: null }, { ...candidate, correctionId: null }).attemptId === attempt.id) best = candidate;
     }
@@ -87,9 +93,10 @@ export function assessmentGoalEvidence(db: Database, goalId: string) {
       }
     }
     definition.items.forEach(({ question }, index) => {
-      for (const attempt of progress.responses[index]!.attempts) {
+      const { attempts, notes } = progress.responses[index]!;
+      for (const attempt of attempts) {
         const previous = anchors.get(question.skill.id);
-        if (attempt.grade && (!previous || attempt.submittedAt < previous)) anchors.set(question.skill.id, attempt.submittedAt);
+        if (assessedStatus(attempt, notes) && (!previous || attempt.submittedAt < previous)) anchors.set(question.skill.id, attempt.submittedAt);
       }
     });
   }
@@ -442,6 +449,9 @@ export class AssessmentStore {
         conflict("Choose a submitted answer in the debrief to record review feedback.");
       }
       if (action.attemptId && !response.attempts.some(({ id }) => id === action.attemptId)) missing("Submission not found for this question.");
+      if (action.note.kind === "feedback" && action.note.outcome && definition.items[action.index]!.criteria.kind !== "rubric") {
+        bad("Record a review outcome for an open response.");
+      }
       if (state !== "finished" && action.index !== progress.index) conflict("Open the current question to add a note.");
       response.notes.push({ id: newId("note"), attemptId: action.attemptId, note: action.note });
       return state;
