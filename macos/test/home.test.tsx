@@ -12,7 +12,7 @@ import { test } from 'node:test';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { createHostApi, dueStudyItems, newCommandId, studyDate, type CanvasObject, type KeepReplyCommand,
-  type ObjectCommandResult, type StudyCommandResult, type SubmitAnswerResult } from '@learnt/protocol';
+  type ObjectCommandResult, type SaveCardResult, type StudyCommandResult, type SubmitAnswerResult } from '@learnt/protocol';
 import type { HomeAttempt } from '../src/homeQuestionStorage';
 
 const hostBundle = resolve('../host/dist/learnt.mjs');
@@ -89,6 +89,88 @@ function questionFile(path: string) {
     saved: async () => JSON.parse((await read()) ?? '{}') as Record<string, { text: string; attempt?: HomeAttempt }>,
   };
 }
+
+test('Mac Revisit opens the older source message in its lesson without creating an attempt',
+  { timeout: 20_000 }, async (t) => {
+    const fixture = await mkdtemp(resolve('build', 'revisit-exchange-'));
+    let host: Awaited<ReturnType<typeof startHost>> | undefined;
+    let tree: ReactTestRenderer | undefined;
+    t.after(async () => {
+      try { await act(async () => tree?.unmount()); }
+      finally {
+        try { await host?.stop(); }
+        finally {
+          Reflect.deleteProperty(globalThis, 'learntTestLaunch');
+          await rm(fixture, { recursive: true, force: true });
+        }
+      }
+    });
+    host = await startHost(resolve(fixture, 'library'));
+    const { hostUrl, token } = host;
+    const launch = { token, session: '', ...questionFile(resolve(fixture, 'home-questions.json')) };
+    Object.assign(globalThis, { learntTestLaunch: launch });
+    const { default: App } = await import(new URL('./mac-home-app.mjs?revisit-exchange', import.meta.url).href);
+    const scrolls: { y: number; animated: boolean }[] = [];
+    await act(async () => {
+      tree = create(<App hostUrl={hostUrl} windowId={windowId} />, {
+        createNodeMock: (element) => element.props.testID === 'lesson-transcript'
+          ? { scrollTo: (offset: typeof scrolls[number]) => scrolls.push(offset) }
+          : null,
+      });
+    });
+    await until(() => launch.session, 'native bearer sign-in');
+    const api = createHostApi({ baseUrl: hostUrl, headers: () => ({ authorization: `Bearer ${launch.session}` }) });
+    const { result: { lesson } } = await api.createLesson('Adding fractions');
+    const send = (text: string) => api.command(lesson.id, { kind: 'message.send', commandId: newCommandId(), text });
+    await send('How do I add fractions?');
+    const source = await until(async () => (await api.snapshot(lesson.id)).messages.find((message) => message.author === 'tutor'),
+      'original Demo tutor reply');
+    const question = (await api.questions(lesson.id)).questions.find(({ question }) => question.skill?.id === 'fractions.convert-and-add')?.question;
+    assert.ok(question);
+    const { result: { attempt } } = await api.command<SubmitAnswerResult>(lesson.id, {
+      kind: 'question.submit', commandId: newCommandId(), questionId: question.id, questionVersion: question.version, answer: '3/7',
+    });
+    const { result: { card } } = await api.command<SaveCardResult>(lesson.id, {
+      kind: 'card.save', commandId: newCommandId(), questionId: question.id,
+    });
+    await send('What should I remember about this?');
+    const before = await until(async () => {
+      const snapshot = await api.snapshot(lesson.id);
+      return snapshot.messages.filter((message) => message.author === 'tutor').length === 2 ? snapshot : undefined;
+    }, 'a newer Demo tutor reply');
+    assert.notEqual(before.messages.at(-1)?.text, source.text);
+    const saved = await api.revisitCard(lesson.id, card.id);
+    assert.equal(saved.exchange.messageId, source.id);
+    assert.equal(saved.firstAttempt?.id, attempt.id);
+    assert.equal(saved.attempts, 1);
+    assert.deepEqual(saved.practice, []);
+
+    const node = (id: string) => until(() => tree?.root.findAllByProps({ testID: id })[0], id);
+    for (const id of ['open-bank', 'revisit']) {
+      const button = await node(id);
+      await act(async () => button.props.onPress());
+    }
+    await node('frozen-diagram');
+    const answer = await node('first-answer');
+    assert.ok(answer.findAll((child) => child.type === 'NativeText' && child.children.includes('“3/7”')).length);
+    const link = tree!.root.findAllByType('NativePressable').find((button) => button.props.accessibilityRole === 'link' &&
+      button.findAll((child) => child.type === 'NativeText' && child.children.includes('Open original exchange')).length);
+    assert.ok(link);
+    await act(async () => link.props.onPress());
+
+    const focused = await node('search-target-message');
+    assert.equal((await node('lesson-title')).props.children, lesson.title);
+    assert.equal(tree!.root.findAllByProps({ testID: 'card-detail' }).length, 0);
+    assert.equal(tree!.root.findAllByProps({ testID: 'search-target-message' }).length, 1);
+    assert.ok(focused.findAll((child) => child.props.testID === 'tutor-message').length);
+    assert.ok(focused.findAll((child) => child.props.text === source.text).length);
+    assert.ok(focused.props.style?.borderLeftWidth > 0);
+    await act(async () => focused.props.onLayout({ nativeEvent: { layout: { y: 260 } } }));
+    assert.deepEqual(scrolls, [{ y: 220, animated: false }]);
+    assert.deepEqual(await api.revisitCard(lesson.id, card.id), saved);
+    assert.equal((await api.snapshot(lesson.id)).latestSequence, before.latestSequence);
+    console.log('Revisit showed the frozen diagram and first answer. Open original exchange highlighted the older tutor reply in Adding fractions and scrolled to it. The card still had one attempt, zero practice questions, and the lesson sequence was unchanged.');
+  });
 
 test('Mac Back from a notebook passage restores the filtered search, selected row and exact scroll offset',
   { timeout: 20_000 }, async (t) => {
