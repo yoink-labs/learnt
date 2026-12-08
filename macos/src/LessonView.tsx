@@ -583,7 +583,8 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
       {showStudyTimer && <StudyTimer {...studyTimer} colors={colors} scale={scale} />}
       <View style={styles.content}>
       <View style={notebook && !embedded ? styles.workspace : styles.hidden} accessibilityElementsHidden={!notebook || embedded}>
-        <NotebookView conn={conn} lessonId={lessonId} pages={state?.notebook} objects={notebookObjects}
+        <NotebookView conn={conn} lessonId={lessonId} lessonTitle={state?.title ?? ''} windowId={windowId}
+          pages={state?.notebook} objects={notebookObjects} palette={colors} scale={scale}
           active={notebook && !embedded} target={target?.kind === 'notebook' ? target : undefined}
           mathKeyboard={mathKeyboard} equationEditor={notebookEditor}
           openCanvas={(id) => openClassroom('canvas', id)} />
