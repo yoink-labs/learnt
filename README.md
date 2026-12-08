@@ -82,9 +82,10 @@ place candidates with `:mark <x> <y>`, and use `:check` to submit them. Use
 `:skip` to move past an open question without submitting an answer. Type `:help`
 for the full command list.
 
-Use `:bank` to list saved cards across lessons and `:revisit <number>` to read
-the original exchange, frozen diagram, first answer, tutor correction, and any
-linked practice attempts. Use `:bank-practice <number>` to open the card’s lesson
+Use `:bank` to list saved cards across lessons or `:bank <query>` to search by
+topic, lesson, or goal. Use a number from the latest list with `:revisit <number>`
+to read the original exchange, frozen diagram, first answer, tutor correction,
+and any linked practice attempts. Use `:bank-practice <number>` to open the card’s lesson
 and ask the tutor for a fresh question on the same skill. Use `:show` when the
 tutor finishes and `:check` to submit your answer. If the start receipt is lost,
 use `:retry` to recover the same request.

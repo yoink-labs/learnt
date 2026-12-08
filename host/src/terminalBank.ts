@@ -1,8 +1,8 @@
-import { firstAnswerText, questionOptions, type BankEntry, type CardRevisit, type HostApi } from "@learnt/protocol";
+import { filterBank, firstAnswerText, questionOptions, type BankEntry, type CardRevisit, type HostApi } from "@learnt/protocol";
 import { diagramDescription, proseBlock, terminalText, textBlock, transcriptLine } from "./terminalView.ts";
 
 export const BANK_HELP = `  :save             Save the current question to the bank
-  :bank             List saved cards across lessons
+  :bank [query]     List saved cards, or search by topic, lesson, or goal
   :revisit <number> Open a saved card from the list
   :bank-practice <number>  Start fresh online practice for a saved card`;
 
@@ -36,15 +36,15 @@ export function terminalBank(
 
   return async (verb: ":bank" | ":revisit" | ":bank-practice", arg: string): Promise<void> => {
     if (verb === ":bank") {
-      if (arg) throw new Error("Use :bank on its own.");
       cards = [];
-      ({ cards } = await api.bank());
+      const bank = await api.bank();
+      cards = arg ? filterBank(bank.cards, arg) : bank.cards;
       write(cards.length ? [
         "Saved cards",
         ...cards.map(({ lessonTitle, question }, index) =>
           proseBlock(`${index + 1}. ${terminalText(lessonTitle).replaceAll("\n", " ")}`, question.prompt)),
         "Use :revisit <number> to revisit a card or :bank-practice <number> to start fresh online practice.",
-      ].join("\n") : "No saved cards yet.");
+      ].join("\n") : arg ? "No saved cards match. Use :bank to list all saved cards." : "No saved cards yet.");
       return;
     }
 
