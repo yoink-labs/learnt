@@ -92,6 +92,15 @@ export function LessonEvidence({ views, conn, colors, scale, onMessage }: {
           {messageId && <Link label="Show in chat" styles={styles} onPress={() => onMessage(lessonId, messageId)} />}
         </View>;
       })}
+      {view.exchanges.map(({ turnId, learner, tutor }) => {
+        const source = learner ?? tutor;
+        return source && <View key={turnId} style={styles.group} testID="supporting-exchange">
+          <Text style={styles.meta}>The exchange behind it</Text>
+          {learner && <><Text style={styles.meta}>You</Text><MathText text={learner.text} style={styles.body} /></>}
+          {tutor && <><Text style={styles.meta}>Tutor</Text><Prose text={tutor.text} style={styles.body} /></>}
+          <Link label="Show exchange in chat" styles={styles} onPress={() => onMessage(source.lessonId, source.id)} />
+        </View>;
+      })}
     </View>)}
   </View>;
 }

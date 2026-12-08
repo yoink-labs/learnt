@@ -225,7 +225,9 @@ test('Mac chat opens only the observations behind a demo recommendation and foll
   const data: LessonObservations = {
     lessonId, topics: ['fractions'], observations: [
       {
-        current: observation, history: [], local: true, lessonTitle: snapshot.lesson.title, exchanges: [],
+        current: observation, history: [], local: true, lessonTitle: snapshot.lesson.title,
+        exchanges: [{ turnId: 'earlier-feedback', tutor: snapshot.messages[0],
+          learner: { id: 'asked', lessonId, author: 'learner', turnId: 'earlier-feedback', text: 'Is it sixths?', createdAt: stamp } }],
         exercises: [{ questionId: 'new-question', turnId: 'practice', prompt: 'Add one fourth and one eighth.' }],
         evidence: [
           { ref: { kind: 'attempt', id: revision.id }, lessonId, attempt: revision, summary: 'Attempt 2 after hint 1' },
@@ -259,9 +261,10 @@ test('Mac chat opens only the observations behind a demo recommendation and foll
     imageSource() { throw new Error('Unexpected image'); },
   };
   let tree: ReactTestRenderer;
+  const opened: unknown[][] = [];
   await act(async () => {
     tree = create(<LessonView conn={conn} lessonId={lessonId} windowId="window" positions={new Map()}
-      onOpen={() => {}} onStudy={() => {}} colors={colors} scale={1} appearance={DEFAULT_APPEARANCE} settingsOpen={false} />);
+      onOpen={(...to) => opened.push(to)} onStudy={() => {}} colors={colors} scale={1} appearance={DEFAULT_APPEARANCE} settingsOpen={false} />);
   });
   t.after(() => act(async () => tree.unmount()));
   const [earlier, recommendation, unrelated] = tree.root.findAllByProps({ testID: 'tutor-message' });
@@ -279,6 +282,10 @@ test('Mac chat opens only the observations behind a demo recommendation and foll
   assert.ok(hasText(panel(), skill.label));
   assert.ok(!hasText(panel(), 'Equivalent fractions'));
   assert.ok(hasText(panel(), 'Attempt 2 after hint 1'));
+  const exchange = panel().findByProps({ testID: 'supporting-exchange' });
+  assert.ok(hasText(exchange, 'You used sixths after the hint.'));
+  await act(async () => buttons(exchange, 'Show exchange in chat')[0].props.onPress());
+  assert.deepEqual(opened, [[lessonId, 'asked']]);
 
   await act(async () => buttons(panel(), 'Read hint 1')[0].props.onPress());
   assert.ok(hasText(panel().findByProps({ testID: 'cited-evidence-record' }), hint.text));
