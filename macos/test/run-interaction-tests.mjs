@@ -16,7 +16,7 @@ if (selected.length) {
   suites.splice(0, suites.length, ...selected);
 }
 try {
-  if (!home) suites.push('study-goal-creation');
+  if (!home) suites.push('study-goal-creation', 'study-change');
   const entryPoints = Object.fromEntries(suites.map((suite) => [`${suite}.test`, `test/${suite}.test.tsx`]));
   if (home) entryPoints['mac-home-app'] = 'src/App.tsx';
   if (home) entryPoints['home-question-storage'] = 'src/homeQuestionStorage.ts';

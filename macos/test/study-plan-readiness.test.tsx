@@ -20,9 +20,10 @@ test('Mac study readiness links the independent citation and each later help ent
   const { conn, planId } = readinessFixture('http://fixture.test', requests);
   const loaded = await conn.api.studyPlan(planId);
   const plan = { ...loaded, items: loaded.items.map((item) => item.skillId === 'pagination'
-    ? { ...item, date: '2026-12-06', suggestedDate: '2026-12-08' } : item) };
+    ? { ...item, date: '2026-12-06', suggestedDate: '2026-12-08' } : { ...item, conceptId: 'idempotency' }) };
   const opened = t.mock.method(Linking, 'openURL', async () => undefined);
   const targets: AssessmentTarget[] = [];
+  const concepts: Array<{ goalId: string; conceptId: string }> = [];
   function Fixture() {
     const [target, setTarget] = useState<AssessmentTarget | null>(null);
     return <>
@@ -30,6 +31,7 @@ test('Mac study readiness links the independent citation and each later help ent
         rescheduleRefresh={{ plan, savedRevision: plan.revision + 1 }}
         onRescheduleRefresh={() => assert.fail('The date is already saved')}
         onOpen={() => assert.fail('Evidence must open the specific attempt')}
+        onOpenConcept={(goalId, conceptId) => { concepts.push({ goalId, conceptId }); }}
         onImport={() => {}} onAssessment={(next) => { targets.push(next); setTarget(next); }}
         onSettings={() => {}} refresh={() => {}} />
       {target && <AssessmentView key={target.attemptId} conn={conn} target={target} onOpenLesson={() => {}} />}
@@ -44,6 +46,7 @@ test('Mac study readiness links the independent citation and each later help ent
   const independent = link('View assessment submission');
   const classroom = link('View classroom submission in browser · Earlier feedback · Revealed solution');
   const assessment = link('View assessment submission · Hint');
+  const concept = planView.findAllByType('NativePressable').find((node) => text(node) === 'View concept evidence');
   const acceptDate = planView.findAllByType('NativePressable').find((node) => text(node) === 'Accept new date');
   assert.equal(acceptDate?.props.disabled, true);
   assert.match(text(planView), /Date saved\. Waiting for the updated plan\./);
@@ -53,6 +56,12 @@ test('Mac study readiness links the independent citation and each later help ent
   assert.equal(text(assessment.parent!), 'Hint\nView assessment submission');
   assert.match(text(planView), /Still untested: Cursor pagination/);
   assert.equal(text(planView).match(/Help used on later work/g)?.length, 1);
+
+  assert.ok(concept);
+  assert.equal(concept.parent, independent.parent);
+  await act(async () => concept.props.onPress());
+  assert.deepEqual(concepts, [{ goalId: planId, conceptId: 'idempotency' }]);
+  assert.equal(opened.mock.callCount(), 0);
 
   const cited = () => tree.root.findByType(AssessmentView).findAllByType('NativeView')
     .find((node) => typeof node.props.onLayout === 'function');

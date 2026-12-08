@@ -4,7 +4,7 @@ import {
   conceptSourceKey, type CanvasObject, type ConceptConnection, type ConceptEvidence, type ConceptGraph, type ConceptSource,
   type Point, type SearchLocation,
 } from '@learnt/protocol';
-import type { MacHostConnection } from './host';
+import type { HostConnection, MacHostConnection } from './host';
 import { Prose } from './markdown/Prose';
 import { Diagram } from './QuestionBankView';
 
@@ -96,7 +96,7 @@ function Graph({ graph, width, selected, onSelect, colors, styles }: {
 }
 
 function CanvasAppearance({ conn, source, width, styles }: {
-  conn: MacHostConnection; source: Extract<ConceptSource, { kind: 'object' }>; width: number; styles: Styles;
+  conn: HostConnection; source: Extract<ConceptSource, { kind: 'object' }>; width: number; styles: Styles;
 }) {
   const [result, setResult] = useState<CanvasObject[] | string>();
   useEffect(() => {
@@ -124,7 +124,7 @@ function CanvasAppearance({ conn, source, width, styles }: {
 }
 
 function Appearance({ conn, evidence, onOpen, width, styles, testID }: {
-  conn: MacHostConnection; evidence: Omit<ConceptEvidence, 'source'> & { source: AppearanceSource }; onOpen: OpenSource; width: number; styles: Styles; testID: string;
+  conn: HostConnection; evidence: Omit<ConceptEvidence, 'source'> & { source: AppearanceSource }; onOpen: OpenSource; width: number; styles: Styles; testID: string;
 }) {
   const [preview, setPreview] = useState(false);
   const { source, lessonTitle, quote, available } = evidence;
@@ -152,13 +152,13 @@ function Appearance({ conn, evidence, onOpen, width, styles, testID }: {
   </View>;
 }
 
-export function ConceptMapView({ conn, colors, scale, onOpen }: {
-  conn: MacHostConnection; colors: Palette; scale: number; onOpen: OpenSource;
+export function ConceptMapView({ conn, colors, scale, initialConceptId, onOpen }: {
+  conn: MacHostConnection; colors: Palette; scale: number; initialConceptId?: string; onOpen: OpenSource;
 }) {
   const styles = makeStyles(colors, scale);
   const [load, setLoad] = useState<ConceptGraph | string>();
   const [attempt, setAttempt] = useState(0);
-  const [selected, select] = useState<string>();
+  const [selected, select] = useState(initialConceptId);
   const [workspaceWidth, setWorkspaceWidth] = useState(0);
   useEffect(() => {
     let active = true;
@@ -178,6 +178,7 @@ export function ConceptMapView({ conn, colors, scale, onOpen }: {
 
   return <View style={styles.root} testID="concept-map">
     <View style={styles.header}><Text accessibilityRole="header" style={styles.title}>Concept map</Text></View>
+    {graph && selected && !node && <Text accessibilityRole="alert" style={[styles.meta, styles.status]}>This concept is no longer available.</Text>}
     {typeof load === 'string' ? <View style={styles.status}>
       <Text accessibilityRole="alert" style={styles.error}>{load}</Text>
       <Pressable accessibilityRole="button" style={styles.action} onPress={() => { setLoad(undefined); setAttempt(attempt + 1); }}>
@@ -225,6 +226,65 @@ export function ConceptMapView({ conn, colors, scale, onOpen }: {
   </View>;
 }
 
+export function LessonConnections({ conn, lessonId, colors, scale, onOpen, onClose }: {
+  conn: HostConnection; lessonId: string; colors: Palette; scale: number; onOpen: OpenSource; onClose: () => void;
+}) {
+  const styles = makeStyles(colors, scale);
+  const [load, setLoad] = useState<ConceptGraph | string>();
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let active = true;
+    conn.api.concepts(lessonId).then(
+      (graph) => { if (active) setLoad(graph); },
+      (error: Error) => { if (active) setLoad(error.message); },
+    );
+    return () => { active = false; };
+  }, [conn, lessonId, attempt]);
+
+  return <View style={styles.root} testID="lesson-connections">
+    <View style={[styles.header, styles.detailHead]}>
+      <Text accessibilityRole="header" style={styles.title}>Lesson connections</Text>
+      <Pressable accessibilityRole="button" testID="close-lesson-connections" style={styles.action} onPress={onClose}>
+        <Text style={styles.actionText}>Close</Text>
+      </Pressable>
+    </View>
+    {typeof load === 'string' ? <View style={styles.status}>
+      <Text accessibilityRole="alert" style={styles.error}>{load}</Text>
+      <Pressable accessibilityRole="button" style={styles.action} onPress={() => { setLoad(undefined); setAttempt(attempt + 1); }}>
+        <Text style={styles.actionText}>Retry</Text>
+      </Pressable>
+    </View> : !load ? <Text style={[styles.meta, styles.status]}>Loading connections…</Text> :
+      <ScrollView contentContainerStyle={styles.detailContent}>
+        {(['From this lesson', 'Backlinks'] as const).map((heading) => {
+          const incoming = heading === 'Backlinks';
+          const edges = load.connections.filter((edge) => (incoming ? edge.target : edge.source).source.lessonId === lessonId);
+          const side = incoming ? 'incoming' : 'outgoing';
+          return <View key={heading} style={styles.relations} testID={`lesson-connections-${side}`}>
+            <Text accessibilityRole="header" style={styles.section}>{heading}</Text>
+            {!edges.length && <Text style={styles.meta}>{incoming ? 'No links to this lesson yet.' : 'No links from this lesson yet.'}</Text>}
+            {edges.map((edge) => {
+              const from = load.concepts.find((node) => node.id === edge.from)?.name;
+              const to = load.concepts.find((node) => node.id === edge.to)?.name;
+              return <View key={edge.id} style={styles.connection} testID="lesson-connection">
+                <Text style={styles.evidenceTitle}>{from} {edge.relation} {to}</Text>
+                <Prose text={edge.explanation} style={styles.body} />
+                <View style={styles.evidencePair}>
+                  {[edge.source, edge.target].map((evidence, index) => {
+                    const endpoint = index === 0 ? 'source' : 'target';
+                    return <View key={endpoint} style={styles.endpoint}>
+                      <Appearance conn={conn} evidence={evidence} onOpen={onOpen} width={240} styles={styles}
+                        testID={`lesson-connection-${side}-${endpoint}`} />
+                    </View>;
+                  })}
+                </View>
+              </View>;
+            })}
+          </View>;
+        })}
+      </ScrollView>}
+  </View>;
+}
+
 function makeStyles(colors: Palette, scale: number) {
   return StyleSheet.create({
     root: { flex: 1 },
@@ -250,6 +310,8 @@ function makeStyles(colors: Palette, scale: number) {
     detailTitle: { flex: 1, gap: 4 },
     section: { color: colors.text, fontSize: 14 * scale, fontWeight: '600', marginTop: 8 },
     evidence: { padding: 10, gap: 5, backgroundColor: colors.subtle, borderRadius: 6 },
+    evidencePair: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+    endpoint: { flexGrow: 1, flexBasis: 240, minWidth: 0 },
     evidenceTitle: { color: colors.text, fontSize: 13 * scale, fontWeight: '600' },
     relations: { gap: 10 },
     connection: { borderTopWidth: 1, borderColor: colors.hairline, paddingTop: 9, gap: 6 },
