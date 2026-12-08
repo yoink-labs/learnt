@@ -1,6 +1,6 @@
 import { PassThrough, Readable, Writable } from "node:stream";
 import { DemoAdapter } from "@learnt/bridge";
-import { createHostApi, HttpError, type StudyPlan } from "@learnt/protocol";
+import { createHostApi, DEFAULT_VIEWPORT, HttpError, type StudyPlan } from "@learnt/protocol";
 import { expect, it, vi } from "vitest";
 import { runTerminal } from "../src/terminal.ts";
 import { connectTerminal, listenForTerminal } from "../src/terminalLaunch.ts";
@@ -75,13 +75,34 @@ it("lists due reviews and opens, resumes, and refreshes the review lesson", asyn
     expect(saveReading).toHaveBeenCalledWith(lessonId, { clientId: "terminal", opened: true });
     await host.waitSettled(lessonId);
     expect(turnCount(lessonId)).toBe(1);
+    const [reviewQuestion] = (await api.questions(lessonId)).questions;
+    const extraTurn = await host.send(lessonId, "Give me a separate question.");
+    expect(extraTurn.status, extraTurn.text).toBe(200);
+    await host.waitSettled(lessonId);
+    const selectedId = "web_selected_review_question";
+    host.host.questions.apply(lessonId, {
+      kind: "question.open", commandId: cid(), questionId: selectedId, prompt: "What is one plus one?",
+      criteria: { kind: "numeric", value: 2, tolerance: 0 },
+    }, { author: "tutor", turnId: extraTurn.json().result.turnId });
+    await api.saveCanvasView(lessonId, "web_fixture", {
+      viewport: DEFAULT_VIEWPORT, selectedObjectId: null, split: null, selectedQuestionId: selectedId,
+    });
 
-    const resume = await terminal(`${listing}\n:study-review 1\n:check 6`);
+    const resume = await terminal(`${listing}\n:study-review 1\n:show\n:check 6`);
     expect(resume).toContain("1. Safe retries and idempotency · Overdue · 2026-06-11 · Resume review");
     expect(resume).toContain("\nReview · Safe retries and idempotency\n\nTranscript");
     expect(resume).toContain("Count distinct orders");
     expect(resume).toContain("A batch contains 8 distinct orders.");
     expect(resume).toContain("Answer checked");
+    expect(resume.split("Due reviews · Backend interview")[1]).not.toContain("What is one plus one?");
+    const [reviewed, selected] = (await api.questions(lessonId)).questions;
+    expect(reviewed?.attempts).toMatchObject([{
+      questionId: reviewQuestion!.question.id, questionVersion: reviewQuestion!.question.version, answer: "6",
+    }]);
+    expect(selected?.attempts).toEqual([]);
+    await api.command(lessonId, {
+      kind: "question.record", commandId: cid(), questionId: selectedId, questionVersion: 1, evidence: { kind: "skip" },
+    });
     expect((await studyReview.mock.results[1]?.value)?.result.sessionLessonId).toBe(lessonId);
     expect(turnCount(lessonId)).toBe(1);
     const plan: StudyPlan = (await host.get(`${study}/${goalId}`)).json();

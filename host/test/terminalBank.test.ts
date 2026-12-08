@@ -1,6 +1,6 @@
 import { PassThrough, Readable, Writable } from "node:stream";
 import { BANK_NOTES, DemoAdapter, fractionIds, GPS_FIXTURE, gpsIds } from "@learnt/bridge";
-import { HttpError, markBox, type LessonCommand, type LessonQuestions } from "@learnt/protocol";
+import { DEFAULT_VIEWPORT, HttpError, markBox, type LessonCommand, type LessonQuestions } from "@learnt/protocol";
 import { expect, it } from "vitest";
 import { runTerminal } from "../src/terminal.ts";
 import { connectTerminal, listenForTerminal } from "../src/terminalLaunch.ts";
@@ -179,6 +179,10 @@ it.each([false, true])("answers fresh practice from a listed card (lost receipt:
     const other = await browser.createLesson("Another lesson");
 
     const connection = await connectTerminal(dir, browser.port);
+    const saveSelection = (selectedQuestionId: string | null) => connection.api.saveCanvasView(lesson, "web_fixture", {
+      viewport: DEFAULT_VIEWPORT, selectedObjectId: null, split: null, selectedQuestionId,
+    });
+    await saveSelection(questionId);
     const send = connection.api.command;
     const starts: { lessonId: string; command: LessonCommand }[] = [];
     connection.api.command = async <R>(lessonId: string, command: LessonCommand) => {
@@ -203,7 +207,7 @@ it.each([false, true])("answers fresh practice from a listed card (lost receipt:
         expect(starts[1]).toEqual(starts[0]);
       }
       expect(starts[0]).toMatchObject({ lessonId: lesson, command: { kind: "card.practice", cardId } });
-      input.write(":check 1\n");
+      input.write(":show\n:check 1\n");
       await expect.poll(() => transcript).toContain("The tutor is preparing your practice question.");
       await expect.poll(() => transcript).toContain("No question is open. Use :show to refresh.");
       await expect.poll(() => releasePractice).toBeDefined();
@@ -246,6 +250,7 @@ it.each([false, true])("answers fresh practice from a listed card (lost receipt:
       input.write(":bank-practice 1\n");
       await expect.poll(() => starts.length).toBe(dropReceipt ? 3 : 2);
       await expect.poll(() => transcript.slice(position)).toContain("The tutor is preparing your practice question.");
+      await saveSelection(null);
       input.write(":stop\n:draft Let’s continue with the lesson.\n:send\n");
       await expect.poll(() => transcript.slice(position)).toContain("Message sent.");
       await browser.waitSettled(lesson);

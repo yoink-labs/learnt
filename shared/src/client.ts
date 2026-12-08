@@ -300,8 +300,11 @@ export function createHostApi(opts: HostApiOptions = {}) {
     canvasHistory: (lessonId: string) => call<CanvasHistory>(`/lessons/${encodeURIComponent(lessonId)}/history`),
     canvasAt: (lessonId: string, sequence: number) =>
       call<CanvasAtSequence>(`/lessons/${encodeURIComponent(lessonId)}/canvas?atSequence=${sequence}`),
-    canvasView: (lessonId: string, clientId: string) =>
-      call<{ view: ViewState | null }>(`/lessons/${encodeURIComponent(lessonId)}/views/${encodeURIComponent(clientId)}`),
+    canvasView: (lessonId: string, clientId: string, resume?: string) =>
+      call<{ view: ViewState | null }>(
+        `/lessons/${encodeURIComponent(lessonId)}/views/${encodeURIComponent(clientId)}` +
+        (resume === undefined ? "" : `?resume=${encodeURIComponent(resume)}`),
+      ),
     saveCanvasView: (lessonId: string, clientId: string, view: SaveViewStateRequest) =>
       call<{ view: ViewState }>(`/lessons/${encodeURIComponent(lessonId)}/views/${encodeURIComponent(clientId)}`, {
         method: "PUT",
