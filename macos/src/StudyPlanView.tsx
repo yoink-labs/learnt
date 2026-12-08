@@ -29,6 +29,8 @@ export function StudyPlanView({ conn, plan, onOpen, onImport, onAssessment, onSe
 }) {
   const styles = makeStyles(colors, scale);
   const intents = useRef(new Intents());
+  const latestPlan = useRef(plan);
+  latestPlan.current = plan;
   const running = useRef(false);
   const [pending, setPending] = useState<PlanAction['kind'] | null>(null);
   const [requestedRevision, setRequestedRevision] = useState(0);
@@ -80,7 +82,9 @@ export function StudyPlanView({ conn, plan, onOpen, onImport, onAssessment, onSe
       if (receipt.result.sessionLessonId) onOpen(receipt.result.sessionLessonId);
       if (command.kind === 'study.review_intervals') setEdit(null);
     }).catch((err: unknown) => {
-      if (command.kind === 'study.reschedule' && err instanceof HttpError && err.status === 409) onRescheduleRefresh({ plan });
+      if (command.kind === 'study.reschedule' && err instanceof HttpError && (err.status === 0 || err.status === 409)) {
+        onRescheduleRefresh({ plan: latestPlan.current?.id === plan.id ? latestPlan.current : plan });
+      }
       setFailure({ message: errorText(err), command });
     }).finally(() => {
       running.current = false;

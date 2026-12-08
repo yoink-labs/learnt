@@ -208,3 +208,20 @@ it("refreshes a stale 409 proposal and waits for explicit acceptance of the revi
   expect(api.studyCommand.mock.calls[1]?.[0].commandId).not.toBe(api.studyCommand.mock.calls[0]?.[0].commandId);
   expect(mount.textContent).not.toContain("Overdue");
 });
+
+it("reconciles a lost reschedule receipt before allowing an explicit same-ID retry", async () => {
+  const refresh = deferred<StudyPlan>();
+  api.studyPlan.mockResolvedValueOnce(missedPlan).mockReturnValueOnce(refresh.promise)
+    .mockResolvedValue({ ...missedPlan, revision: 2, items: [] });
+  api.studyCommand.mockRejectedValueOnce(new HttpError(0, "network", "Response lost"))
+    .mockResolvedValueOnce({ result: { goalId, revision: 2 } });
+  await act(async () => root.render(<StudyPage demo goalId={goalId} />));
+  await click(button("Accept new date"));
+  expect(button("Accept new date").disabled).toBe(true);
+  expect(mount.textContent).not.toContain("Date saved");
+  await act(async () => refresh.resolve({ ...missedPlan }));
+  expect(api.studyCommand).toHaveBeenCalledTimes(1);
+  await click(button("Accept new date"));
+  expect(api.studyCommand.mock.calls[1]).toEqual(api.studyCommand.mock.calls[0]);
+  expect(mount.textContent).not.toContain("Accept new date");
+});

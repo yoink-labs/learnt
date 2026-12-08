@@ -95,7 +95,7 @@ function useStudyAction() {
   const busyRef = useRef(false);
   const [pending, setPending] = useState<StudyCommand["kind"] | "turn.cancel" | null>(null);
   const [failure, setFailure] = useState<{ message: string; command: StudyAction } | null>(null);
-  async function perform<T>(command: StudyAction, send: (id: string) => Promise<T>, onConflict?: () => void) {
+  async function perform<T>(command: StudyAction, send: (id: string) => Promise<T>, onRefreshRequired?: () => void) {
     if (busyRef.current) return;
     busyRef.current = true;
     setPending(command.kind);
@@ -107,7 +107,7 @@ function useStudyAction() {
       });
       return result;
     } catch (err) {
-      if (err instanceof HttpError && err.status === 409) onConflict?.();
+      if (err instanceof HttpError && (err.status === 0 || err.status === 409)) onRefreshRequired?.();
       setFailure({ message: errorText(err), command });
     } finally {
       busyRef.current = false;
@@ -116,8 +116,8 @@ function useStudyAction() {
   }
   return {
     busy: pending !== null, pending, failure, clearError: () => setFailure(null),
-    run: (command: StudyIntent, onConflict?: () => void) =>
-      perform(command, async (commandId) => (await api.studyCommand({ ...command, commandId })).result, onConflict),
+    run: (command: StudyIntent, onRefreshRequired?: () => void) =>
+      perform(command, async (commandId) => (await api.studyCommand({ ...command, commandId })).result, onRefreshRequired),
     stop: (goalId: string, turnId: string) => perform({ kind: "turn.cancel", goalId, turnId },
       (commandId) => api.command(goalId, { kind: "turn.cancel", turnId, commandId })),
   };
@@ -278,6 +278,8 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
   const mounted = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const action = useStudyAction();
+  const latestPlan = useRef(plan);
+  latestPlan.current = plan;
   // A competing booking can invalidate a slot without changing this goal's revision.
   const awaitingReschedule = !!plan && rescheduleRefresh?.plan.id === plan.id && (rescheduleRefresh.savedRevision === undefined
     ? rescheduleRefresh.plan === plan : plan.revision < rescheduleRefresh.savedRevision);
@@ -329,7 +331,7 @@ export function StudyPage({ demo, goalId, creating }: { demo: boolean; goalId?: 
   async function reschedule(goal: StudyPlan, activityId: string, date: string) {
     if (awaitingReschedule) return;
     const result = await action.run({ kind: "study.reschedule", goalId: goal.id, expectedRevision: goal.revision,
-      activityId, date }, () => setRescheduleRefresh({ plan: goal }));
+      activityId, date }, () => setRescheduleRefresh({ plan: latestPlan.current?.id === goal.id ? latestPlan.current : goal }));
     if (result) setRescheduleRefresh({ plan: goal, savedRevision: result.revision });
     reload();
   }

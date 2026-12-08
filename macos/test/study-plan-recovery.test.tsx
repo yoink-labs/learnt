@@ -32,6 +32,7 @@ async function mount(t: TestContext, suggestedDate: string | null, sharedSchedul
     sharedSchedule, activeStudyMs: 0, reviewIntervals: [], reviews: [],
   };
   const commands: StudyCommand[] = [];
+  let loseReceipt = false;
   let refreshes = 0;
   let nextRefresh: Promise<void> | undefined;
   const api = createHostApi({ baseUrl: hostUrl, fetch: async (url, init) => {
@@ -50,6 +51,7 @@ async function mount(t: TestContext, suggestedDate: string | null, sharedSchedul
       ...saved, revision: saved.revision + 1,
       items: saved.items.map((entry) => entry === item ? { ...entry, date: command.date, suggestedDate: undefined } : entry),
     };
+    if (loseReceipt) throw new Error('Response lost');
     return Response.json({ result: { goalId: saved.id, revision: saved.revision } });
   } });
   const conn: HostConnection = {
@@ -86,6 +88,7 @@ async function mount(t: TestContext, suggestedDate: string | null, sharedSchedul
   const text = () => tree.root.findAllByType('NativeText').map((node) => node.children.join('')).join('\n');
   return {
     initial, commands, button, press, text, read: () => api.studyPlan('goal'), refreshes: () => refreshes,
+    loseReceipt: () => { loseReceipt = true; },
     delayRefresh: () => {
       let resolve!: () => void;
       let reject!: (error: Error) => void;
@@ -165,6 +168,19 @@ test('Mac blocks repeat acceptance after success while a delayed refresh fails a
   assert.ok(view.text().includes(`${replacementDate} · 25 min`));
   assert.doesNotMatch(view.text(), /Date saved/);
   assert.equal(view.button('Accept new date'), undefined);
+  assert.equal(view.commands.length, 1);
+});
+
+test('Mac waits for a fresh read after losing the save receipt', async (t) => {
+  const view = await mount(t, replacementDate);
+  const refresh = view.delayRefresh();
+  view.loseReceipt();
+  await view.press('Accept new date');
+  assert.equal(view.button('Accept new date')?.props.disabled, true);
+  assert.doesNotMatch(view.text(), /Date saved/);
+  await act(async () => refresh.resolve());
+  assert.equal(view.button('Accept new date'), undefined);
+  assert.ok(view.text().includes(`${replacementDate} · 25 min`));
   assert.equal(view.commands.length, 1);
 });
 
