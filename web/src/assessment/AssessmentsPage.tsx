@@ -12,14 +12,13 @@ import { AppSidebar } from "../components/AppSidebar.tsx";
 import { AssessmentGlossary } from "../components/Glossary.tsx";
 import { FrozenDiagram } from "../bank/FrozenDiagram.tsx";
 import { NumericEquation } from "../math/NumericEquation.tsx";
-import { navigate } from "../router.ts";
+import { assessmentRunPath, navigate } from "../router.ts";
 import { AssessmentEditor } from "./AssessmentEditor.tsx";
 import "../components/study.css";
 import "../bank/bank.css";
 import "./assessment.css";
 
 type WithoutId<T> = T extends unknown ? Omit<T, "commandId"> : never;
-const runPath = (id: string) => `/assessments/runs/${encodeURIComponent(id)}`;
 const ANSWER_MAX_LENGTH = 8000;
 type DraftReceipt = { revision: number; answer?: AssessmentAnswer };
 type DraftWrite = DraftReceipt | Promise<DraftReceipt>;
@@ -124,7 +123,7 @@ function Library() {
           </li>)}</ol>
           <button className="btn btn--primary" disabled={!preview.items.length || action.busy} onClick={() => void action.run(async (send) => {
             const result = await send({ kind: "start", id: preview.id, version: preview.version });
-            navigate(runPath(result.id));
+            navigate(assessmentRunPath(result.id));
           })}>Start round</button>
         </div>}
       </section>
@@ -134,7 +133,7 @@ function Library() {
         {data?.runs.map((run) => <div className="study-row" key={run.id}>
           <div><strong>{run.title}</strong>
             <p className="meta">Version {run.version} · {run.completed} completed · {run.skipped} skipped · {run.remaining} remaining</p></div>
-          <a className="btn btn--secondary" href={`#${runPath(run.id)}`}>{run.state === "finished" ? "Open debrief" : run.state === "paused" ? "Open paused round" : "Open round"}</a>
+          <a className="btn btn--secondary" href={`#${assessmentRunPath(run.id)}`}>{run.state === "finished" ? "Open debrief" : run.state === "paused" ? "Open paused round" : "Open round"}</a>
         </div>)}
       </section>
     </>}
@@ -214,6 +213,10 @@ function RunPage({ id, attemptId }: { id: string; attemptId?: string }) {
   }
   const item = run?.questionnaire.items[run.index];
   const response = run?.responses[run.index];
+  const citedIndex = run && attemptId ? run.responses.findIndex(({ attempts }) => attempts.some(({ id }) => id === attemptId)) : -1;
+  const citedAttempts = run?.responses[citedIndex]?.attempts;
+  const citedNumber = citedAttempts?.findIndex(({ id }) => id === attemptId) ?? -1;
+  const citedAttempt = citedAttempts?.[citedNumber];
   return <>
     <a className="study-link" href="#/assessments">← Assessments</a>
     <header className="assessment-heading"><h1>{run?.title ?? "Assessment"}</h1></header>
@@ -224,7 +227,13 @@ function RunPage({ id, attemptId }: { id: string; attemptId?: string }) {
         <span>{ASSESSMENT_FORMATS[run.questionnaire.format].label} · Version {run.version}</span>
         <span>{run.completed} completed · {run.skipped} skipped · {run.remaining} remaining</span>
       </div>
-      {run.state === "finished" ? <Debrief run={run} attemptId={attemptId} act={act} busy={action.busy} /> : run.state === "paused" ? <section className="study-panel assessment-panel">
+      {run.state === "finished" ? <Debrief run={run} attemptId={attemptId} act={act} busy={action.busy} /> : citedAttempt ? <section className="study-panel assessment-panel">
+        <div className="assessment-context"><strong>Question {citedIndex + 1} of {run.responses.length}</strong></div>
+        <Prose text={run.questionnaire.items[citedIndex]!.prompt} copy />
+        <h2 id={`${citedAttempt.id}-heading`}>Submission {citedNumber + 1}{citedAttempt.revisionOf ? " · Revision" : ""}</h2>
+        <AttemptView item={run.questionnaire.items[citedIndex]!} attempt={citedAttempt} pair={run.questionnaire.format === "pair"} cited />
+        <a className="study-link" href={`#${assessmentRunPath(id)}`}>Back to round</a>
+      </section> : run.state === "paused" ? <section className="study-panel assessment-panel">
         <h2>Round paused</h2><p>Resume with question {run.index + 1}.</p>
         <div className="assessment-actions">
           <button className="btn btn--primary" disabled={action.busy} onClick={() => void act({ kind: "resume" })}>Resume round</button>
@@ -441,7 +450,7 @@ function AttemptView({ item, attempt, pair, cited = false, review }: {
     if (!cited) return;
     target.current?.focus({ preventScroll: true });
     target.current?.scrollIntoView({ block: "center" });
-  }, [cited]);
+  }, [attempt.id, cited]);
   return <div className="assessment-attempt" id={attempt.id} ref={target} tabIndex={cited ? -1 : undefined}
     role={cited ? "group" : undefined} aria-labelledby={cited ? `${attempt.id}-heading` : undefined}>
     {item.diagram ? <FrozenDiagram objects={item.diagram.objects} attempt={null} label="Submitted diagram positions" points={pointsOf(attempt.answer)} />

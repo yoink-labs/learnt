@@ -50,19 +50,33 @@ function references(db: Database, lessonId: string, hash: string, page: number):
     ), placements AS (
       SELECT c.id, c.deleted, MIN(r.sequence) AS sequence FROM revisions r
       JOIN canvas_objects c ON c.id = r.object_id GROUP BY c.id
+    ), matching_assessment_items AS (
+      SELECT v.assessment_id, v.version, item.key AS question_index, json_extract(v.definition_json, '$.title') AS title
+      FROM assessment_versions v JOIN json_each(v.definition_json, '$.items') item
+      WHERE json_extract(item.value, '$.question.source.lessonId') = ?
+        AND EXISTS (
+          SELECT 1 FROM json_each(item.value, '$.question.diagram.objects') object
+          JOIN revisions r ON r.object_id = json_extract(object.value, '$.id')
+            AND r.revision = json_extract(object.value, '$.revision')
+        )
+    ), numbered_rounds AS (
+      SELECT id, assessment_id, version, state_json, rowid,
+        ROW_NUMBER() OVER (PARTITION BY assessment_id ORDER BY rowid) AS round_number
+      FROM assessment_runs
+      WHERE assessment_id IN (SELECT assessment_id FROM matching_assessment_items)
     )
     SELECT 0 AS section, position AS ordering, 'message' AS kind, id, 'Chat message ' || (position + 1) AS label,
-      NULL AS sequence FROM matching_messages
+      NULL AS sequence, NULL AS run_id FROM matching_messages
     UNION ALL
     SELECT 1, sequence, CASE WHEN deleted THEN 'history' ELSE 'canvas' END, id,
       CASE WHEN deleted THEN 'Earlier canvas placement' ELSE 'Canvas placement' END ||
       CASE WHEN COUNT(*) OVER () > 1 THEN ' ' || ROW_NUMBER() OVER (ORDER BY sequence, id) ELSE '' END,
-      sequence FROM placements
+      sequence, NULL FROM placements
     UNION ALL
-    SELECT 2, a.sequence, 'attempt', a.id, 'Attempt ' || a.number || ' · ' || q.prompt, a.canvas_sequence
+    SELECT 2, a.sequence, 'attempt', a.id, 'Attempt ' || a.number || ' · ' || q.prompt, a.canvas_sequence, NULL
       FROM matching_attempts a JOIN questions q ON q.id = a.question_id AND q.version = a.question_version
     UNION ALL
-    SELECT 3, p.position, 'notebook', p.id, 'Notebook · ' || json_extract(n.page_json, '$.title'), NULL
+    SELECT 3, p.position, 'notebook', p.id, 'Notebook · ' || json_extract(n.page_json, '$.title'), NULL, NULL
       FROM notebook_pages p JOIN notebook_revisions n
         ON n.lesson_id = p.lesson_id AND n.page_id = p.id AND n.revision = p.revision
       WHERE p.lesson_id = ? AND p.deleted = 0 AND EXISTS (
@@ -71,7 +85,7 @@ function references(db: Database, lessonId: string, hash: string, page: number):
         JOIN placements r ON r.id = object.value
       )
     UNION ALL
-    SELECT 4, b.sequence, 'card', b.id, 'Saved card · ' || q.prompt, NULL
+    SELECT 4, b.sequence, 'card', b.id, 'Saved card · ' || q.prompt, NULL, NULL
       FROM bank_cards b JOIN questions q ON q.id = b.question_id AND q.version = b.question_version
       WHERE b.lesson_id = ? AND (
         EXISTS (SELECT 1 FROM matching_messages m WHERE m.turn_id = q.turn_id OR m.id = b.message_id)
@@ -85,12 +99,22 @@ function references(db: Database, lessonId: string, hash: string, page: number):
             SELECT MAX(prior.revision) FROM object_revisions prior WHERE prior.object_id = r.object_id AND prior.sequence <= q.sequence
           ))
       )
+    UNION ALL
+    SELECT 5, ROW_NUMBER() OVER (ORDER BY run.rowid, item.question_index, attempt.key),
+      'assessment', json_extract(attempt.value, '$.id'),
+      item.title || ' · Round ' || run.round_number || ' · Question ' || (item.question_index + 1) || ' · Submission ' || (attempt.key + 1),
+      NULL, run.id
+      FROM matching_assessment_items item JOIN numbered_rounds run USING (assessment_id, version)
+      JOIN json_each(run.state_json, '$.responses[' || item.question_index || '].attempts') attempt
     ORDER BY section, ordering, id`,
-    lessonId, hash, page, lessonId, hash, page, lessonId, hash, page, lessonId, hash, page, lessonId, lessonId);
-  return rows.map(({ kind, id, label, sequence }) => ({
-    kind: kind as AssetReference["kind"], id: String(id), label: String(label),
-    ...(sequence === null ? {} : { sequence: Number(sequence) }),
-  }));
+    lessonId, hash, page, lessonId, hash, page, lessonId, hash, page, lessonId, hash, page, lessonId, lessonId, lessonId);
+  return rows.map(({ kind, id, label, sequence, run_id }) => {
+    const reference = { id: String(id), label: String(label) };
+    return kind === "assessment"
+      ? { ...reference, kind, runId: String(run_id) }
+      : { ...reference, kind: kind as Exclude<AssetReference["kind"], "assessment">,
+        ...(sequence === null ? {} : { sequence: Number(sequence) }) };
+  });
 }
 
 function toLessonAsset(db: Database, lessonId: string, row: Row): LessonAsset {

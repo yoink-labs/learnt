@@ -4,7 +4,7 @@ import { StudyChange } from "./StudyChange.tsx";
 import { Explorations, useExplorations } from "./Explorations.tsx";
 import { GlossaryDialog } from "./Glossary.tsx";
 import { conceptSourceLink, glossaryExchanges } from "@learnt/protocol";
-import { navigate, type LessonTarget } from "../router.ts";
+import { assessmentRunPath, navigate, type LessonTarget } from "../router.ts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import type { DraftSelection } from "@learnt/protocol";
 import { MAX_ATTACHMENT_PAGES, WORLD_LIMIT, screenToWorld, type AssetReference, activeTurn, delimit, equationAt, handoffLabel, mathAnswer, retryableTurn, searchLink, timeline, tokenizeMath, type TimelineItem, type Turn, type SelectionAttachment, type ObjectCommandResult, type Viewport, type Attempt, type LessonObservations, type EffectiveInstructions, type Message, type PhotoAnswerTarget, type SkillStatus, type SaveCardResult, visibleObjects } from "@learnt/protocol";
@@ -814,6 +814,8 @@ export function Classroom({ lessonId, library, demo, target, connections, files,
         setKeepError(errorText(err));
         setPane("chat");
       }
+    } else if (reference.kind === "assessment") {
+      navigate(assessmentRunPath(reference.runId, reference.id));
     } else if (reference.kind === "history") {
       setPane("canvas");
       setCanvasTarget({ id: reference.id, sequence: reference.sequence });
