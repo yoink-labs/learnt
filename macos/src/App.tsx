@@ -130,7 +130,7 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
   /** Bumped per jump, so opening the same lesson again re-lands on the new target. */
   const [jump, setJump] = useState(0);
 
-  const openResult = (result: SourceResult, search?: SearchReturn) => {
+  const openResult = (result: Pick<SearchResult, 'location' | 'preview'>, search?: SearchReturn) => {
     setSearchReturn(result.location.kind === 'notebook' ? search : undefined);
     setSearchResult(result);
     setResumeNotebook(false);
@@ -452,14 +452,6 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
             } else openLesson(id, message);
           }} />}
         {conn && reachability !== 'denied' && <View key={conn.hostUrl} style={[styles.main, settingsOpen && styles.hidden]}>
-          {panel === 'lesson' && target && target.kind !== 'card' && target.lessonId === selected && connectionOrigin && (
-            <View style={styles.libraryBanner}>
-              <Pressable accessibilityRole="button" testID="back-to-connection-lesson"
-                onPress={() => openLesson(connectionOrigin.lessonId, undefined, connectionOrigin.notebook)}>
-                <Text style={styles.link}>Back to original lesson</Text>
-              </Pressable>
-            </View>
-          )}
           {panel === 'lesson' && searchReturn && target?.kind === 'notebook' && target.lessonId === selected && (
             <View style={styles.libraryBanner}>
               <Pressable accessibilityRole="button" testID="back-to-search" onPress={() => {
@@ -467,6 +459,14 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
                 setPanel('search');
               }}>
                 <Text style={styles.link}>Back to search results</Text>
+              </Pressable>
+            </View>
+          )}
+          {panel === 'lesson' && target && target.kind !== 'card' && target.lessonId === selected && connectionOrigin && (
+            <View style={styles.libraryBanner}>
+              <Pressable accessibilityRole="button" testID="back-to-connection-lesson"
+                onPress={() => openLesson(connectionOrigin.lessonId, undefined, connectionOrigin.notebook)}>
+                <Text style={styles.link}>Back to original lesson</Text>
               </Pressable>
             </View>
           )}
@@ -530,7 +530,10 @@ export default function App({ hostUrl, windowId, lessonId, launchError, personal
             settingsOpen={settingsOpen}
             onOpen={openLesson}
             onStudy={() => { setPanel('plan'); refresh(); }}
-            onConnectionSource={(location, notebook) => openResult({ location, connectionOrigin: { lessonId: selected, notebook } })}
+            onConnectionSource={(location, notebook) => {
+              const source: SourceResult = { location, connectionOrigin: { lessonId: selected, notebook } };
+              openResult(source);
+            }}
             initialNotebook={resumeNotebook}
             target={target && target.kind !== 'card' && target.lessonId === selected ? target : undefined}
             diagramPreview={target?.kind === 'object' && target.lessonId === selected ? searchResult?.preview : undefined}
