@@ -102,7 +102,7 @@ it("syncs downloaded terminal responses on reconnect and recovers Markdown feedb
       const start = connected ? conn : { ...conn, api: { ...conn.api, continuePreview: async () => noConnection() } };
       await runTerminal(start, Readable.from([script]), output, {
         dataDir: browser.host.settings.dataDir,
-        reconnect: async () => connected ? conn.api : noConnection(),
+        reconnect: async () => connected ? conn : noConnection(),
       });
       return transcript;
     }

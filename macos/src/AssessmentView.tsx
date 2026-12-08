@@ -11,6 +11,7 @@ import { Diagram } from './QuestionBankView';
 import type { HostConnection } from './host';
 import { colors } from './theme';
 import { GlossaryEntries } from './Glossary';
+import { EquationEditor } from './math/EquationTools';
 import { filterBank, type AssessmentDraft, type AuthoredQuestion, type QuestionBank } from '@learnt/protocol';
 
 type WithoutId<T> = T extends unknown ? Omit<T, 'commandId'> : never;
@@ -229,9 +230,7 @@ function Button({ label, onPress, disabled, primary, accessibilityLabel }: {
 
 const MAX_QUESTIONNAIRE_ITEMS = 40;
 const MAX_CHOICES = 12;
-type ComposerQuestion =
-  | Extract<AuthoredQuestion, { kind: 'text' | 'code' }>
-  | (Extract<AuthoredQuestion, { kind: 'single' | 'multiple' }> & { kind: 'multiple' });
+type ComposerQuestion = Extract<AuthoredQuestion, { kind: 'text' | 'code' | 'single' | 'multiple' }>;
 type ComposerEntry = {
   id: number;
   prompt: string;
@@ -280,7 +279,7 @@ function QuestionnaireComposer({ conn, original, busy, saveError, onSave, onCanc
     const entry: ComposerEntry = { id: nextEntryId.current++, prompt, item,
       cardId: item.kind === 'bank' ? item.cardId : undefined,
       publicCriteria: item.kind === 'text' || item.kind === 'code' ? item.publicCriteria : undefined,
-      options: item.kind === 'multiple' ? item.options : undefined };
+      options: item.kind === 'single' || item.kind === 'multiple' ? item.options : undefined };
     setSelected((previous) => previous.length >= MAX_QUESTIONNAIRE_ITEMS ||
       (entry.cardId && previous.some(({ cardId }) => cardId === entry.cardId))
       ? previous : [...previous, entry]);
@@ -306,7 +305,7 @@ function QuestionnaireComposer({ conn, original, busy, saveError, onSave, onCanc
         <Prose style={styles.body} text={prompt} />
         <EvaluationCriteria item={{ publicCriteria }} />
         {options?.map((option, choice) => <Prose key={choice} style={styles.body}
-          text={item.kind === 'multiple' && item.key.includes(choice) ? `${option} (correct)` : option} />)}
+          text={(item.kind === 'single' || item.kind === 'multiple') && item.key.includes(choice) ? `${option} (correct)` : option} />)}
         <View style={styles.actions}>
           <Button label="Move up" accessibilityLabel={`Move question ${index + 1} up`} disabled={busy || index === 0} onPress={() => move(index, -1)} />
           <Button label="Move down" accessibilityLabel={`Move question ${index + 1} down`} disabled={busy || index === selected.length - 1} onPress={() => move(index, 1)} />
@@ -320,6 +319,7 @@ function QuestionnaireComposer({ conn, original, busy, saveError, onSave, onCanc
         setAuthoring(null);
       }} onCancel={() => setAuthoring(null)} /> : <View style={styles.actions}>
         <Button label="Write an open-response question" disabled={busy || atLimit} onPress={() => setAuthoring('text')} />
+        <Button label="Write a single-choice question" disabled={busy || atLimit} onPress={() => setAuthoring('single')} />
         <Button label="Write a multiple-choice question" disabled={busy || atLimit} onPress={() => setAuthoring('multiple')} />
         <Button label="Write a code question" disabled={busy || atLimit} onPress={() => setAuthoring('code')} />
       </View>}
@@ -364,36 +364,44 @@ function QuestionComposer({ kind, onAdd, onCancel }: {
     { id: 0, text: '', correct: false }, { id: 1, text: '', correct: false },
   ]);
   const nextChoiceId = useRef(2);
+  const single = kind === 'single';
+  const choiceQuestion = single || kind === 'multiple';
   const skillName = skill.trim();
   const options = choices.map((choice) => choice.text.trim());
   const key = choices.flatMap((choice, index) => choice.correct ? [index] : []);
-  const validChoices = options.every(Boolean) && new Set(options).size === options.length && key.length > 0;
+  const validChoices = options.every(Boolean) && new Set(options).size === options.length
+    && (single ? key.length === 1 : key.length > 0);
   function addQuestion() {
     const common = { prompt: prompt.trim(), skill: { id: skillName, label: skillName } };
-    onAdd(kind === 'multiple' ? { ...common, kind, options, key } : {
+    onAdd(choiceQuestion ? { ...common, kind, options, key } : {
       ...common, kind, rubric: rubric.trim(),
       ...(publicCriteria.trim() ? { publicCriteria: publicCriteria.trim() } : {}),
     });
   }
   return <View style={styles.item}>
     <Text accessibilityRole="header" style={styles.heading}>{{
-      text: 'Open-response question', multiple: 'Multiple-choice question', code: 'Multiline code question',
+      text: 'Open-response question', single: 'Single-choice question',
+      multiple: 'Multiple-choice question', code: 'Multiline code question',
     }[kind]}</Text>
     <Text style={styles.heading}>Prompt</Text>
     <TextInput style={styles.input} accessibilityLabel="Prompt" maxLength={8000} value={prompt} onChangeText={setPrompt} multiline />
     <Text style={styles.heading}>Skill</Text>
     <TextInput style={styles.input} accessibilityLabel="Skill" maxLength={160} value={skill} onChangeText={setSkill} />
-    {kind === 'multiple' ? <>
+    {choiceQuestion ? <>
       <Text style={styles.heading}>Choices</Text>
-      <Text style={styles.meta}>Enter 2–12 distinct choices and mark each correct choice. The answer key is private.</Text>
+      <Text style={styles.meta}>{single
+        ? 'Enter 2–12 distinct choices and mark one correct choice. The answer key is private.'
+        : 'Enter 2–12 distinct choices and mark each correct choice. The answer key is private.'}</Text>
       {choices.map(({ id, text, correct }, index) => <View key={id} style={styles.item}>
         <Text style={styles.heading}>{`Choice ${index + 1}`}</Text>
         <TextInput style={styles.input} accessibilityLabel={`Choice ${index + 1}`} maxLength={160} value={text}
           onChangeText={(value) => setChoices((previous) => previous.map((choice) => choice.id === id ? { ...choice, text: value } : choice))} />
         <View style={styles.actions}>
-          <Pressable accessibilityRole="checkbox" accessibilityLabel={`Choice ${index + 1} is correct`}
+          <Pressable accessibilityRole={single ? 'radio' : 'checkbox'} accessibilityLabel={`Choice ${index + 1} is correct`}
             accessibilityState={{ checked: correct }} style={[styles.button, correct && styles.checked]}
-            onPress={() => setChoices((previous) => previous.map((choice) => choice.id === id ? { ...choice, correct: !choice.correct } : choice))}>
+            onPress={() => setChoices((previous) => previous.map((choice) => single
+              ? { ...choice, correct: choice.id === id }
+              : choice.id === id ? { ...choice, correct: !choice.correct } : choice))}>
             <Text style={styles.body}>{correct ? '✓ Correct' : 'Mark correct'}</Text>
           </Pressable>
           {choices.length > 2 && <Button label="Remove choice" accessibilityLabel={`Remove choice ${index + 1}`}
@@ -414,7 +422,7 @@ function QuestionComposer({ kind, onAdd, onCancel }: {
       <TextInput style={styles.input} accessibilityLabel="Private rubric" maxLength={8000} value={rubric} onChangeText={setRubric} multiline />
     </>}
     <View style={styles.actions}>
-      <Button label="Add question" primary disabled={!prompt.trim() || !skillName || !(kind === 'multiple' ? validChoices : rubric.trim())}
+      <Button label="Add question" primary disabled={!prompt.trim() || !skillName || !(choiceQuestion ? validChoices : rubric.trim())}
         onPress={addQuestion} />
       <Button label="Cancel question" onPress={onCancel} />
     </View>
@@ -467,6 +475,25 @@ function EvaluationCriteria({ item }: { item: Pick<AssessmentItem, 'publicCriter
   </View>;
 }
 
+const ANSWER_LIMIT = 8000;
+
+function NumericAnswer({ label, answer, busy, onChange, source, setSource }: {
+  label: string; answer: string; busy: boolean; onChange: (answer: string) => void;
+  source: string | null; setSource: (source: string | null) => void;
+}) {
+  return <>
+    <TextInput style={styles.input} maxLength={ANSWER_LIMIT} accessibilityLabel={label}
+      value={answer} editable={source === null} onChangeText={onChange} />
+    {source === null
+      ? <Button label="Equation editor" disabled={busy} onPress={() => setSource(answer)} />
+      : <EquationEditor latex={source} display={false} numericAnswer limit={ANSWER_LIMIT}
+        disabled={busy || source !== answer} onCancel={() => setSource(null)} onSave={(equation) => {
+          onChange(equation);
+          setSource(null);
+        }} />}
+  </>;
+}
+
 function Pending({ item, response, index, last, pair, busy, act, onOpenLesson }: {
   item: AssessmentItem; response: AssessmentResponse; index: number; last: boolean; pair: boolean; busy: boolean; act: Act; onOpenLesson: OpenLesson;
 }) {
@@ -475,8 +502,11 @@ function Pending({ item, response, index, last, pair, busy, act, onOpenLesson }:
   const [asking, setAsking] = useState(false);
   const [open, setOpen] = useState(false);
   const [finish, setFinish] = useState(false);
+  const [equationSource, setEquationSource] = useState<string | null>(null);
   const answer = local ?? response.draft ?? (item.options || item.diagram ? [] : '');
+  const answerLabel = item.unit ? `Answer in ${item.unit}` : 'Your answer';
   const submission = response.state === 'submitted' ? response.attempts.at(-1) : undefined;
+  const roundActionsDisabled = busy || equationSource !== null;
   function ask(kind: 'clarification' | 'collaboration') {
     setAsking(true);
     void act({ kind, index, text: support }).then((saved) => {
@@ -497,23 +527,24 @@ function Pending({ item, response, index, last, pair, busy, act, onOpenLesson }:
             onPress={() => setLocal(item.kind === 'single' ? [i] : checked ? choices.filter((n) => n !== i) : [...choices, i])}
             style={[styles.button, checked && styles.checked]}><Prose style={styles.body} text={(checked ? '✓ ' : '') + option} /></Pressable>;
         })}</View>
-        : <TextInput multiline={item.kind !== 'numeric'} style={[styles.input, item.kind === 'code' && styles.code]}
-          maxLength={8000} accessibilityLabel={item.unit ? `Answer in ${item.unit}` : 'Your answer'}
-          value={answer as string} onChangeText={setLocal} />}
+        : item.kind === 'numeric' ? <NumericAnswer label={answerLabel} answer={answer as string} busy={busy} onChange={setLocal}
+          source={equationSource} setSource={setEquationSource} />
+          : <TextInput multiline style={[styles.input, item.kind === 'code' && styles.code]}
+            maxLength={ANSWER_LIMIT} accessibilityLabel={answerLabel} value={answer as string} onChangeText={setLocal} />}
     <View style={styles.actions}>
       {submission ? <>
         <Button label={last ? 'Finish and debrief' : 'Next question'} primary disabled={busy} onPress={() => act({ kind: 'advance' })} />
         <Button label="Revise answer" disabled={busy} onPress={() => act({ kind: 'revise' })} />
       </> : <>
-        <Button label="Submit answer" primary disabled={busy || (!item.diagram && !answer.length)} onPress={() => act({ kind: 'submit', answer })} />
-        <Button label="Save draft" disabled={busy || local === undefined || JSON.stringify(local) === JSON.stringify(response.draft)}
+        <Button label="Submit answer" primary disabled={roundActionsDisabled || (!item.diagram && !answer.length)} onPress={() => act({ kind: 'submit', answer })} />
+        <Button label="Save draft" disabled={roundActionsDisabled || local === undefined || JSON.stringify(local) === JSON.stringify(response.draft)}
           onPress={() => act({ kind: 'draft', answer })} />
-        {!response.attempts.length && <Button label="Skip question" disabled={busy} onPress={() => act({ kind: 'skip' })} />}
+        {!response.attempts.length && <Button label="Skip question" disabled={roundActionsDisabled} onPress={() => act({ kind: 'skip' })} />}
       </>}
-      <Button label="Pause round" disabled={busy} onPress={() => act({ kind: 'pause' }, submission ? undefined : local)} />
-      <Button label={finish ? 'Cancel finish' : 'Finish early'} disabled={busy} onPress={() => setFinish(!finish)} />
+      <Button label="Pause round" disabled={roundActionsDisabled} onPress={() => act({ kind: 'pause' }, submission ? undefined : local)} />
+      <Button label={finish ? 'Cancel finish' : 'Finish early'} disabled={roundActionsDisabled} onPress={() => setFinish(!finish)} />
     </View>
-    {finish && <Button label="Finish round and open debrief" disabled={busy} onPress={() => act({ kind: 'finish' })} />}
+    {finish && <Button label="Finish round and open debrief" disabled={roundActionsDisabled} onPress={() => act({ kind: 'finish' })} />}
     <Button label={open ? 'Hide interviewer' : 'Ask the interviewer'} onPress={() => setOpen(!open)} />
     {open && <View style={styles.item}>
       <Text style={styles.meta}>{ASSESSMENT_FORMATS[pair ? 'pair' : 'independent'].rules}</Text>

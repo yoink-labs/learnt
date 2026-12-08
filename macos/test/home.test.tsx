@@ -2697,6 +2697,112 @@ test('Mac authors a multiple-choice question and the saved version grades the ex
     }
   });
 
+test('Mac authors a single-choice question, replaces its private key, and uses host grading',
+  { timeout: 20_000 }, async (t) => {
+    const fixture = await mkdtemp(resolve('build', 'questionnaire-single-choice-'));
+    let host: Awaited<ReturnType<typeof startHost>> | undefined;
+    let tree: ReactTestRenderer;
+    t.after(async () => {
+      try { await act(async () => tree?.unmount()); }
+      finally {
+        Reflect.deleteProperty(globalThis, 'learntTestLaunch');
+        try { await host?.stop(); }
+        finally { await rm(fixture, { recursive: true, force: true }); }
+      }
+    });
+    host = await startHost(resolve(fixture, 'library'));
+    const { token, hostUrl } = host;
+    const launch = { token, session: '', ...questionFile(resolve(fixture, 'home-questions.json')) };
+    Object.assign(globalThis, { learntTestLaunch: launch });
+    const { default: App } = await import(new URL('./mac-home-app.mjs?questionnaire-single-choice', import.meta.url).href);
+    await act(async () => { tree = create(<App hostUrl={hostUrl} windowId={windowId} />); });
+    await until(() => launch.session, 'native bearer sign-in');
+    const api = createHostApi({ baseUrl: hostUrl, headers: () => ({ authorization: `Bearer ${launch.session}` }) });
+    const prompt = 'Which number is prime?';
+    const skill = 'Prime numbers';
+    const options = ['4', '9', '7'];
+    const text = (node = tree.root) => node.findAllByType('NativeText').map((entry) => entry.children.join(''));
+    const see = (value: string) => until(() => text().includes(value), value);
+    const controls = () => tree.root.findAllByType('NativePressable');
+    const control = (label: string) => controls().find((node) =>
+      (node.props.accessibilityLabel ?? node.props.testID ?? text(node).join('')) === label);
+    const press = async (label: string) => {
+      const button = await until(() => control(label), label);
+      assert.ok(!button.props.disabled, label);
+      await act(async () => { await button.props.onPress(); });
+    };
+    const fill = async (label: string, value: string) => {
+      const input = await until(() => tree.root.findAllByType('NativeTextInput').find((node) =>
+        node.props.accessibilityLabel === label), label);
+      await act(async () => { input.props.onChangeText(value); });
+    };
+    const checkedRadios = () => controls().filter(({ props }) =>
+      props.accessibilityRole === 'radio' && props.accessibilityState.checked).map(({ props }) => props.accessibilityLabel);
+
+    await press('open-assessments');
+    await press('New questionnaire');
+    await fill('Title', 'Prime number practice');
+    await fill('Objective', 'Recognize prime numbers.');
+    await press('Write a single-choice question');
+    await see('Single-choice question');
+    await fill('Prompt', prompt);
+    await fill('Skill', skill);
+    await press('Add choice');
+    for (const [index, option] of options.entries()) await fill(`Choice ${index + 1}`, option);
+    assert.ok(control('Add question')?.props.disabled, 'a key is required');
+    await press('Choice 1 is correct');
+    assert.deepEqual(checkedRadios(), ['Choice 1 is correct']);
+    t.diagnostic(`Author | ${prompt} | ${options.join(', ')} | Key: ${options[0]}`);
+    await press('Choice 3 is correct');
+    await press('Choice 3 is correct');
+    assert.deepEqual(checkedRadios(), ['Choice 3 is correct'], 'choosing a new key clears the first and reselecting keeps the key');
+    await press('Add question');
+    await see('7 (correct)');
+    assert.ok(!text().includes('4 (correct)'));
+    t.diagnostic(`Author | Key changed to ${options[2]} | ${options[0]} cleared`);
+
+    await press('Save questionnaire');
+    await see('Version 1 · 1 questions');
+    const saved = (await api.assessments()).questionnaires[0]!;
+    assert.deepEqual(saved.items, [{
+      kind: 'single', prompt, skill: { id: skill, label: skill }, options, hintCount: 0, canReveal: true,
+    }]);
+    await press('Preview');
+    const preview = text(tree.root.findByProps({ testID: 'assessment-preview-question-1' }));
+    for (const option of options) assert.ok(preview.includes(option));
+    assert.doesNotMatch(preview.join(' '), /correct|answer key/i);
+    t.diagnostic(`Preview | Version ${saved.version} | Choices: ${options.join(', ')} | Key absent`);
+
+    for (const [index, correct] of [[2, true], [0, false]] as const) {
+      await press('Start round');
+      await see(`Question 1 · ${skill}`);
+      const active = (await api.assessments()).runs.find(({ state }) => state === 'active')!;
+      const snapshot = await api.assessmentRun(active.id);
+      assert.deepEqual(snapshot.questionnaire, saved);
+      assert.doesNotMatch(JSON.stringify(snapshot), /"key"|"grade"|"criteria"/);
+      const learnerRadios = controls().filter(({ props }) => props.accessibilityRole === 'radio');
+      assert.deepEqual(learnerRadios.map(({ props }) => props.accessibilityLabel), options);
+      assert.deepEqual(checkedRadios(), []);
+      await press(options[1]!);
+      await press(options[index]!);
+      assert.deepEqual(checkedRadios(), [options[index]]);
+      if (correct) t.diagnostic(`Round | Changed selection from ${options[1]} to ${options[index]} | Only ${options[index]} selected`);
+      await press('Submit answer');
+      await see('Answer recorded. Feedback is held for the debrief.');
+      const submitted = await api.assessmentRun(active.id);
+      assert.deepEqual(submitted.responses[0]?.attempts[0]?.answer, [index]);
+      assert.doesNotMatch(JSON.stringify(submitted), /"key"|"grade"|"criteria"/);
+      await press('Finish and debrief');
+      const feedback = correct ? 'Correct.' : 'The selection differs from the answer key.';
+      await see(feedback);
+      const result = await api.assessmentRun(active.id);
+      assert.deepEqual(result.responses[0]?.attempts[0]?.grade, { correct, feedback });
+      assert.doesNotMatch(JSON.stringify(result), /"key"|"criteria"/);
+      t.diagnostic(`Debrief | Submitted ${options[index]} | Host graded ${correct ? 'correct' : 'incorrect'} | Key absent`);
+      if (correct) await press('Back to assessments');
+    }
+  });
+
 test('Mac authors a multiline code question and keeps its rubric private until debrief',
   { timeout: 20_000 }, async (t) => {
     const fixture = await mkdtemp(resolve('build', 'questionnaire-code-'));
