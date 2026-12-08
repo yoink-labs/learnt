@@ -42,12 +42,14 @@ jobs:
       - name: Tests (Vitest and Chromium learner journeys)
         run: npm test
 
-      - name: Upload learner journey screenshots on failure
+      - name: Upload learner journey artifacts on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: learner-journey-failures
-          path: test-results/**/test-failed-*.png
+          path: |
+            test-results/**/test-failed-*.png
+            test-results/**/trace.zip
           if-no-files-found: ignore
 
       - name: Build (host bundle + web)
