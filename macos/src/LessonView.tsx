@@ -45,6 +45,7 @@ import { useLessonFeed } from './useLessonFeed';
 import { useTranscriptPosition } from './useTranscriptPosition';
 import { StudyTimer, useStudyTimer } from './StudyTimer';
 import { LessonConnections } from './ConceptMapView';
+import { ConnectPassages, type ConnectionPassage } from './ConnectPassages';
 import { NotebookView } from './NotebookView';
 import { EquationTools, type EquationEditorHandle } from './math/EquationTools';
 import { MathText } from './math/MathText';
@@ -378,6 +379,8 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
   }, [notebookObjects]);
   const [notebook, setNotebook] = useState(initialNotebook || target?.kind === 'notebook');
   const [connectionsOpen, setConnectionsOpen] = useState(false);
+  const [connectionSeed, setConnectionSeed] = useState<ConnectionPassage>();
+  const connectionPanelOpen = connectionsOpen || !!connectionSeed;
   const question = target?.kind === 'question' ? { questionId: target.questionId, questionVersion: target.version } : undefined;
   const diagnostic = state?.diagnostic;
   const openDiagnostic = !!diagnostic && !target;
@@ -403,7 +406,7 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
   useEffect(() => {
     if (!shortcut || shortcut.id === lastShortcut.current) return;
     lastShortcut.current = shortcut.id;
-    if (settingsOpen || connectionsOpen || !state) return;
+    if (settingsOpen || connectionPanelOpen || !state) return;
     const { action, id } = shortcut;
     if (action === 'workspace') {
       if (embedded) {
@@ -617,7 +620,7 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
 
   return (
     <View style={styles.root}>
-    <View style={styles.root} accessibilityElementsHidden={connectionsOpen} pointerEvents={connectionsOpen ? 'none' : 'auto'}
+    <View style={styles.root} accessibilityElementsHidden={connectionPanelOpen} pointerEvents={connectionPanelOpen ? 'none' : 'auto'}
       onTouchStart={studyTimer.activity} {...{ onKeyDown: studyTimer.activity }}>
       {connectionReturn && <View style={styles.connectionReturn}>
         <Pressable accessibilityRole="button" testID="back-to-connection-lesson" onPress={() => {
@@ -669,8 +672,9 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
       <View style={styles.content}>
       <View style={notebook && !embedded ? styles.workspace : styles.hidden} accessibilityElementsHidden={!notebook || embedded}>
         <NotebookView conn={conn} lessonId={lessonId} pages={state?.notebook} objects={notebookObjects}
-          active={notebook && !embedded && !connectionsOpen} target={target?.kind === 'notebook' ? target : undefined}
+          active={notebook && !embedded && !connectionPanelOpen} target={target?.kind === 'notebook' ? target : undefined}
           mathKeyboard={mathKeyboard} equationEditor={notebookEditor}
+          onConnect={onConnectionSource && setConnectionSeed}
           openCanvas={(id) => openClassroom('canvas', id)} />
       </View>
       <View style={[styles.nativeChat, embedded && styles.concealed, notebook && styles.hidden]} accessibilityElementsHidden={embedded} pointerEvents={embedded ? 'none' : 'auto'}>
@@ -720,7 +724,7 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
         contentContainerStyle={styles.scrollContent}
         scrollEventThrottle={16}
         onScroll={({ nativeEvent: { contentOffset, layoutMeasurement, contentSize } }) => {
-          if (!positioned.current || embedded || notebook || settingsOpen || connectionsOpen || !layoutMeasurement.height) return;
+          if (!positioned.current || embedded || notebook || settingsOpen || connectionPanelOpen || !layoutMeasurement.height) return;
           const atEnd = contentSize.height - layoutMeasurement.height - contentOffset.y < 8;
           let messageId: string | null = null;
           let top = -Infinity;
@@ -909,6 +913,13 @@ export function LessonView({ conn, lessonId, windowId, positions, onOpen, onStud
       </View>}
       </View>
     </View>
+    {connectionSeed && <View style={styles.connections}>
+      <ConnectPassages conn={conn} seed={connectionSeed} colors={colors} scale={scale}
+        onClose={() => setConnectionSeed(undefined)} onSaved={() => {
+          setConnectionSeed(undefined);
+          setConnectionsOpen(true);
+        }} />
+    </View>}
     {connectionsOpen && onConnectionSource && <View style={styles.connections}>
       <LessonConnections conn={conn} lessonId={lessonId} colors={colors} scale={scale}
         onClose={() => setConnectionsOpen(false)} onOpen={(location) => {
