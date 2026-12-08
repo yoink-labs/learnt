@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import React, { useState } from 'react';
+import { Linking } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { createHostApi, type StudyCommand, type StudyItem, type StudyPlan } from '@learnt/protocol';
 import { StudyPlanView, type RescheduleRefresh } from '../src/StudyPlanView';
@@ -13,12 +14,12 @@ const originalDate = '2026-03-08';
 const replacementDate = '2026-03-10';
 const missed: StudyItem = {
   id: 'retries', title: 'Practice retries', description: 'Choose a retry policy.', minutes: 25,
-  skillId: 'retries', sourceIndexes: [], date: originalDate, suggestedDate: replacementDate,
+  skillId: 'retries', conceptId: 'retry policy', sourceIndexes: [], date: originalDate, suggestedDate: replacementDate,
   lessonId: null, completed: false, evidence: { status: 'unknown', lessonId: null, attemptId: null },
 };
 const other: StudyItem = {
   ...missed, id: 'limits', title: 'Practice rate limits', skillId: 'limits', date: '2026-03-11',
-  lessonId: 'limits-lesson', suggestedDate: undefined,
+  lessonId: 'limits-lesson', conceptId: undefined, suggestedDate: undefined,
 };
 
 async function mount(t: TestContext, suggestedDate: string | null, sharedSchedule?: StudyPlan['sharedSchedule']) {
@@ -148,6 +149,7 @@ test('Mac dismisses a suggested study date without a write, then accepts exactly
 });
 
 test('Mac blocks repeat acceptance after success while a delayed refresh fails and is retried', async (t) => {
+  const openEvidence = t.mock.method(Linking, 'openURL', async () => {});
   const view = await mount(t, replacementDate);
   const refresh = view.delayRefresh();
   await view.press('Accept new date');
@@ -159,6 +161,8 @@ test('Mac blocks repeat acceptance after success while a delayed refresh fails a
   const blocked = view.button('Accept new date');
   assert.equal(blocked?.props.disabled, true);
   await act(async () => blocked?.props.onPress());
+  await view.press('View concept evidence in browser');
+  assert.deepEqual(openEvidence.mock.calls[0]?.arguments, ['http://127.0.0.1:8000/#/concepts/retry%20policy']);
   assert.equal(view.commands.length, 1);
 
   await act(async () => refresh.reject(new Error('Plan unavailable')));

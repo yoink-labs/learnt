@@ -149,7 +149,7 @@ it("uses the saved stop outcome when the stop receipt is lost", async () => {
 
 const missedItem: StudyItem = {
   id: "retries", title: "Practice retries", description: "Choose a retry policy.", minutes: 25,
-  skillId: "retries", sourceIndexes: [], date: "2026-03-08", suggestedDate: "2026-03-10",
+  skillId: "retries", conceptId: "retry policy", sourceIndexes: [], date: "2026-03-08", suggestedDate: "2026-03-10",
   lessonId: null, completed: false, evidence: { status: "unknown", lessonId: null, attemptId: null },
 };
 const missedPlan: StudyPlan = {
@@ -170,6 +170,8 @@ it("blocks repeat acceptance after success through a delayed refresh and read-on
   expect(mount.textContent).toContain("Date saved. Waiting for the updated plan.");
   expect(mount.textContent).toContain("Overdue");
   expect(button("Accept new date").disabled).toBe(true);
+  expect(mount.querySelector('a[href="#/concepts/retry%20policy"]')?.textContent).toBe("View concept evidence");
+  expect(button("Edit duration").disabled).toBe(false);
   await click(button("Accept new date"));
   expect(api.studyCommand).toHaveBeenCalledTimes(1);
 
