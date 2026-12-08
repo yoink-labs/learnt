@@ -3,7 +3,7 @@ import { AccessibilityInfo, Linking, Pressable, ScrollView, StyleSheet, Text, Te
 import {
   assessmentReadiness, errorText, formatReviewIntervals, HttpError, Intents, parseReviewIntervals, REVIEW_INTERVAL_HELP,
   SKILL_STATUS_TEXT, STUDY_ACTIVITY_MAX_MINUTES, STUDY_DAYS, STUDY_SOURCE_LABEL, studyDuration, studyReviewLabel, studySourceDates,
-  type StudyCommand, type StudyItem, type StudyPlan, type StudySource, type StudyTiming,
+  type StudyAttemptReference, type StudyCommand, type StudyHelpKind, type StudyItem, type StudyPlan, type StudySource, type StudyTiming,
 } from '@learnt/protocol';
 import { StudySharing } from './StudySharing';
 import { StudyGoalForm } from './StudyGoalForm';
@@ -14,6 +14,11 @@ import type { AssessmentTarget } from './AssessmentView';
 type WithoutId<T> = T extends unknown ? Omit<T, 'commandId'> : never;
 type PlanAction = WithoutId<StudyCommand> | { kind: 'turn.cancel'; goalId: string; turnId: string };
 export type RescheduleRefresh = { plan: StudyPlan; savedRevision?: number };
+
+const HELP_LABELS: Record<StudyHelpKind, string> = {
+  hint: 'Hint', reveal: 'Revealed solution', feedback: 'Earlier feedback', clarification: 'Clarification',
+  coaching: 'Coaching', collaboration: 'Collaboration',
+};
 
 export function StudyPlanView({
   conn, plan, onOpen, onOpenConcept, onImport, onAssessment, onSettings, refresh,
@@ -111,6 +116,21 @@ export function StudyPlanView({
   const openSource = (source: StudySource) => {
     void Linking.openURL(source.url).catch(() => setFailure({ message: 'The source link could not be opened.' }));
   };
+  const openClassroomAttempt = (lessonId: string, attemptId: string) => {
+    void Linking.openURL(`${conn.hostUrl}/#/lessons/${encodeURIComponent(lessonId)}?attempt=${encodeURIComponent(attemptId)}`)
+      .catch((err: unknown) => setFailure({ message: errorText(err) }));
+  };
+  const attemptLink = ({ assessment, lessonId, attemptId }: StudyAttemptReference, help?: string) => {
+    if (!attemptId || (!assessment && !lessonId)) return null;
+    const label = assessment ? 'View assessment submission' : 'View classroom submission in browser';
+    return <Pressable accessibilityRole="link" accessibilityLabel={help ? `${label} · ${help}` : label}
+      onPress={() => {
+        if (assessment) onAssessment({ ...assessment, attemptId });
+        else if (lessonId) openClassroomAttempt(lessonId, attemptId);
+      }}>
+      <Text style={styles.link}>{label}</Text>
+    </Pressable>;
+  };
 
   return (
     <ScrollView contentContainerStyle={styles.page}>
@@ -164,10 +184,17 @@ export function StudyPlanView({
                   <Text style={styles.link}>{[source.title, studySourceDates(source)].filter(Boolean).join(' · ')}</Text>
                 </Pressable>;
               })}
-              {item.evidence.assessment && item.evidence.attemptId && <Pressable accessibilityRole="link"
-                onPress={() => onAssessment({ ...item.evidence.assessment!, attemptId: item.evidence.attemptId! })}>
-                <Text style={styles.link}>View assessment submission</Text>
-              </Pressable>}
+              {attemptLink(item.evidence)}
+              {!!item.subsequentHelp?.length && <View style={styles.subsequentHelp}>
+                <Text accessibilityRole="header" style={styles.heading}>Help used on later work</Text>
+                {item.subsequentHelp.map((submission) => {
+                  const help = submission.assistance.map((kind) => HELP_LABELS[kind]).join(' · ');
+                  return <View key={submission.attemptId}>
+                    <Text style={styles.meta}>{help}</Text>
+                    {attemptLink(submission, help)}
+                  </View>;
+                })}
+              </View>}
               {item.conceptId && <Pressable accessibilityRole="button" onPress={() => onOpenConcept(plan.id, item.conceptId!)}>
                 <Text style={styles.link}>View concept evidence</Text>
               </Pressable>}
@@ -208,12 +235,8 @@ export function StudyPlanView({
             {review.reservation && <Text style={styles.meta}>{review.reservation.date
               ? `${review.reservation.minutes} min reserved on ${review.reservation.date}`
               : 'No review time reserved'}</Text>}
-            {review.lessonId && <Pressable accessibilityRole="link" onPress={() => {
-              if (review.attemptId) {
-                void Linking.openURL(`${conn.hostUrl}/#/lessons/${encodeURIComponent(review.lessonId!)}?attempt=${encodeURIComponent(review.attemptId)}`)
-                  .catch((err: unknown) => setFailure({ message: errorText(err) }));
-              } else onOpen(review.lessonId!);
-            }}>
+            {review.lessonId && <Pressable accessibilityRole="link" onPress={() => review.attemptId
+              ? openClassroomAttempt(review.lessonId!, review.attemptId) : onOpen(review.lessonId!)}>
               <Text style={styles.link}>{review.attemptId ? 'View review attempt in browser' : 'Open review'}</Text>
             </Pressable>}
             {((!review.lessonId && (review.status === 'due' || review.status === 'overdue')) || review.needsFresh) &&
@@ -427,6 +450,7 @@ function makeStyles(colors: typeof import('./theme').colors, scale: number) { re
   input: { color: colors.text, borderColor: colors.border, borderWidth: 1, borderRadius: 4, padding: 6 },
   durationEditor: { gap: 4 },
   item: { borderTopWidth: 1, borderTopColor: colors.hairline, paddingTop: 7, gap: 2 },
+  subsequentHelp: { paddingVertical: 6, gap: 6 },
   recovery: { paddingVertical: 4, gap: 4 },
   recoveryActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
   timingDay: { minWidth: 48 * scale, gap: 4 },
