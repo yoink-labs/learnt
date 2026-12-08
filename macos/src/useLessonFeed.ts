@@ -6,7 +6,7 @@ import { MAC_CLIENT } from './useLessonDraft';
 
 /** The shared lesson feed (snapshot → subscribe from its sequence → reconcile) as a React hook. */
 export function useLessonFeed(
-  conn: HostConnection,
+  conn: Pick<HostConnection, 'api' | 'openSocket' | 'recentLibrary'>,
   lessonId: string,
   signedOutMessage = 'Signed out — quit and open the Mac app from the launcher again.',
 ): LessonFeedState {

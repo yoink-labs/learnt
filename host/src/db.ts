@@ -45,6 +45,7 @@ import packageUninstall0053 from "./migrations/0053_package_uninstall.sql";
 import selectedQuestion0058 from "./migrations/0058_selected_question.sql";
 import assetCaptions0059 from "./migrations/0059_asset_captions.sql";
 import bankObjectiveLesson0060 from "./migrations/0060_bank_objective_lesson.sql";
+import remoteDevices0061 from "./migrations/0061_remote_devices.sql";
 import offlinePractice0032 from "./migrations/0032_offline_practice.sql";
 import devices0024 from "./migrations/0024_devices.sql";
 
@@ -105,6 +106,7 @@ export const MIGRATIONS: ReadonlyArray<Migration> = [
   ["0058_selected_question.sql", selectedQuestion0058],
   ["0059_asset_captions.sql", assetCaptions0059],
   ["0060_bank_objective_lesson.sql", bankObjectiveLesson0060],
+  ["0061_remote_devices.sql", remoteDevices0061],
 ];
 
 /**

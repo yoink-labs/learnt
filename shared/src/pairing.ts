@@ -2,6 +2,7 @@
  * Pairing a device with the Mac (S25), client side: what a phone keeps, and the pure rules for reading what
  * the learner types or a learnt:// link carries. Framework-free so the rules are unit-tested.
  */
+import type { RemoteCredentials, RemoteOffer } from "./remote.ts";
 import type { ReadingState } from "./reading.ts";
 
 /** What a paired device keeps (in secure storage): the host, its per-device bearer and the pinned fingerprint. */
@@ -11,6 +12,8 @@ export interface PairedHost {
   deviceId: string;
   fingerprint: string;
   hostName: string | null;
+  remote?: RemoteOffer;
+  relay?: RemoteCredentials;
 }
 
 /** POST /api/v1/auth/pair response. */
@@ -20,6 +23,7 @@ export interface PairResponse {
   hostId?: string;
   fingerprint: string;
   hostName?: string;
+  remote?: RemoteOffer;
 }
 
 /** "192.168.1.5:8765", " http://mac.local:8765/ " → "http://…:port" without a trailing slash; null when unusable. */

@@ -131,8 +131,8 @@ it("restores the original card diagram, saved notebook and historical image in a
 });
 
 it.each([
-  { version: 58, pending: ["0059_asset_captions.sql", "0060_bank_objective_lesson.sql"] },
-  { version: 59, pending: ["0060_bank_objective_lesson.sql"] },
+  { version: 58, pending: ["0059_asset_captions.sql", "0060_bank_objective_lesson.sql", "0061_remote_devices.sql"] },
+  { version: 59, pending: ["0060_bank_objective_lesson.sql", "0061_remote_devices.sql"] },
 ])("upgrades a populated $version library directly and from its personal backup", async ({ version, pending }) => {
   const dataDir = tempDir();
   const db = new Database(dbPath({ dataDir }));

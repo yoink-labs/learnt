@@ -48,11 +48,12 @@ import {
   type Turn,
 } from '@learnt/protocol';
 import type { Session } from '../App.ios';
-import type { HostConnection } from '../host';
+import type { AssetLoader } from '../AssetImage';
 import { PdfCitations } from '../PdfCitations';
 import { StudyTimer, useStudyTimer } from '../StudyTimer';
 import { LessonGlossary } from '../Glossary';
 import { useLessonFeed } from '../useLessonFeed';
+import { RouteControl } from './RouteControl';
 import { getJson, setJson } from './store';
 import { colors } from '../theme';
 import { CanvasScreen } from './canvas/CanvasScreen';
@@ -216,6 +217,7 @@ export function LessonScreen({ session, lessonId, messageId, onBack, onOpenLesso
             {tutorLabel({ demo, model: tutor?.readiness.model, provider: tutor?.readiness.provider })}
             {connection === 'live' ? '' : connection === 'connecting' ? ' · Connecting…' : ' · Reconnecting…'}
           </Text>
+          {conn.remote && <RouteControl remote={conn.remote} />}
         </View>
       </View>
       {state && <StudyTimer {...timer} colors={colors} scale={1} />}
@@ -244,7 +246,8 @@ export function LessonScreen({ session, lessonId, messageId, onBack, onOpenLesso
             onScroll={reading.onScroll}
             onScrollBeginDrag={timer.activity}
             scrollEventThrottle={100}
-            keyboardDismissMode="interactive">
+            keyboardDismissMode="interactive"
+            keyboardShouldPersistTaps="handled">
             {error && error !== SIGNED_OUT && <Text style={styles.failed}>{error}</Text>}
             {keepError && <Text style={styles.failed}>{keepError}</Text>}
             {state && items.length === 0 && <Text style={styles.empty}>Ask anything to begin.</Text>}
@@ -254,7 +257,7 @@ export function LessonScreen({ session, lessonId, messageId, onBack, onOpenLesso
                   <Notice turn={item.turn} retryable={retryable?.id === item.turn.id} error={retryError} onRetry={() => retry(item.turn)} />
                 ) : (
                   <Item item={item} kept={item.kind === 'message' && kept.has(item.message.id)} onKeep={keepReply}
-                    onOpenLesson={openRelated} imageSource={conn.imageSource} />
+                    onOpenLesson={openRelated} loadAsset={conn.loadAsset} />
                 )}
               </View>
             ))}
@@ -340,9 +343,9 @@ export function LessonScreen({ session, lessonId, messageId, onBack, onOpenLesso
 const keyOf = (item: TimelineItem) =>
   item.kind === 'message' ? `m:${item.message.id}` : item.kind === 'provisional' ? `p:${item.turnId}` : `s:${item.turn.id}`;
 
-function Item({ item, kept, onKeep, onOpenLesson, imageSource }: {
+function Item({ item, kept, onKeep, onOpenLesson, loadAsset }: {
   item: TimelineItem; kept: boolean; onKeep: (messageId: string) => void; onOpenLesson: Props['onOpenLesson'];
-  imageSource: HostConnection['imageSource'];
+  loadAsset: AssetLoader;
 }) {
   if (item.kind === 'message') {
     const m = item.message;
@@ -359,7 +362,7 @@ function Item({ item, kept, onKeep, onOpenLesson, imageSource }: {
       <View style={styles.tutor} testID="tutor-message">
         <Text style={styles.badge}>Tutor</Text>
         <Prose text={m.text} style={styles.tutorText} copy />
-        {!!m.pdfCitations?.length && <PdfCitations citations={m.pdfCitations} imageSource={imageSource} textStyle={styles.keepReply} />}
+        {!!m.pdfCitations?.length && <PdfCitations citations={m.pdfCitations} loadAsset={loadAsset} textStyle={styles.keepReply} />}
         {related && <>
           <Pressable accessibilityRole="link" onPress={() => onOpenLesson(related.lessonId, related.messageId)}>
             <Text style={styles.keepReply}>Earlier material · {related.lessonTitle}</Text>

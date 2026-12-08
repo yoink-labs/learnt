@@ -294,7 +294,7 @@ export class LanGuard {
     }
     if (path !== API_PREFIX && !path.startsWith(`${API_PREFIX}/`)) return { status: 404, reason: "Not available on the LAN" };
     if (path === `${API_PREFIX}/auth/native`) return { status: 403, reason: "Not available on the LAN" };
-    if (websocket && path !== `${API_PREFIX}/events`) return { status: 404, reason: "Not found" };
+    if (websocket && path !== `${API_PREFIX}/events` && path !== `${API_PREFIX}/remote`) return { status: 404, reason: "Not found" };
     const hosts: string[] = [];
     let origin = false;
     let cookie = false;
@@ -310,7 +310,7 @@ export class LanGuard {
     if (hosts.length !== 1 || !local || hosts[0] !== `${local}:${this.port}`) return { status: 403, reason: "Host not allowed" };
     if (origin) return { status: 403, reason: "Web pages can't use learnt over the LAN" };
     if (cookie) return { status: 403, reason: "Cookies are not accepted over the LAN" };
-    if (!authorization && path !== `${API_PREFIX}/auth/pair`) return { status: 401, reason: "Pair this device first" };
+    if (!authorization && path !== `${API_PREFIX}/auth/pair` && !(websocket && path === `${API_PREFIX}/remote`)) return { status: 401, reason: "Pair this device first" };
     return null;
   }
 }

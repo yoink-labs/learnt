@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import { hostname } from "node:os";
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Duplex } from "node:stream";
-import { CHESS_CAPABILITY, OPEN_TEXT_PRACTICE_V1, SEARCH_FILTERS, isBankCommand, isCoachingCommand, isHistoryCommand, isObjectCommand, isObservationCommand, isQuestionCommand, notebookSourceLink, searchLink, type HostDiagnostics, type PairingOffer, type ServerFrame, type TutorInfo } from "@learnt/protocol";
+import { CHESS_CAPABILITY, MAX_RELAY_FRAME, OPEN_TEXT_PRACTICE_V1, PAIRED_DEVICE, RELAY_DEVICE, REMOTE_PATH, SEARCH_FILTERS, isBankCommand, isCoachingCommand, isHistoryCommand, isObjectCommand, isObservationCommand, isQuestionCommand, notebookSourceLink, searchLink, type HostDiagnostics, type PairingOffer, type RemoteOffer, type ServerFrame, type TutorInfo } from "@learnt/protocol";
 import type { TutorAdapter } from "@learnt/bridge";
 import { WebSocketServer, type WebSocket } from "ws";
 import {
@@ -69,6 +69,7 @@ import { LibrarySettings } from "./settings.ts";
 import { StudyTimeStore } from "./studyTime.ts";
 import { TurnService } from "./turns.ts";
 import { CoachingService } from "./coaching.ts";
+import { HostRemote } from "./remote.ts";
 import type { WorkClock } from "./workPause.ts";
 import { deleteLibraryLesson, lessonDeletionPreview } from "./lessonDeletion.ts";
 import { openPersonalBackup, PersonalBackupError, restoredLibraries, savePersonalBackup } from "./personalBackup.ts";
@@ -251,6 +252,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   const guard = new HostOriginGuard(loopbackHosts(settings.port, settings.extraHosts));
   const lanGuard = new LanGuard(settings.port);
   let boundPort = settings.port;
+  const remote = new HostRemote({ devices, port: () => boundPort, relay: settings.relay });
   /** Open event sockets per paired device, closed with 4401 when it is revoked. */
   const deviceSockets = new Map<string, Set<WebSocket>>();
 
@@ -388,19 +390,30 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     if (method !== "POST") return sendError(res, 405, "bad_request", "Method not allowed");
     if (req.headers.origin !== undefined) return sendError(res, 403, "forbidden", "Not available to web pages");
     const body = await readJson(req);
-    const fields = (typeof body === "object" && body !== null ? body : {}) as { code?: unknown; name?: unknown };
+    const fields = (typeof body === "object" && body !== null ? body : {}) as { code?: unknown; name?: unknown; remoteVersion?: unknown };
     const name = deviceName(fields.name);
     if (name === null) return sendError(res, 400, "bad_request", "name must be 1–64 characters");
-    const result = pairing.redeem(fields.code, name);
+    const result = pairing.redeem(fields.code, name, fields.remoteVersion === 1);
     if (!result.ok) {
       return result.reason === "pairing_rate_limited"
         ? sendError(res, 429, "pairing_rate_limited", "Too many wrong codes. Create a new pairing code on the Mac.")
         : sendError(res, 401, "pairing_failed", "That code is wrong, expired or already used. Check the code on the Mac.");
     }
+    const response = {
+      token: result.token, deviceId: result.deviceId, hostId: devices.hostId, fingerprint: devices.fingerprint, hostName: hostname(),
+    };
+    if (!result.remoteKey) return sendJson(res, 200, response, { "cache-control": "no-store" });
+    const direct: RemoteOffer["direct"] = urls().filter((url) => !url.startsWith("http://127."))
+      .map((url) => {
+        const [first, second] = new URL(url).hostname.split(".").map(Number);
+        return { url, kind: first === 100 && second! >= 64 && second! <= 127 ? "Tailscale" : "LAN" };
+      });
+    const offer: RemoteOffer = { key: result.remoteKey, direct };
+    if (settings.relay) offer.relay = { origin: settings.relay.origin, hostId: settings.relay.id };
     return sendJson(
       res,
       200,
-      { token: result.token, deviceId: result.deviceId, hostId: devices.hostId, fingerprint: devices.fingerprint, hostName: hostname() },
+      { ...response, remote: offer },
       { "cache-control": "no-store" },
     );
   }
@@ -408,6 +421,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   function revokeDevice(deviceId: string): string | null {
     const revokedAt = devices.revoke(deviceId);
     if (revokedAt) {
+      remote.revoke(deviceId);
       for (const ws of deviceSockets.get(deviceId) ?? []) ws.close(4401, "revoked");
       deviceSockets.delete(deviceId);
     }
@@ -495,6 +509,18 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
 
     const route = path.slice(API.length);
     const get = method === "GET" || method === "HEAD";
+    if (route === "/remote/relay" && method === "POST") {
+      if (principal.kind !== "device") return sendError(res, 403, "forbidden", "Pair a phone first");
+      const payload = await readJson(req) as { clientId?: unknown } | null;
+      const id = payload?.clientId;
+      if (typeof id !== "string" || !RELAY_DEVICE.test(id)) return sendError(res, 400, "bad_request", "Invalid relay device");
+      try {
+        if (await remote.allow(principal.deviceId, id)) return sendJson(res, 200, { allowed: true });
+      } catch {
+        return sendError(res, 503, "relay_unavailable", "The relay could not authorize this device");
+      }
+      return sendError(res, 409, "relay_unavailable", "The Mac has no available relay route for this device");
+    }
     if (devicesRoute(principal, res, method, route)) return;
     const backupRoute = /^\/library\/personal-backup\/(save|preview|restore|restored)$/.exec(route);
     if (backupRoute) return personalBackup(req, res, principal, method, backupRoute[1]!);
@@ -1032,6 +1058,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   // ------------------------------------------------------------ events
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
+  const remoteWss = new WebSocketServer({ noServer: true, maxPayload: MAX_RELAY_FRAME });
   wss.on("headers", (headers) => {
     const requestId = currentRequestId();
     if (requestId) headers.push(`${requestIdHeader}: ${requestId}`);
@@ -1060,8 +1087,15 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     } catch {
       return reject(400, "Bad Request");
     }
-    if (path !== `${API}/events`) return reject(404, "Not Found");
     const connection = connectionRoute(req);
+    if (path === REMOTE_PATH) {
+      if (req.headers.origin !== undefined || req.headers.cookie !== undefined ||
+          (connection === "lan" ? lanGuard.check(req, true) : guard.check(req, true, true))) return reject(403, "Forbidden");
+      const selector = req.headers["sec-websocket-protocol"]?.match(/^device\.(dev_[a-f0-9]{32})$/)?.[1];
+      if (!selector || !PAIRED_DEVICE.test(selector)) return reject(400, "Bad Request");
+      return remoteWss.handleUpgrade(req, socket, head, (ws) => remote.accept(ws, selector));
+    }
+    if (path !== `${API}/events`) return reject(404, "Not Found");
     if (connection === "lan") {
       const refused = lanGuard.check(req, true);
       if (refused) return reject(refused.status, refused.status === 401 ? "Unauthorized" : refused.status === 404 ? "Not Found" : "Forbidden");
@@ -1216,12 +1250,16 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
           boundPort = port;
           lanGuard.port = port;
           guard.allow(loopbackHosts(port, settings.extraHosts));
+          remote.start();
           resolveListen(port);
         });
       });
     },
     async close() {
       practice.close();
+      remote.close();
+      for (const client of remoteWss.clients) client.terminate();
+      remoteWss.close();
       assessments.close();
       for (const client of wss.clients) client.terminate();
       wss.close();

@@ -12,7 +12,7 @@ const draftUpdate = (draft: LessonDraft) => ({
   ...(draft.selection ? { draftSelection: draft.selection } : {}),
 });
 
-async function savePendingDraft(conn: HostConnection, lessonId: string, key: string) {
+async function savePendingDraft(conn: Pick<HostConnection, 'api' | 'hostUrl' | 'recentLibrary'>, lessonId: string, key: string) {
   const draft = pendingDrafts.get(key);
   if (!draft) return;
   await conn.api.saveReading(lessonId, draftUpdate(draft));
@@ -20,7 +20,7 @@ async function savePendingDraft(conn: HostConnection, lessonId: string, key: str
 }
 
 /** Wait for the Mac's debounced composer drafts to commit before a snapshot or switch. */
-export async function saveLocalLessonDrafts(conn: HostConnection) {
+export async function saveLocalLessonDrafts(conn: Pick<HostConnection, 'api' | 'hostUrl' | 'recentLibrary'>) {
   const prefix = `${conn.recentLibrary?.fingerprint ?? conn.hostUrl}/`;
   await Promise.all([...pendingDrafts.keys()].filter((key) => key.startsWith(prefix)).map((key) =>
     savePendingDraft(conn, key.slice(prefix.length), key)));

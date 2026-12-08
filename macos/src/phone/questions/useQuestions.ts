@@ -4,7 +4,7 @@ import {
 } from '@learnt/protocol';
 import type { HostConnection } from '../../host';
 
-export function useQuestions(conn: HostConnection, lessonId: string, sequence: number | undefined, onRevoked: () => void) {
+export function useQuestions(conn: Pick<HostConnection, 'api'>, lessonId: string, sequence: number | undefined, onRevoked: () => void) {
   const controller = useMemo(() => {
     const active = { current: true };
     async function request<T>(op: () => Promise<T>): Promise<T> {

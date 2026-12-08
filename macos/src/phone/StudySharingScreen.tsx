@@ -6,7 +6,7 @@ import { StudySharing } from '../StudySharing';
 import { colors } from '../theme';
 
 export function StudySharingScreen({ conn, scale, onBack, onRevoked }: {
-  conn: HostConnection;
+  conn: Pick<HostConnection, 'api'>;
   scale: number;
   onBack(): void;
   onRevoked(): void;

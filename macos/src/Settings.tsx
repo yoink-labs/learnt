@@ -14,7 +14,7 @@ import type { HostConnection } from './host';
 import type { colors } from './theme';
 
 interface Props {
-  conn: HostConnection | null;
+  conn: Pick<HostConnection, 'api' | 'hostUrl'> | null;
   appearance: DeviceAppearance;
   change: ChangeAppearance;
   macShortcuts?: MacShortcuts;

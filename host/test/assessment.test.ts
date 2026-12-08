@@ -448,9 +448,9 @@ describe("assessment rounds", () => {
   it("applies reserved 0025 first and still applies lower migrations once they are present", () => {
     const db = new Database(":memory:");
     try {
-      const beforePairing = MIGRATIONS.filter(([name]) => name !== "0024_devices.sql");
+      const beforePairing = MIGRATIONS.filter(([name]) => name !== "0024_devices.sql" && name < "0026_");
       expect(db.migrate(beforePairing)).toContain("0025_assessments.sql");
-      expect(db.migrate()).toEqual(["0024_devices.sql"]);
+      expect(db.migrate()).toContain("0024_devices.sql");
       expect(db.migrate()).toEqual([]);
     } finally {
       db.close();

@@ -6,7 +6,7 @@ import type { colors } from './theme';
 import { saveLocalLessonDrafts } from './useLessonDraft';
 
 interface Props {
-  conn: HostConnection | null;
+  conn: Pick<HostConnection, 'api' | 'hostUrl'> | null;
   locked: boolean;
   palette: typeof colors;
   scale: number;

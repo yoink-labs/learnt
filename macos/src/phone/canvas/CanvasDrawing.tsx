@@ -4,9 +4,10 @@ import { Image, StyleSheet, Text, View } from 'react-native';
 import {
   pairwiseIntersections, ringCircle, worldToScreen, type PlacedObject, type Point, type Viewport,
 } from '@learnt/protocol';
+import { AssetImage, type AssetLoader } from '../../AssetImage';
+import type { HostConnection } from '../../host';
 import { colors } from '../../theme';
 import { MathText } from '../math/MathText';
-import type { HostConnection } from '../../host';
 
 export const objectName = (object: PlacedObject) => object.text.trim() || ({
   text: object.anchorId ? 'Attached label' : 'Note',
@@ -19,14 +20,17 @@ const selectedInk = '#047f98';
 const box = (x: number, y: number, width: number, height: number) =>
   ({ position: 'absolute' as const, left: x, top: y, width, height });
 
-export function CanvasDrawing({ objects, viewport, selected, highlight, trail, arrow, imageSource, crossings, graded }: {
+export function CanvasDrawing({ objects, viewport, selected, highlight, trail, arrow, imageSource, loadAsset, crossings, graded }: {
   objects: PlacedObject[];
   viewport: Viewport;
   selected: string | null;
   highlight?: string | null;
   trail: Point[];
   arrow: boolean;
-  imageSource: HostConnection['imageSource'];
+  /** Synchronous image URLs (Mac host, offline copies). */
+  imageSource?: HostConnection['imageSource'];
+  /** Asynchronous asset loads (paired phone, including the encrypted remote channel). */
+  loadAsset?: AssetLoader;
   crossings?: boolean;
   graded?: Record<string, boolean>;
 }) {
@@ -41,6 +45,7 @@ export function CanvasDrawing({ objects, viewport, selected, highlight, trail, a
           selected={object.id === selected}
           highlighted={object.id === highlight}
           imageSource={imageSource}
+          loadAsset={loadAsset}
           correct={graded?.[object.id]}
         />
       ))}
@@ -60,12 +65,13 @@ export function canvasCrossings(objects: readonly PlacedObject[]): Point[] {
     .flatMap((entry) => entry.points);
 }
 
-function Shape({ object, viewport, selected, highlighted, imageSource, correct }: {
+function Shape({ object, viewport, selected, highlighted, imageSource, loadAsset, correct }: {
   object: PlacedObject;
   viewport: Viewport;
   selected: boolean;
   highlighted: boolean;
-  imageSource: HostConnection['imageSource'];
+  imageSource?: HostConnection['imageSource'];
+  loadAsset?: AssetLoader;
   correct?: boolean;
 }) {
   const start = worldToScreen(viewport, object);
@@ -112,13 +118,9 @@ function Shape({ object, viewport, selected, highlighted, imageSource, correct }
       );
       break;
     case 'image':
-      shape = object.assetHash && (
-        <Image
-          resizeMode="contain"
-          style={[frame, styles.image]}
-          source={imageSource(object.assetHash)}
-        />
-      );
+      shape = object.assetHash && (imageSource
+        ? <Image resizeMode="contain" style={[frame, styles.image]} source={imageSource(object.assetHash)} />
+        : loadAsset && <AssetImage resizeMode="contain" style={[frame, styles.image]} assetHash={object.assetHash} loadAsset={loadAsset} />);
       break;
     case 'chess':
       shape = object.chess && <ChessPosition fen={object.chess.fen} left={start.x} top={start.y} size={Math.min(width, height)} />;

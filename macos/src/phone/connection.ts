@@ -7,14 +7,17 @@ import {
   CLIENT_ID_PATTERN,
   createHostApi,
   HttpError,
+  RemoteClient,
   normalizePairingCode,
   sameFingerprint,
   type PairedHost,
   type PairResponse,
   type SessionInfo,
 } from '@learnt/protocol';
+import type { AssetSource } from '../AssetImage';
 import type { HostConnection } from '../host';
-import { openDeviceSocket } from './eventSocket';
+import { openDeviceSocket, openRemoteSocket } from './eventSocket';
+import { relayFetch, remoteCrypto } from './relay';
 import { store } from './store';
 
 const PAIRED_KEY = 'paired-host';
@@ -57,7 +60,7 @@ export async function exchangeCode(baseUrl: string, code: string, linkFingerprin
       method: 'POST',
       credentials: 'omit',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ code: normalizePairingCode(code), name }),
+      body: JSON.stringify({ code: normalizePairingCode(code), name, remoteVersion: 1 }),
     });
   } catch {
     throw new HttpError(0, 'network', `Can't reach a Mac at ${baseUrl}. Is learnt running there, and is this phone on the same network?`);
@@ -77,18 +80,57 @@ export async function exchangeCode(baseUrl: string, code: string, linkFingerprin
     throw new HttpError(409, 'fingerprint_mismatch', "The Mac that answered doesn't match the pairing link's fingerprint. Nothing was saved.");
   }
   return {
-    host: { baseUrl, token: body.token, deviceId: body.deviceId, fingerprint: body.fingerprint, hostName: body.hostName ?? null },
+    host: {
+      baseUrl, token: body.token, deviceId: body.deviceId, fingerprint: body.fingerprint,
+      hostName: body.hostName ?? null, remote: body.remote,
+    },
     verifiedByLink: linkFingerprint !== null,
   };
 }
 
-export function connection(paired: PairedHost): HostConnection {
+export type { AssetSource };
+export type PhoneConnection = Pick<HostConnection, 'api' | 'openSocket'> & {
+  remote?: RemoteClient;
+  /** Resolve a canvas asset to an `<Image>` source. In remote mode this fetches over the encrypted channel. */
+  loadAsset: (assetHash: string) => Promise<AssetSource>;
+};
+
+export function connection(paired: PairedHost): PhoneConnection {
   const authorization = `Bearer ${paired.token}`;
+  if (paired.remote) {
+    const remote = new RemoteClient(paired, { crypto: remoteCrypto, sign: remoteCrypto.sign, open: openRemoteSocket, relayFetch });
+    const cache = new Map<string, Promise<AssetSource>>();
+    const loadAsset = (assetHash: string): Promise<AssetSource> => {
+      const existing = cache.get(assetHash);
+      if (existing) return existing;
+      const pending = (async (): Promise<AssetSource> => {
+        const res = await remote.request(`${API_PREFIX}/assets/${encodeURIComponent(assetHash)}`, { method: 'GET' });
+        if (!res.ok) throw new HttpError(res.status, 'asset_failed', `Could not load asset (${res.status})`);
+        const mime = (res.headers.get('content-type') ?? 'image/png').split(';')[0]!.trim() || 'image/png';
+        const body = await res.text();
+        return { uri: `data:${mime};base64,${body}` };
+      })().catch((err) => {
+        cache.delete(assetHash);
+        throw err;
+      });
+      cache.set(assetHash, pending);
+      return pending;
+    };
+    return {
+      remote,
+      api: createHostApi({ fetch: remote.request }),
+      openSocket: remote.events,
+      loadAsset,
+    };
+  }
   return {
-    hostUrl: paired.baseUrl,
-    imageSource: (hash) => ({ uri: `${paired.baseUrl}${API_PREFIX}/assets/${encodeURIComponent(hash)}?preview=1`, headers: { authorization } }),
     api: createHostApi({ baseUrl: paired.baseUrl, credentials: 'omit', headers: () => ({ authorization }) }),
     openSocket: () => openDeviceSocket(`${paired.baseUrl.replace(/^http/, 'ws')}${API_PREFIX}/events`, authorization),
+    // Legacy non-remote S25/S26 pairing keeps direct LAN image loads.
+    loadAsset: async (assetHash) => ({
+      uri: `${paired.baseUrl}${API_PREFIX}/assets/${encodeURIComponent(assetHash)}`,
+      headers: { Authorization: authorization },
+    }),
   };
 }
 
@@ -99,11 +141,11 @@ export type Check =
   | { kind: 'unreachable'; message: string };
 
 /** Check a saved credential: connected, revoked or expired (back to pairing), another Mac, or unreachable (retry). */
-export async function check(paired: PairedHost, conn: HostConnection): Promise<Check> {
+export async function check(paired: PairedHost, conn: PhoneConnection): Promise<Check> {
   const where = paired.baseUrl.replace(/^https?:\/\//, '');
   try {
     const session = (await conn.api.session()) as SessionInfo;
-    if (session.fingerprint && !sameFingerprint(session.fingerprint, paired.fingerprint)) {
+    if (!session.fingerprint || !sameFingerprint(session.fingerprint, paired.fingerprint)) {
       return { kind: 'wrong_host', message: `The Mac at ${where} isn't the one this phone paired with (its fingerprint changed). Pair again.` };
     }
     return { kind: 'connected', session };
@@ -111,6 +153,6 @@ export async function check(paired: PairedHost, conn: HostConnection): Promise<C
     if ((err as { status?: number }).status === 401) {
       return { kind: 'revoked', message: "This phone's pairing was revoked or has expired. Pair it again from Devices on the Mac." };
     }
-    return { kind: 'unreachable', message: `Can't reach the Mac at ${where}. Make sure learnt is running there and this phone is on the same network.` };
+    return { kind: 'unreachable', message: `Can't reach the Mac at ${where}. Make sure learnt is running and one of its routes is available.` };
   }
 }

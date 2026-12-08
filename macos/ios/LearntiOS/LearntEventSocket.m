@@ -28,7 +28,7 @@ RCT_EXPORT_MODULE()
   return dispatch_get_main_queue();
 }
 
-RCT_EXPORT_METHOD(connect : (nonnull NSNumber *)socketID url : (NSURL *)url authorization : (NSString *)authorization)
+- (void)prepareSession
 {
   if (!_session) {
     NSURLSessionConfiguration *config = [NSURLSessionConfiguration ephemeralSessionConfiguration];
@@ -39,12 +39,41 @@ RCT_EXPORT_METHOD(connect : (nonnull NSNumber *)socketID url : (NSURL *)url auth
     _tasks = [NSMutableDictionary new];
   }
 
+}
+
+RCT_EXPORT_METHOD(connect : (nonnull NSNumber *)socketID url : (NSURL *)url authorization : (NSString *)authorization)
+{
+  [self prepareSession];
   NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
   request.HTTPShouldHandleCookies = NO;
   [request setValue:authorization forHTTPHeaderField:@"Authorization"];
   NSURLSessionWebSocketTask *task = [_session webSocketTaskWithRequest:request];
   _tasks[socketID] = task;
   [task resume];
+}
+
+RCT_EXPORT_METHOD(connectRemote : (nonnull NSNumber *)socketID url : (NSURL *)url protocols : (NSArray<NSString *> *)protocols)
+{
+  [self prepareSession];
+  NSURLSessionWebSocketTask *task = [_session webSocketTaskWithURL:url protocols:protocols];
+  task.maximumMessageSize = 256 * 1024;
+  _tasks[socketID] = task;
+  [task resume];
+}
+
+RCT_EXPORT_METHOD(sendRemote : (nonnull NSNumber *)socketID base64 : (NSString *)base64)
+{
+  NSURLSessionWebSocketTask *task = _tasks[socketID];
+  NSData *data = [[NSData alloc] initWithBase64EncodedString:base64 options:0];
+  if (!task || !data) return;
+  NSURLSessionWebSocketMessage *message = [[NSURLSessionWebSocketMessage alloc] initWithData:data];
+  [task sendMessage:message completionHandler:^(NSError *error) {
+    if (!error) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [task cancel];
+      [self finishTask:task code:1006];
+    });
+  }];
 }
 
 RCT_EXPORT_METHOD(send : (nonnull NSNumber *)socketID text : (NSString *)text)
@@ -82,9 +111,8 @@ RCT_EXPORT_METHOD(close : (nonnull NSNumber *)socketID)
     dispatch_async(dispatch_get_main_queue(), ^{
       LearntEventSocket *self = weakSelf;
       if (!self || error || self->_tasks[socketID] != task) return;
-      if (message.string) {
-        [self sendEventWithName:@"learntSocketMessage" body:@{@"id": socketID, @"data": message.string}];
-      }
+      NSString *data = message.string ?: [message.data base64EncodedStringWithOptions:0];
+      if (data) [self sendEventWithName:@"learntSocketMessage" body:@{@"id": socketID, @"data": data}];
       [self receive:task socketID:socketID];
     });
   }];
@@ -136,4 +164,13 @@ RCT_EXPORT_METHOD(close : (nonnull NSNumber *)socketID)
   completionHandler(nil);
 }
 
+@end
+
+@interface RCT_EXTERN_MODULE(LearntRemoteCrypto, NSObject)
+RCT_EXTERN_METHOD(nonce:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(key:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(seal:(NSString *)key context:(NSString *)context text:(NSString *)text resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(open:(NSString *)key context:(NSString *)context encrypted:(NSString *)encrypted resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(post:(NSString *)url body:(NSString *)body resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(sign:(NSString *)key message:(NSString *)message resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 @end

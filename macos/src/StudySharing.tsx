@@ -10,7 +10,7 @@ import type { HostConnection } from './host';
 import type { colors as themeColors } from './theme';
 
 export function StudySharing({ conn, plan, colors, scale, onImport }: {
-  conn: HostConnection;
+  conn: Pick<HostConnection, 'api'>;
   plan: StudyPlan | null;
   colors: typeof themeColors;
   scale: number;

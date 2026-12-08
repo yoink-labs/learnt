@@ -1,11 +1,14 @@
 import React, { useState } from 'react';
 import { Image, Pressable, Text, View, type StyleProp, type TextStyle } from 'react-native';
 import type { PdfCitation } from '@learnt/protocol';
+import { AssetImage, type AssetLoader } from './AssetImage';
 import type { HostConnection } from './host';
 
-export function PdfCitations({ citations, imageSource, textStyle }: {
+export function PdfCitations({ citations, imageSource, loadAsset, textStyle }: {
   citations: PdfCitation[];
-  imageSource: HostConnection['imageSource'];
+  imageSource?: HostConnection['imageSource'];
+  /** Async loads for the paired phone, which may reach the Mac only over the encrypted remote channel. */
+  loadAsset?: AssetLoader;
   textStyle: StyleProp<TextStyle>;
 }) {
   const [open, setOpen] = useState<string | null>(null);
@@ -23,7 +26,9 @@ export function PdfCitations({ citations, imageSource, textStyle }: {
           <Text style={textStyle}>{title}</Text>
         </Pressable>
         {selected && (unavailable ? <Text style={textStyle}>This saved page is unavailable.</Text>
-          : <Image source={imageSource(citation.hash)} accessibilityLabel={title} resizeMode="contain"
+          : imageSource ? <Image source={imageSource(citation.hash)} accessibilityLabel={title} resizeMode="contain"
+              style={{ width: '100%', height: 420 }} onError={() => setUnavailable(true)} />
+          : loadAsset && <AssetImage assetHash={citation.hash} loadAsset={loadAsset} accessibilityLabel={title} resizeMode="contain"
               style={{ width: '100%', height: 420 }} onError={() => setUnavailable(true)} />)}
       </View>;
     })}

@@ -348,8 +348,8 @@ describe("lesson asset captions", () => {
   });
 
   it.each([
-    { version: "0053", pending: ["0058_selected_question.sql", "0059_asset_captions.sql", "0060_bank_objective_lesson.sql"] },
-    { version: "0058", pending: ["0059_asset_captions.sql", "0060_bank_objective_lesson.sql"] },
+    { version: "0053", pending: ["0058_selected_question.sql", "0059_asset_captions.sql", "0060_bank_objective_lesson.sql", "0061_remote_devices.sql"] },
+    { version: "0058", pending: ["0059_asset_captions.sql", "0060_bank_objective_lesson.sql", "0061_remote_devices.sql"] },
   ])("upgrades a populated $version library with its asset names, search entries and view state intact", ({ version, pending }) => {
     const db = new Database(":memory:");
     try {

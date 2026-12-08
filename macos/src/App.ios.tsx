@@ -2,11 +2,10 @@
  * learnt on iOS (S26): the same React Native app as the Mac client, at phone width. Pair with the Mac, then
  * Home (curiosity prompt, Continue, lessons) and the classroom chat.
  */
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, SafeAreaView, StyleSheet, Text, View } from 'react-native';
 import { DEFAULT_APPEARANCE, parseDeviceAppearance, parsePairingLink, TEXT_SIZES, type PairedHost, type PairingLink, type TutorInfo } from '@learnt/protocol';
-import type { HostConnection } from './host';
-import { check, clearPaired, connection, loadPaired, phoneClientId } from './phone/connection';
+import { check, clearPaired, connection, loadPaired, phoneClientId, savePaired, type PhoneConnection } from './phone/connection';
 import { PairScreen } from './phone/PairScreen';
 import { HomeScreen } from './phone/HomeScreen';
 import { LessonScreen } from './phone/LessonScreen';
@@ -19,7 +18,7 @@ import { colors } from './theme';
 
 export interface Session {
   paired: PairedHost;
-  conn: HostConnection;
+  conn: PhoneConnection;
   clientId: string;
   demo: boolean;
   tutor: TutorInfo | null;
@@ -58,8 +57,10 @@ export default function App() {
       const tutor = await conn.api.tutor().catch(() => null);
       setPhase({ kind: 'connected', session: { paired, conn, clientId, demo: result.session.demo, tutor } });
     } else if (result.kind === 'unreachable') {
+      conn.remote?.close();
       setPhase({ kind: 'unreachable', message: result.message, paired });
     } else {
+      conn.remote?.close();
       await clearPaired();
       setPhase({ kind: 'unpaired', message: result.message });
     }
@@ -76,6 +77,14 @@ export default function App() {
     return () => sub.remove();
   }, [connect]);
 
+  const remote = phase.kind === 'connected' ? phase.session.conn.remote : undefined;
+  useEffect(() => () => remote?.close(), [remote]);
+
+  const saveRelay = async (paired: PairedHost) => {
+    await savePaired(paired);
+    await connect(paired);
+  };
+
   const revoked = useCallback(() => {
     void clearPaired();
     setLessonId(null);
@@ -83,6 +92,10 @@ export default function App() {
     setSettingsOpen(false);
     setPhase({ kind: 'unpaired', message: "This phone's pairing was revoked on the Mac. Pair it again to continue." });
   }, []);
+
+  useEffect(() => remote?.subscribe(() => {
+    if (remote.isRevoked) revoked();
+  }), [remote, revoked]);
 
   const unpair = useCallback((message: string | null) => {
     void clearPaired();
@@ -93,9 +106,15 @@ export default function App() {
   }, []);
 
   const api = phase.kind === 'connected' ? phase.session.conn.api : undefined;
+  const hostKey = phase.kind === 'connected' ? phase.session.paired.fingerprint : undefined;
+  const settingsConn = useMemo(() => (api && hostKey ? { api, hostUrl: hostKey } : null), [api, hostKey]);
   useEffect(() => {
     if (api && !practice) return syncPracticeInBackground(api);
   }, [api, practice]);
+  // Offline practice while the Mac is unreachable keeps one connection, closed when it is no longer shown.
+  const offlinePaired = practice && phase.kind === 'unreachable' ? phase.paired : null;
+  const offline = useMemo(() => (offlinePaired ? connection(offlinePaired) : null), [offlinePaired]);
+  useEffect(() => () => offline?.remote?.close(), [offline]);
 
   const practiceEntry = <Pressable accessibilityRole="button" style={styles.practiceEntry} onPress={() => setPractice(true)}>
     <Text style={styles.link}>Offline practice</Text>
@@ -111,7 +130,7 @@ export default function App() {
     );
   } else if (practice && !link) {
     const paired = phase.kind === 'connected' ? phase.session.paired : phase.kind === 'unreachable' ? phase.paired : null;
-    body = <PracticeView api={phase.kind === 'connected' ? phase.session.conn.api : paired ? connection(paired).api : undefined}
+    body = <PracticeView api={phase.kind === 'connected' ? phase.session.conn.api : offline?.api}
       fingerprint={paired?.fingerprint} onClose={() => setPractice(false)}
       onPair={phase.kind === 'starting' ? undefined : () => { setPractice(false); unpair('Pair with the same Mac to upload the practice answers saved on this phone.'); }} />;
   } else if (phase.kind === 'unpaired' || phase.kind === 'starting' || link) {
@@ -135,7 +154,7 @@ export default function App() {
   } else if (settingsOpen) {
     body = <>
       <Pressable accessibilityRole="button" onPress={() => setSettingsOpen(false)}><Text style={styles.link}>‹ Home</Text></Pressable>
-      <Settings conn={phase.session.conn} appearance={appearance} colors={colors} open={openLesson} change={(patch) => {
+      <Settings conn={settingsConn} appearance={appearance} colors={colors} open={openLesson} change={(patch) => {
         const next = { ...appearance, ...patch };
         setAppearance(next);
         void setJson('learnt.appearance', next).catch(() => {});
@@ -148,7 +167,7 @@ export default function App() {
     body = <StudySharingScreen conn={phase.session.conn} scale={TEXT_SIZES[appearance.textSize]} onBack={() => setStudy(false)} onRevoked={revoked} />;
   } else {
     body = <>{practiceEntry}<HomeScreen session={phase.session} onOpen={openLesson} onSettings={() => setSettingsOpen(true)}
-      onStudy={() => setStudy(true)} onRevoked={revoked} onUnpair={unpair} /></>;
+      onStudy={() => setStudy(true)} onRevoked={revoked} onUnpair={unpair} onRelay={saveRelay} /></>;
   }
   return <SafeAreaView style={styles.root}>{body}</SafeAreaView>;
 }
