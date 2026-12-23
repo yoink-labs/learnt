@@ -271,3 +271,7 @@ The host loads one adapter in-process by name (`--adapter`) and drives it throug
 ## Not yet
 
 React Native macOS, canvas objects and editing, goals, search, the React Native iOS app, and canvas view state (viewport, selection, split) on the host. The split currently lives in `localStorage`.
+
+## License
+
+Open source under the [MIT License](LICENSE).
