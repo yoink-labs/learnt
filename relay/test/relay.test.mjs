@@ -213,6 +213,48 @@ test(`passkeys, device revocation and opaque forwarding (${remote ? "development
   }
 });
 
+test("a Mac disabling relay wakes its phones and allows reconnect after re-enable", { skip: remote }, async (t) => {
+  const { dispatch } = await localRelay(t, { scriptPath: workerPath.pathname, modules: true });
+  const api = client(dispatch);
+  const key = authenticator(base.origin);
+  const options = await api("/api/passkeys/register/options", "POST", {});
+  await api("/api/passkeys/register/verify", "POST", { credential: key.register(options) });
+  const host = await registerDevice(api, "host");
+  const phone = await registerDevice(api, "client");
+  await prove(api, host, { action: "allow", hostId: host.id, clientId: phone.id });
+  const sockets = [];
+  const open = async (device) => {
+    const { ticket } = await prove(api, device, { action: "connect", hostId: host.id });
+    return openSocket(dispatch, ticket, sockets);
+  };
+  try {
+    let macSocket = await open(host);
+    let phoneSocket = await open(phone);
+    const payload = randomBytes(32);
+    const atMac = event(macSocket, "message", "connected Mac");
+    phoneSocket.send(payload);
+    const envelope = Buffer.concat([Buffer.from(phone.id), payload]);
+    assert.deepEqual(Buffer.from((await atMac).data), envelope);
+    const atPhone = event(phoneSocket, "message", "connected phone");
+    macSocket.send(envelope);
+    assert.deepEqual(Buffer.from((await atPhone).data), payload);
+
+    const disabled = event(phoneSocket, "close", "phone's Mac disabled relay");
+    macSocket.close(4004, "Relay disabled on the Mac");
+    assert.equal((await disabled).code, 1012);
+    const offline = await prove(api, phone, { action: "connect", hostId: host.id });
+    await openSocket(dispatch, offline.ticket, sockets, 503);
+
+    macSocket = await open(host);
+    phoneSocket = await open(phone);
+    const incoming = event(phoneSocket, "message", "reconnected phone");
+    macSocket.send(envelope);
+    assert.deepEqual(Buffer.from((await incoming).data), payload);
+  } finally {
+    for (const socket of sockets) if (socket.readyState === WebSocket.OPEN) socket.close();
+  }
+});
+
 test("account deletion blocks forwarding and can retry after a partial disconnect", { skip: remote }, async (t) => {
   const { dispatch, db } = await localRelay(t, {
     modulesRoot: fileURLToPath(new URL("..", import.meta.url)),

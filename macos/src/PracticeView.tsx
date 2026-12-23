@@ -3,9 +3,9 @@ import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react
 import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
   HttpError, MAX_PRACTICE_ANSWER, MAX_PRACTICE_CARDS, MAX_PRACTICE_MARKS, OPEN_TEXT_PRACTICE_V1, WORLD_LIMIT, newCommandId, practicePending, practicePoint,
-  practiceRemaining, questionOptions, REVEAL_ORDER_LABEL, type HostApi, type Point, type PracticeChoice, type PracticeQuestion, type SavedPractice, type StudyGoalSummary,
+  practiceRemaining, questionOptions, REVEAL_ORDER_LABEL, storageSize, type HostApi, type Point, type PracticeChoice, type PracticeQuestion, type SavedPractice, type StudyGoalSummary,
 } from '@learnt/protocol';
-import { practiceShelf as shelf } from './practiceStorage';
+import { practiceCacheLimits, practiceShelf as shelf, readPracticeCacheLimit, utf8Size, writePracticeCacheLimit, type PracticeCacheLimit } from './practiceStorage';
 import { EquationEditor } from './math/EquationTools';
 import { colors as defaultColors } from './theme';
 
@@ -27,6 +27,7 @@ export function PracticeView({ api, fingerprint, colors = defaultColors, onClose
   const [selected, setSelected] = useState<string[]>([]);
   const [open, setOpen] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [cacheLimit, setCacheLimit] = useState<PracticeCacheLimit>(500);
   const [error, setError] = useState('');
   const [sync, setSync] = useState({ online: false, text: 'Checking connection to the Mac…', pair: false });
 
@@ -61,6 +62,7 @@ export function PracticeView({ api, fingerprint, colors = defaultColors, onClose
   }
 
   useEffect(() => {
+    void readPracticeCacheLimit().then(setCacheLimit, (cause) => setError(message(cause)));
     void shelf.load().catch((cause) => setError(message(cause)));
     void reconnect();
     if (!api) return;
@@ -120,11 +122,15 @@ export function PracticeView({ api, fingerprint, colors = defaultColors, onClose
         </View>}
     </> : <>
       <Text style={styles.subheading}>On this device</Text>
+      <Text style={styles.muted}>Download limit · {storageSize(cacheLimit * 1024 ** 2)}</Text>
+      <View style={styles.actions}>{practiceCacheLimits.map((limit) =>
+        <Button key={limit} styles={styles} label={storageSize(limit * 1024 ** 2)} disabled={busy} active={limit === cacheLimit}
+          action={() => void perform(async () => { await writePracticeCacheLimit(limit); setCacheLimit(limit); })} />)}</View>
       <Text style={styles.muted}>{pending} {pending === 1 ? 'answer' : 'answers'} pending upload</Text>
       {pending > 0 && <Button styles={styles} label="Sync answers" action={() => void reconnect()} />}
       {packs === null ? <Text style={styles.muted}>Opening downloads…</Text> : !packs.length ? <Text style={styles.muted}>No downloads yet.</Text>
         : packs.map((p) => <View key={p.download.id} style={styles.card}>
-          <Text style={styles.copy}>{p.download.goal}</Text>
+          <Text style={styles.copy}>{p.download.goal} · {storageSize(utf8Size(JSON.stringify(p)))}</Text>
           <Text style={styles.muted}>{practiceRemaining(p).length} of {p.download.questions.length} remaining</Text>
           <View style={styles.actions}>
             <Button styles={styles} label={practiceRemaining(p).length ? 'Open practice' : 'Review'} action={() => setOpen(p.download.id)} />

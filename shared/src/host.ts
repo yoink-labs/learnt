@@ -1,3 +1,4 @@
+import type { ConnectionRoute, RouteStatus } from "./deviceSettings.ts";
 /**
  * Host ⇄ client protocol (versioned API under /api/v1).
  *
@@ -328,6 +329,8 @@ export interface PairedDevice {
   name: string;
   createdAt: string;
   lastSeenAt: string | null;
+  route?: ConnectionRoute | "Local";
+  latencyMs?: number;
 }
 
 /** GET /devices (browser or Mac app only). */
@@ -337,6 +340,9 @@ export interface DevicesInfo {
   pairing: PairingOffer | null;
   fingerprint: string;
   lan: { enabled: boolean; urls: string[] };
+  hostName?: string;
+  routes?: RouteStatus[];
+  relayAccountUrl?: string;
 }
 
 /** POST /devices/pairing: a new single-use code ("XXXX-XXXX") and how a phone reaches this host. */
@@ -348,6 +354,7 @@ export interface PairingOffer {
   urls: string[];
   /** learnt://pair?host=…&code=…&fp=… */
   link: string;
+  qr?: string[];
 }
 
 /** POST /auth/pair {code, name} → the device's bearer token. */

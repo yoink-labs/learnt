@@ -166,6 +166,9 @@ describe("device management", () => {
     expect(list).toEqual({
       devices: [],
       pairing: null,
+      hostName: expect.any(String),
+      relayAccountUrl: expect.any(String),
+      routes: expect.arrayContaining([expect.objectContaining({ kind: "LAN", configured: false })]),
       fingerprint: host.host.devices.fingerprint,
       lan: { enabled: false, urls: [`http://127.0.0.1:${host.port}`] },
     });
@@ -173,7 +176,7 @@ describe("device management", () => {
     expect(created.status).toBe(200);
     expect(created.headers["cache-control"]).toBe("no-store");
     const offer = created.json();
-    expect(Object.keys(offer).sort()).toEqual(["code", "expiresAt", "fingerprint", "hostName", "link", "urls"]);
+    expect(Object.keys(offer).sort()).toEqual(["code", "expiresAt", "fingerprint", "hostName", "link", "qr", "urls"]);
     list = (await host.get("/api/v1/devices")).json();
     expect(list.pairing).toEqual(offer);
 

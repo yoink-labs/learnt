@@ -31,6 +31,10 @@ describe("Settings navigation and controls", () => {
     expect(parseRoute("#/settings")).toEqual({ name: "settings", section: "models" });
     expect(parseRoute("#/settings/prompts")).toEqual({ name: "settings", section: "prompts" });
     expect(parseRoute("#/settings/out-of-scope")).toEqual({ name: "settings", section: "models" });
+    expect(parseRoute("#/settings/devices")).toEqual({ name: "settings", section: "devices" });
+    expect(parseRoute("#/settings/library")).toEqual({ name: "settings", section: "library" });
+    expect(findSections("fingerprint")).toContain("devices");
+    expect(findSections("unreferenced")).toContain("library");
     expect(findSections("reasoning effort")).toEqual(["models"]);
     expect(findSections("  VENISON  ")).toEqual([]);
     expect(findSections("reduced motion")).toEqual(["appearance"]);

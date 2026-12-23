@@ -11,6 +11,7 @@ export type Env = {
 
 const idBytes = 36;
 const maxFrameBytes = 256 * 1024;
+const hostRouteDisabled = 4004;
 
 export class HostRelay extends DurableObject<Env> {
   private readonly pendingFrames = new WeakMap<WebSocket, Promise<void>>();
@@ -102,5 +103,12 @@ export class HostRelay extends DurableObject<Env> {
   override webSocketClose(socket: WebSocket, code: number) {
     if (code === 1005 || code === 1006 || code === 1015) socket.close();
     else socket.close(code);
+    const attachment = socket.deserializeAttachment() as { role: string } | null;
+    // Wake phones as soon as the Mac disables relay, even if its last encrypted frame is in flight.
+    if (code !== hostRouteDisabled || attachment?.role !== "host" || this.ctx.getWebSockets("host")
+      .some((host) => host !== socket && host.readyState === WebSocket.OPEN)) return;
+    for (const client of this.ctx.getWebSockets("client")) {
+      if (client.readyState === WebSocket.OPEN) client.close(1012, "Mac disconnected from the relay");
+    }
   }
 }

@@ -1,3 +1,8 @@
+import qrcode from "qrcode-generator";
+import { CONNECTION_ROUTES, type ConnectionRoute, type RouteStatus } from "@learnt/protocol";
+import { checkDirect, ConnectionRoutes, directKind } from "./connectionRoutes.ts";
+import { sendLibraryExport } from "./libraryExport.ts";
+import { libraryData, recordLibraryBackup } from "./libraryData.ts";
 import { lessonAssets, removeLessonAsset, updateLessonAsset } from "./lessonAssets.ts";
 import { AssetStore, readImage } from "./assets.ts";
 /** The host: versioned API, event WebSocket, bootstrap exchange and the built web UI, all on one origin. */
@@ -194,6 +199,7 @@ export async function createHostWithPreparation(settings: Settings, prepare: () 
 }
 
 function createLockedHost(settings: Settings, opts: HostOptions, lock: { close(): void }): Host {
+  const routePolicy = new ConnectionRoutes(settings.dataDir);
   const db = new Database(dbPath(settings));
   try {
     db.migrate();
@@ -255,6 +261,8 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   const remote = new HostRemote({ devices, port: () => boundPort, relay: settings.relay });
   /** Open event sockets per paired device, closed with 4401 when it is revoked. */
   const deviceSockets = new Map<string, Set<WebSocket>>();
+  const socketRoutes = new WeakMap<WebSocket, ConnectionRoute>();
+  const socketLatency = new WeakMap<WebSocket, number>();
 
   const requireSession = (req: IncomingMessage, route: Route): Principal => {
     const principal = auth.identify(req, route);
@@ -268,9 +276,30 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     return principal;
   };
 
+  function routeStatus(): RouteStatus[] {
+    const addresses = settings.lan ? lanAddresses() : [];
+    return CONNECTION_ROUTES.map((kind) => {
+      const direct = addresses.filter((address) => directKind(address) === kind);
+      const configured = kind === "Relay" ? settings.relay !== null : direct.length > 0;
+      const enabled = routePolicy.enabled(kind);
+      return {
+        kind, configured, enabled,
+        addresses: kind === "Relay" && settings.relay ? [settings.relay.origin] : direct.map((address) => `http://${address}:${boundPort}`),
+        ...(kind === "Relay" && remote.latencyMs !== undefined ? { latencyMs: remote.latencyMs } : {}),
+        detail: !configured
+          ? kind === "Relay" ? "Set up relay on the Mac host." :
+            !settings.lan ? "Start learnt with --lan to listen on network interfaces." :
+              kind === "Tailscale" ? "Connect this Mac to Tailscale." : "No local network address is available."
+          : kind === "Relay" ? remote.relayStatus() : enabled ? "Listening on this Mac." : "Disabled on this Mac.",
+      };
+    });
+  }
+
   function urls(): string[] {
-    const lan = settings.lan ? lanAddresses().map((ip) => `http://${ip}:${boundPort}`) : [];
-    return [...lan, `http://127.0.0.1:${boundPort}`];
+    return [
+      ...routeStatus().filter((route) => route.enabled && route.kind !== "Relay").flatMap((route) => route.addresses),
+      `http://127.0.0.1:${boundPort}`,
+    ];
   }
 
   function issuePairing(): PairingOffer {
@@ -280,7 +309,12 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   function pairingOffer(code: PairingCode): PairingOffer {
     const all = urls();
     const link = `learnt://pair?host=${encodeURIComponent(all[0]!)}&code=${encodeURIComponent(code.code)}&fp=${encodeURIComponent(devices.fingerprint)}`;
-    return { ...code, fingerprint: devices.fingerprint, hostName: hostname(), urls: all, link };
+    const qr = qrcode(0, "M");
+    qr.addData(link);
+    qr.make();
+    const matrix = Array.from({ length: qr.getModuleCount() }, (_, row) =>
+      Array.from({ length: qr.getModuleCount() }, (_, column) => qr.isDark(row, column) ? "1" : "0").join(""));
+    return { ...code, fingerprint: devices.fingerprint, hostName: hostname(), urls: all, link, qr: matrix };
   }
 
   // ------------------------------------------------------------ bootstrap
@@ -404,12 +438,9 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     };
     if (!result.remoteKey) return sendJson(res, 200, response, { "cache-control": "no-store" });
     const direct: RemoteOffer["direct"] = urls().filter((url) => !url.startsWith("http://127."))
-      .map((url) => {
-        const [first, second] = new URL(url).hostname.split(".").map(Number);
-        return { url, kind: first === 100 && second! >= 64 && second! <= 127 ? "Tailscale" : "LAN" };
-      });
+      .map((url) => ({ url, kind: directKind(new URL(url).hostname) }));
     const offer: RemoteOffer = { key: result.remoteKey, direct };
-    if (settings.relay) offer.relay = { origin: settings.relay.origin, hostId: settings.relay.id };
+    if (settings.relay && routePolicy.enabled("Relay")) offer.relay = { origin: settings.relay.origin, hostId: settings.relay.id };
     return sendJson(
       res,
       200,
@@ -429,7 +460,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
   }
 
   /** Device management: the browser or the Mac app only, never a paired device. */
-  function devicesRoute(principal: Principal, res: ServerResponse, method: string, route: string): boolean {
+  async function devicesRoute(req: IncomingMessage, principal: Principal, res: ServerResponse, method: string, route: string): Promise<boolean> {
     if (route !== "/devices" && !route.startsWith("/devices/")) return false;
     if (principal.kind === "device") {
       sendError(res, 403, "forbidden", "Paired devices can't manage devices");
@@ -438,7 +469,19 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     if (route === "/devices" && (method === "GET" || method === "HEAD")) {
       const current = pairing.current();
       sendJson(res, 200, {
-        devices: devices.list(),
+        devices: devices.list().map((device) => {
+          const sockets = deviceSockets.get(device.id);
+          const active = sockets && [...sockets].reverse().find((socket) => socket.readyState === socket.OPEN);
+          const encrypted = remote.connection(device.id);
+          const latencyMs = active && socketLatency.get(active);
+          return {
+            ...device,
+            ...(encrypted ?? (active ? { route: socketRoutes.get(active) ?? "Local", ...(latencyMs === undefined ? {} : { latencyMs }) } : {})),
+          };
+        }),
+        hostName: hostname(),
+        routes: routeStatus(),
+        relayAccountUrl: settings.relay?.origin ?? "https://learnt-relay-development.yoinklabs.workers.dev",
         pairing: current && pairingOffer(current),
         fingerprint: devices.fingerprint,
         lan: { enabled: settings.lan, urls: urls() },
@@ -448,6 +491,36 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     } else if (route === "/devices/pairing" && method === "DELETE") {
       pairing.cancel();
       sendJson(res, 200, { pairing: null });
+    } else if (route.startsWith("/devices/routes/")) {
+      const [, , , name, action] = route.split("/");
+      const kind = CONNECTION_ROUTES.find((item) => item === name);
+      if (!kind || (route !== `/devices/routes/${kind}` && route !== `/devices/routes/${kind}/check`)) {
+        sendError(res, 404, "not_found", "No such connection route");
+        return true;
+      }
+      const status = routeStatus().find((item) => item.kind === kind)!;
+      if (method === "POST" && action === "check") {
+        const check = status.configured && status.enabled
+          ? kind === "Relay" ? await remote.checkRelay() : await checkDirect(new URL(status.addresses[0]!).hostname, boundPort)
+          : { ok: false, detail: status.detail };
+        sendJson(res, 200, check, { "cache-control": "no-store" });
+      } else if (method === "PUT" && !action) {
+        const payload = await readJson(req) as { enabled?: unknown } | null;
+        if (typeof payload?.enabled !== "boolean") throw new InvalidPayload("Choose whether to enable the route.");
+        if (!status.configured) {
+          sendError(res, 409, "route_unavailable", status.detail);
+          return true;
+        }
+        routePolicy.set(kind, payload.enabled);
+        if (kind === "Relay") remote.setRelayEnabled(payload.enabled);
+        else if (!payload.enabled) {
+          remote.disableDirect(kind);
+          for (const sockets of deviceSockets.values()) {
+            for (const ws of sockets) if (socketRoutes.get(ws) === kind) ws.close(1012, `${kind} disabled on the Mac`);
+          }
+        }
+        sendJson(res, 200, { routes: routeStatus() }, { "cache-control": "no-store" });
+      } else sendError(res, 405, "bad_request", "Method not allowed");
     } else if (/^\/devices\/[^/]+$/.test(route) && route !== "/devices/pairing" && method === "DELETE") {
       const id = decodeURIComponent(route.slice("/devices/".length));
       const revokedAt = revokeDevice(id);
@@ -482,7 +555,14 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     }
     if (backupOperation) return sendError(res, 409, "backup_busy", "Wait for the current backup operation to finish.");
     try {
-      backupOperation = operation === "save" ? savePersonalBackup(settings, path)
+      backupOperation = operation === "save" ? savePersonalBackup(settings, path).then((result) => {
+        try {
+          recordLibraryBackup(settings.dataDir, result);
+        } catch {
+          console.warn("[learnt] Saved personal backup but could not update backup status.");
+        }
+        return result;
+      })
         : openPersonalBackup(settings, path, operation === "restore" ? confirmed as string : undefined);
       sendJson(res, 200, await backupOperation, { "cache-control": "no-store" });
     } catch (err) {
@@ -511,6 +591,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
     const get = method === "GET" || method === "HEAD";
     if (route === "/remote/relay" && method === "POST") {
       if (principal.kind !== "device") return sendError(res, 403, "forbidden", "Pair a phone first");
+      if (!routePolicy.enabled("Relay")) return sendError(res, 503, "route_disabled", "Relay is disabled on the Mac.");
       const payload = await readJson(req) as { clientId?: unknown } | null;
       const id = payload?.clientId;
       if (typeof id !== "string" || !RELAY_DEVICE.test(id)) return sendError(res, 400, "bad_request", "Invalid relay device");
@@ -521,9 +602,20 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       }
       return sendError(res, 409, "relay_unavailable", "The Mac has no available relay route for this device");
     }
-    if (devicesRoute(principal, res, method, route)) return;
     const backupRoute = /^\/library\/personal-backup\/(save|preview|restore|restored)$/.exec(route);
     if (backupRoute) return personalBackup(req, res, principal, method, backupRoute[1]!);
+    if ((route === "/devices" || route.startsWith("/devices/")) &&
+        await devicesRoute(req, principal, res, method, route)) return;
+
+    if (route === "/library/data" && get) {
+      if (principal.kind === "device") return sendError(res, 403, "forbidden", "Open Library and data on the Mac host.");
+      return sendJson(res, 200, libraryData(db, settings.dataDir), { "cache-control": "no-store" });
+    }
+
+    if (route === "/library/data/export" && method === "GET") {
+      if (principal.kind === "device") return sendError(res, 403, "forbidden", "Export the library on the Mac host.");
+      return sendLibraryExport(store, settings.dataDir, res);
+    }
     const deletion = /^\/library\/data\/lessons\/([^/]+)$/.exec(route);
     if (deletion && (get || method === "DELETE")) {
       if (principal.kind === "device") return sendError(res, 403, "forbidden", "Manage library deletion on the Mac host.");
@@ -1009,6 +1101,8 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       // Only reachable with --lan: paired devices only (see LanGuard).
       const refused = lanGuard.check(req, false);
       if (refused) return sendError(res, refused.status, refused.status === 401 ? "unauthorized" : refused.status === 404 ? "not_found" : "forbidden", refused.reason);
+      const kind = directKind(req.socket.localAddress ?? "");
+      if (!routePolicy.enabled(kind)) return sendError(res, 503, "route_disabled", `${kind} disabled on the Mac`);
     } else {
       // POST /auth/pair needs no Origin (a phone sends none; it refuses any Origin itself).
       let pairRoute = false;
@@ -1088,22 +1182,25 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       return reject(400, "Bad Request");
     }
     const connection = connectionRoute(req);
+    const networkKind = connection === "lan" ? directKind(req.socket.localAddress ?? "") : null;
     if (path === REMOTE_PATH) {
       if (req.headers.origin !== undefined || req.headers.cookie !== undefined ||
           (connection === "lan" ? lanGuard.check(req, true) : guard.check(req, true, true))) return reject(403, "Forbidden");
       const selector = req.headers["sec-websocket-protocol"]?.match(/^device\.(dev_[a-f0-9]{32})$/)?.[1];
       if (!selector || !PAIRED_DEVICE.test(selector)) return reject(400, "Bad Request");
-      return remoteWss.handleUpgrade(req, socket, head, (ws) => remote.accept(ws, selector));
+      if (networkKind && !routePolicy.enabled(networkKind)) return reject(503, `${networkKind} disabled on the Mac`);
+      return remoteWss.handleUpgrade(req, socket, head, (ws) => remote.accept(ws, selector, networkKind ?? "Local"));
     }
     if (path !== `${API}/events`) return reject(404, "Not Found");
     if (connection === "lan") {
       const refused = lanGuard.check(req, true);
       if (refused) return reject(refused.status, refused.status === 401 ? "Unauthorized" : refused.status === 404 ? "Not Found" : "Forbidden");
     } else if (guard.check(req, true)) return reject(403, "Forbidden");
-    wss.handleUpgrade(req, socket, head, (ws) => events(ws, req, connection, request));
+    if (networkKind && !routePolicy.enabled(networkKind)) return reject(503, `${networkKind} disabled on the Mac`);
+    wss.handleUpgrade(req, socket, head, (ws) => events(ws, req, connection, request, networkKind));
   }
 
-  function events(ws: WebSocket, req: IncomingMessage, connection: Route, request: RequestLog): void {
+  function events(ws: WebSocket, req: IncomingMessage, connection: Route, request: RequestLog, networkKind: ConnectionRoute | null): void {
     const unauthorized = () => {
       request.failure("authentication");
       ws.close(4401, "unauthorized");
@@ -1118,6 +1215,10 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
       if (!principal) return unauthorized();
       if (principal.kind === "device") {
         const { deviceId } = principal;
+        if (networkKind) socketRoutes.set(ws, networkKind);
+        const sent = performance.now();
+        ws.once("pong", () => socketLatency.set(ws, Math.round(performance.now() - sent)));
+        ws.ping();
         const open = deviceSockets.get(deviceId) ?? new Set<WebSocket>();
         deviceSockets.set(deviceId, open);
         open.add(ws);
@@ -1250,7 +1351,7 @@ function createLockedHost(settings: Settings, opts: HostOptions, lock: { close()
           boundPort = port;
           lanGuard.port = port;
           guard.allow(loopbackHosts(port, settings.extraHosts));
-          remote.start();
+          remote.setRelayEnabled(routePolicy.enabled("Relay"));
           resolveListen(port);
         });
       });

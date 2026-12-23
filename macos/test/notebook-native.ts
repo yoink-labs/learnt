@@ -1,6 +1,7 @@
 // Host components for the Mac client's headless React tests. Native layout, scroll
 // and focus events are supplied by each test in the order AppKit can deliver them.
 export const View = 'NativeView';
+export const Modal = 'NativeModal';
 export const ScrollView = 'NativeScrollView';
 export const Text = 'NativeText';
 export const TextInput = 'NativeTextInput';
@@ -44,6 +45,7 @@ export const NativeModules = {
       (globalThis as TestRuntime).learntTestLaunch?.chooseLessonPack?.(windowId, maxBytes) ?? null,
     readAppearance: async () => null,
     readPractice: async () => null,
+    readPracticeCacheLimit: async () => 500,
     readHomeQuestions: async () => (globalThis as TestRuntime).learntTestLaunch?.readHomeQuestions() ?? null,
     writeHomeQuestions: async (json: string, expected: string | null) =>
       (globalThis as TestRuntime).learntTestLaunch?.writeHomeQuestions(json, expected) ?? false,

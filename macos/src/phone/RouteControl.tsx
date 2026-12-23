@@ -6,12 +6,13 @@ import { colors } from '../theme';
 import { clearEnrollment, enrollRelay } from './relay';
 
 export function RouteControl({ remote }: { remote: RemoteClient }) {
-  const [route, setRoute] = useState(remote.route);
+  const [status, setStatus] = useState(() => ({ route: remote.route, issue: remote.connectionIssue }));
   useEffect(() => {
-    setRoute(remote.route);
-    return remote.subscribe(() => setRoute(remote.route));
+    const update = () => setStatus({ route: remote.route, issue: remote.connectionIssue });
+    update();
+    return remote.subscribe(update);
   }, [remote]);
-  const label = route ? `Connected via ${route}` : 'Connecting to Mac…';
+  const label = status.route ? `Connected via ${status.route}` : status.issue ?? 'Connecting to Mac…';
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label} testID="route-status"
       disabled={remote.routes.length < 2}

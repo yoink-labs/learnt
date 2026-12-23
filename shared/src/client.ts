@@ -1,3 +1,5 @@
+import type { ConnectionRoute, RouteCheck, RouteStatus } from "./deviceSettings.ts";
+import type { LibraryData } from "./libraryData.ts";
 import type { SavedChessAnalysis } from "./chess.ts";
 import type { LessonDeletionPreview } from "./learningSettings.ts";
 /**
@@ -10,6 +12,8 @@ import {
   type ApiError,
   type CommandReceipt,
   type CreateLessonResult,
+  type DevicesInfo,
+  type PairingOffer,
   type Lesson,
   type LessonCommand,
   type LessonSnapshot,
@@ -129,6 +133,14 @@ export function createHostApi(opts: HostApiOptions = {}) {
         method: "POST", body: JSON.stringify({ path, fingerprint }),
       }),
     restoredLibraries: () => call<{ libraries: RestoredLibrary[] }>("/library/personal-backup/restored"),
+    devices: () => call<DevicesInfo>("/devices"),
+    createPairing: () => call<PairingOffer>("/devices/pairing", { method: "POST" }),
+    cancelPairing: () => call<{ pairing: null }>("/devices/pairing", { method: "DELETE" }),
+    revokeDevice: (id: string) => call<{ id: string; revokedAt: string }>(`/devices/${encodeURIComponent(id)}`, { method: "DELETE" }),
+    setConnectionRoute: (kind: ConnectionRoute, enabled: boolean) =>
+      call<{ routes: RouteStatus[] }>(`/devices/routes/${kind}`, { method: "PUT", body: JSON.stringify({ enabled }) }),
+    checkConnectionRoute: (kind: ConnectionRoute) => call<RouteCheck>(`/devices/routes/${kind}/check`, { method: "POST" }),
+    libraryData: () => call<LibraryData>("/library/data"),
     session: (signal?: AbortSignal) => call<SessionInfo>("/session", { signal }),
     diagnostics: () => call<HostDiagnostics>("/diagnostics"),
     tutor: () => call<TutorInfo>("/tutor"),

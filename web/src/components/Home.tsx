@@ -12,7 +12,6 @@ import { HomeStudy } from "./StudyPlan.tsx";
 import { LibrarySearch } from "../search/LibrarySearch.tsx";
 import { useShortcut } from "../settings/appearance.ts";
 import { AppSidebar } from "./AppSidebar.tsx";
-import { DevicesDialog } from "./Devices.tsx";
 
 import { ChessDiagram } from "../chess/ChessBoard.tsx";
 import { useCanvas } from "../canvas/useCanvas.ts";
@@ -63,7 +62,6 @@ function writeHomeDraft(key: string, text: string): void {
 export function Home({ demo, library, searchShortcut }: { demo: boolean; library?: string; searchShortcut?: string }) {
   const [searching, setSearching] = useState(false);
   useShortcut(searchShortcut, () => setSearching(true));
-  const [showDevices, setShowDevices] = useState(false);
   const [lessons, setLessons] = useState<Lesson[] | null>(null);
   const [resume, setResume] = useState<ContinueCard | null>(null);
   // A question typed here survives a closed tab too (it has no lesson yet, so it stays in this browser).
@@ -130,13 +128,12 @@ export function Home({ demo, library, searchShortcut }: { demo: boolean; library
         const query = new URLSearchParams({ [match.kind === "canvas" ? "object" : match.kind]: match.id });
         navigate("/lessons/" + encodeURIComponent(match.lessonId) + "?" + query);
       }} />}
-      {showDevices && <DevicesDialog onClose={() => setShowDevices(false)} />}
       <main className="home">
         <header className="topbar">
           <span className="crumb crumb--current">Home</span>
           <span className="topbar__actions">
             <button className="btn btn--secondary btn--small" type="button" onClick={() => setSearching(true)}>Find equation</button>
-            <button className="btn btn--secondary btn--small" type="button" onClick={() => setShowDevices(true)} data-testid="devices-button">Devices</button>
+            <a className="btn btn--secondary btn--small" href="#/settings/devices" data-testid="devices-button">Devices</a>
           </span>
         </header>
         <div className="home__body">

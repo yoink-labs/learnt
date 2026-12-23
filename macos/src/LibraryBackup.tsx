@@ -1,12 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { NativeModules, Pressable, StyleSheet, Text, View } from 'react-native';
 import { errorText, type PersonalBackupPreview, type RestoredLibrary, type SavedPersonalBackup } from '@learnt/protocol';
-import type { HostConnection } from './host';
+import type { SettingsConnection } from './host';
 import type { colors } from './theme';
 import { saveLocalLessonDrafts } from './useLessonDraft';
 
 interface Props {
-  conn: Pick<HostConnection, 'api' | 'hostUrl'> | null;
+  conn: SettingsConnection | null;
   locked: boolean;
   palette: typeof colors;
   scale: number;
@@ -15,12 +15,13 @@ interface Props {
   onOpen: (directory: string, title: string) => Promise<void>;
   onReturn: () => Promise<void>;
   onReturnToLesson?: () => void;
+  onSaved?: () => void;
 }
 
 const native = NativeModules.LearntLaunch;
 const date = (value: string) => new Date(value).toLocaleString();
 
-export function LibraryBackup({ conn, locked, palette, scale, available, restoredTitle, onOpen, onReturn, onReturnToLesson }: Props) {
+export function LibraryBackup({ conn, locked, palette, scale, available, restoredTitle, onOpen, onReturn, onReturnToLesson, onSaved }: Props) {
   const [busy, setBusy] = useState('');
   const [failure, setFailure] = useState('');
   const [saved, setSaved] = useState<SavedPersonalBackup>();
@@ -59,6 +60,7 @@ export function LibraryBackup({ conn, locked, palette, scale, available, restore
     if (!path) return;
     await saveLocalLessonDrafts(conn);
     setSaved(await conn.api.savePersonalBackup(path));
+    onSaved?.();
   });
 
   const choose = () => conn && run('Validating personal backup…', async () => {
